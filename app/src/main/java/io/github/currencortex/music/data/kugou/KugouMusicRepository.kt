@@ -2171,6 +2171,7 @@ class KugouMusicRepository(
     suspend fun artistAlbumPage(id: String, offset: Int = 0, order: String = "time", limit: Int = PAGE_SIZE): KugouArtistAlbumsPage {
         val pageSize = limit.coerceIn(1, 50)
         val page = (offset / pageSize + 1).toString()
+        val sort = if (order == "hot") "2" else "1"
         val v6Data = runCatching {
             gateway(
                 path = "ocean/v6/singer/album",
@@ -2183,15 +2184,17 @@ class KugouMusicRepository(
                     "area_code" to "1",
                     "plat" to "0",
                     "version" to KugouProtocol.CLIENT_VERSION,
+                    "sort" to sort,
                 ),
                 check = false,
             ).obj("data")
         }.getOrNull()
         val data = if (v6Data != null && v6Data.array("info").isNotEmpty()) v6Data
-        else mobile("api/v3/singer/album", mapOf("singerid" to id, "page" to page, "pagesize" to pageSize.toString())).obj("data")
-        val rawItems = data.array("info").mapNotNull { it as? JsonObject }
-        val sortedRaw = if (order == "hot") rawItems.sortedByDescending { it.long("buycount", "play_times", "play_count") } else rawItems
-        val albums = sortedRaw.mapNotNull(KugouParsing::artistAlbum)
+        else mobile(
+            "api/v3/singer/album",
+            mapOf("singerid" to id, "page" to page, "pagesize" to pageSize.toString(), "sort" to sort),
+        ).obj("data")
+        val albums = data.array("info").mapNotNull { (it as? JsonObject)?.let(KugouParsing::artistAlbum) }
         val total = data.long("total").toInt().coerceAtLeast(offset + albums.size)
         return KugouArtistAlbumsPage(
             albums = albums,

@@ -524,7 +524,7 @@ internal object KugouParsing {
             else -> null
         } ?: return null
         val mvInfo = row.obj("mv_info")
-        val base = mvInfo.obj("base") ?: row
+        val base = mvInfo.obj("base") ?: row.obj("base") ?: row
         val extra = mvInfo.obj("extra") ?: row.obj("extra")
         val hashes = extractQualityHashes(
             row,

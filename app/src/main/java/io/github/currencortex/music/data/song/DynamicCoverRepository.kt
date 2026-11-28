@@ -8,6 +8,7 @@ import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
@@ -181,16 +182,19 @@ class DynamicCoverRepository(
         nativeLookup: suspend () -> DynamicCoverMedia?,
     ): DynamicCoverMedia? {
         if (!allowExternalLookup) return nativeLookup()
+        val nativePreferenceMs = minOf(NATIVE_PREFERENCE_MS, maxOf(1L, timeoutMs / 2L))
         return supervisorScope {
             val nativeJob = async { nativeLookup() }
             val fallbackJob = async { resolveCrossPlatformFallback(song) }
-            val nativeMedia = nativeJob.await()
-            if (nativeMedia != null) {
+            val nativeQuick = withTimeoutOrNull(nativePreferenceMs) { nativeJob.await() }
+            if (nativeQuick != null) {
                 fallbackJob.cancel()
-                nativeMedia
-            } else {
-                fallbackJob.await()
+                return@supervisorScope nativeQuick
             }
+            if (nativeJob.isCompleted) {
+                return@supervisorScope fallbackJob.await()
+            }
+            raceFirstMedia(listOf(nativeJob, fallbackJob))
         }
     }
 
@@ -201,7 +205,13 @@ class DynamicCoverRepository(
                 async { resolveNeteaseBySearch(song) }
             } else null
             val appleLookup = async { resolveAppleMusic(song) }
-            val jobs = listOfNotNull(neteaseLookup, appleLookup)
+            raceFirstMedia(listOfNotNull(neteaseLookup, appleLookup))
+        }
+    }
+
+    private suspend fun raceFirstMedia(jobs: List<Deferred<DynamicCoverMedia?>>): DynamicCoverMedia? {
+        if (jobs.isEmpty()) return null
+        return supervisorScope {
             val results = Channel<DynamicCoverMedia?>(jobs.size)
             jobs.forEach { job ->
                 launch {
@@ -542,6 +552,7 @@ class DynamicCoverRepository(
     companion object {
         private const val POSITIVE_TTL_MS = 30 * 60_000L
         private const val NEGATIVE_TTL_MS = 15_000L
+        private const val NATIVE_PREFERENCE_MS = 3_500L
         private const val DEFAULT_TOKEN_TTL_MS = 12 * 60 * 60_000L
         private const val MAX_CACHE_ENTRIES = 128
         private const val MAX_BUNDLE_BYTES = 10_000_000L
