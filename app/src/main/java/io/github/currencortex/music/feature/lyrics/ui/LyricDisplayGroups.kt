@@ -46,6 +46,29 @@ internal fun lyricDisplayGroups(text: String, words: List<LyricWord>): List<IntR
     return sticky
 }
 
+/** Expand display-group glow weights back to per-word indices so callers stay in word-index space. */
+internal fun lyricWordGlowWeights(
+    text: String,
+    words: List<LyricWord>,
+    roles: List<String>,
+    monet: Boolean,
+): FloatArray {
+    if (words.isEmpty()) return FloatArray(0)
+    val groups = lyricDisplayGroups(text, words)
+    return FloatArray(words.size).also { weights ->
+        groups.forEach { range ->
+            val weight = range.maxOf { index ->
+                val word = words[index]
+                if (monet) { if (word.endTimeMs > word.startTimeMs) 1f else 0f }
+                else lyricGlowWeight(word, roles)
+            }
+            range.forEach { index ->
+                if (index in weights.indices) weights[index] = weight
+            }
+        }
+    }
+}
+
 private fun cjkWordSegments(text: String): List<IntRange> {
     val iterator = BreakIterator.getWordInstance(Locale.ROOT).apply { setText(text) }
     val result = mutableListOf<IntRange>()
