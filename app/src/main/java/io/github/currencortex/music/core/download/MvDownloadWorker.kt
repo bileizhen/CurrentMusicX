@@ -10,6 +10,8 @@ import androidx.core.app.NotificationCompat
 import androidx.work.*
 import io.github.currencortex.music.CurrentMusicApplication
 import io.github.currencortex.music.core.network.ApiJson
+import io.github.currencortex.music.data.kugou.KugouProtocol
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
@@ -32,15 +34,30 @@ open class MvDownloadWorker(context: Context, params: WorkerParameters) : Corout
         val container = (applicationContext as CurrentMusicApplication).awaitContainer()
         container.ready.await(); container.sessionRestored.await()
         val session = container.musicSession()
+        val song = ApiJson.decodeFromString<Song>(requireNotNull(inputData.getString("song")))
+        val isKugou = song.musicSource == MusicSource.KUGOU
         fun verify() {
             check(inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
                 inputData.getString("server") == session.server && session == container.musicSession() &&
-                (inputData.getLong("netease_uid", -1) < 0 || inputData.getLong("netease_uid", -1) ==
+                (isKugou || inputData.getLong("netease_uid", -1) < 0 || inputData.getLong("netease_uid", -1) ==
                     (container.neteaseSessions.state.value.profile?.uid ?: 0L))) { "账号已变化，请重新开始 MV 下载" }
         }
         verify()
-        return MvDownloadEngine(File(applicationContext.cacheDir, "mv-downloads"), container.libraryRepository::mvSource,
-            SongDownloadStore(applicationContext), ::verify)
+        return MvDownloadEngine(
+            cache = File(applicationContext.cacheDir, "mv-downloads"),
+            resolve = { target, resolution ->
+                if (target.musicSource == MusicSource.KUGOU) container.kugou.mvSourceForVideo(target, resolution)
+                else container.libraryRepository.mvSource(target.mv, resolution)
+            },
+            store = SongDownloadStore(applicationContext),
+            guard = ::verify,
+            headersFor = { target ->
+                if (target.musicSource == MusicSource.KUGOU) mapOf(
+                    "Referer" to KugouProtocol.KUGOU_REFERER,
+                    "User-Agent" to KugouProtocol.USER_AGENT,
+                ) else emptyMap()
+            },
+        )
     }
     private fun notification(song: Song, progress: SongDownloadProgress): ForegroundInfo {
         applicationContext.getSystemService(NotificationManager::class.java).createNotificationChannel(

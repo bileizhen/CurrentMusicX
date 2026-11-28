@@ -46,11 +46,19 @@ object KugouProtocol {
     const val USER_AGENT = "Android15-AndroidPhone-20929-18-0-NetMusic-wifi"
 
     const val GATEWAY = "https://gateway.kugou.com/"
+    const val KMR_CDN = "https://kmrcdn.service.kugou.com/"
+    const val OPENAPI_CDN = "https://openapicdn.kugou.com/"
+    const val OPENAPI_HTTP = "http://openapi.kugou.com/"
     const val COMPLEX_SEARCH = "https://complexsearch.kugou.com/"
     const val MOBILE = "https://mobiles.kugou.com/"
     const val SEARCH_TIP = "http://searchtip.kugou.com/"
     const val LYRICS = "https://lyrics.kugou.com/"
     const val LOGIN = "https://login-user.kugou.com/"
+    /** `KG-TID` header required by `kmrcdn.service.kugou.com/v2/album/audio`. */
+    const val ALBUM_INFO_TID = "336"
+    /** `KG-TID` header used by KMR v1 MV protocol (`com.kugou.android.mv.protocol.v`/`w`). */
+    const val MV_UNION_TID = "512"
+    const val KUGOU_REFERER = "https://www.kugou.com/"
 
     /** Native Android QR login (`KGQRCodeApi`) uses `appid=1005` + `plat=1` + `SIGN_KEY` so the issued token works on all Android APIs. */
     const val QR_APP_ID = APP_ID

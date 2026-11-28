@@ -9,7 +9,12 @@ import io.github.currencortex.music.data.kugou.KugouParsing.array
 import io.github.currencortex.music.data.kugou.KugouParsing.long
 import io.github.currencortex.music.data.kugou.KugouParsing.obj
 import io.github.currencortex.music.data.kugou.KugouParsing.text
+import io.github.currencortex.music.data.library.Album
+import io.github.currencortex.music.data.library.ArtistBiography
+import io.github.currencortex.music.data.library.ArtistProfile
+import io.github.currencortex.music.data.library.CatalogEntry
 import io.github.currencortex.music.data.library.Daily
+import io.github.currencortex.music.data.library.MvDto
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.roaming.RoamingCatalog
 import io.github.currencortex.music.data.song.AudioSource
@@ -18,6 +23,7 @@ import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.lyrics.data.LyricsFileCodec
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,6 +82,9 @@ class KugouMusicRepository(
     private val newMid: () -> String = { KugouProtocol.md5(UUID.randomUUID().toString()) },
     private val gatewayBase: String = KugouProtocol.GATEWAY,
     private val mobileBase: String = KugouProtocol.MOBILE,
+    private val kmrCdnBase: String = KugouProtocol.KMR_CDN,
+    private val openApiCdnBase: String = KugouProtocol.OPENAPI_CDN,
+    private val openApiBase: String = KugouProtocol.OPENAPI_HTTP,
 ) {
     private val mutableState = MutableStateFlow(KugouAccountState())
     val state: StateFlow<KugouAccountState> = mutableState
@@ -105,6 +114,8 @@ class KugouMusicRepository(
     private val specialCollectMeta = mutableMapOf<String, SpecialCollectMeta>()
     private var playlistsSynced = false
     private val detailCache = mutableMapOf<String, Pair<Song, Set<AudioQuality>>>()
+    private val mvDetailCache = mutableMapOf<String, KugouMvDetail>()
+    private val artistCache = mutableMapOf<String, KugouArtistDetail>()
     private var personalFmMarkList = ""
     private var personalFmLastPoolId = 0
     private var personalFmInitialized = false
@@ -171,9 +182,32 @@ class KugouMusicRepository(
             includeAuth = includeAuth, maxSignatureBodyBytes = maxSignatureBodyBytes)
     }
 
-    private suspend fun signedAt(base: String, path: String, params: Map<String, String>): JsonObject {
+    private suspend fun signedAt(
+        base: String,
+        path: String,
+        params: Map<String, String>,
+        check: Boolean = true,
+        headers: Map<String, String> = emptyMap(),
+        clientTimeSeconds: Long? = null,
+        includeAuth: Boolean = true,
+    ): JsonObject {
         val (dev, creds) = snapshot()
-        return client.call(base, path, params, dev, creds)
+        return client.call(base, path, params, dev, creds, check = check, headers = headers,
+            clientTimeSeconds = clientTimeSeconds, includeAuth = includeAuth)
+    }
+
+    private suspend fun signedPostAt(
+        base: String,
+        path: String,
+        body: JsonObject,
+        params: Map<String, String> = emptyMap(),
+        check: Boolean = true,
+        headers: Map<String, String> = emptyMap(),
+        clientTimeSeconds: Long? = null,
+    ): JsonObject {
+        val (dev, creds) = snapshot()
+        return client.postJson(base, path, body.toString(), params, dev, creds, check = check,
+            headers = headers, clientTimeSeconds = clientTimeSeconds)
     }
 
     private suspend fun mobile(path: String, params: Map<String, String>): JsonObject =
@@ -196,6 +230,8 @@ class KugouMusicRepository(
             specialCollectMeta.clear()
             playlistsSynced = false
             detailCache.clear()
+            mvDetailCache.clear()
+            artistCache.clear()
             personalFmMarkList = ""
             personalFmLastPoolId = 0
             personalFmInitialized = false
@@ -813,25 +849,372 @@ class KugouMusicRepository(
         return LyricsFileCodec.decode(bytes, name).document
     }
 
-    suspend fun mvUrl(mvHash: String): String {
-        val clean = mvHash.trim()
+    /**
+     * Resolve KuGou looping dynamic album/track video cover (`dycover`, H.264/MP4 preferred),
+     * matching `AlbumInfoProtocol` (`kmrcdn/v2/album/audio`) and `AlbumDetailUnionProtocol`
+     * (`/openapi/v1/union/album/audios`) + `/openapi/v2/union/author/audios` fallbacks.
+     */
+    suspend fun dynamicCover(song: Song): String? {
+        if (song.musicSource != MusicSource.KUGOU) return null
+        val baseRef = song.kugou ?: return null
+        val ref = if (baseRef.albumAudioId <= 0 && baseRef.hash.isNotBlank()) {
+            detail(song).kugou ?: baseRef
+        } else {
+            baseRef
+        }
+        val albumAudioId = ref.albumAudioId
+        val albumIdLong = ref.albumId.toLongOrNull()?.takeIf { it > 0 } ?: song.albumId.takeIf { it > 0 } ?: 0L
+        if (albumAudioId <= 0 && albumIdLong <= 0) return null
+
+        if (albumAudioId > 0) {
+            try {
+                val dataArray = buildJsonArray {
+                    add(buildJsonObject {
+                        if (albumIdLong > 0) put("album_id", albumIdLong)
+                        put("album_audio_id", albumAudioId)
+                    })
+                }
+                val root = gateway(
+                    path = "v2/album/audio",
+                    params = mapOf(
+                        "isCdn" to "0",
+                        "query" to "audioPlay",
+                        "fields" to "base,dycover,audio_info,album_info",
+                        "data" to dataArray.toString(),
+                    ),
+                    router = "kmr.service.kugou.com",
+                    check = false,
+                    headers = mapOf("KG-TID" to KugouProtocol.ALBUM_INFO_TID),
+                )
+                KugouParsing.extractDyCover(root)?.let { return it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
+        }
+
+        if (albumIdLong > 0) {
+            try {
+                val root = gateway(
+                    path = "openapi/v1/union/album/audios",
+                    params = mapOf(
+                        "area_code" to "1",
+                        "album_id" to albumIdLong.toString(),
+                        "show_dycover" to "1",
+                        "show_album_info" to "1",
+                        "page" to "1",
+                        "pagesize" to "1",
+                    ),
+                    check = false,
+                )
+                KugouParsing.extractDyCover(root)?.let { return it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
+        }
+
+        if (albumAudioId > 0) {
+            try {
+                val root = gateway(
+                    path = "openapi/v2/union/author/audios",
+                    params = buildMap {
+                        put("album_audio_id", albumAudioId.toString())
+                        song.artistIds.firstOrNull { it > 0 }?.let { put("author_id", it.toString()) }
+                        put("area_code", "1")
+                        put("need_song_list", "0")
+                        put("show_dycover", "1")
+                    },
+                    check = false,
+                )
+                KugouParsing.extractDyCover(root)?.let { return it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
+        }
+        return null
+    }
+
+    /** Parse either a 32-char MV hash or a synthetic `vid_<id>` / numeric video ID route parameter. */
+    private fun parseMvTarget(idOrHash: String): Pair<String, Long> {
+        val clean = idOrHash.trim()
+        if (KugouParsing.isValidHash(clean)) return clean.uppercase() to 0L
+        val vid = clean.removePrefix("vid_").toLongOrNull()?.takeIf { it > 0L } ?: 0L
+        return "" to vid
+    }
+
+    suspend fun mvDetail(idOrHash: String, songHint: Song? = null): KugouMvDetail {
+        val clean = idOrHash.trim()
         if (clean.isBlank()) throw ApiException(ErrorKind.NotFound)
-        val root = gateway("interface/index", mapOf(
-            "cmd" to "123",
-            "pid" to "2",
-            "ext" to "mp4",
-            "backupdomain" to "1",
-            "hash" to clean.lowercase(),
-            "key" to KugouProtocol.mvKey(clean.lowercase()),
-        ), router = "trackermv.kugou.com", check = false)
-        val data = root.obj("data") ?: throw ApiException(ErrorKind.NotFound)
-        val entry = data.obj(clean.lowercase()) ?: data.obj(clean.uppercase())
-            ?: data.values.firstNotNullOfOrNull { it as? JsonObject }
-            ?: throw ApiException(ErrorKind.NotFound)
-        val url = entry.text("downurl").takeIf { it.startsWith("http") }
-            ?: playableUrl(entry["backupdownurl"])
+        val cacheKey = clean.lowercase()
+        val cached = synchronized(this) { mvDetailCache[cacheKey] }
+        val (hash, parsedVid) = parseMvTarget(clean)
+        if (hash.isBlank() && parsedVid <= 0L) throw ApiException(ErrorKind.NotFound)
+
+        var merged = cached
+        if (merged == null) {
+            val unionPlayDetail = runCatching {
+                val entry = buildJsonObject {
+                    put("video_id", parsedVid)
+                    if (hash.isNotBlank()) put("video_hash", hash)
+                    put("quality", 0)
+                    put("formats", buildJsonArray {
+                        add(JsonPrimitive("h264"))
+                        add(JsonPrimitive("h265"))
+                    })
+                }
+                val body = buildJsonObject {
+                    put("data", buildJsonArray { add(entry) })
+                }
+                val root = gatewayPostJson(
+                    path = "openapi/v1/unique/union_mv_play",
+                    body = body,
+                    headers = mapOf("KG-TID" to KugouProtocol.MV_UNION_TID),
+                    check = false,
+                )
+                KugouParsing.mvDetail(root, fallbackHash = hash, fallbackId = parsedVid)
+            }.getOrNull()
+
+            val effectiveVid = unionPlayDetail?.id?.takeIf { it > 0L } ?: parsedVid
+            val kmrDetail = if (effectiveVid > 0L &&
+                (unionPlayDetail == null || unionPlayDetail.name.isBlank() || 1080 !in unionPlayDetail.qualityHashes)
+            ) {
+                runCatching {
+                    val body = buildJsonObject {
+                        put("fields", "base,extra,quality_infos,h264,h265")
+                        put("data", buildJsonArray {
+                            add(buildJsonObject { put("entity_id", effectiveVid.toString()) })
+                        })
+                    }
+                    val root = gatewayPostJson(
+                        path = "openapi/kmr/v1/mv",
+                        body = body,
+                        headers = mapOf("KG-TID" to KugouProtocol.MV_UNION_TID),
+                        check = false,
+                    )
+                    KugouParsing.mvDetail(root, fallbackHash = hash, fallbackId = effectiveVid)
+                }.getOrNull()
+            } else null
+
+            val v2Detail = if (unionPlayDetail == null && kmrDetail == null) {
+                runCatching {
+                    val (_, creds) = snapshot()
+                    val ts = client.nowSeconds()
+                    val root = signedAt(
+                        base = openApiBase,
+                        path = "v2/mv",
+                        params = mapOf(
+                            "plat" to "0",
+                            "platform" to "android",
+                            "mv_id" to parsedVid.toString(),
+                            "mv_hash" to hash.lowercase(),
+                            "key" to KugouProtocol.commentKey(ts),
+                            "userid" to (creds?.userId ?: 0L).toString(),
+                        ),
+                        check = false,
+                        clientTimeSeconds = ts,
+                    )
+                    KugouParsing.mvDetail(root, fallbackHash = hash, fallbackId = parsedVid)
+                }.getOrNull()
+            } else null
+
+            merged = mergeMvDetails(unionPlayDetail ?: v2Detail, kmrDetail, hash, parsedVid)
+            if (merged != null) {
+                synchronized(this) {
+                    if (mvDetailCache.size > 128) mvDetailCache.clear()
+                    mvDetailCache[cacheKey] = merged
+                    if (merged.hash.isNotBlank()) mvDetailCache[merged.hash.lowercase()] = merged
+                }
+            }
+        }
+
+        val resolved = merged ?: KugouMvDetail(id = parsedVid, hash = hash)
+        val withHint = if (songHint == null) resolved else resolved.copy(
+            name = resolved.name.ifBlank { songHint.name },
+            artistName = resolved.artistName.ifBlank { songHint.artists },
+            artistId = resolved.artistId.takeIf { it > 0L } ?: songHint.artistIds.firstOrNull { it > 0L } ?: 0L,
+            cover = resolved.cover.ifBlank { songHint.cover },
+            durationMs = resolved.durationMs.takeIf { it > 0L } ?: songHint.durationMs,
+        )
+        if (withHint.hash.isBlank() && withHint.id <= 0L) throw ApiException(ErrorKind.NotFound)
+        return withHint
+    }
+
+    private fun mergeMvDetails(primary: KugouMvDetail?, secondary: KugouMvDetail?, fallbackHash: String, fallbackId: Long): KugouMvDetail? {
+        if (primary == null && secondary == null) return null
+        val a = primary ?: secondary!!
+        val b = secondary ?: primary!!
+        return KugouMvDetail(
+            id = a.id.takeIf { it > 0L } ?: b.id.takeIf { it > 0L } ?: fallbackId,
+            hash = a.hash.ifBlank { b.hash }.ifBlank { fallbackHash },
+            name = a.name.ifBlank { b.name },
+            cover = a.cover.ifBlank { b.cover },
+            artistName = a.artistName.ifBlank { b.artistName },
+            artistId = a.artistId.takeIf { it > 0L } ?: b.artistId,
+            desc = a.desc.ifBlank { b.desc },
+            durationMs = a.durationMs.takeIf { it > 0L } ?: b.durationMs,
+            publishDate = a.publishDate.ifBlank { b.publishDate },
+            qualityHashes = b.qualityHashes + a.qualityHashes,
+        )
+    }
+
+    suspend fun songMvs(song: Song): List<KugouMvDetail> {
+        val ref = song.kugou ?: return emptyList()
+        val results = mutableListOf<KugouMvDetail>()
+        if (ref.albumAudioId > 0L) {
+            runCatching {
+                val body = buildJsonObject {
+                    put("data", buildJsonArray {
+                        add(buildJsonObject {
+                            put("album_audio_id", ref.albumAudioId)
+                            put("quality", 0)
+                            put("video_id", 0)
+                        })
+                    })
+                }
+                val root = gatewayPostJson("openapi/v1/batch/audio_mv_play", body, check = false)
+                root.array("data").forEach { item ->
+                    val obj = item as? JsonObject ?: return@forEach
+                    val mvInfo = obj.obj("mv_info") ?: return@forEach
+                    val parsed = KugouParsing.mvDetail(buildJsonObject { put("data", mvInfo) })
+                    if (parsed != null) results += parsed
+                }
+            }
+            if (results.isEmpty()) {
+                runCatching {
+                    val body = buildJsonObject {
+                        put("mixsongids", buildJsonArray { add(JsonPrimitive(ref.albumAudioId.toString())) })
+                    }
+                    val root = gatewayPostJson("rec.pfm/v1/song2mv/detail", body, check = false)
+                    val songMvArray = (root["data"] as? JsonObject)?.array("song_mv_array")
+                        ?: root.array("data")
+                    songMvArray.forEach { group ->
+                        val groupObj = group as? JsonObject ?: return@forEach
+                        val mvList = groupObj.array("mv_details").ifEmpty { groupObj.array("mvDetails") }
+                        mvList.forEach { mv ->
+                            val obj = mv as? JsonObject ?: return@forEach
+                            KugouParsing.mvDetail(buildJsonObject { put("data", obj) })?.let(results::add)
+                        }
+                    }
+                }
+            }
+        }
+        if (results.isEmpty() && ref.hash.isNotBlank()) {
+            runCatching {
+                val body = buildJsonObject {
+                    put("data", buildJsonArray {
+                        add(buildJsonObject {
+                            put("album_audio_id", ref.albumAudioId.toString())
+                            put("hash", ref.hash.lowercase())
+                        })
+                    })
+                }
+                val root = signedPostAt(openApiBase, "kmr/v2/audio/mv", body, check = false)
+                root.array("data").forEach { item ->
+                    val obj = item as? JsonObject ?: return@forEach
+                    KugouParsing.mvDetail(buildJsonObject { put("data", obj) })?.let(results::add)
+                }
+            }
+        }
+        return results
+    }
+
+    suspend fun artistMvs(id: String, name: String = "", offset: Int = 0, limit: Int = 20): KugouMvPage {
+        val pageSize = limit.coerceIn(1, 50)
+        val page = (offset / pageSize + 1).toString()
+        val resolvedName = name.ifBlank { synchronized(this) { artistCache[id]?.name.orEmpty() } }
+        val root = signedAt(
+            base = openApiCdnBase,
+            path = "kmr/v1/author/videos",
+            params = mapOf(
+                "tag_idx" to "",
+                "author_name" to resolvedName,
+                "author_id" to id,
+                "page" to page,
+                "pagesize" to pageSize.toString(),
+            ),
+            check = false,
+        )
+        val parsed = KugouParsing.artistMvs(root, id.toLongOrNull() ?: 0L)
+        return parsed.copy(hasMore = parsed.mvs.isNotEmpty() && offset + parsed.mvs.size < parsed.total)
+    }
+
+    private suspend fun trackerMvUrls(hash: String, videoId: Long = 0L): List<String> {
+        val clean = hash.trim().lowercase()
+        if (clean.isBlank() && videoId <= 0L) return emptyList()
+        val baseParams = buildMap {
+            put("cmd", "123")
+            put("pid", "2")
+            put("ext", "mp4")
+            put("backupdomain", "1")
+            if (clean.isNotBlank()) put("hash", clean)
+            if (videoId > 0L) put("video_id", videoId.toString())
+            put("key", KugouProtocol.mvKey(clean))
+        }
+        fun extract(root: JsonObject): List<String> {
+            val data = root.obj("data") ?: return emptyList()
+            val entry = (if (clean.isNotBlank()) data.obj(clean) ?: data.obj(clean.uppercase()) else null)
+                ?: data.values.firstNotNullOfOrNull { it as? JsonObject }
+                ?: return emptyList()
+            return KugouParsing.trackerUrls(entry)
+        }
+        val primary = runCatching {
+            extract(gateway("interface/index", baseParams, router = "trackermv.kugou.com", check = false))
+        }.getOrDefault(emptyList())
+        if (primary.isNotEmpty()) return primary
+        return runCatching {
+            extract(gateway("trackermv/v2/interface/index", baseParams, check = false))
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun mvSources(idOrHash: String, resolution: Int = 1080): List<String> {
+        val clean = idOrHash.trim()
+        if (clean.isBlank()) throw ApiException(ErrorKind.NotFound)
+        val (baseHash, parsedVid) = parseMvTarget(clean)
+        val detail = runCatching { mvDetail(clean) }.getOrNull()
+        val videoId = detail?.id?.takeIf { it > 0L } ?: parsedVid
+        val qualityOrder = when (resolution) {
+            1080 -> listOf(1080, 720, 480, 240)
+            720 -> listOf(720, 480, 240, 1080)
+            480 -> listOf(480, 240, 720)
+            else -> listOf(240, 480, 720)
+        }
+        val hashCandidates = buildList {
+            qualityOrder.forEach { tier -> detail?.qualityHashes?.get(tier)?.takeIf(String::isNotBlank)?.let(::add) }
+            baseHash.takeIf(String::isNotBlank)?.let(::add)
+            detail?.hash?.takeIf(String::isNotBlank)?.let(::add)
+        }.map { it.lowercase() }.distinct()
+        for (candidate in hashCandidates) {
+            val urls = trackerMvUrls(candidate, videoId)
+            if (urls.isNotEmpty()) return urls
+        }
+        if (hashCandidates.isEmpty() && videoId > 0L) {
+            val urls = trackerMvUrls("", videoId)
+            if (urls.isNotEmpty()) return urls
+        }
+        throw ApiException(ErrorKind.NotFound, userMessage = "未获取到酷狗 MV 播放地址")
+    }
+
+    suspend fun mvUrl(mvHash: String, resolution: Int = 1080): String =
+        mvSources(mvHash, resolution).first()
+
+    suspend fun mvSourceForSong(song: Song, resolution: Int = 1080): List<String> {
+        val directHash = song.kugou?.mvHash?.takeIf(String::isNotBlank)
+        if (directHash != null) return mvSources(directHash, resolution)
+        val resolvedDetail = runCatching { songMvs(song).firstOrNull() }.getOrNull()
+        val target = resolvedDetail?.hash?.takeIf(String::isNotBlank)
+            ?: resolvedDetail?.id?.takeIf { it > 0L }?.let { "vid_$it" }
+            ?: runCatching { detail(song).kugou?.mvHash?.takeIf(String::isNotBlank) }.getOrNull()
             ?: throw ApiException(ErrorKind.NotFound, userMessage = "未获取到酷狗 MV 播放地址")
-        return url
+        return mvSources(target, resolution)
+    }
+
+    suspend fun mvSourceForVideo(song: Song, resolution: Int = 1080): String {
+        val target = song.kugou?.mvHash?.takeIf(String::isNotBlank)
+            ?: song.mv.takeIf { it > 0L }?.let { "vid_$it" }
+            ?: throw ApiException(ErrorKind.NotFound, userMessage = "未获取到酷狗 MV 播放地址")
+        return mvUrl(target, resolution)
     }
 
     // ---- comments & favorite count ----
@@ -1700,24 +2083,164 @@ class KugouMusicRepository(
     suspend fun album(id: String): KugouAlbumDetail {
         val info = mobile("api/v3/album/info", mapOf("albumid" to id)).obj("data")
         val name = info.text("albumname")
+        val cleanId = id.takeIf { it.isNotBlank() && it != "0" }.orEmpty()
         val songs = KugouParsing.songs(mobile("api/v3/album/song", mapOf("albumid" to id, "page" to "1", "pagesize" to "200")).obj("data").array("info"))
-            .map { if (it.album.isBlank()) it.copy(album = name, albumId = id.toLongOrNull() ?: it.albumId) else it }
+            .map { song ->
+                val withAlbum = if (song.album.isBlank()) song.copy(album = name) else song
+                val withIds = withAlbum.copy(
+                    albumId = id.toLongOrNull() ?: withAlbum.albumId,
+                    kugou = withAlbum.kugou?.let { ref ->
+                        if (ref.albumId.isBlank() && cleanId.isNotBlank()) ref.copy(albumId = cleanId) else ref
+                    },
+                )
+                withIds
+            }
         val entry = KugouCatalogEntry(id, name, KugouParsing.cover(info.text("imgurl")), info.text("singername"), "album", songs.size)
         return KugouAlbumDetail(entry, info.text("intro"), songs)
     }
 
     suspend fun artist(id: String, offset: Int = 0): KugouArtistDetail {
-        val info = mobile("api/v3/singer/info", mapOf("singerid" to id)).obj("data")
-        val page = mobile("api/v3/singer/song", mapOf("singerid" to id, "page" to (offset / PAGE_SIZE + 1).toString(),
-            "pagesize" to PAGE_SIZE.toString(), "sorttype" to "0")).obj("data")
-        val total = page.long("total").toInt()
-        return KugouArtistDetail(id, info.text("singername"), KugouParsing.cover(info.text("imgurl")), info.text("intro"),
-            info.long("songcount").toInt(), info.long("albumcount").toInt(), KugouParsing.songs(page.array("info")), offset + PAGE_SIZE < total)
+        val pageNumber = (offset / PAGE_SIZE + 1).toString()
+        val union = runCatching {
+            gateway(
+                path = "openapi/v2/union/author/audios",
+                params = mapOf(
+                    "author_id" to id,
+                    "area_code" to "1",
+                    "need_song_list" to "1",
+                    "sort" to "1",
+                    "page" to pageNumber,
+                    "pagesize" to PAGE_SIZE.toString(),
+                    "replace_api_version" to "1",
+                    "mvdata_need" to "1",
+                    "show_audio_honor" to "1",
+                    "show_audio_tag" to "1",
+                    "show_medal" to "1",
+                    "replace_need" to "1",
+                    "show_dycover" to "1",
+                    "show_ring_num" to "1",
+                ),
+                check = false,
+            )
+        }.getOrNull()?.let { KugouParsing.unionArtistDetail(id, it, PAGE_SIZE, offset) }
+        if (union != null && (union.songs.isNotEmpty() || offset > 0)) {
+            if (offset == 0) synchronized(this) { artistCache[id] = union }
+            return union
+        }
+
+        val info = runCatching {
+            val v6 = gateway(
+                path = "ocean/v6/singer/info",
+                params = mapOf(
+                    "singerid" to id,
+                    "with_listener_index" to "1",
+                    "plat" to "0",
+                    "version" to KugouProtocol.CLIENT_VERSION,
+                ),
+                check = false,
+            ).obj("data")
+            if (v6 != null && v6.text("singername").isNotBlank()) v6 else null
+        }.getOrNull() ?: mobile("api/v3/singer/info", mapOf("singerid" to id)).obj("data")
+
+        val songPage = mobile("api/v3/singer/song", mapOf(
+            "singerid" to id,
+            "page" to pageNumber,
+            "pagesize" to PAGE_SIZE.toString(),
+            "sorttype" to "0",
+        )).obj("data")
+        val total = songPage.long("total").toInt()
+        val songs = KugouParsing.songs(songPage.array("info"))
+        val detail = KugouArtistDetail(
+            id = id,
+            name = info.text("singername").ifBlank { union?.name.orEmpty() },
+            cover = KugouParsing.cover(info.text("imgurl")).ifBlank { union?.cover.orEmpty() },
+            intro = info.text("intro").ifBlank { union?.intro.orEmpty() },
+            songCount = maxOf(info.long("songcount").toInt(), union?.songCount ?: 0),
+            albumCount = maxOf(info.long("albumcount").toInt(), union?.albumCount ?: 0),
+            songs = songs,
+            hasMoreSongs = offset + PAGE_SIZE < total && songs.isNotEmpty(),
+            mvCount = maxOf(info.long("mvcount").toInt(), union?.mvCount ?: 0),
+            alias = info.text("alias").ifBlank { union?.alias.orEmpty() },
+            briefDesc = info.text("profile").ifBlank { info.text("intro") }.ifBlank { union?.briefDesc.orEmpty() },
+            fansCount = maxOf(info.long("fanscount"), union?.fansCount ?: 0L),
+        )
+        if (offset == 0 && detail.name.isNotBlank()) synchronized(this) { artistCache[id] = detail }
+        return detail
+    }
+
+    suspend fun artistAlbumPage(id: String, offset: Int = 0, order: String = "time", limit: Int = PAGE_SIZE): KugouArtistAlbumsPage {
+        val pageSize = limit.coerceIn(1, 50)
+        val page = (offset / pageSize + 1).toString()
+        val sort = if (order == "hot") "2" else "1"
+        val v6Data = runCatching {
+            gateway(
+                path = "ocean/v6/singer/album",
+                params = mapOf(
+                    "singerid" to id,
+                    "category" to "",
+                    "show_album_tag" to "1",
+                    "page" to page,
+                    "pagesize" to pageSize.toString(),
+                    "area_code" to "1",
+                    "plat" to "0",
+                    "version" to KugouProtocol.CLIENT_VERSION,
+                    "sort" to sort,
+                ),
+                check = false,
+            ).obj("data")
+        }.getOrNull()
+        val data = if (v6Data != null && v6Data.array("info").isNotEmpty()) v6Data
+        else mobile(
+            "api/v3/singer/album",
+            mapOf("singerid" to id, "page" to page, "pagesize" to pageSize.toString(), "sort" to sort),
+        ).obj("data")
+        val albums = data.array("info").mapNotNull { (it as? JsonObject)?.let(KugouParsing::artistAlbum) }
+        val total = data.long("total").toInt().coerceAtLeast(offset + albums.size)
+        return KugouArtistAlbumsPage(
+            albums = albums,
+            total = total,
+            hasMore = albums.isNotEmpty() && offset + albums.size < total,
+        )
     }
 
     suspend fun artistAlbums(id: String, offset: Int = 0): List<KugouCatalogEntry> =
         mobile("api/v3/singer/album", mapOf("singerid" to id, "page" to (offset / PAGE_SIZE + 1).toString(), "pagesize" to PAGE_SIZE.toString()))
             .obj("data").array("info").mapNotNull { (it as? JsonObject)?.let(KugouParsing::album) }
+
+    suspend fun artistProfileAndBio(id: String): KugouArtistProfilePage {
+        val cached = synchronized(this) { artistCache[id] }
+        val authorIdLong = id.toLongOrNull() ?: 0L
+        val introRoot = runCatching {
+            val body = buildJsonObject {
+                put("data", buildJsonArray {
+                    add(buildJsonObject { put("author_id", authorIdLong) })
+                })
+                put("query", "authorPage")
+            }
+            gatewayPostJson("kmrservicep2/v2/author", body, check = false)
+        }.getOrNull() ?: JsonObject(emptyMap())
+        val fallback = cached ?: runCatching { artist(id, 0) }.getOrNull()
+        return KugouParsing.artistIntroProfile(introRoot, fallback)
+            ?: KugouArtistProfilePage(ArtistProfile(), ArtistBiography())
+    }
+
+    suspend fun similarArtists(id: String): List<CatalogEntry> {
+        val root = runCatching {
+            gatewayPostJson(
+                path = "singlecardrec.service/similar_singer_recommend",
+                body = JsonObject(emptyMap()),
+                params = mapOf(
+                    "platform" to "android",
+                    "area_code" to "1",
+                    "card_id" to "2001",
+                    "sg_tagid" to "",
+                    "singer_id" to id,
+                ),
+                check = false,
+            )
+        }.getOrNull() ?: return emptyList()
+        return KugouParsing.similarArtists(root, id)
+    }
 
     private fun playableUrl(value: JsonElement?): String? = when (value) {
         is JsonArray -> value.firstNotNullOfOrNull { playableUrl(it) }

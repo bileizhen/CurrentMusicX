@@ -725,7 +725,7 @@ internal fun playlistDurationLabel(songs: List<Song>): String {
                 Text(if (pending) "正在提交点歌…" else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · "),
                     fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
             }
-            if (song.mv > 0) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
+            if (song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
         }
         if (!selectionMode) PlaylistIconAction(Icons.Default.MoreVert, "歌曲操作", {
             openMenu(preview = false)
