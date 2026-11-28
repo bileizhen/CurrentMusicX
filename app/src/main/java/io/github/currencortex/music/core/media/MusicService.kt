@@ -901,7 +901,11 @@ class MusicService : MediaSessionService() {
             audioFocusReady.await()
             when (val result = appResult {
                 if (song.video) {
-                    val url = withContext(Dispatchers.IO) { container.libraryRepository.mvSource(song.mv, song.videoQuality) }
+                    val url = withContext(Dispatchers.IO) {
+                        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
+                            container.kugou.mvSourceForVideo(song, song.videoQuality)
+                        else container.libraryRepository.mvSource(song.mv, song.videoQuality)
+                    }
                     ResolvedAudio(io.github.currencortex.music.data.song.AudioSource(url, "video", 0, 0), "") to false
                 } else {
                     val quality = container.musicSettings.snapshot()

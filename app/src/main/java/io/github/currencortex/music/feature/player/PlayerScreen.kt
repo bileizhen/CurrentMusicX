@@ -109,35 +109,59 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.NONE) }
     // MV: 在本页把 MV 当静音背景播放；音频仍归 MusicService，歌词时钟不变。
     var mvBackground by rememberSaveable { mutableStateOf(false) }
-    var mvUrl by remember { mutableStateOf<String?>(null) }
+    var mvSource by remember { mutableStateOf<PlayerMvSource?>(null) }
     var mvLoading by remember { mutableStateOf(false) }
-    val mvSongId = state.song?.mv?.takeIf { it > 0 }
-    LaunchedEffect(mvBackground, mvSongId) {
+    val mvSong = state.song?.takeIf { it.hasMv }
+    val mvSongKey = mvSong?.let {
+        if (it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
+            "kugou:${it.kugou?.mvHash.orEmpty()}:${it.mv}"
+        else "ncm:${it.mv}"
+    }
+    LaunchedEffect(mvBackground, mvSongKey) {
         // 切歌先清空，避免上一首的 MV 继续显示到新地址返回
-        mvUrl = null
-        if (!mvBackground || mvSongId == null) { mvLoading = false; return@LaunchedEffect }
+        mvSource = null
+        if (!mvBackground || mvSong == null) { mvLoading = false; return@LaunchedEffect }
         mvLoading = true
-        val preferred = state.song?.videoQuality ?: 1080
+        val preferred = mvSong.videoQuality
         // 服务端对不存在的档位返回 url = null（NotFound），按高→低回退
         val ladder = listOf(preferred, 1080, 720, 480, 240).distinct()
-        var resolved: String? = null
+        var resolved: PlayerMvSource? = null
         try {
-            for (quality in ladder) {
-                resolved = try { vm.container.libraryRepository.mvSource(mvSongId, quality) }
-                catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                catch (_: Exception) { null }
-                if (resolved != null) break
+            if (mvSong.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
+                for (quality in ladder) {
+                    val urls = try { vm.container.kugou.mvSourceForSong(mvSong, quality) }
+                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { emptyList() }
+                    if (urls.isNotEmpty()) {
+                        resolved = PlayerMvSource(
+                            urls = urls,
+                            referer = io.github.currencortex.music.data.kugou.KugouProtocol.KUGOU_REFERER,
+                            userAgent = io.github.currencortex.music.data.kugou.KugouProtocol.USER_AGENT,
+                        )
+                        break
+                    }
+                }
+            } else {
+                for (quality in ladder) {
+                    val url = try { vm.container.libraryRepository.mvSource(mvSong.mv, quality) }
+                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                    catch (_: Exception) { null }
+                    if (url != null) {
+                        resolved = PlayerMvSource(url, "https://music.163.com/")
+                        break
+                    }
+                }
             }
         } finally {
             mvLoading = false
         }
-        mvUrl = resolved
+        mvSource = resolved
         if (resolved == null) {
             mvBackground = false
             vm.container.errorNotices.show("这个 MV 暂时拿不到可播放的地址")
         }
     }
-    LaunchedEffect(mvSongId) { if (mvSongId == null) { mvBackground = false; mvUrl = null } }
+    LaunchedEffect(mvSongKey) { if (mvSongKey == null) { mvBackground = false; mvSource = null } }
     LaunchedEffect(roamingRequest) {
         if (roamingRequest > 0) { overlay = PlayerOverlay.ROAMING; onRoamingRequestConsumed() }
     }
@@ -378,7 +402,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             .padding(horizontal = 8.dp, vertical = 14.dp), color = Color.White.copy(alpha = .65f),
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                if (mvSongId != null && !widePlayer) {
+                if (mvSongKey != null && !widePlayer) {
                     PlayerIconButton(PlayerIcon.VIDEO,
                         if (mvBackground) "关闭 MV 背景" else "把 MV 当背景播放",
                         { mvBackground = !mvBackground },
@@ -416,10 +440,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
             active = expanded && !sidePage.active, dynamicBackground = appearance.playerDynamicBackground,
             motionSpeed = { backgroundSpeed.value })
-        val mvFrame = mvUrl
+        val mvFrame = mvSource
         if (mvBackground && mvFrame != null && !widePlayer) {
             PlayerMvBackdrop(
-                PlayerMvSource(mvFrame, "https://music.163.com/"),
+                mvFrame,
                 playing = state.playing,
                 active = expanded && overlay == PlayerOverlay.NONE && !sidePage.active && !songNavigation.dialogActive,
                 positionMs = state.positionMs, timelineRevision = state.timelineRevision,

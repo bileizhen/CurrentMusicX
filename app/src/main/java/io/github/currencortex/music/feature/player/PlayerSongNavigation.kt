@@ -17,7 +17,7 @@ import io.github.currencortex.music.ui.component.MusicDestinationRow
 import kotlinx.coroutines.withTimeoutOrNull
 
 internal data class PlayerArtistLink(val name: String, val id: Long, val kugou: Boolean = false) {
-    fun route(biography: Boolean) = if (kugou) "kugou/artist/$id" else "lib/artist/$id" + if (biography) "/bio" else ""
+    fun route(biography: Boolean) = (if (kugou) "kugou/artist/$id" else "lib/artist/$id") + if (biography) "/bio" else ""
 }
 
 internal fun playerArtistLinks(song: Song?): List<PlayerArtistLink> {

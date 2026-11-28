@@ -30,9 +30,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val state by vm.state.collectAsPageState()
     val playback by vm.container.playerController.state.collectAsPageState()
     val room = LocalRoomSongRequest.current
-    var tab by rememberSaveable(vm.id) { mutableStateOf("home") }
-    var encyclopedia by rememberSaveable(vm.id) { mutableStateOf(false) }
-    var filter by rememberSaveable(vm.id) { mutableStateOf("all") }
+    var tab by rememberSaveable(vm.id, vm.kugou) { mutableStateOf("home") }
+    var encyclopedia by rememberSaveable(vm.id, vm.kugou) { mutableStateOf(false) }
+    var filter by rememberSaveable(vm.id, vm.kugou) { mutableStateOf("all") }
     val homeScroll = rememberLazyListState()
     val songsScroll = rememberLazyListState()
     val albumsScroll = rememberLazyListState()
@@ -42,7 +42,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val hotSongs = state.overview?.songs?.takeIf { it.isNotEmpty() } ?: state.songs.take(50)
     val previewAlbums = state.overview?.albums?.takeIf { it.isNotEmpty() } ?: state.albums.take(6)
     val playingSongs = if (tab == "home") hotSongs else state.songs
-    LaunchedEffect(state.songs, hotSongs) { library.refreshStatuses((state.songs + hotSongs).distinctBy { it.id }) }
+    LaunchedEffect(state.songs, hotSongs, vm.kugou) {
+        val all = (state.songs + hotSongs).distinctBy { it.kugou?.hash?.ifBlank { it.id.toString() } ?: it.id.toString() }
+        if (vm.kugou) library.refreshSearchLikes(all) else library.refreshStatuses(all)
+    }
     LaunchedEffect(filter, state.albumOrder) { albumsScroll.scrollToItem(0) }
     BackHandler(encyclopedia) { encyclopedia = false }
     PreloadMusicCovers(if (tab == "albums") albums.take(10).map { it.cover } else state.songs.take(12).map { it.cover })
@@ -71,7 +74,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                     if (room != null) item("room") { Text("点击歌曲，为当前房间点歌") }
                     val visibleSongs = if (tab == "home") hotSongs.take(5) else state.songs
-                    itemsIndexed(visibleSongs, key = { _, song -> "song_${song.id}" }) { index, song ->
+                    itemsIndexed(visibleSongs, key = { index, song ->
+                        if (vm.kugou) "song_${song.kugou?.hash?.ifBlank { song.id.toString() } ?: song.id}_$index"
+                        else "song_${song.id}"
+                    }) { index, song ->
                         Box(Modifier.testTag("artist_song_${song.id}")) {
                             SongRow(SongRowUi(song), { play(playingSongs, index) }, { vm.container.playerController.add(song, true) },
                                 { vm.container.playerController.add(song) }) { LibrarySongActions(library, song, navigate) }
@@ -93,7 +99,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             ArtistSectionTitle("专辑", "查看全部") { tab = "albums" }
                             if (state.albumsLoading && previewAlbums.isEmpty()) LoadingTextList(2)
                             else if (previewAlbums.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(previewAlbums.take(6), key = { it.id }) { ArtistAlbumCard(it, Modifier.width(152.dp), navigate) }
+                                items(previewAlbums.take(6), key = { it.id }) { ArtistAlbumCard(it, Modifier.width(152.dp), navigate, kugou = vm.kugou) }
                             } else if (state.albumsError == null) ArtistEmpty("暂无专辑")
                             state.albumsError?.let { ArtistSectionError(it, "重试专辑", vm::moreAlbums, state.albumsLoading) }
                         }
@@ -101,7 +107,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             ArtistSectionTitle("MV", "查看全部") { tab = "mvs" }
                             if (state.mvsLoading && state.mvs.isEmpty()) LoadingTextList(2)
                             else if (state.mvs.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                items(state.mvs.take(6), key = { it.id }) { ArtistMvCard(it, Modifier.width(256.dp), navigate) }
+                                items(state.mvs.take(6), key = { it.videoKey() }) { ArtistMvCard(it, Modifier.width(256.dp), navigate, kugou = vm.kugou) }
                             } else if (state.mvsError == null) ArtistEmpty("暂无 MV")
                             state.mvsError?.let { ArtistSectionError(it, "重试 MV", vm::moreMvs, state.mvsLoading) }
                         }
@@ -112,7 +118,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             else if (state.similar.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(state.similar, key = { it.id }) { artist ->
                                     MusicArtworkCard(artist.cover, artist.name, artist.subtitle,
-                                        { navigate("lib/artist/${artist.id}") }, Modifier.width(144.dp).testTag("artist_similar_${artist.id}"))
+                                        { navigate(if (vm.kugou) "kugou/artist/${artist.id}" else "lib/artist/${artist.id}") },
+                                        Modifier.width(144.dp).testTag("artist_similar_${artist.id}"))
                                 }
                             } else if (state.similarError == null) ArtistEmpty("暂无相似艺人")
                             state.similarError?.let { ArtistSectionError(it, "重试相似艺人", vm::loadSimilar, state.similarLoading) }
@@ -122,7 +129,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (tab == "albums") {
                     item("album_filters") { ArtistAlbumFilters(filter, { filter = it }, state.albumOrder, vm::setAlbumOrder,
                         albums.size, state.albums.size, state.displayArtist?.albumTotal ?: 0, state.moreAlbums) }
-                    items(albums, key = { "album_${it.id}" }) { ArtistAlbumRow(it, navigate) }
+                    items(albums, key = { "album_${it.id}" }) { ArtistAlbumRow(it, navigate, kugou = vm.kugou) }
                     if (state.albumsLoading) item("albums_loading") { LoadingSongList(3) }
                     state.albumsError?.let { error -> item("albums_error") { ArtistSectionError(error, "重试专辑", vm::moreAlbums, state.albumsLoading) } }
                     if (!state.albumsLoading && albums.isEmpty() && state.albumsError == null) item("albums_empty") {
@@ -133,7 +140,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
                 if (tab == "mvs") {
-                    items(state.mvs, key = { "mv_${it.id}" }) { ArtistMvCard(it, Modifier.fillMaxWidth(), navigate) }
+                    items(state.mvs, key = { "mv_${it.videoKey()}" }) { ArtistMvCard(it, Modifier.fillMaxWidth(), navigate, kugou = vm.kugou) }
                     if (state.mvsLoading) item("mvs_loading") { LoadingTextList(3) }
                     state.mvsError?.let { error -> item("mvs_error") { ArtistSectionError(error, "重试 MV", vm::moreMvs, state.mvsLoading) } }
                     if (!state.mvsLoading && state.mvs.isEmpty() && state.mvsError == null) item("mvs_empty") { ArtistEmpty("暂无 MV") }

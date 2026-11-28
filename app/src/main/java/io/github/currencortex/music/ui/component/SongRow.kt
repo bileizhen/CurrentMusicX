@@ -74,7 +74,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                 Text(row.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (pending) "正在提交点歌…" else row.subtitle,
                     fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (row.song.mv != 0L) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
+                if (row.song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
             }
             MusicTextAction("⋯", onClick = { openMenu(null) }, modifier = Modifier.testTag("song_menu_${row.song.id}"), enabled = !pending)
     }

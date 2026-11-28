@@ -1,5 +1,9 @@
 package io.github.currencortex.music.data.kugou
 
+import io.github.currencortex.music.data.library.Album
+import io.github.currencortex.music.data.library.ArtistBiography
+import io.github.currencortex.music.data.library.ArtistProfile
+import io.github.currencortex.music.data.library.MvDto
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.song.Song
 
@@ -35,8 +39,58 @@ data class KugouSongPage(val songs: List<Song> = emptyList(), val total: Int = 0
 data class KugouRank(val id: String, val name: String, val cover: String = "", val intro: String = "",
     val updateText: String = "")
 data class KugouAlbumDetail(val entry: KugouCatalogEntry, val intro: String = "", val songs: List<Song> = emptyList())
-data class KugouArtistDetail(val id: String, val name: String, val cover: String = "", val intro: String = "",
-    val songCount: Int = 0, val albumCount: Int = 0, val songs: List<Song> = emptyList(), val hasMoreSongs: Boolean = false)
+data class KugouArtistDetail(
+    val id: String,
+    val name: String,
+    val cover: String = "",
+    val intro: String = "",
+    val songCount: Int = 0,
+    val albumCount: Int = 0,
+    val songs: List<Song> = emptyList(),
+    val hasMoreSongs: Boolean = false,
+    val mvCount: Int = 0,
+    val alias: String = "",
+    val briefDesc: String = "",
+    val fansCount: Long = 0L,
+)
+data class KugouArtistAlbumsPage(
+    val albums: List<Album> = emptyList(),
+    val total: Int = 0,
+    val hasMore: Boolean = false,
+)
+data class KugouArtistProfilePage(
+    val profile: ArtistProfile,
+    val biography: ArtistBiography,
+)
+data class KugouMvDetail(
+    val id: Long = 0L,
+    val hash: String = "",
+    val name: String = "",
+    val cover: String = "",
+    val artistName: String = "",
+    val artistId: Long = 0L,
+    val desc: String = "",
+    val durationMs: Long = 0L,
+    val publishDate: String = "",
+    val qualityHashes: Map<Int, String> = emptyMap(),
+) {
+    fun toMvDto(): MvDto = MvDto(
+        id = id,
+        name = name,
+        cover = cover,
+        artistName = artistName,
+        artistId = artistId,
+        desc = desc.takeIf(String::isNotBlank),
+        duration = durationMs,
+        mvHash = hash,
+        kugou = true,
+    )
+}
+data class KugouMvPage(
+    val mvs: List<MvDto> = emptyList(),
+    val total: Int = 0,
+    val hasMore: Boolean = false,
+)
 data class KugouCategory(val id: String, val name: String, val group: String = "歌单风格")
 data class KugouPlaylistPage(val playlists: List<Playlist> = emptyList(), val total: Int = 0, val hasMore: Boolean = false)
 data class KugouUserPlaylistPage(val playlist: Playlist, val hasMore: Boolean = false)

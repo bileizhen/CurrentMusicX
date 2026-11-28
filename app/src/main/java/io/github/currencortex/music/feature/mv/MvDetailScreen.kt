@@ -36,14 +36,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     onPlay: (MvDto) -> Unit, onArtist: (Long) -> Unit, onRefresh: () -> Unit,
     onDialogActive: (Boolean) -> Unit = {}) {
     val mv = state.mv
-    val song = remember(mv) { mv?.let { Song(-it.id, it.name, it.artistName, cover = it.cover,
-        durationMs = it.duration, mv = it.id, video = true) } }
-    var download by rememberSaveable(mv?.id) { mutableStateOf(false) }
+    val mvKey = mv?.videoKey()
+    val song = remember(mv) { mv?.toVideoSong() }
+    var download by rememberSaveable(mvKey) { mutableStateOf(false) }
     val dialogCallback by rememberUpdatedState(onDialogActive)
     LaunchedEffect(download) { dialogCallback(download) }
     DisposableEffect(Unit) { onDispose { dialogCallback(false) } }
     val downloadLabel = if (song != null) {
-        val work by remember(song.mv) { container.mvDownloads.observe(song) }.collectAsStateWithLifecycle(emptyList())
+        val work by remember(song.mv, song.musicSource, song.kugou?.mvHash) { container.mvDownloads.observe(song) }.collectAsStateWithLifecycle(emptyList())
         work.lastOrNull().mvLabel()
     } else "下载 MV"
     MusicPullToRefresh(state.loading || state.refreshing, onRefresh, Modifier.fillMaxSize()) {
@@ -114,8 +114,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable private fun MvDetailInfo(mv: MvDto, downloadLabel: String, onPlay: () -> Unit,
     onDownload: () -> Unit, onArtist: () -> Unit, modifier: Modifier) {
     val colors = COUITheme.colorScheme
-    var expanded by rememberSaveable(mv.id) { mutableStateOf(false) }
-    var overflows by remember(mv.id) { mutableStateOf(false) }
+    val mvKey = mv.videoKey()
+    var expanded by rememberSaveable(mvKey) { mutableStateOf(false) }
+    var overflows by remember(mvKey) { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(mv.name.ifBlank { "音乐视频" }, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, lineHeight = 35.sp)
         if (mv.artistName.isNotBlank()) Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))

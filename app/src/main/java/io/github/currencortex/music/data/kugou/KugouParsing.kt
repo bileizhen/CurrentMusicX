@@ -1,6 +1,12 @@
 package io.github.currencortex.music.data.kugou
 
 import io.github.currencortex.music.core.media.AudioQuality
+import io.github.currencortex.music.data.library.Album
+import io.github.currencortex.music.data.library.ArtistBiography
+import io.github.currencortex.music.data.library.ArtistIntroduction
+import io.github.currencortex.music.data.library.ArtistProfile
+import io.github.currencortex.music.data.library.CatalogEntry
+import io.github.currencortex.music.data.library.MvDto
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.roaming.RoamingCatalog
 import io.github.currencortex.music.data.roaming.RoamingChoice
@@ -29,58 +35,78 @@ import java.util.TimeZone
  */
 internal object KugouParsing {
     private val HASH = Regex("[0-9A-F]{32}")
+    private fun isNonZeroHash(value: String): Boolean = HASH.matches(value) && value.any { it != '0' }
 
     fun songs(values: JsonArray?): List<Song> = values.orEmpty().mapNotNull { (it as? JsonObject)?.let(::song) }
         .distinctBy { it.id }
 
     fun song(item: JsonObject): Song? {
         val transParam = item.obj("trans_param")
-        val hash = item.text("FileHash", "hash", "hash_128", "origin_hash").uppercase()
+        val audioInfo = item.obj("audio_info")
+        val albumInfo = item.obj("album_info") ?: item.obj("albuminfo")
+        val hash = item.text("FileHash", "hash", "hash_128", "origin_hash")
+            .ifBlank { audioInfo.text("hash_128", "hash", "origin_hash") }
+            .uppercase()
         if (!HASH.matches(hash)) return null
         val fileName = item.text("FileName", "filename").ifBlank { item.text("name") }
         val (fileArtist, fileTitle) = splitFileName(fileName)
         val authors = item.array("authors").mapNotNull { it as? JsonObject }
         val singers = item.array("Singers").mapNotNull { it as? JsonObject }
         val singerInfo = item.array("singerinfo").mapNotNull { it as? JsonObject }
-        val title = item.text("OriSongName", "songname", "ori_audio_name").ifBlank { fileTitle }
+        val title = item.text("OriSongName", "songname", "ori_audio_name", "audio_name", "SongName").ifBlank { fileTitle }
             .ifBlank { fileName }.cleanText()
         if (title.isBlank()) return null
         val artists = item.text("SingerName", "author_name", "singername").ifBlank {
-            authors.mapNotNull { it.text("author_name").takeIf(String::isNotBlank) }.joinToString("、")
+            authors.mapNotNull { it.text("author_name", "base").ifBlank { it.obj("base").text("author_name") }.takeIf(String::isNotBlank) }.joinToString("、")
         }.ifBlank {
             singers.mapNotNull { it.text("name").takeIf(String::isNotBlank) }.joinToString("、")
         }.ifBlank {
             singerInfo.mapNotNull { it.text("name").takeIf(String::isNotBlank) }.joinToString("、")
         }.ifBlank { fileArtist }.cleanText()
-        val artistIds = (singers.map { it.long("id") } + authors.map { it.long("author_id") } +
+        val artistIds = (singers.map { it.long("id") } + authors.map { it.long("author_id").takeIf { id -> id > 0 } ?: it.obj("base").long("author_id") } +
             singerInfo.map { it.long("id") }).filter { it > 0 }.distinct()
-        val albumId = item.text("AlbumID", "album_id")
+        val albumId = item.text("AlbumID", "album_id").ifBlank { albumInfo.text("album_id", "id") }
         val albumAudioId = item.long("MixSongID", "mixsongid", "album_audio_id")
-        val audioId = item.long("Audioid", "audio_id", "scid", "songid")
+        val audioId = item.long("Audioid", "audio_id", "scid", "songid").takeIf { it > 0 } ?: audioInfo.long("audio_id")
         val duration = item.long("Duration", "duration", "time_length", "timelength", "timelen")
+            .takeIf { it > 0 } ?: audioInfo.long("timelength", "timelength_128", "duration")
         val relateGoods = item.array("relate_goods").mapNotNull { it as? JsonObject }
         fun relateHash(level: Long): String = relateGoods
             .firstOrNull { it.long("level") == level }
             ?.text("hash")?.uppercase()?.takeIf(HASH::matches).orEmpty()
         val hq = item.obj("HQ").text("Hash").ifBlank { item.text("320hash", "hash_320") }
+            .ifBlank { audioInfo.text("hash_320") }
             .uppercase().takeIf(HASH::matches).orEmpty().ifBlank { relateHash(4L) }
         val sq = item.obj("SQ").text("Hash").ifBlank { item.text("sqhash", "hash_flac") }
+            .ifBlank { audioInfo.text("hash_flac") }
             .uppercase().takeIf(HASH::matches).orEmpty().ifBlank { relateHash(5L) }
         val res = item.obj("Res").text("Hash").ifBlank { item.text("hash_high") }
+            .ifBlank { audioInfo.text("hash_high") }
             .uppercase().takeIf(HASH::matches).orEmpty().ifBlank { relateHash(6L) }
         val superHash = item.obj("Super").text("Hash").ifBlank { item.text("hash_super", "super_hash", "hash_vinylrecord") }
+            .ifBlank { audioInfo.text("hash_super", "hash_vinylrecord") }
             .uppercase().takeIf(HASH::matches).orEmpty()
         val dolbyHash = item.text("hash_dolby_448", "hash_dolby_640", "hash_dolby_768", "dolby_hash")
+            .ifBlank { audioInfo.text("hash_dolby_448", "hash_dolby_640", "hash_dolby_768") }
             .uppercase().takeIf(HASH::matches).orEmpty()
-        val mvHash = item.text("mvhash", "mv_hash", "MVHash").ifBlank {
-            (item.array("mvdata").firstOrNull() as? JsonObject).text("hash")
-        }.uppercase().takeIf(HASH::matches).orEmpty()
+        val mvHash = item.text("mvhash", "mv_hash", "MVHash", "MvHash")
+            .ifBlank { audioInfo.text("mvhash", "mv_hash", "MVHash", "MvHash") }
+            .ifBlank { (item.array("mvdata").firstOrNull() as? JsonObject).text("hash", "mv_hash") }
+            .ifBlank { item.obj("mvdata").text("hash", "mv_hash") }
+            .ifBlank { (audioInfo.array("mvdata").firstOrNull() as? JsonObject).text("hash", "mv_hash") }
+            .ifBlank { item.obj("portrait_mv").text("hash", "mv_hash") }
+            .uppercase().takeIf(::isNonZeroHash).orEmpty()
         val fileId = item.long("fileid", "file_id").toInt()
         val id = albumAudioId.takeIf { it > 0 } ?: audioId.takeIf { it > 0 } ?: hash.take(15).toLong(16)
-        val albumName = item.text("AlbumName", "album_name").ifBlank { item.obj("albuminfo").text("name") }.cleanText()
+        val albumName = item.text("AlbumName", "album_name").ifBlank { albumInfo.text("album_name", "name") }.cleanText()
         return Song(
             id = id, name = title, artists = artists, album = albumName,
-            cover = cover(transParam.text("union_cover"), item.text("Image", "sizable_cover", "album_sizable_cover", "imgurl", "cover")),
+            cover = cover(
+                transParam.text("union_cover"),
+                audioInfo.obj("trans_param").text("union_cover"),
+                albumInfo.text("sizable_cover", "cover"),
+                item.text("Image", "sizable_cover", "album_sizable_cover", "imgurl", "cover"),
+            ),
             durationMs = durationMs(duration), artistIds = artistIds, musicSource = MusicSource.KUGOU,
             externalIds = SongExternalIds(kugouId = hash),
             albumId = albumId.toLongOrNull() ?: 0L,
@@ -116,8 +142,11 @@ internal object KugouParsing {
         val hashSuper = audioInfo.text("hash_super", "hash_vinylrecord").uppercase().takeIf(HASH::matches) ?: existing.superHash
         val hashDolby = audioInfo.text("hash_dolby_448", "hash_dolby_640", "hash_dolby_768").uppercase().takeIf(HASH::matches)
             ?: existing.dolbyHash
-        val mvHash = item.text("mv_hash", "mvhash").ifBlank { audioInfo.text("mv_hash", "mvhash") }
-            .uppercase().takeIf(HASH::matches) ?: existing.mvHash
+        val mvHash = item.text("mv_hash", "mvhash", "MVHash", "MvHash")
+            .ifBlank { audioInfo.text("mv_hash", "mvhash", "MVHash", "MvHash") }
+            .ifBlank { (item.array("mvdata").firstOrNull() as? JsonObject).text("hash", "mv_hash") }
+            .ifBlank { item.obj("mvdata").text("hash", "mv_hash") }
+            .uppercase().takeIf(::isNonZeroHash) ?: existing.mvHash
         val audioId = item.long("audio_id", "scid").takeIf { it > 0 }
             ?: audioInfo.long("audio_id").takeIf { it > 0 } ?: existing.audioId
         val albumAudioId = item.long("album_audio_id", "mixsongid").takeIf { it > 0 } ?: existing.albumAudioId
@@ -283,6 +312,41 @@ internal object KugouParsing {
             "album", item.long("songcount", "song_count").toInt())
     }
 
+    fun artistAlbum(item: JsonObject): Album? {
+        val id = item.long("albumid", "album_id").takeIf { it > 0L } ?: return null
+        val name = item.text("albumname", "album_name", "name").cleanText().ifBlank { return null }
+        val songCount = item.long("songcount", "song_count").toInt()
+        val albumTags = item.array("album_tags").mapNotNull { (it as? JsonObject)?.text("tag_name", "name")?.takeIf(String::isNotBlank) }
+            .ifEmpty { item.array("album_tag").mapNotNull { (it as? JsonObject)?.text("tag_name", "name")?.takeIf(String::isNotBlank) } }
+        val explicitType = item.text("type").cleanText().ifBlank { albumTags.firstOrNull().orEmpty() }
+        val type = when {
+            explicitType.contains("单曲", ignoreCase = true) || explicitType.equals("single", ignoreCase = true) -> "单曲"
+            explicitType.contains("ep", ignoreCase = true) -> "EP"
+            explicitType.contains("专辑", ignoreCase = true) || explicitType.equals("album", ignoreCase = true) -> "专辑"
+            else -> when (item.long("category").toInt()) {
+                2 -> "单曲"
+                3 -> "EP"
+                1 -> "专辑"
+                else -> when {
+                    songCount == 1 -> "单曲"
+                    songCount in 2..4 -> "EP"
+                    else -> "专辑"
+                }
+            }
+        }
+        return Album(
+            id = id,
+            name = name,
+            cover = cover(item.text("imgurl", "sizable_cover", "cover", "img")),
+            artist = item.text("singername", "author_name", "singer").cleanText(),
+            description = item.text("intro", "short_intro", "short_intro_v2").cleanText(),
+            songs = emptyList(),
+            publishTime = parseDateMillis(item.text("publishtime", "publish_time", "publish_date")),
+            size = songCount,
+            type = type,
+        )
+    }
+
     fun artist(item: JsonObject): KugouCatalogEntry? {
         val id = item.text("AuthorId", "singerid").takeIf { it.isNotBlank() && it != "0" } ?: return null
         val name = item.text("AuthorName", "singername").cleanText().ifBlank { return null }
@@ -384,6 +448,288 @@ internal object KugouParsing {
 
     fun cover(vararg values: String): String = values.firstOrNull { it.startsWith("http") }.orEmpty()
         .replace("{size}", "480").replace("http://", "https://")
+
+    /** Parse `DyCover` (`h264_url`/`h264_backup_url`/`h265_url`/`h265_backup_url`), preferring H.264 for broad Media3 compatibility. */
+    fun dyCoverUrl(dycover: JsonObject?): String? {
+        if (dycover == null) return null
+        fun MutableList<String>.addUrlField(key: String) {
+            when (val element = dycover[key]) {
+                is JsonPrimitive -> element.contentOrNull?.trim()?.takeIf(String::isNotBlank)?.let(::add)
+                is JsonArray -> element.forEach {
+                    (it as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotBlank)?.let(::add)
+                }
+                else -> Unit
+            }
+        }
+        val urls = buildList {
+            addUrlField("h264_url")
+            addUrlField("h264_backup_url")
+            addUrlField("h265_url")
+            addUrlField("h265_backup_url")
+        }
+        return urls.firstOrNull { it.startsWith("https://") || it.startsWith("http://") }
+    }
+
+    /** Extract the first playable `dycover` video URL from `/v2/album/audio`, `/v1/union/album/audios`, or `/v2/union/author/audios`. */
+    fun extractDyCover(root: JsonObject): String? {
+        val data = root["data"]
+        if (data is JsonArray) {
+            data.forEach { entry ->
+                val obj = entry as? JsonObject ?: return@forEach
+                dyCoverUrl(obj.obj("dycover"))?.let { return it }
+            }
+        }
+        if (data is JsonObject) {
+            dyCoverUrl(data.obj("dycover"))?.let { return it }
+            dyCoverUrl(data.obj("album_info")?.obj("dycover"))?.let { return it }
+            dyCoverUrl(data.obj("author_info")?.obj("dycover"))?.let { return it }
+        }
+        dyCoverUrl(root.obj("extend")?.obj("album_dycover"))?.let { return it }
+        return null
+    }
+
+    fun isValidHash(value: String): Boolean = isNonZeroHash(value.trim().uppercase())
+
+    fun trackerUrls(entry: JsonObject?): List<String> {
+        if (entry == null) return emptyList()
+        return buildList {
+            entry.text("downurl").trim().takeIf { it.startsWith("https://") || it.startsWith("http://") }?.let(::add)
+            entry.array("backupdownurl").forEach {
+                (it as? JsonPrimitive)?.contentOrNull?.trim()
+                    ?.takeIf { u -> u.startsWith("https://") || u.startsWith("http://") }
+                    ?.let(::add)
+            }
+        }.distinct()
+    }
+
+    private fun extractQualityHashes(vararg sources: JsonObject?): Map<Int, String> {
+        fun pick(vararg keys: String): String = sources.firstNotNullOfOrNull { src ->
+            src?.text(*keys)?.uppercase()?.takeIf(::isNonZeroHash)
+        }.orEmpty()
+        return buildMap {
+            pick("fhd_hash", "fhd_hash_265").takeIf(String::isNotBlank)?.let { put(1080, it) }
+            pick("hd_hash", "hd_hash_265", "mkv_hd_hash").takeIf(String::isNotBlank)?.let { put(720, it) }
+            pick("qhd_hash", "qhd_hash_265", "mkv_qhd_hash", "sd_hash", "sd_hash_265")
+                .takeIf(String::isNotBlank)?.let { put(480, it) }
+            pick("sd_hash", "sd_hash_265", "mkv_sd_hash", "ld_hash", "ld_hash_265")
+                .takeIf(String::isNotBlank)?.let { put(240, it) }
+        }
+    }
+
+    fun mvDetail(root: JsonObject, fallbackHash: String = "", fallbackId: Long = 0L): KugouMvDetail? {
+        val dataElement = root["data"]
+        val row = when (dataElement) {
+            is JsonArray -> dataElement.firstOrNull() as? JsonObject
+            is JsonObject -> dataElement
+            else -> null
+        } ?: return null
+        val mvInfo = row.obj("mv_info")
+        val base = mvInfo.obj("base") ?: row
+        val extra = mvInfo.obj("extra") ?: row.obj("extra")
+        val hashes = extractQualityHashes(
+            row,
+            mvInfo,
+            mvInfo.obj("h264"),
+            mvInfo.obj("h265"),
+            row.obj("h264"),
+            row.obj("h265"),
+        )
+        val primaryHash = fallbackHash.trim().uppercase().takeIf(::isNonZeroHash)
+            ?: hashes[1080] ?: hashes[720] ?: hashes[480] ?: hashes[240].orEmpty()
+        val id = base.long("video_id", "id", "mv_id").takeIf { it > 0L }
+            ?: row.long("video_id", "id").takeIf { it > 0L }
+            ?: fallbackId
+        val duration = base.long("duration", "timelength", "time_length")
+            .takeIf { it > 0L } ?: row.long("timelength", "duration")
+        val mvCover = cover(
+            base.text("hdpic", "cover", "thumb", "erect_hdpic", "pic"),
+            row.text("hdpic", "cover", "thumb", "pic"),
+        )
+        if (primaryHash.isBlank() && id <= 0L && hashes.isEmpty()) return null
+        return KugouMvDetail(
+            id = id,
+            hash = primaryHash,
+            name = base.text("mv_name", "video_name", "name").cleanText(),
+            cover = mvCover,
+            artistName = base.text("singer", "author_name", "singer_name").cleanText(),
+            artistId = base.long("singerid", "author_id", "singer_id").takeIf { it > 0L } ?: row.long("singerid", "author_id"),
+            desc = base.text("desc", "intro", "remark", "other_desc")
+                .ifBlank { extra.text("desc", "intro", "remark", "other_desc") }
+                .ifBlank { row.text("intro", "desc", "remark") }.cleanText(),
+            durationMs = durationMs(duration),
+            publishDate = base.text("publish_time", "publish_date"),
+            qualityHashes = hashes,
+        )
+    }
+
+    fun artistMvs(root: JsonObject, artistId: Long): KugouMvPage {
+        val total = root.long("total").toInt()
+        val mvs = root.array("data").mapNotNull { entry ->
+            val item = entry as? JsonObject ?: return@mapNotNull null
+            val videoId = item.long("video_id")
+            val mvHash = item.text("mkv_qhd_hash", "mkv_sd_hash", "fhd_hash", "hd_hash", "qhd_hash", "sd_hash", "mv_hash")
+                .uppercase().takeIf(HASH::matches).orEmpty()
+            if (mvHash.isBlank() && videoId <= 0L) return@mapNotNull null
+            val name = item.text("video_name", "mv_name", "name").cleanText().ifBlank { return@mapNotNull null }
+            MvDto(
+                id = videoId,
+                name = name,
+                cover = cover(item.text("hdpic", "cover", "pic")),
+                artistName = item.text("author_name", "singer").cleanText(),
+                artistId = artistId,
+                desc = item.text("intro", "remark").cleanText().takeIf(String::isNotBlank),
+                duration = durationMs(item.long("timelength", "duration")),
+                mvHash = mvHash,
+                kugou = true,
+            )
+        }
+        return KugouMvPage(mvs = mvs, total = maxOf(total, mvs.size), hasMore = total > mvs.size && mvs.isNotEmpty())
+    }
+
+    fun unionArtistDetail(id: String, root: JsonObject, pageSize: Int, offset: Int): KugouArtistDetail? {
+        val data = root.obj("data") ?: return null
+        val authorInfo = data.obj("author_info")
+        val singerInfo = authorInfo?.obj("singer_info") ?: data.obj("singer_info") ?: return null
+        val authorBase = authorInfo?.obj("base")
+        val authorExtra = authorInfo?.obj("extra")
+        val name = singerInfo.text("singername", "author_name")
+            .ifBlank { authorBase.text("author_name", "singername") }.cleanText().ifBlank { return null }
+        val fansInfo = authorInfo?.obj("fans_info") ?: data.obj("fans_info")
+        val songs = songs(data.array("songs"))
+        val songCount = maxOf(singerInfo.long("songcount").toInt(), data.long("song_total", "total").toInt(), songs.size)
+        val rawTotal = data.long("total", "song_total").toInt().takeIf { it > 0 } ?: singerInfo.long("songcount").toInt()
+        val hasMore = songs.isNotEmpty() && ((rawTotal > 0 && offset + songs.size < rawTotal) || songs.size >= pageSize)
+        return KugouArtistDetail(
+            id = id,
+            name = name,
+            cover = cover(singerInfo.text("imgurl", "avatar"), authorBase.text("avatar", "imgurl")),
+            intro = singerInfo.text("intro", "profile").cleanText(),
+            songCount = songCount,
+            albumCount = singerInfo.long("albumcount").toInt(),
+            songs = songs,
+            hasMoreSongs = hasMore,
+            mvCount = singerInfo.long("mvcount").toInt(),
+            alias = singerInfo.text("alias").ifBlank { authorExtra.text("othername", "alias") }.cleanText(),
+            briefDesc = singerInfo.text("profile").ifBlank { singerInfo.text("intro") }
+                .ifBlank { authorExtra.text("short_intro") }.cleanText(),
+            fansCount = fansInfo.long("fans", "fans_cnt", "fans_count").takeIf { it > 0 }
+                ?: singerInfo.long("fanscount", "fans_cnt", "fans_count"),
+        )
+    }
+
+    fun artistIntroProfile(root: JsonObject, fallback: KugouArtistDetail? = null): KugouArtistProfilePage? {
+        val row = (root["data"] as? JsonArray)?.firstOrNull() as? JsonObject ?: (root["data"] as? JsonObject)
+        val base = row.obj("base")
+        val extra = row.obj("extra")
+        val other = row.obj("other")
+        val name = base.text("author_name", "singername").cleanText().ifBlank { fallback?.name.orEmpty() }
+        val avatar = cover(base.text("avatar", "imgurl")).ifBlank { fallback?.cover.orEmpty() }
+        val alias = extra.text("othername", "alias").cleanText().ifBlank { fallback?.alias.orEmpty() }
+        val shortIntro = extra.text("short_intro").cleanText().ifBlank { fallback?.briefDesc.orEmpty() }
+        val longIntro = fallback?.intro?.cleanText().orEmpty()
+        val brief = listOf(shortIntro, longIntro).distinct().firstOrNull(String::isNotBlank).orEmpty()
+        val sections = buildList {
+            if (longIntro.isNotBlank() && longIntro != shortIntro) {
+                add(ArtistIntroduction(title = "个人简介", text = longIntro))
+            }
+            val metaLines = buildList {
+                other.text("debut").cleanText().takeIf(String::isNotBlank)?.let { add("出道时间：$it") }
+                other.text("constellation").cleanText().takeIf(String::isNotBlank)?.let { add("星座：$it") }
+                extra.text("style").cleanText().takeIf { it.isNotBlank() && it != "0" && !it.all(Char::isDigit) }
+                    ?.let { add("音乐流派：$it") }
+            }
+            if (metaLines.isNotEmpty()) {
+                add(ArtistIntroduction(title = "艺人档案", text = metaLines.joinToString("\n")))
+            }
+            val opusNames = row.array("magnum_opus").mapNotNull { entry ->
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val s = obj.obj("base").text("songname", "audio_name").cleanText()
+                val a = obj.obj("album_info").text("album_name").cleanText()
+                when {
+                    s.isNotBlank() && a.isNotBlank() -> "$s《$a》"
+                    s.isNotBlank() -> s
+                    else -> null
+                }
+            }.distinct()
+            if (opusNames.isNotEmpty()) {
+                add(ArtistIntroduction(title = "代表作品", text = opusNames.joinToString("、")))
+            }
+            val cooperators = row.array("author_cooperate").mapNotNull { entry ->
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                obj.obj("base").text("author_name").cleanText().takeIf(String::isNotBlank)
+            }.distinct()
+            if (cooperators.isNotEmpty()) {
+                add(ArtistIntroduction(title = "合作音乐人", text = cooperators.joinToString("、")))
+            }
+            val teams = (row.array("team") + row.array("author_team")).mapNotNull { entry ->
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val member = obj.obj("base").text("author_name").cleanText()
+                val role = obj.obj("other").text("type_desc").cleanText()
+                if (member.isBlank()) null else if (role.isNotBlank()) "$member（$role）" else member
+            }.distinct()
+            if (teams.isNotEmpty()) {
+                add(ArtistIntroduction(title = "团体 / 关联", text = teams.joinToString("、")))
+            }
+        }
+        if (name.isBlank() && brief.isBlank() && sections.isEmpty() && fallback == null) return null
+        val birthdayMs = parseDateMillis(base.text("birthday"))
+        val profile = ArtistProfile(
+            name = name,
+            cover = avatar,
+            avatar = avatar,
+            alias = alias,
+            briefDesc = brief,
+            birthday = birthdayMs,
+            songTotal = fallback?.songCount ?: 0,
+            albumTotal = fallback?.albumCount ?: 0,
+            mvTotal = fallback?.mvCount ?: 0,
+        )
+        return KugouArtistProfilePage(profile = profile, biography = ArtistBiography(briefDesc = brief, introduction = sections))
+    }
+
+    fun similarArtists(root: JsonObject, selfId: String): List<CatalogEntry> {
+        val result = mutableListOf<CatalogEntry>()
+        fun collect(node: JsonElement?) {
+            when (node) {
+                is JsonArray -> node.forEach(::collect)
+                is JsonObject -> {
+                    val id = node.long("author_id", "singerid", "singer_id", "AuthorId", "id")
+                    val name = node.text("author_name", "singername", "singer_name", "AuthorName", "name").cleanText()
+                    if (id > 0L && id.toString() != selfId && name.isNotBlank()) {
+                        result += CatalogEntry(
+                            id = id,
+                            name = name,
+                            cover = cover(node.text("avatar", "imgurl", "Avatar", "pic", "cover")),
+                            subtitle = node.text("intro", "short_intro", "desc", "recommend_reason").cleanText(),
+                            remoteId = id.toString(),
+                        )
+                    } else {
+                        node.values.forEach(::collect)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        collect(root["data"])
+        return result.distinctBy(CatalogEntry::id)
+    }
+
+    fun parseDateMillis(raw: String): Long {
+        val text = raw.trim()
+        if (text.isBlank() || text.startsWith("0000")) return 0L
+        text.toLongOrNull()?.let { num ->
+            if (num > 0L) return if (num > 10_000_000_000L) num else num * 1000L
+        }
+        for (pattern in listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd")) {
+            val parsed = runCatching {
+                SimpleDateFormat(pattern, Locale.US).apply {
+                    timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+                }.parse(text)?.time
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return 0L
+    }
 
     private fun parseCommentTime(raw: String): Long {
         val numeric = raw.toLongOrNull()

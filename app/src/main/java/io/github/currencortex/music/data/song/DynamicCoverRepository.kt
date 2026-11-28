@@ -2,26 +2,37 @@ package io.github.currencortex.music.data.song
 
 import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiJson
+import io.github.currencortex.music.data.kugou.KugouMusicRepository
 import io.github.currencortex.music.data.qqmusic.QqMusicRepository
 import java.io.IOException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import kotlin.math.abs
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 
 data class DynamicCoverMedia(
     val videoUrl: String,
@@ -34,19 +45,20 @@ data class DynamicCoverMedia(
 }
 
 /**
- * Resolves looping animated cover artwork across NetEase, QQ Music, and Apple Music editorial
+ * Resolves looping animated cover artwork across NetEase, QQ Music, KuGou, and Apple Music editorial
  * motion artwork. All failures or missing streams degrade cleanly to null so the UI retains the
  * static cover image.
  */
 class DynamicCoverRepository(
     private val api: ApiClient? = null,
     private val qqMusic: QqMusicRepository? = null,
+    private val kugou: KugouMusicRepository? = null,
     httpClient: OkHttpClient = ApiClient.defaultHttpClient(),
     private val allowExternalLookup: Boolean = true,
     private val appleBrowseBaseUrl: String = "https://music.apple.com",
     private val appleAmpApiBaseUrl: String = "https://amp-api.music.apple.com",
     private val now: () -> Long = { System.currentTimeMillis() },
-    private val timeoutMs: Long = 8_000L,
+    private val timeoutMs: Long = 15_000L,
 ) {
     internal val mediaHttpClient: OkHttpClient = httpClient.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
@@ -65,8 +77,12 @@ class DynamicCoverRepository(
         val album: String,
         val qqMid: String,
         val qqAlbumMid: String,
+        val kugouHash: String,
+        val kugouAlbumAudioId: Long,
+        val kugouAlbumId: String,
         val hasLocalNetease: Boolean,
         val neteaseRevision: Long?,
+        val kugouRevision: Long?,
         val allowExternalLookup: Boolean,
     )
 
@@ -95,9 +111,10 @@ class DynamicCoverRepository(
             val resolved = withTimeoutOrNull(timeoutMs) {
                 when (song.musicSource) {
                     MusicSource.NETEASE -> resolveNetease(song) ?: resolveAppleMusic(song)
-                    MusicSource.QQ_MUSIC -> resolveQq(song) ?: resolveAppleMusic(song)
-                    MusicSource.KUGOU, MusicSource.APPLE_MUSIC, MusicSource.SPOTIFY, MusicSource.NAVIDROME,
-                    MusicSource.LOCAL, MusicSource.EMBY -> resolveAppleMusic(song)
+                    MusicSource.QQ_MUSIC -> resolveWithFallback(song) { resolveQq(song) }
+                    MusicSource.KUGOU -> resolveWithFallback(song) { resolveKugou(song) }
+                    MusicSource.APPLE_MUSIC, MusicSource.SPOTIFY, MusicSource.NAVIDROME,
+                    MusicSource.LOCAL, MusicSource.EMBY -> resolveCrossPlatformFallback(song)
                     MusicSource.SERVICE -> null
                 }
             }
@@ -130,19 +147,25 @@ class DynamicCoverRepository(
             album = song.album.trim(),
             qqMid = song.qqMusic?.mid.orEmpty(),
             qqAlbumMid = song.qqMusic?.albumMid.orEmpty(),
+            kugouHash = song.kugou?.hash.orEmpty(),
+            kugouAlbumAudioId = song.kugou?.albumAudioId ?: 0L,
+            kugouAlbumId = song.kugou?.albumId.orEmpty(),
             hasLocalNetease = api?.hasLocalNeteaseLogin == true,
             neteaseRevision = neteaseGateway?.sessions?.state?.value?.revision,
+            kugouRevision = kugou?.state?.value?.revision,
             allowExternalLookup = allowExternalLookup,
         )
     }
 
-    private suspend fun resolveNetease(song: Song): DynamicCoverMedia? {
+    private suspend fun resolveNetease(song: Song): DynamicCoverMedia? =
+        NeteaseSongActionsRepository.songId(song)?.let { fetchNeteaseDynamicCover(it) }
+
+    private suspend fun fetchNeteaseDynamicCover(songId: Long): DynamicCoverMedia? {
         val gateway = api?.netease ?: return null
-        if (!api.hasLocalNeteaseLogin) return null
-        val id = NeteaseSongActionsRepository.songId(song) ?: return null
+        if (!api.hasLocalNeteaseLogin || songId <= 0L) return null
         return try {
             val raw = withContext(Dispatchers.IO) {
-                gateway.request("GET", "ncm/song/dynamic/cover", mapOf("id" to id.toString()), null)
+                gateway.request("GET", "ncm/song/dynamic/cover", mapOf("id" to songId.toString()), null)
             } as? JsonObject ?: return null
             val videoUrl = raw.text("videoUrl").validHttpUrl() ?: return null
             DynamicCoverMedia(videoUrl = videoUrl, source = "netease", squareUrl = videoUrl)
@@ -153,11 +176,100 @@ class DynamicCoverRepository(
         }
     }
 
+    private suspend fun resolveWithFallback(
+        song: Song,
+        nativeLookup: suspend () -> DynamicCoverMedia?,
+    ): DynamicCoverMedia? {
+        if (!allowExternalLookup) return nativeLookup()
+        return supervisorScope {
+            val nativeJob = async { nativeLookup() }
+            val fallbackJob = async { resolveCrossPlatformFallback(song) }
+            val nativeMedia = nativeJob.await()
+            if (nativeMedia != null) {
+                fallbackJob.cancel()
+                nativeMedia
+            } else {
+                fallbackJob.await()
+            }
+        }
+    }
+
+    private suspend fun resolveCrossPlatformFallback(song: Song): DynamicCoverMedia? {
+        if (!allowExternalLookup) return null
+        return supervisorScope {
+            val neteaseLookup = if (api?.netease != null && api.hasLocalNeteaseLogin) {
+                async { resolveNeteaseBySearch(song) }
+            } else null
+            val appleLookup = async { resolveAppleMusic(song) }
+            val jobs = listOfNotNull(neteaseLookup, appleLookup)
+            val results = Channel<DynamicCoverMedia?>(jobs.size)
+            jobs.forEach { job ->
+                launch {
+                    results.send(
+                        try {
+                            job.await()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            null
+                        },
+                    )
+                }
+            }
+            repeat(jobs.size) {
+                val media = results.receive()
+                if (media != null) {
+                    jobs.forEach { it.cancel() }
+                    return@supervisorScope media
+                }
+            }
+            null
+        }
+    }
+
+    private suspend fun resolveNeteaseBySearch(song: Song): DynamicCoverMedia? {
+        val gateway = api?.netease ?: return null
+        if (!api.hasLocalNeteaseLogin) return null
+        val title = cleanQueryTitle(song.name)
+        if (title.isBlank()) return null
+        val keyword = listOf(title, extractPrimaryArtist(song.artists)).filter(String::isNotBlank).joinToString(" ")
+        val searchRoot = try {
+            withContext(Dispatchers.IO) {
+                gateway.request(
+                    "GET",
+                    "ncm/search",
+                    mapOf("keywords" to keyword, "type" to "song", "limit" to "5", "offset" to "0"),
+                    null,
+                )
+            } as? JsonObject ?: return null
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
+        for (candidateId in matchNeteaseCandidateIds(song, searchRoot)) {
+            fetchNeteaseDynamicCover(candidateId)?.let { return it }
+        }
+        return null
+    }
+
     private suspend fun resolveQq(song: Song): DynamicCoverMedia? {
         val repo = qqMusic ?: return null
         return try {
             val videoUrl = repo.dynamicCover(song)?.validHttpUrl() ?: return null
             DynamicCoverMedia(videoUrl = videoUrl, source = "qqmusic", squareUrl = videoUrl)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private suspend fun resolveKugou(song: Song): DynamicCoverMedia? {
+        val repo = kugou ?: return null
+        return try {
+            val videoUrl = repo.dynamicCover(song)?.validHttpUrl() ?: return null
+            DynamicCoverMedia(videoUrl = videoUrl, source = "kugou", squareUrl = videoUrl)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -197,7 +309,7 @@ class DynamicCoverRepository(
         data object Unauthorized : SearchAttempt
     }
 
-    private fun searchAppleEditorialVideo(
+    private suspend fun searchAppleEditorialVideo(
         ampBase: HttpUrl,
         storefront: String,
         token: String,
@@ -235,7 +347,7 @@ class DynamicCoverRepository(
 
     private data class AppleSearchResult(val json: JsonObject? = null, val unauthorized: Boolean = false)
 
-    private fun executeAppleSearch(
+    private suspend fun executeAppleSearch(
         ampBase: HttpUrl,
         storefront: String,
         token: String,
@@ -260,19 +372,11 @@ class DynamicCoverRepository(
             .header("Accept-Language", if (storefront == "cn") "zh-CN,zh;q=0.9,en;q=0.8" else "en-US,en;q=0.9")
             .get()
             .build()
-        return try {
-            http.newCall(request).execute().use { response ->
-                if (response.code == 401 || response.code == 403) return AppleSearchResult(unauthorized = true)
-                if (!response.isSuccessful) return AppleSearchResult()
-                val text = response.body?.string().orEmpty()
-                val json = ApiJson.parseToJsonElement(text) as? JsonObject
-                AppleSearchResult(json = json)
-            }
-        } catch (_: IOException) {
-            AppleSearchResult()
-        } catch (_: Exception) {
-            AppleSearchResult()
-        }
+        val response = executeCancellableText(request, maxBytes = 2_000_000L)
+        if (response.statusCode == 401 || response.statusCode == 403) return AppleSearchResult(unauthorized = true)
+        val text = response.body ?: return AppleSearchResult()
+        val json = runCatching { ApiJson.parseToJsonElement(text) as? JsonObject }.getOrNull()
+        return AppleSearchResult(json = json)
     }
 
     private fun extractMatchingAlbumVideo(
@@ -343,7 +447,7 @@ class DynamicCoverRepository(
         }
     }
 
-    private fun fetchAppleToken(browseBase: HttpUrl): Pair<String, Long>? {
+    private suspend fun fetchAppleToken(browseBase: HttpUrl): Pair<String, Long>? {
         val pageUrl = browseBase.newBuilder().addPathSegments("us/browse").build()
         val html = executeGetText(pageUrl) ?: return null
         val scriptMatches = SCRIPT_PATH_REGEX.findAll(html).map { it.groupValues[1] }.distinct().toList()
@@ -359,39 +463,56 @@ class DynamicCoverRepository(
         return null
     }
 
-    private fun executeGetText(url: HttpUrl, maxBytes: Long = 2_000_000L): String? {
+    private suspend fun executeGetText(url: HttpUrl, maxBytes: Long = 2_000_000L): String? {
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", APPLE_USER_AGENT)
             .header("Accept", "*/*")
             .get()
             .build()
-        return try {
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body ?: return null
-                val length = body.contentLength()
-                if (length > maxBytes) return null
-                body.byteStream().bufferedReader().use { reader ->
-                    val buffer = CharArray(8192)
-                    val out = StringBuilder()
-                    var total = 0L
-                    while (true) {
-                        val read = reader.read(buffer)
-                        if (read <= 0) break
-                        total += read
-                        if (total > maxBytes) return null
-                        out.append(buffer, 0, read)
-                    }
-                    out.toString()
-                }
-            }
-        } catch (_: IOException) {
-            null
-        } catch (_: Exception) {
-            null
-        }
+        return executeCancellableText(request, maxBytes = maxBytes).body
     }
+
+    private data class HttpTextResponse(val statusCode: Int = 0, val body: String? = null)
+
+    private suspend fun executeCancellableText(request: Request, maxBytes: Long): HttpTextResponse =
+        suspendCancellableCoroutine { continuation ->
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) continuation.resume(HttpTextResponse())
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val result = try {
+                        response.use { res ->
+                            if (!res.isSuccessful) return@use HttpTextResponse(statusCode = res.code)
+                            val body = res.body ?: return@use HttpTextResponse(statusCode = res.code)
+                            if (body.contentLength() > maxBytes) return@use HttpTextResponse(statusCode = res.code)
+                            val text: String? = body.byteStream().bufferedReader().use { reader ->
+                                val buffer = CharArray(8192)
+                                val out = StringBuilder()
+                                var total = 0L
+                                while (true) {
+                                    if (!continuation.isActive) return@use null
+                                    val read = reader.read(buffer)
+                                    if (read <= 0) break
+                                    total += read
+                                    if (total > maxBytes) return@use null
+                                    out.append(buffer, 0, read)
+                                }
+                                out.toString()
+                            }
+                            HttpTextResponse(statusCode = res.code, body = text)
+                        }
+                    } catch (_: Exception) {
+                        HttpTextResponse()
+                    }
+                    if (continuation.isActive) continuation.resume(result)
+                }
+            })
+        }
 
     private fun jwtExpiryMs(jwt: String): Long? = runCatching {
         val payloadPart = jwt.split('.').getOrNull(1) ?: return null
@@ -408,6 +529,9 @@ class DynamicCoverRepository(
 
     private fun JsonObject.text(key: String): String =
         (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+    private fun JsonObject.long(key: String): Long =
+        (get(key) as? JsonPrimitive)?.longOrNull ?: 0L
 
     private fun JsonObject.obj(key: String): JsonObject =
         get(key) as? JsonObject ?: EMPTY_OBJECT
@@ -477,6 +601,43 @@ class DynamicCoverRepository(
                 val nt = normalizeCompare(target)
                 nt.isNotEmpty() && (nc.contains(nt) || candidateParts.any { it == nt || it.contains(nt) || nt.contains(it) })
             }
+        }
+
+        internal fun matchNeteaseCandidateIds(song: Song, searchRoot: JsonObject): List<Long> {
+            val title = cleanQueryTitle(song.name)
+            if (title.isBlank()) return emptyList()
+            val allArtists = splitArtists(song.artists)
+            val targetAlbum = cleanQueryTitle(song.album)
+            val songs = searchRoot["songs"] as? JsonArray ?: return emptyList()
+            fun JsonObject.str(key: String): String = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
+            fun JsonObject.num(key: String): Long = (get(key) as? JsonPrimitive)?.longOrNull ?: 0L
+            return songs.mapNotNull { entry ->
+                val obj = entry as? JsonObject ?: return@mapNotNull null
+                val songId = obj.num("ncm_id").takeIf { it > 0L } ?: obj.num("id").takeIf { it > 0L }
+                    ?: return@mapNotNull null
+                val candTitle = obj.str("name")
+                if (!titleMatches(candTitle, title)) return@mapNotNull null
+                val candArtists = obj.str("artists").ifBlank {
+                    ((obj["ar"] ?: obj["artists"]) as? JsonArray).orEmpty()
+                        .mapNotNull { (it as? JsonObject)?.str("name")?.takeIf(String::isNotBlank) }
+                        .joinToString(" / ")
+                }
+                if (allArtists.isNotEmpty() && !artistsOverlap(candArtists, allArtists)) return@mapNotNull null
+                val candDuration = obj.num("duration").takeIf { it > 0L } ?: obj.num("dt")
+                if (song.durationMs > 0L && candDuration > 0L && abs(song.durationMs - candDuration) > 20_000L) {
+                    return@mapNotNull null
+                }
+                val candAlbum = obj.str("album")
+                    .ifBlank { (obj["al"] as? JsonObject)?.str("name").orEmpty() }
+                    .ifBlank { (obj["album"] as? JsonObject)?.str("name").orEmpty() }
+                val score = (if (sameNormalized(candTitle, title)) 2 else 0) +
+                    (if (targetAlbum.isNotBlank() && albumMatches(candAlbum, targetAlbum)) 1 else 0)
+                songId to score
+            }
+                .sortedByDescending { it.second }
+                .map { it.first }
+                .distinct()
+                .take(2)
         }
     }
 }
