@@ -109,7 +109,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
             val subtitle = if (pending) "正在提交点歌…" else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
             val subtitleBlock = @Composable {
                 if (subtitle.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (song.mv > 0) Text("MV", fontSize = 9.sp, color = colors.primary,
+                    if (song.hasMv) Text("MV", fontSize = 9.sp, color = colors.primary,
                         modifier = Modifier.background(colors.primary.copy(alpha = .08f)).padding(horizontal = 3.dp, vertical = 1.dp))
                     Text(searchMatchText(subtitle, query, colors.primary.copy(alpha = .8f)), fontSize = 12.sp,
                         color = colors.labelPrimary.copy(alpha = .5f), maxLines = 1, overflow = TextOverflow.Ellipsis,

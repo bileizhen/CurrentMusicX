@@ -32,53 +32,124 @@ data class ArtistUiState(val loading: Boolean = true, val artist: Artist? = null
 }
 
 /** Public artist data: separate biography and pagination failures never hide playable songs. */
-class ArtistViewModel(val container: AppContainer, val id: Long) : ViewModel() {
+class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Boolean = false) : ViewModel() {
     val state = MutableStateFlow(ArtistUiState())
     private val tasks = mutableMapOf<String, Job>()
     private var generation = 0
     private var resetAlbums = true
     private var resetMvs = true
+    private val artistKey get() = id.toString()
+
     init { viewModelScope.launch {
         container.ready.await()
-        container.musicSettings.state.map { it.server }.distinctUntilChanged().collect {
+        combine(
+            container.musicSettings.state.map { it.server },
+            container.kugou.state.map { if (kugou) it.revision else 0L },
+        ) { server, rev -> server to rev }.distinctUntilChanged().collect {
             state.value = ArtistUiState(); reload()
         }
     } }
+
+    private fun songKey(song: Song): String =
+        if (kugou) song.kugou?.hash?.ifBlank { song.id.toString() } ?: song.id.toString() else song.id.toString()
+
+    private fun failureMessage(result: AppResult.Failure): String =
+        if (kugou) result.message else result.kind.message
+
+    private fun mapKugouArtist(detail: io.github.currencortex.music.data.kugou.KugouArtistDetail): Artist = Artist(
+        id = id,
+        name = detail.name,
+        cover = detail.cover,
+        description = detail.alias,
+        songs = detail.songs,
+        more = detail.hasMoreSongs,
+        albums = emptyList(),
+        briefDesc = detail.briefDesc.ifBlank { detail.intro },
+        albumTotal = detail.albumCount,
+        mvTotal = detail.mvCount,
+        songTotal = detail.songCount,
+    )
+
     fun reload() {
         tasks.values.forEach(Job::cancel); tasks.clear()
         val epoch = ++generation
         state.update { it.copy(loading = true, error = null, songsLoading = false, albumsLoading = false,
             songsError = null, albumsError = null) }
         tasks["main"] = viewModelScope.launch {
-            when (val result = appResult { container.libraryRepository.artist(id) }) {
+            when (val result = appResult {
+                if (kugou) container.kugou.artist(artistKey).let { it to mapKugouArtist(it) }
+                else null to container.libraryRepository.artist(id)
+            }) {
                 is AppResult.Success -> if (epoch == generation) state.update { old ->
-                    val artist = result.value
-                    old.copy(loading = false, artist = artist, songs = artist.songs.distinctBy(Song::id), songOffset = artist.songs.size,
-                        moreSongs = artist.more && artist.songs.isNotEmpty())
+                    val (kugouDetail, artist) = result.value
+                    old.copy(
+                        loading = false,
+                        artist = artist,
+                        songs = artist.songs.distinctBy(::songKey),
+                        songOffset = artist.songs.size,
+                        moreSongs = artist.more && artist.songs.isNotEmpty(),
+                        fans = kugouDetail?.fansCount?.takeIf { it > 0L }?.let { ArtistFans(fans = it, follows = 0L) } ?: old.fans,
+                    )
                 }
-                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(loading = false, error = result.kind.message) }
+                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(loading = false, error = failureMessage(result)) }
             }
         }
-        loadBiography(fresh = true)
+        if (kugou) {
+            loadKugouBioAndProfile()
+        } else {
+            loadBiography(fresh = true)
+            loadProfile()
+        }
         loadAlbums(reset = true)
         loadMvs(reset = true)
         loadSimilar()
-        loadProfile()
-        tasks["fans"] = viewModelScope.launch {
+        if (!kugou) tasks["fans"] = viewModelScope.launch {
             when (val result = appResult { container.libraryRepository.artistFans(id) }) {
                 is AppResult.Success -> if (epoch == generation) state.update { it.copy(fans = result.value) }
                 is AppResult.Failure -> Unit // Optional public counts; never replace unknown data with zero.
             }
         }
     }
+
+    private fun loadKugouBioAndProfile() {
+        tasks["bio"]?.cancel()
+        tasks["profile"]?.cancel()
+        val epoch = generation
+        state.update { it.copy(biographyLoading = true, biographyError = null, profileLoading = true, profileError = null) }
+        val job = viewModelScope.launch {
+            when (val result = appResult { container.kugou.artistProfileAndBio(artistKey) }) {
+                is AppResult.Success -> if (epoch == generation) state.update {
+                    it.copy(
+                        profile = result.value.profile,
+                        biography = result.value.biography,
+                        profileLoading = false,
+                        biographyLoading = false,
+                    )
+                }
+                is AppResult.Failure -> if (epoch == generation) {
+                    val message = failureMessage(result)
+                    state.update {
+                        it.copy(profileLoading = false, profileError = message, biographyLoading = false, biographyError = message)
+                    }
+                }
+            }
+        }
+        tasks["bio"] = job
+        tasks["profile"] = job
+    }
+
     fun loadBiography(fresh: Boolean = true) {
+        if (kugou) {
+            loadKugouBioAndProfile()
+            return
+        }
         tasks["bio"]?.cancel()
         val epoch = generation
         state.update { it.copy(biographyLoading = true, biographyError = null) }
         tasks["bio"] = viewModelScope.launch {
             when (val result = appResult { container.libraryRepository.artistBiography(id, fresh) }) {
                 is AppResult.Success -> if (epoch == generation) state.update { it.copy(biography = result.value, biographyLoading = false) }
-                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(biographyLoading = false, biographyError = result.kind.message) }
+                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(biographyLoading = false, biographyError = failureMessage(result)) }
             }
         }
     }
@@ -88,13 +159,16 @@ class ArtistViewModel(val container: AppContainer, val id: Long) : ViewModel() {
         val epoch = generation
         state.update { it.copy(songsLoading = true, songsError = null) }
         tasks["songs"] = viewModelScope.launch {
-            when (val result = appResult { container.libraryRepository.artist(id, before.songOffset) }) {
+            when (val result = appResult {
+                if (kugou) mapKugouArtist(container.kugou.artist(artistKey, before.songOffset))
+                else container.libraryRepository.artist(id, before.songOffset)
+            }) {
                 is AppResult.Success -> if (epoch == generation) state.update {
-                    val songs = (before.songs + result.value.songs).distinctBy(Song::id)
+                    val songs = (before.songs + result.value.songs).distinctBy(::songKey)
                     it.copy(songs = songs, songOffset = before.songOffset + result.value.songs.size, songsLoading = false,
                         moreSongs = result.value.more && result.value.songs.isNotEmpty() && songs.size > before.songs.size)
                 }
-                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(songsLoading = false, songsError = result.kind.message) }
+                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(songsLoading = false, songsError = failureMessage(result)) }
             }
         }
     }
@@ -115,14 +189,17 @@ class ArtistViewModel(val container: AppContainer, val id: Long) : ViewModel() {
         val epoch = generation
         state.update { it.copy(albumsLoading = true, albumsError = null) }
         tasks["albums"] = viewModelScope.launch {
-            when (val result = appResult { container.libraryRepository.artistAlbums(id, offset, before.albumOrder) }) {
+            when (val result = appResult {
+                if (kugou) container.kugou.artistAlbumPage(artistKey, offset, before.albumOrder).let { it.albums to it.hasMore }
+                else container.libraryRepository.artistAlbums(id, offset, before.albumOrder)
+            }) {
                 is AppResult.Success -> if (epoch == generation && state.value.albumOrder == before.albumOrder) state.update {
                     resetAlbums = false
                     val albums = ((if (reset) emptyList() else before.albums) + result.value.first).filter { it.id > 0 }.distinctBy(Album::id)
                     it.copy(albums = albums, albumOffset = offset + result.value.first.size, albumsLoading = false,
                         moreAlbums = result.value.second && result.value.first.isNotEmpty())
                 }
-                is AppResult.Failure -> if (epoch == generation && state.value.albumOrder == before.albumOrder) state.update { it.copy(albumsLoading = false, albumsError = result.kind.message) }
+                is AppResult.Failure -> if (epoch == generation && state.value.albumOrder == before.albumOrder) state.update { it.copy(albumsLoading = false, albumsError = failureMessage(result)) }
             }
         }
     }
@@ -136,15 +213,18 @@ class ArtistViewModel(val container: AppContainer, val id: Long) : ViewModel() {
         val offset = if (reset) 0 else before.mvOffset
         state.update { it.copy(mvsLoading = true, mvsError = null) }
         tasks["mvs"] = viewModelScope.launch {
-            when (val result = appResult { container.libraryRepository.artistMvs(id, offset) }) {
+            when (val result = appResult {
+                if (kugou) container.kugou.artistMvs(artistKey, before.displayArtist?.name.orEmpty(), offset).let { it.mvs to it.hasMore }
+                else container.libraryRepository.artistMvs(id, offset).let { it.mvs to it.more }
+            }) {
                 is AppResult.Success -> if (epoch == generation) state.update {
                     resetMvs = false
-                    it.copy(mvs = ((if (reset) emptyList() else before.mvs) + result.value.mvs)
-                        .filter { mv -> mv.id > 0 }.distinctBy { mv -> mv.id },
-                        mvOffset = offset + result.value.mvs.size, mvsLoading = false,
-                        moreMvs = result.value.more && result.value.mvs.isNotEmpty())
+                    it.copy(mvs = ((if (reset) emptyList() else before.mvs) + result.value.first)
+                        .filter { mv -> mv.id > 0 || mv.mvHash.isNotBlank() }.distinctBy(MvDto::videoKey),
+                        mvOffset = offset + result.value.first.size, mvsLoading = false,
+                        moreMvs = result.value.second && result.value.first.isNotEmpty())
                 }
-                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(mvsLoading = false, mvsError = result.kind.message) }
+                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(mvsLoading = false, mvsError = failureMessage(result)) }
             }
         }
     }
@@ -153,20 +233,37 @@ class ArtistViewModel(val container: AppContainer, val id: Long) : ViewModel() {
         val epoch = generation
         state.update { it.copy(similarLoading = true, similarError = null) }
         tasks["similar"] = viewModelScope.launch {
-            when (val result = appResult { container.libraryRepository.artistOverview(id) }) {
-                is AppResult.Success -> if (epoch == generation) state.update { it.copy(overview = result.value, similar = result.value.artists, similarLoading = false) }
-                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(similarLoading = false, similarError = result.kind.message) }
+            when (val result = appResult {
+                if (kugou) ArtistOverview(
+                    songs = emptyList(),
+                    albums = emptyList(),
+                    artists = container.kugou.similarArtists(artistKey),
+                    awardTitle = "",
+                    awardCount = 0,
+                    awardImages = emptyList(),
+                )
+                else container.libraryRepository.artistOverview(id)
+            }) {
+                is AppResult.Success -> if (epoch == generation) state.update {
+                    if (kugou) it.copy(similar = result.value.artists, similarLoading = false)
+                    else it.copy(overview = result.value, similar = result.value.artists, similarLoading = false)
+                }
+                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(similarLoading = false, similarError = failureMessage(result)) }
             }
         }
     }
     fun loadProfile() {
+        if (kugou) {
+            loadKugouBioAndProfile()
+            return
+        }
         tasks["profile"]?.cancel()
         val epoch = generation
         state.update { it.copy(profileLoading = true, profileError = null) }
         tasks["profile"] = viewModelScope.launch {
             when (val result = appResult { container.libraryRepository.artistProfile(id) }) {
                 is AppResult.Success -> if (epoch == generation) state.update { it.copy(profile = result.value, profileLoading = false) }
-                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(profileLoading = false, profileError = result.kind.message) }
+                is AppResult.Failure -> if (epoch == generation) state.update { it.copy(profileLoading = false, profileError = failureMessage(result)) }
             }
         }
     }

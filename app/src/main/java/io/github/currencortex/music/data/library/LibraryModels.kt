@@ -1,5 +1,7 @@
 package io.github.currencortex.music.data.library
 
+import io.github.currencortex.music.data.song.KugouTrackRef
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongDto
 import kotlinx.serialization.SerialName
@@ -60,8 +62,40 @@ data class CatalogEntry(val id: Long, val name: String, val cover: String, val s
     val stableId get() = remoteId.ifBlank { id.toString() }
 }
 data class CatalogPage(val entries: List<CatalogEntry>, val more: Boolean, val total: Int = 0)
-@Serializable data class MvDto(val id: Long = 0, val name: String = "", val cover: String = "", val artistName: String = "",
-    val artistId: Long = 0, val desc: String? = null, val duration: Long = 0)
+@Serializable data class MvDto(
+    val id: Long = 0,
+    val name: String = "",
+    val cover: String = "",
+    val artistName: String = "",
+    val artistId: Long = 0,
+    val desc: String? = null,
+    val duration: Long = 0,
+    val mvHash: String = "",
+    val kugou: Boolean = false
+) {
+    fun videoKey(): String = if (kugou) "kugou:${mvHash.ifBlank { id.toString() }}" else "ncm:$id"
+
+    fun toVideoSong(): Song {
+        if (!kugou) {
+            return Song(-id, name, artistName, cover = cover, durationMs = duration, mv = id, video = true)
+        }
+        val numericId = id.takeIf { it > 0L } ?: run {
+            val hash = mvHash.uppercase().fold(0L) { acc, ch -> (acc * 31L + ch.code.toLong()) and 0x7fffffffL }
+            if (hash > 0L) hash else 1L
+        }
+        return Song(
+            id = -numericId,
+            name = name,
+            artists = artistName,
+            cover = cover,
+            durationMs = duration,
+            mv = numericId,
+            musicSource = MusicSource.KUGOU,
+            kugou = KugouTrackRef(hash = "", mvHash = mvHash),
+            video = true,
+        )
+    }
+}
 @Serializable data class MvDetailDto(val data: MvDto)
 @Serializable data class MvUrlData(val url: String? = null)
 @Serializable data class MvUrlDto(val data: MvUrlData)

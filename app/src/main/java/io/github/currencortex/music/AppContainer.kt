@@ -285,6 +285,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val dynamicCovers = io.github.currencortex.music.data.song.DynamicCoverRepository(
         api = apiClient,
         qqMusic = qqMusic,
+        kugou = kugou,
         httpClient = apiHttpClient ?: ApiClient.defaultHttpClient(),
         allowExternalLookup = storageNamespace.isEmpty(),
     )

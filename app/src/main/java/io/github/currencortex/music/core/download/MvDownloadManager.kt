@@ -3,6 +3,7 @@ package io.github.currencortex.music.core.download
 import android.content.Context
 import androidx.work.*
 import io.github.currencortex.music.core.network.ApiJson
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import kotlinx.serialization.encodeToString
 
@@ -11,10 +12,14 @@ class MvDownloadManager(context: Context, private val folders: SongDownloadManag
     private val work get() = WorkManager.getInstance(context)
     val directory get() = folders.directory
     fun setDirectory(uri: android.net.Uri) = folders.setDirectory(uri)
-    private fun key(song: Song) = "mv-download-${song.mv}"
+    private fun key(song: Song) = if (song.musicSource == MusicSource.KUGOU) {
+        "mv-download-kugou-${song.kugou?.mvHash?.takeIf(String::isNotBlank) ?: song.mv}"
+    } else {
+        "mv-download-${song.mv}"
+    }
     fun observe(song: Song) = work.getWorkInfosForUniqueWorkFlow(key(song))
     fun start(song: Song, resolution: Int, account: Long, server: String, neteaseUid: Long) {
-        require(song.video && song.mv > 0)
+        require(song.video && song.hasMv)
         val request = OneTimeWorkRequestBuilder<MvDownloadWorker>().setInputData(workDataOf(
             "song" to ApiJson.encodeToString(song), "resolution" to resolution,
             "directory" to directory.value?.toString(), "account" to account, "server" to server, "netease_uid" to neteaseUid))

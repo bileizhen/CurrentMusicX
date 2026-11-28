@@ -1074,19 +1074,49 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 }
                 backStack.filter { it.startsWith("kugou/") }.distinct().forEach { route ->
                     entry(route) {
-                        if (route.startsWith("kugou/playlist/") ||
-                            route.startsWith("kugou/user-playlist/") ||
-                            route.startsWith("kugou/rank/") ||
-                            route.startsWith("kugou/album/") ||
-                            route in setOf("kugou/daily", "kugou/new", "kugou/likes")
-                        ) {
-                            val detailVm: LibraryDetailViewModel = viewModel(key = route,
-                                factory = viewModelFactory { LibraryDetailViewModel(container, route) })
-                            LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
-                                play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
-                                playMv = {}, deleted = ::navigateBack, onDialogActive = { playerDialogOpen = it })
-                        } else {
-                            io.github.currencortex.music.feature.kugou.KugouScreen(container, route, ::navigateBack,
+                        when {
+                            route.startsWith("kugou/artist/") && route.endsWith("/bio") -> {
+                                val artistVm: io.github.currencortex.music.feature.artist.ArtistViewModel = viewModel(key = route,
+                                    factory = viewModelFactory {
+                                        io.github.currencortex.music.feature.artist.ArtistViewModel(
+                                            container,
+                                            route.removeSuffix("/bio").substringAfterLast('/').toLongOrNull() ?: 0L,
+                                            kugou = true,
+                                        )
+                                    })
+                                val artistState by artistVm.state.collectAsStateWithLifecycle()
+                                io.github.currencortex.music.feature.artist.ArtistEncyclopedia(artistState, ::navigateBack,
+                                    { artistVm.loadBiography() }, artistVm::loadProfile)
+                            }
+                            route.startsWith("kugou/artist/") -> {
+                                val artistVm: io.github.currencortex.music.feature.artist.ArtistViewModel = viewModel(key = route,
+                                    factory = viewModelFactory {
+                                        io.github.currencortex.music.feature.artist.ArtistViewModel(
+                                            container,
+                                            route.substringAfterLast('/').toLongOrNull() ?: 0L,
+                                            kugou = true,
+                                        )
+                                    })
+                                io.github.currencortex.music.feature.artist.ArtistScreen(artistVm, libraryVm, ::navigateBack, ::navigateLibrary) {
+                                    songs, index -> playWithPermission { container.playerController.playList(songs, index) }
+                                }
+                            }
+                            route.startsWith("kugou/playlist/") ||
+                                route.startsWith("kugou/user-playlist/") ||
+                                route.startsWith("kugou/rank/") ||
+                                route.startsWith("kugou/album/") ||
+                                route.startsWith("kugou/mv/") ||
+                                route in setOf("kugou/daily", "kugou/new", "kugou/likes") -> {
+                                val detailVm: LibraryDetailViewModel = viewModel(key = route,
+                                    factory = viewModelFactory { LibraryDetailViewModel(container, route) })
+                                LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
+                                    play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
+                                    playMv = { mv -> playWithPermission {
+                                        container.playerController.playVideo(mv.toVideoSong())
+                                        navigateLibrary("lib/video")
+                                    } }, deleted = ::navigateBack, onDialogActive = { playerDialogOpen = it })
+                            }
+                            else -> io.github.currencortex.music.feature.kugou.KugouScreen(container, route, ::navigateBack,
                                 ::navigateLibrary, { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
                                 libraryVm = libraryVm)
                         }
@@ -1148,8 +1178,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
                                     play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
                                     playMv = { mv -> playWithPermission {
-                                        container.playerController.playVideo(Song(-mv.id, mv.name, mv.artistName, cover = mv.cover,
-                                            durationMs = mv.duration, mv = mv.id, video = true))
+                                        container.playerController.playVideo(mv.toVideoSong())
                                         navigateLibrary("lib/video")
                                     } }, deleted = ::navigateBack, onDialogActive = { playerDialogOpen = it })
                             }

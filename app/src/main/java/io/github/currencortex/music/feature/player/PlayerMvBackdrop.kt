@@ -76,7 +76,7 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, playing: Boolean, active: 
             .setReadTimeoutMs(20_000)
         DefaultMediaSourceFactory(http)
     }
-    val player = remember(source.referer) {
+    val player = remember(source.referer, source.headers, source.userAgent) {
         ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(mediaSourceFactory)

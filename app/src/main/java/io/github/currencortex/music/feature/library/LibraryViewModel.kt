@@ -415,7 +415,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     private val qqNative = qqPlaylist || qqDaily || qqChart
     private val qqLikedSongs = route == "qq/likes"
     private val kugouNative = route.startsWith("kugou/") && (
-        kind in setOf("playlist", "user-playlist", "rank", "album") ||
+        kind in setOf("playlist", "user-playlist", "rank", "album", "mv") ||
             route in setOf("kugou/daily", "kugou/new", "kugou/likes")
         )
     private val kugouLikedSongs = route == "kugou/likes"
@@ -713,6 +713,9 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                         albums = if (more) previous.albums else it.albums, more = it.more, moreAlbums = if (more) previous.moreAlbums else it.albumTotal > it.albums.size) }
                     "album" -> container.libraryRepository.album(id).let { previous.copy(title = it.name, description = listOf(it.artist, it.description).filter(String::isNotBlank).joinToString("\n"),
                         cover = it.cover, songs = it.songs) }
+                    "mv" if kugouNative -> container.kugou.mvDetail(remotePlaylistId).toMvDto().let {
+                        previous.copy(title = it.name, cover = it.cover, description = listOf(it.artistName, it.desc.orEmpty()).filter(String::isNotBlank).joinToString("\n"), mv = it)
+                    }
                     "mv" -> container.libraryRepository.mv(id).let { previous.copy(title = it.name, cover = it.cover, description = listOf(it.artistName, it.desc.orEmpty()).filter(String::isNotBlank).joinToString("\n"), mv = it) }
                     else -> throw ApiException(ErrorKind.NotFound)
                 }

@@ -98,12 +98,15 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
         }
     }
 }
-@Composable internal fun ArtistAlbumCard(album: Album, modifier: Modifier, navigate: (String) -> Unit) {
-    MusicArtworkCard(album.cover, album.name, albumDate(album), { navigate("lib/album/${album.id}") },
+@Composable internal fun ArtistAlbumCard(album: Album, modifier: Modifier, navigate: (String) -> Unit, kugou: Boolean = false) {
+    MusicArtworkCard(album.cover, album.name, albumDate(album),
+        { navigate(if (kugou) "kugou/album/${album.id}" else "lib/album/${album.id}") },
         modifier.testTag("catalog_entry_${album.id}"), enabled = album.id > 0, pixels = 480)
 }
-@Composable internal fun ArtistAlbumRow(album: Album, navigate: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { navigate("lib/album/${album.id}") }
+@Composable internal fun ArtistAlbumRow(album: Album, navigate: (String) -> Unit, kugou: Boolean = false) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) {
+        navigate(if (kugou) "kugou/album/${album.id}" else "lib/album/${album.id}")
+    }
         .testTag("catalog_entry_${album.id}").padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         MusicCover(album.cover, Modifier.size(88.dp), 240, cornerRadius = 12.dp)
@@ -136,9 +139,12 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
         if (more) Text("类型筛选适用于已加载的专辑", fontSize = 12.sp, color = colors.labelSecondaryVariant)
     }
 }
-@Composable internal fun ArtistMvCard(mv: MvDto, modifier: Modifier, navigate: (String) -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { navigate("lib/mv/${mv.id}") }
-        .testTag("artist_mv_${mv.id}"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+@Composable internal fun ArtistMvCard(mv: MvDto, modifier: Modifier, navigate: (String) -> Unit, kugou: Boolean = false) {
+    val useKugou = kugou || mv.kugou
+    val route = if (useKugou) "kugou/mv/${mv.mvHash.ifBlank { "vid_${mv.id}" }}" else "lib/mv/${mv.id}"
+    val mvTagId = mv.mvHash.ifBlank { mv.id.toString() }
+    Column(modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { navigate(route) }
+        .testTag("artist_mv_$mvTagId"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {
             MusicCover(mv.cover, Modifier.matchParentSize(), 640, cornerRadius = 16.dp)
             Text("MV", Modifier.align(Alignment.TopStart).padding(10.dp).background(Color.Black.copy(alpha = .6f), RoundedCornerShape(6.dp))
