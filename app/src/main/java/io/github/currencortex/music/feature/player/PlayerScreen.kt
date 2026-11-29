@@ -113,9 +113,13 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var mvLoading by remember { mutableStateOf(false) }
     val mvSong = state.song?.takeIf { it.hasMv }
     val mvSongKey = mvSong?.let {
-        if (it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
-            "kugou:${it.kugou?.mvHash.orEmpty()}:${it.mv}"
-        else "ncm:${it.mv}"
+        when (it.musicSource) {
+            io.github.currencortex.music.data.song.MusicSource.KUGOU ->
+                "kugou:${it.kugou?.mvHash.orEmpty()}:${it.mv}"
+            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ->
+                "qq:${it.qqMusic?.mvVid.orEmpty()}:${it.qqMusic?.songId ?: 0L}:${it.mv}"
+            else -> "ncm:${it.mv}"
+        }
     }
     LaunchedEffect(mvBackground, mvSongKey) {
         // 切歌先清空，避免上一首的 MV 继续显示到新地址返回
@@ -127,28 +131,45 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         val ladder = listOf(preferred, 1080, 720, 480, 240).distinct()
         var resolved: PlayerMvSource? = null
         try {
-            if (mvSong.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
-                for (quality in ladder) {
-                    val urls = try { vm.container.kugou.mvSourceForSong(mvSong, quality) }
-                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                    catch (_: Exception) { emptyList() }
-                    if (urls.isNotEmpty()) {
-                        resolved = PlayerMvSource(
-                            urls = urls,
-                            referer = io.github.currencortex.music.data.kugou.KugouProtocol.KUGOU_REFERER,
-                            userAgent = io.github.currencortex.music.data.kugou.KugouProtocol.USER_AGENT,
-                        )
-                        break
+            when (mvSong.musicSource) {
+                io.github.currencortex.music.data.song.MusicSource.KUGOU -> {
+                    for (quality in ladder) {
+                        val urls = try { vm.container.kugou.mvSourceForSong(mvSong, quality) }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { emptyList() }
+                        if (urls.isNotEmpty()) {
+                            resolved = PlayerMvSource(
+                                urls = urls,
+                                referer = io.github.currencortex.music.data.kugou.KugouProtocol.KUGOU_REFERER,
+                                userAgent = io.github.currencortex.music.data.kugou.KugouProtocol.USER_AGENT,
+                            )
+                            break
+                        }
                     }
                 }
-            } else {
-                for (quality in ladder) {
-                    val url = try { vm.container.libraryRepository.mvSource(mvSong.mv, quality) }
-                    catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                    catch (_: Exception) { null }
-                    if (url != null) {
-                        resolved = PlayerMvSource(url, "https://music.163.com/")
-                        break
+                io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> {
+                    for (quality in ladder) {
+                        val urls = try { vm.container.qqMusic.mvSourceForSong(mvSong, quality) }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { emptyList() }
+                        if (urls.isNotEmpty()) {
+                            resolved = PlayerMvSource(
+                                urls = urls,
+                                referer = "https://y.qq.com/",
+                            )
+                            break
+                        }
+                    }
+                }
+                else -> {
+                    for (quality in ladder) {
+                        val url = try { vm.container.libraryRepository.mvSource(mvSong.mv, quality) }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { null }
+                        if (url != null) {
+                            resolved = PlayerMvSource(url, "https://music.163.com/")
+                            break
+                        }
                     }
                 }
             }

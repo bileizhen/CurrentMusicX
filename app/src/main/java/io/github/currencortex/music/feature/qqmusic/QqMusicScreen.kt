@@ -293,14 +293,16 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
             dismiss()
             navigate(qqRoute("comments", song.externalIds.qqMusicId.orEmpty()))
         }, chevron = false)
-        MusicDestinationRow("查看 MV", {
-            dismiss()
-            action {
-                val mvs = repository.songMvs(song)
-                if (mvs.isEmpty()) notice = "这首歌暂时没有 MV"
-                else navigate(qqRoute("mv", mvs.first().id))
-            }
-        }, enabled = !busy, chevron = false)
+        if (song.qqMusic?.mvVid.isNullOrBlank()) {
+            MusicDestinationRow("查看 MV", {
+                dismiss()
+                action {
+                    val mvs = repository.songMvs(song)
+                    if (mvs.isEmpty()) notice = "这首歌暂时没有 MV"
+                    else navigate(qqRoute("mv", mvs.first().id))
+                }
+            }, enabled = !busy, chevron = false)
+        }
     }
     SettingsUiScope {
     MusicPlatformScrollLayout(container, Modifier.fillMaxSize().testTag("qq_music_${route.substringAfterLast('/')}"),

@@ -412,7 +412,8 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     private val qqPlaylist = route in setOf("qq/foryou", "qq/likes", "qq/recent") || kind == "playlist" && route.startsWith("qq/")
     private val qqDaily = route == "qq/daily"
     private val qqChart = kind == "chart" && route.startsWith("qq/")
-    private val qqNative = qqPlaylist || qqDaily || qqChart
+    private val qqMv = kind == "mv" && route.startsWith("qq/")
+    private val qqNative = qqPlaylist || qqDaily || qqChart || qqMv
     private val qqLikedSongs = route == "qq/likes"
     private val kugouNative = route.startsWith("kugou/") && (
         kind in setOf("playlist", "user-playlist", "rank", "album", "mv") ||
@@ -714,6 +715,9 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     "album" -> container.libraryRepository.album(id).let { previous.copy(title = it.name, description = listOf(it.artist, it.description).filter(String::isNotBlank).joinToString("\n"),
                         cover = it.cover, songs = it.songs) }
                     "mv" if kugouNative -> container.kugou.mvDetail(remotePlaylistId).toMvDto().let {
+                        previous.copy(title = it.name, cover = it.cover, description = listOf(it.artistName, it.desc.orEmpty()).filter(String::isNotBlank).joinToString("\n"), mv = it)
+                    }
+                    "mv" if qqMv -> container.qqMusic.mvDetail(remotePlaylistId).toMvDto().let {
                         previous.copy(title = it.name, cover = it.cover, description = listOf(it.artistName, it.desc.orEmpty()).filter(String::isNotBlank).joinToString("\n"), mv = it)
                     }
                     "mv" -> container.libraryRepository.mv(id).let { previous.copy(title = it.name, cover = it.cover, description = listOf(it.artistName, it.desc.orEmpty()).filter(String::isNotBlank).joinToString("\n"), mv = it) }

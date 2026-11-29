@@ -140,9 +140,12 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
     }
 }
 @Composable internal fun ArtistMvCard(mv: MvDto, modifier: Modifier, navigate: (String) -> Unit, kugou: Boolean = false) {
-    val useKugou = kugou || mv.kugou
-    val route = if (useKugou) "kugou/mv/${mv.mvHash.ifBlank { "vid_${mv.id}" }}" else "lib/mv/${mv.id}"
-    val mvTagId = mv.mvHash.ifBlank { mv.id.toString() }
+    val route = when {
+        mv.qqMusic -> "qq/mv/${mv.mvVid.ifBlank { "vid_${mv.id}" }}"
+        kugou || mv.kugou -> "kugou/mv/${mv.mvHash.ifBlank { "vid_${mv.id}" }}"
+        else -> "lib/mv/${mv.id}"
+    }
+    val mvTagId = mv.mvVid.ifBlank { mv.mvHash }.ifBlank { mv.id.toString() }
     Column(modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { navigate(route) }
         .testTag("artist_mv_$mvTagId"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {

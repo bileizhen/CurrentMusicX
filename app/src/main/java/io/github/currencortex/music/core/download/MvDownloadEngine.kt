@@ -52,7 +52,7 @@ class MvDownloadEngine(
             } finally { extractor.release() }
             currentCoroutineContext().ensureActive(); guard()
             progress(SongDownloadProgress("保存到下载文件夹"))
-            val saved = store.save("${SongDownloadNames.base(song.copy(id = song.mv))} - MV ${height}P",
+            val saved = store.save("${SongDownloadNames.base(song.copy(id = song.mv.takeIf { it > 0L } ?: song.id))} - MV ${height}P",
                 listOf(SongDownloadFile(file, "video/mp4")), directory)
             MvDownloadResult(saved, height)
         } finally { folder.deleteRecursively() }
