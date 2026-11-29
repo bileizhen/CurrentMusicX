@@ -109,7 +109,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
             val subtitle = if (pending) "正在提交点歌…" else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
             val subtitleBlock = @Composable {
                 if (subtitle.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (song.mv > 0) Text("MV", fontSize = 9.sp, color = colors.primary,
+                    if (song.hasMv) Text("MV", fontSize = 9.sp, color = colors.primary,
                         modifier = Modifier.background(colors.primary.copy(alpha = .08f)).padding(horizontal = 3.dp, vertical = 1.dp))
                     Text(searchMatchText(subtitle, query, colors.primary.copy(alpha = .8f)), fontSize = 12.sp,
                         color = colors.labelPrimary.copy(alpha = .5f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -184,17 +184,21 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("search_result_original_${song.id}"))
 }
 
-/** Reuses the selected heart destination and the existing playlist picker. */
-@Composable internal fun SearchResultLibraryActions(vm: LibraryViewModel, song: Song, showLike: Boolean = true) {
+/** Reuses the selected heart destination; the list button appends the song to the play queue. */
+@Composable internal fun SearchResultLibraryActions(vm: LibraryViewModel, song: Song, showLike: Boolean = true,
+    onAddToQueue: (Song) -> Unit) {
     val statuses by vm.statuses.collectAsStateWithLifecycle()
     val nativeLikes by vm.container.neteaseSongActions.likedState.collectAsStateWithLifecycle()
     val qqLikes by vm.container.qqMusic.likedState.collectAsStateWithLifecycle()
     val qqKnownLikes by vm.container.qqMusic.knownLikeState.collectAsStateWithLifecycle()
     val qqAccount by vm.container.qqMusic.state.collectAsStateWithLifecycle()
+    val kugouLikes by vm.container.kugou.likedState.collectAsStateWithLifecycle()
+    val kugouKnownLikes by vm.container.kugou.knownLikeState.collectAsStateWithLifecycle()
+    val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
     val liking by vm.primaryLikeBusy.collectAsStateWithLifecycle()
-    val busy by vm.busy.collectAsStateWithLifecycle()
     val liked = when {
         song.musicSource == MusicSource.QQ_MUSIC -> song.id in qqLikes
+        song.musicSource == MusicSource.KUGOU -> song.id in kugouLikes
         song.musicSource == MusicSource.NETEASE ->
             io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in nativeLikes
         else -> statuses[song.id]?.liked == true
@@ -202,17 +206,19 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     if (showLike) {
         val qqStateUnknown = song.musicSource == MusicSource.QQ_MUSIC && qqAccount.loggedIn &&
             song.id !in qqKnownLikes
-        val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.NETEASE) &&
+        val kugouStateUnknown = song.musicSource == MusicSource.KUGOU && kugouAccount.loggedIn &&
+            song.id !in kugouKnownLikes
+        val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.NETEASE) &&
             statuses[song.id]?.pending == true
         SearchResultIconAction(if (liked) Icons.Default.Favorite else MusicIcons.Heart,
             if (liked) "取消喜欢：${song.name}" else "喜欢：${song.name}",
             Modifier.testTag("search_like_${song.id}").semantics { stateDescription = if (liked) "已喜欢" else "未喜欢" },
             enabled = !liking && !pending, accent = liked, grouped = true) {
-                vm.togglePrimaryLike(song, desiredLiked = true.takeIf { qqStateUnknown })
+                vm.togglePrimaryLike(song, desiredLiked = true.takeIf { qqStateUnknown || kugouStateUnknown })
             }
     }
-    SearchResultIconAction(playlistAddIcon, "加入歌单：${song.name}", Modifier.testTag("search_playlist_${song.id}"),
-        enabled = !busy, grouped = true) { vm.choosePlaylist(song) }
+    SearchResultIconAction(playlistAddIcon, "添加到播放列表：${song.name}", Modifier.testTag("search_playlist_${song.id}"),
+        grouped = true) { onAddToQueue(song) }
 }
 
 @Composable internal fun SearchResultsToolbar(count: Int, total: Int, onPlayAll: () -> Unit, onQueueAll: () -> Unit) {

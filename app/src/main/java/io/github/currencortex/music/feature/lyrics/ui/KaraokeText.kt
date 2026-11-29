@@ -48,7 +48,8 @@ import androidx.compose.ui.text.style.TextAlign
     prewarmGlow: Boolean = false, monet: Boolean = false,
     smokeColors: LyricsSmokeColors? = null, smokeFlight: (() -> LyricsSmokeFlight?)? = null,
     particleColors: LyricsSmokeColors? = null, particleExitAt: Long? = null,
-    wordLiftReturns: Boolean = false, alignFirstBaseline: Boolean = false) {
+    wordLiftReturns: Boolean = false, alignFirstBaseline: Boolean = false,
+    rhythmGlow: State<Float>? = null) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -125,9 +126,9 @@ import androidx.compose.ui.text.style.TextAlign
         val glyphs = remember(geometry) { geometry.flatMap { it.glyphs } }
         val liftedInk = remember(glyphs) { Path().apply { glyphs.forEach { addRect(it.box) } } }
         val lifts = remember(glyphs) { FloatArray(glyphs.size) }
-        val glowWeights = remember(words, line.roles, monet) { words.map {
-            if (monet) { if (it.endTimeMs > it.startTimeMs) 1f else 0f } else lyricGlowWeight(it, line.roles)
-        } }
+        val glowWeights = remember(line.text, words, line.roles, monet) {
+            lyricWordGlowWeights(line.text, words, line.roles, monet)
+        }
         val wordGlows = remember(words) { FloatArray(words.size) }
         val glowTimed = glow && safeRaster && line.words.isNotEmpty() && glowWeights.any { it > 0f }
         val glowLine = untimedLineGlow && safeRaster && line.words.isEmpty() && !forceLineAnimation
@@ -198,7 +199,7 @@ import androidx.compose.ui.text.style.TextAlign
             if (monet) raster.wideGlyphHalo(it.box).first.let { wide -> if (prepareDrawResources) raster.prepareForDrawing(wide) }
         }
         val monetSweeps = if (monet && safeRaster) remember(rasters, color) { rasters.map { MonetSweepInk(it.ink, color) } } else emptyList()
-        val monetHalo = if (monet && glowTimed) remember(raster, glyphs, glowColor) {
+        val monetHalo = if (monet && glowTimed) remember(raster, glyphs, glowColor, glowWeights) {
             MonetHaloInk(glyphs.filter { glowWeights[it.wordIndex] > 0f }.flatMap { glyph -> listOf(
                 glyph.wordIndex to raster.glyphHalo(glyph.box),
                 glyph.wordIndex to raster.wideGlyphHalo(glyph.box)) }, glowColor)
@@ -251,9 +252,12 @@ import androidx.compose.ui.text.style.TextAlign
                     val softness = monetSweepSoftness(size * density.fontScale) * density.density
                     val base = baseOpacity?.value ?: .34f
                     if (monetHalo != null) {
+                        // Read the envelope only while this row is the sung one; future and
+                        // finished rows stay static, so they must not observe the state.
+                        val rhythmScale = if (phase == 1) rhythmGlow?.value?.let { .86f + .14f * it } ?: 1f else 1f
                         words.forEachIndexed { index, word ->
                             wordGlows[index] = if (glowWeights[index] > 0f)
-                                monetGlow(now, word.startTimeMs, word.endTimeMs, line.endTimeMs) else 0f
+                                monetGlow(now, word.startTimeMs, word.endTimeMs, line.endTimeMs) * rhythmScale else 0f
                         }
                         monetHalo.draw(this, wordGlows)
                     }
@@ -311,7 +315,8 @@ import androidx.compose.ui.text.style.TextAlign
                         wordGlows[index] = glowWeights[index] * lyricGlowStrength(now, word.startTimeMs, word.endTimeMs)
                     }
                     glyphs.forEachIndexed { index, glyph ->
-                        val intensity = wordGlows[glyph.wordIndex] * glowAlpha
+                        val intensity = wordGlows[glyph.wordIndex] * glowAlpha *
+                            (1f + .16f * (rhythmGlow?.value ?: 0f))
                         if (intensity <= .001f) return@forEachIndexed
                         val shape = geometry[glyph.wordIndex]
                         val progress = LyricsSynchronizer.wordProgress(words[glyph.wordIndex], now)

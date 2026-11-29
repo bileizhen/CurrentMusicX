@@ -34,21 +34,26 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable fun MvDetailScreen(state: LibraryDetailState, container: AppContainer, onBack: () -> Unit,
     onPlay: (MvDto) -> Unit, onArtist: (Long) -> Unit, onRefresh: () -> Unit,
-    onDialogActive: (Boolean) -> Unit = {}) {
+    onDialogActive: (Boolean) -> Unit = {}, onQqArtist: (String) -> Unit = {}) {
     val mv = state.mv
-    val song = remember(mv) { mv?.let { Song(-it.id, it.name, it.artistName, cover = it.cover,
-        durationMs = it.duration, mv = it.id, video = true) } }
-    var download by rememberSaveable(mv?.id) { mutableStateOf(false) }
+    val mvKey = mv?.videoKey()
+    val song = remember(mv) { mv?.toVideoSong() }
+    var download by rememberSaveable(mvKey) { mutableStateOf(false) }
     val dialogCallback by rememberUpdatedState(onDialogActive)
     LaunchedEffect(download) { dialogCallback(download) }
     DisposableEffect(Unit) { onDispose { dialogCallback(false) } }
     val downloadLabel = if (song != null) {
-        val work by remember(song.mv) { container.mvDownloads.observe(song) }.collectAsStateWithLifecycle(emptyList())
+        val work by remember(song.mv, song.musicSource, song.kugou?.mvHash, song.qqMusic?.mvVid) { container.mvDownloads.observe(song) }.collectAsStateWithLifecycle(emptyList())
         work.lastOrNull().mvLabel()
     } else "下载 MV"
     MusicPullToRefresh(state.loading || state.refreshing, onRefresh, Modifier.fillMaxSize()) {
         MvDetailContent(state, downloadLabel, onBack, { mv?.let(onPlay) }, { download = true },
-            { mv?.artistId?.takeIf { it > 0 }?.let(onArtist) }, onRefresh)
+            {
+                mv?.let {
+                    if (it.qqMusic) it.artistMid.takeIf(String::isNotBlank)?.let(onQqArtist)
+                    else it.artistId.takeIf { id -> id > 0 }?.let(onArtist)
+                }
+            }, onRefresh)
     }
     if (download && song != null) MvDownloadDialog(song, container) { download = false }
 }
@@ -114,15 +119,17 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable private fun MvDetailInfo(mv: MvDto, downloadLabel: String, onPlay: () -> Unit,
     onDownload: () -> Unit, onArtist: () -> Unit, modifier: Modifier) {
     val colors = COUITheme.colorScheme
-    var expanded by rememberSaveable(mv.id) { mutableStateOf(false) }
-    var overflows by remember(mv.id) { mutableStateOf(false) }
+    val mvKey = mv.videoKey()
+    var expanded by rememberSaveable(mvKey) { mutableStateOf(false) }
+    var overflows by remember(mvKey) { mutableStateOf(false) }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(mv.name.ifBlank { "音乐视频" }, fontSize = 28.sp, fontWeight = FontWeight.SemiBold, lineHeight = 35.sp)
+        val canOpenArtist = if (mv.qqMusic) mv.artistMid.isNotBlank() else mv.artistId > 0
         if (mv.artistName.isNotBlank()) Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
-            .clickable(enabled = mv.artistId > 0, role = Role.Button, onClick = onArtist).testTag("mv_detail_artist"),
+            .clickable(enabled = canOpenArtist, role = Role.Button, onClick = onArtist).testTag("mv_detail_artist"),
             verticalAlignment = Alignment.CenterVertically) {
             Text(mv.artistName, Modifier.weight(1f, fill = false), fontSize = 15.sp, color = colors.labelPrimary.copy(alpha = .6f))
-            if (mv.artistId > 0) Text("›", Modifier.padding(start = 8.dp), fontSize = 20.sp, color = colors.labelPrimary.copy(alpha = .4f))
+            if (canOpenArtist) Text("›", Modifier.padding(start = 8.dp), fontSize = 20.sp, color = colors.labelPrimary.copy(alpha = .4f))
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton("播放 MV", onPlay, Modifier.weight(1f).testTag("play_mv"),

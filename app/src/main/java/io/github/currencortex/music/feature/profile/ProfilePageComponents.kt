@@ -9,11 +9,12 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,30 +81,42 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 /** Category title plus one COUI card group; the group draws the rows' corners and dividers. */
-@Composable private fun ProfileCardGroup(title: String, content: @Composable () -> Unit) {
+@Composable internal fun ProfileCardGroup(title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         PreferenceCategory(title = title, marginStartType = PreferenceCategoryMarginStartType.Small)
-        Card(Modifier.fillMaxWidth()) { content() }
+        Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) { content() }
     }
 }
 
 @Composable internal fun ProfileLibrarySection(navigate: (String) -> Unit, platform: MusicPlatform = MusicPlatform.NETEASE,
     showLikes: Boolean = true) {
     val qq = platform == MusicPlatform.QQ_MUSIC
+    val kugou = platform == MusicPlatform.KUGOU
     val colors = COUITheme.colorScheme
     ProfileCardGroup("我的音乐") {
         CardListGroup {
             if (showLikes) item {
                 ProfileDestination("我喜欢", "收藏的歌曲", COUIIcons.Favorites, "open_likes", iconColor = colors.red) {
-                    navigate(if (qq) "qq/likes" else "lib/likes")
+                    navigate(when { kugou -> "kugou/likes"; qq -> "qq/likes"; else -> "lib/likes" })
                 }
             }
             item {
                 ProfileDestination("歌单", "创建与收藏的歌单", COUIIcons.Playlist, "open_playlists", iconColor = colors.blue) {
-                    navigate(if (qq) "qq/playlists" else "lib/playlists")
+                    navigate(when { kugou -> "kugou/playlists"; qq -> "qq/playlists"; else -> "lib/playlists" })
                 }
             }
-            if (qq) item {
+            if (kugou) {
+                item {
+                    ProfileDestination("每日推荐", "酷狗每日专属推荐", COUIIcons.Recent, "open_kugou_daily", iconColor = colors.green) {
+                        navigate("kugou/daily")
+                    }
+                }
+                item {
+                    ProfileDestination("排行榜", "酷狗音乐热门榜单", COUIIcons.Playlist, "open_kugou_ranks", iconColor = colors.orange) {
+                        navigate("kugou/ranks")
+                    }
+                }
+            } else if (qq) item {
                 ProfileDestination("本周常听", "本周播放次数最多的歌曲", COUIIcons.Recent, "open_recent", iconColor = colors.green) {
                     navigate("qq/recent")
                 }
@@ -116,7 +129,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }
             }
             item {
-                ProfileDestination("听歌时长", if (qq) "本机与 QQ 音乐听歌足迹" else "本机与网易云听歌足迹",
+                ProfileDestination("听歌时长", when {
+                    kugou -> "本机听歌足迹"
+                    qq -> "本机与 QQ 音乐听歌足迹"
+                    else -> "本机与网易云听歌足迹"
+                },
                     COUIIcons.Stopwatch, "open_listening", iconColor = colors.azure) { navigate("user/listening") }
             }
             item {
@@ -130,10 +147,17 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /** Account rows live on the account page opened from settings; services stay here. */
 @Composable internal fun ProfileServicesSection(navigate: (String) -> Unit, tasks: Boolean,
     navidromeConfigured: Boolean = false, embyConfigured: Boolean = false,
-    platform: MusicPlatform = MusicPlatform.NETEASE, qqBound: Boolean = false) {
+    platform: MusicPlatform = MusicPlatform.NETEASE, qqBound: Boolean = false, kugouBound: Boolean = false) {
     val colors = COUITheme.colorScheme
     ProfileCardGroup("音乐服务") {
         CardListGroup {
+            if (platform == MusicPlatform.KUGOU) {
+                item {
+                    ProfileDestination(if (kugouBound) "酷狗音乐账号" else "登录酷狗音乐",
+                        if (kugouBound) "已连接，管理个人歌单、喜欢与 VIP 权益" else "登录后访问云歌单、我喜欢与 VIP 曲库",
+                        COUIIcons.ContactsCircle, "open_kugou_binding", iconColor = colors.blue) { navigate("kugou/account") }
+                }
+            }
             if (platform == MusicPlatform.QQ_MUSIC) {
                 item {
                     ProfileDestination(if (qqBound) "QQ 音乐账号" else "登录 QQ 音乐",
@@ -184,41 +208,87 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun ProfileStatsBlock(stats: ProfileStats, likesLabel: String = "点赞",
     likesValue: String = "${stats.likes}", onLikes: (() -> Unit)? = null, onListening: (() -> Unit)? = null) {
-    val muted = COUITheme.colorScheme.labelSecondaryVariant
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp).testTag("profile_stats"),
+    val colors = COUITheme.colorScheme
+    val muted = colors.labelSecondaryVariant
+    Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 18.dp).testTag("profile_stats"),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf(Triple(likesLabel, likesValue, onLikes), Triple("收藏", "${stats.favs}", null),
-                Triple("歌单", "${stats.playlists}", null)).forEach { (label, value, action) ->
-                Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}
+        val entries = listOf(Triple(likesLabel, likesValue, onLikes), Triple("收藏", "${stats.favs}", null),
+            Triple("歌单", "${stats.playlists}", null))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            entries.forEachIndexed { index, (label, value, action) ->
+                if (index > 0) Box(
+                    Modifier.width(0.5.dp).height(26.dp).background(colors.divider.copy(alpha = 0.55f)),
+                )
+                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).semantics(mergeDescendants = true) {}
                     .then(if (action != null) Modifier.clickable(role = Role.Button, onClick = action)
-                        .testTag("profile_platform_likes") else Modifier),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(value, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold)
+                        .testTag("profile_platform_likes") else Modifier)
+                    .padding(vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(value, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary)
                     Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = muted)
                 }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = if (maxWidth >= 280.dp * LocalDensity.current.fontScale + 10.dp) 2 else 1
-        FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns,
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val tile = Modifier.weight(1f).background(COUITheme.colorScheme.labelPrimary.copy(alpha = .035f), RoundedCornerShape(16.dp))
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-            Column(tile, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("听歌天数", fontSize = 12.sp, lineHeight = 16.sp, color = muted)
-                Text("${stats.playDays} 天", fontSize = 15.sp, lineHeight = 20.sp)
-            }
-            Column(tile.then(onListening?.let { Modifier.clickable(role = Role.Button, onClick = it).testTag("profile_listening_duration") }
-                ?: Modifier), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text("听歌时长", fontSize = 12.sp, lineHeight = 16.sp, color = muted)
-                Text(listeningDuration(stats.listenMs), fontSize = 15.sp, lineHeight = 20.sp)
-            }
+        val tileShape = RoundedCornerShape(14.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ProfileStatTile(
+                label = "听歌天数",
+                value = "${stats.playDays} 天",
+                shape = tileShape,
+            )
+            ProfileStatTile(
+                label = "听歌时长",
+                value = listeningDuration(stats.listenMs),
+                shape = tileShape,
+                onClick = onListening,
+                tag = "profile_listening_duration",
+            )
         }
-        }
+    }
+}
+
+@Composable
+private fun RowScope.ProfileStatTile(
+    label: String,
+    value: String,
+    shape: RoundedCornerShape,
+    onClick: (() -> Unit)? = null,
+    tag: String? = null,
+) {
+    val colors = COUITheme.colorScheme
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .clip(shape)
+            .background(colors.fillThin)
+            .semantics(mergeDescendants = true) {}
+            .then(
+                onClick?.let {
+                    Modifier
+                        .clickable(role = Role.Button, onClick = it)
+                        .then(if (tag != null) Modifier.testTag(tag) else Modifier)
+                } ?: Modifier,
+            )
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = colors.labelSecondaryVariant)
+        Text(
+            value,
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.labelPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

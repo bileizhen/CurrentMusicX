@@ -40,8 +40,11 @@ import java.time.format.DateTimeFormatter
                         Text(artist?.name ?: "艺人", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
                         if (!artist?.description.isNullOrBlank()) Text(artist.description, fontSize = 13.sp,
                             color = COUITheme.colorScheme.labelSecondaryVariant)
-                        state.fans?.let { Text("${artistCount(it.fans)} 粉丝 · ${artistCount(it.follows)} 关注", fontSize = 13.sp,
-                            color = COUITheme.colorScheme.labelSecondaryVariant) }
+                        state.fans?.let {
+                            val summary = if (it.follows > 0) "${artistCount(it.fans)} 粉丝 · ${artistCount(it.follows)} 关注"
+                            else "${artistCount(it.fans)} 粉丝"
+                            Text(summary, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                        }
                     }
                 }
             }

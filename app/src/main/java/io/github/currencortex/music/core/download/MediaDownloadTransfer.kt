@@ -11,8 +11,20 @@ import kotlin.coroutines.resumeWithException
 /** Bounded streaming transfer; cancellation also aborts a blocked network read. */
 internal class MediaDownloadTransfer(private val http: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()) {
-    suspend fun fetch(url: String, target: File, limit: Long, progress: suspend (Long, Long) -> Unit) {
-        val call = http.newCall(Request.Builder().url(url).header("Accept-Encoding", "identity").build())
+    suspend fun fetch(url: String, target: File, limit: Long, progress: suspend (Long, Long) -> Unit) =
+        fetch(url, target, limit, emptyMap(), progress)
+
+    suspend fun fetch(
+        url: String,
+        target: File,
+        limit: Long,
+        headers: Map<String, String>,
+        progress: suspend (Long, Long) -> Unit,
+    ) {
+        val request = Request.Builder().url(url).header("Accept-Encoding", "identity").apply {
+            headers.forEach { (key, value) -> header(key, value) }
+        }.build()
+        val call = http.newCall(request)
         val response = suspendCancellableCoroutine<Response> { continuation ->
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="notification_player_title">#16181D</color>
+    <color name="notification_player_subtitle">#606570</color>
+    <color name="notification_player_caption">#848A96</color>
+    <color name="notification_player_icon">#22262E</color>
+    <color name="notification_player_play_pill">#14000000</color>
+    <color name="notification_player_cover_bg">#12000000</color>
+    <color name="notification_player_favorite_active">#E53935</color>
+</resources>

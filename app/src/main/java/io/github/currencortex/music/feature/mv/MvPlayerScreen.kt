@@ -62,7 +62,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val originalOrientation = rememberSaveable { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     var download by rememberSaveable { mutableStateOf(false) }
     var quality by rememberSaveable { mutableStateOf(false) }
-    val items by remember(song.mv) { container.mvDownloads.observe(song) }.collectAsStateWithLifecycle(emptyList())
+    val items by remember(song.mv, song.musicSource, song.kugou?.mvHash, song.qqMusic?.mvVid) { container.mvDownloads.observe(song) }.collectAsStateWithLifecycle(emptyList())
     val info = items.lastOrNull()
     val controller = container.playerController
     val lifecycle = LocalLifecycleOwner.current.lifecycle

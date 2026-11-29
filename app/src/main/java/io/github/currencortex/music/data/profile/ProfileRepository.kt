@@ -6,8 +6,20 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import java.io.File
 import java.util.Base64
+
+internal const val PROFILE_BANNER_LIMIT = 1024 * 1024
+internal const val PROFILE_BANNER_ORIGINAL_IMAGE_LIMIT = 32L * 1024 * 1024
+internal val losslessBannerImageTypes = setOf("image/jpeg", "image/png", "image/webp")
+internal const val PROFILE_BANNER_VIDEO_LIMIT = 16L * 1024 * 1024
+internal const val PROFILE_BANNER_VIDEO_MAX_DIMENSION = 3840
+internal const val PROFILE_BANNER_VIDEO_MAX_PIXELS = 8_294_400L
+private val profileBannerPath = Regex("/users/([0-9]+)/banner\\?v=([0-9a-f]{24})")
+
+@Serializable data class ProfileBannerUpload(val bannerUrl: String, val bannerType: String = "")
 
 class ProfileRepository(private val api: ApiClient, private val avatarCache: AvatarCache? = null,
     private val session: () -> RequestSession) {
@@ -15,6 +27,7 @@ class ProfileRepository(private val api: ApiClient, private val avatarCache: Ava
     val scales = MutableStateFlow<Map<String, Double>>(emptyMap())
     val avatarVersions = MutableStateFlow(avatarCache?.versions.orEmpty())
     private val avatarMutex = Mutex()
+    private val bannerMutex = Mutex()
     private suspend fun own(expected: RequestSession) = api.decode<ProfileUser>(
         api.request("GET", "auth/me", authenticated = true, expectedSession = expected))
     suspend fun me() = own(session())
@@ -39,6 +52,67 @@ class ProfileRepository(private val api: ApiClient, private val avatarCache: Ava
     }
     suspend fun avatar(bytes: ByteArray, expected: RequestSession = session(), previousAvatar: String = ""): ProfileUser =
         avatarMutex.withLock { uploadAvatar(bytes, expected, previousAvatar) }
+
+    suspend fun banner(bytes: ByteArray?, expected: RequestSession): String =
+        bannerMutex.withLock { uploadBanner(bytes, expected).bannerUrl }
+
+    suspend fun bannerUpload(bytes: ByteArray?, expected: RequestSession): ProfileBannerUpload =
+        bannerMutex.withLock { uploadBanner(bytes, expected) }
+
+    suspend fun bannerVideo(file: File, contentType: String, expected: RequestSession): ProfileBannerUpload =
+        bannerMutex.withLock {
+            require(file.isFile && file.length() in 1L..PROFILE_BANNER_VIDEO_LIMIT)
+            require(contentType in setOf("video/mp4", "video/quicktime"))
+            uploadBannerMedia(file, contentType, expected)
+        }
+
+    internal suspend fun bannerLosslessImage(
+        file: File,
+        contentType: String,
+        crop: BannerPixelCrop,
+        expected: RequestSession,
+    ): ProfileBannerUpload = bannerMutex.withLock {
+        require(file.isFile && file.length() in 1L..PROFILE_BANNER_ORIGINAL_IMAGE_LIMIT)
+        require(contentType in losslessBannerImageTypes)
+        uploadBannerMedia(file, contentType, expected, "${crop.left},${crop.top},${crop.width},${crop.height}")
+    }
+
+    private suspend fun uploadBannerMedia(
+        file: File,
+        contentType: String,
+        expected: RequestSession,
+        crop: String? = null,
+    ): ProfileBannerUpload {
+        val result = api.decode<ProfileBannerUpload>(api.uploadProfileBannerMedia(expected, file, contentType, crop))
+        revision.update { it + 1 }
+        return result
+    }
+
+    suspend fun bannerIfDefault(bytes: ByteArray, expected: RequestSession, accountId: Long,
+        stillAllowed: () -> Boolean): String? = bannerMutex.withLock {
+        if (!stillAllowed()) return@withLock null
+        val current = own(expected)
+        if (current.id != accountId || current.bannerUrl.isNotBlank() || !stillAllowed()) return@withLock null
+        uploadBanner(bytes, expected).bannerUrl
+    }
+
+    private suspend fun uploadBanner(bytes: ByteArray?, expected: RequestSession): ProfileBannerUpload {
+        val body = bytes?.let {
+            require(it.isNotEmpty() && it.size <= PROFILE_BANNER_LIMIT)
+            buildJsonObject { put("data", Base64.getEncoder().encodeToString(it)) }
+        }
+        val result = api.decode<ProfileBannerUpload>(api.request(if (body == null) "DELETE" else "PUT", "profile/banner",
+            body = body, authenticated = true, expectedSession = expected, retryConnection = false))
+        revision.update { it + 1 }
+        return result
+    }
+
+    fun bannerImageUrl(server: String, user: ProfileUser): String? {
+        val path = profileBannerPath.matchEntire(user.bannerUrl) ?: return null
+        if (path.groupValues[1].toLongOrNull() != user.id) return null
+        return ServerUrl.endpoint(api.routeServer(server), "users/${user.id}/banner",
+            mapOf("v" to path.groupValues[2])).toString()
+    }
 
     suspend fun avatarIfDefault(bytes: ByteArray, expected: RequestSession, accountId: Long,
         stillAllowed: () -> Boolean): ProfileUser? = avatarMutex.withLock {

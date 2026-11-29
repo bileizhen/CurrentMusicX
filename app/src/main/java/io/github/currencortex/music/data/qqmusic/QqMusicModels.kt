@@ -1,8 +1,9 @@
 package io.github.currencortex.music.data.qqmusic
 
+import io.github.currencortex.music.data.library.Daily
+import io.github.currencortex.music.data.library.MvDto
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.song.Song
-import io.github.currencortex.music.data.library.Daily
 
 data class QqAccountState(val loggedIn: Boolean = false, val nickname: String = "", val avatar: String = "",
     val uin: String = "", val revision: Long = 0)
@@ -55,6 +56,9 @@ data class QqArtistDetail(
     val hasMoreSongs: Boolean = false,
     val hasMoreAlbums: Boolean = false,
     val albumsFailed: Boolean = false,
+    val mvs: List<MvDto> = emptyList(),
+    val hasMoreMvs: Boolean = false,
+    val mvsFailed: Boolean = false,
 )
 data class QqAlbumDetail(
     val mid: String,
@@ -88,4 +92,71 @@ data class QqListeningRankPage(
     val entries: List<QqListeningRankEntry> = emptyList(),
     val from: String = "",
     val token: String = "",
+)
+
+/** A top-3 preview row bundled with a chart card in the rank hall (GetAll.song). */
+data class QqChartSong(val rank: Int, val title: String, val singer: String = "", val cover: String = "")
+data class QqChart(
+    val id: String,
+    val name: String,
+    val cover: String = "",
+    val logo: String = "",
+    val headerCover: String = "",
+    val intro: String = "",
+    val updateTips: String = "",
+    val updateTime: String = "",
+    val period: String = "",
+    val listenNum: Long = 0,
+    val total: Int = 0,
+    val cornerMark: Int = 0,
+    val cardStyle: Int = 0,
+    val previews: List<QqChartSong> = emptyList(),
+)
+/** Rank hall section: type 0 is the full-width 巅峰榜 list, 1 is a grid, 2 scrolls sideways. */
+data class QqChartGroup(val id: Int, val name: String, val type: Int = 0, val charts: List<QqChart> = emptyList())
+/** rankType mirrors QQ's RankType enum: 1 up, 2 down, 3 re-entry, 4 new, 6 percentage. */
+data class QqChartEntry(val song: Song, val rank: Int = 0, val rankType: Int = 0, val rankValue: String = "")
+data class QqChartDetail(
+    val chart: QqChart,
+    val entries: List<QqChartEntry> = emptyList(),
+    val total: Int = 0,
+)
+data class QqDynamicCoverUrls(
+    val videoUrl: String,
+    val squareUrl: String? = null,
+    val tallUrl: String? = null,
+)
+data class QqMvDetail(
+    val id: Long = 0L,
+    val vid: String = "",
+    val gmid: String = "",
+    val name: String = "",
+    val cover: String = "",
+    val artistName: String = "",
+    val artistId: Long = 0L,
+    val artistMid: String = "",
+    val desc: String = "",
+    val durationMs: Long = 0L,
+    val publishDate: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val aspectState: Int = 0,
+) {
+    fun toMvDto(): MvDto = MvDto(
+        id = id,
+        name = name,
+        cover = cover,
+        artistName = artistName,
+        artistId = artistId,
+        desc = desc.takeIf(String::isNotBlank),
+        duration = durationMs,
+        artistMid = artistMid,
+        mvVid = vid.ifBlank { gmid },
+        qqMusic = true,
+    )
+}
+data class QqMvPage(
+    val mvs: List<MvDto> = emptyList(),
+    val total: Int = 0,
+    val hasMore: Boolean = false,
 )

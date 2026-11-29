@@ -1,12 +1,14 @@
 package io.github.currencortex.music.feature.profile
 
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.R
 import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.profile.*
 import io.github.currencortex.music.data.settings.MusicPlatform
@@ -15,6 +17,8 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.SocketTimeoutException
 
 data class ProfileState(val loading: Boolean = false, val profile: ProfileDto? = null, val error: String? = null,
     val sectionErrors: List<String> = emptyList())
@@ -23,9 +27,18 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
     val platformLikedCount = MutableStateFlow<Int?>(null)
     val busy = MutableStateFlow(false)
     val passwordCodeUntil = MutableStateFlow(0L)
+    internal sealed interface BannerDraft {
+        data class Image(val uri: Uri, val original: LosslessBannerImage?, val policy: BannerUploadPolicy) : BannerDraft
+        data class Video(val uri: Uri, val info: BannerVideoInfo, val policy: BannerUploadPolicy) : BannerDraft
+    }
+
     val message = MutableStateFlow<String?>(null)
     val dialog = MutableStateFlow<String?>(null)
     val avatar = MutableStateFlow<Uri?>(null)
+    internal val bannerDraft = MutableStateFlow<BannerDraft?>(null)
+    val bannerStatus = MutableStateFlow<String?>(null)
+    private var bannerOwner: RequestSession? = null
+    private var bannerInspectJob: kotlinx.coroutines.Job? = null
     private val refresh = MutableStateFlow(0)
     private var platformLikesGeneration = 0L
     private fun session() = RequestSession(container.accountRepository.server, container.accountRepository.token)
@@ -38,10 +51,11 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                     .distinctUntilChanged(),
                 container.neteaseSessions.state.map { it.revision }.distinctUntilChanged(),
                 container.qqMusic.state.map { it.revision }.distinctUntilChanged(),
-            ) { _, _, _, _ -> Unit }.collectLatest { refreshPlatformLikes(clear = true) }
+                container.kugou.state.map { it.revision }.distinctUntilChanged(),
+            ) { _, _, _, _, _ -> Unit }.collectLatest { refreshPlatformLikes(clear = true) }
         }
         if (userId == null) viewModelScope.launch {
-            combine(container.neteaseSongActions.revision, container.qqMusic.likedState) { _, _ -> Unit }
+            combine(container.neteaseSongActions.revision, container.qqMusic.likedState, container.kugou.likedState) { _, _, _ -> Unit }
                 .drop(1).collectLatest { refreshPlatformLikes() }
         }
         viewModelScope.launch {
@@ -59,7 +73,11 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                 container.musicSettings.state.map { it.server }.distinctUntilChanged(), container.profileRepository.revision, refresh)
                 { _, _, _, _ -> Unit }
                 .combine(libraryChanges) { _, _ -> Unit }
-                .collectLatest { state.value = ProfileState(); load() }
+                .collectLatest {
+                    if (bannerOwner != null && bannerOwner != session()) dismissBanner()
+                    state.value = ProfileState()
+                    load()
+                }
         }
     }
     fun reload() { refresh.update { it + 1 } }
@@ -91,6 +109,7 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
         val accountId = container.accountRepository.state.value.account?.id
         val binding = container.bindingRepository.state.value?.let { "${it.bound}:${it.stale}:${it.profile?.uid}" }
         val qqRevision = container.qqMusic.state.value.revision
+        val kugouRevision = container.kugou.state.value.revision
         val generation = ++platformLikesGeneration
         if (clear) platformLikedCount.value = null
         val result = appResult {
@@ -100,13 +119,18 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                     if (!container.qqMusic.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
                     container.qqMusic.likedSongCount()
                 }
+                MusicPlatform.KUGOU -> {
+                    if (!container.kugou.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
+                    container.kugou.likedSongCount()
+                }
             }
         }
         if (generation == platformLikesGeneration &&
             platform == container.musicSettings.state.value.musicPlatform &&
             accountId == container.accountRepository.state.value.account?.id &&
             binding == container.bindingRepository.state.value?.let { "${it.bound}:${it.stale}:${it.profile?.uid}" } &&
-            qqRevision == container.qqMusic.state.value.revision) {
+            qqRevision == container.qqMusic.state.value.revision &&
+            kugouRevision == container.kugou.state.value.revision) {
             platformLikedCount.value = (result as? AppResult.Success)?.value
         }
     }
@@ -137,12 +161,12 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
     }
     private fun io.github.currencortex.music.data.song.Song.dto() = io.github.currencortex.music.data.song.SongDto(
         id, name, artists, album, cover, durationMs, mv = mv, artistIds = artistIds)
-    fun action(success: String, block: suspend () -> Unit) {
+    fun action(success: String?, block: suspend () -> Unit) {
         if (busy.value) return
         busy.value = true
         viewModelScope.launch {
             try { when (val r = appResult { block() }) {
-                is AppResult.Success -> message.value = success
+                is AppResult.Success -> if (success != null) message.value = success
                 is AppResult.Failure -> container.errorNotices.show(r.message)
             } } finally { busy.value = false }
         }
@@ -162,6 +186,205 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
         val bytes = withContext(Dispatchers.IO) { avatarBytes(resolver, uri, crop) }
         if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
         applyUser(container.profileRepository.avatar(bytes, expected, previousAvatar), expected)
+    }
+
+    fun beginBannerPick(): Boolean {
+        val expected = session()
+        if (userId != null || busy.value || expected.token.isNullOrBlank() || state.value.profile == null) return false
+        bannerInspectJob?.cancel()
+        bannerOwner = expected
+        bannerDraft.value = null
+        bannerStatus.value = null
+        return true
+    }
+
+    fun editBanner(uri: Uri?, context: android.content.Context) {
+        val expected = bannerOwner ?: return
+        if (uri == null || expected != session() || busy.value) {
+            dismissBanner()
+            return
+        }
+        val appContext = context.applicationContext
+        val profileUser = state.value.profile?.user
+        val account = container.accountRepository.state.value.account
+        val role = if (profileUser != null) profileUser.role else account?.let {
+            userRole(it.isAdmin, it.isSuper, it.isOwner)
+        }
+        val policy = BannerUploadPolicy.forUser(role, profileUser?.level ?: account?.level)
+        bannerInspectJob?.cancel()
+        bannerDraft.value = null
+        bannerStatus.value = "正在读取媒体信息…"
+        busy.value = true
+        bannerInspectJob = viewModelScope.launch {
+            try {
+                val draft = withContext(Dispatchers.IO) {
+                    when (detectBannerMediaKind(appContext, uri)) {
+                        BannerMediaKind.IMAGE -> BannerDraft.Image(uri, original = if (policy.allowsOriginalMedia) {
+                            inspectLosslessBannerImage(appContext.contentResolver, uri)
+                        } else null, policy = policy)
+                        BannerMediaKind.VIDEO -> {
+                            val info = inspectBannerVideo(appContext, uri)
+                                ?: throw ApiException(ErrorKind.Unknown, userMessage = "无法读取该视频，请换一个 MP4 或 MOV 文件")
+                            BannerDraft.Video(uri, info, policy)
+                        }
+                        BannerMediaKind.UNSUPPORTED ->
+                            throw ApiException(ErrorKind.Unknown, userMessage = "仅支持图片、MP4 或 MOV 格式的主页横幅")
+                    }
+                }
+                if (bannerOwner != expected || expected != session()) {
+                    dismissBanner()
+                } else {
+                    bannerDraft.value = draft
+                }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                dismissBanner()
+                message.value = e.userMessage ?: e.kind.message
+            } catch (_: Exception) {
+                dismissBanner()
+                message.value = "无法读取所选文件，请重试"
+            } finally {
+                bannerStatus.value = null
+                busy.value = false
+            }
+        }
+    }
+
+    fun dismissBanner() {
+        bannerInspectJob?.cancel()
+        bannerInspectJob = null
+        bannerOwner = null
+        bannerDraft.value = null
+        bannerStatus.value = null
+    }
+
+    fun saveBanner(context: Context, crop: BannerCrop, useLossless: Boolean) {
+        val draft = bannerDraft.value as? BannerDraft.Image ?: return
+        val expected = bannerOwner?.takeIf { it == session() } ?: return
+        val appContext = context.applicationContext
+        action("主页横幅已更新") {
+            val original = draft.original.takeIf { useLossless && draft.policy.allowsOriginalMedia }
+            val uploaded = if (original != null) {
+                uploadLosslessBanner(appContext, draft.uri, original, crop, expected)
+            } else {
+                val bytes = withContext(Dispatchers.IO) {
+                    runCatching { bannerCropBytes(appContext.contentResolver, draft.uri, crop, PROFILE_BANNER_ASPECT) }
+                        .getOrElse { throw ApiException(ErrorKind.Unknown, userMessage = "无法处理横幅图片，请换一张再试") }
+                }
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                container.profileRepository.bannerUpload(bytes, expected)
+            }
+            if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+            applyBannerUpdate(expected.server, uploaded)
+            dismissBanner()
+        }
+    }
+
+    private suspend fun uploadLosslessBanner(
+        context: Context,
+        uri: Uri,
+        image: LosslessBannerImage,
+        crop: BannerCrop,
+        expected: RequestSession,
+    ): ProfileBannerUpload = withContext(Dispatchers.IO) {
+        val file = java.io.File.createTempFile("banner-image-", ".tmp", context.cacheDir)
+        try {
+            val copied = try {
+                copyUriUpToLimit(context.contentResolver, uri, file, PROFILE_BANNER_ORIGINAL_IMAGE_LIMIT)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                false
+            }
+            if (!copied || file.length() == 0L) {
+                throw ApiException(ErrorKind.Unknown, userMessage = context.getString(R.string.profile_banner_image_original_error))
+            }
+            if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+            try {
+                container.profileRepository.bannerLosslessImage(
+                    file, image.mimeType, crop.pixelCrop(image.width, image.height), expected)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                // Covers ApiException too: an original the server refuses, or one the connection
+                // cannot carry, can still go through the compressed path. A session that changed
+                // underneath the upload cannot.
+                val kind = (e as? ApiException)?.kind
+                    ?: if (e is SocketTimeoutException) ErrorKind.Timeout else ErrorKind.Network
+                if (kind == ErrorKind.Unauthorized || kind == ErrorKind.CurrentMusicAccountRequired ||
+                    kind == ErrorKind.NeteaseSessionChanged) throw e
+                throw ApiException(kind, (e as? ApiException)?.status ?: 0, context.getString(
+                    R.string.profile_banner_image_lossless_failed, (e as? ApiException)?.userMessage ?: kind.message))
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    fun saveVideoBanner(context: android.content.Context, startMs: Long, endMs: Long, keepAudio: Boolean) {
+        val draft = bannerDraft.value as? BannerDraft.Video ?: return
+        val expected = bannerOwner?.takeIf { it == session() } ?: return
+        val appContext = context.applicationContext
+        action("主页横幅已更新") {
+            var prepared: PreparedBannerVideo? = null
+            try {
+                prepared = prepareBannerVideoForUpload(
+                    context = appContext,
+                    uri = draft.uri,
+                    info = draft.info,
+                    startMs = startMs,
+                    endMs = endMs,
+                    maxDurationMs = draft.policy.maxVideoDurationMs,
+                    keepAudio = draft.policy.allowsOriginalMedia && keepAudio,
+                    onStage = { stage -> bannerStatus.value = stage },
+                )
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                bannerStatus.value = "正在上传视频横幅…"
+                val uploaded = container.profileRepository.bannerVideo(
+                    file = prepared.file,
+                    contentType = prepared.mimeType,
+                    expected = expected,
+                )
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                applyBannerUpdate(expected.server, uploaded)
+                dismissBanner()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                throw e
+            } catch (e: Exception) {
+                throw ApiException(
+                    ErrorKind.Unknown,
+                    userMessage = e.message?.takeIf { it.isNotBlank() } ?: "无法处理视频横幅，请换一段再试",
+                )
+            } finally {
+                bannerStatus.value = null
+                prepared?.file?.delete()
+            }
+        }
+    }
+
+    private fun applyBannerUpdate(server: String, uploaded: ProfileBannerUpload) {
+        val previousUser = state.value.profile?.user
+        val previousUrl = previousUser?.let { container.profileRepository.bannerImageUrl(server, it) }
+        val updatedUser = previousUser?.copy(bannerUrl = uploaded.bannerUrl, bannerType = uploaded.bannerType)
+        val updatedUrl = updatedUser?.let { container.profileRepository.bannerImageUrl(server, it) }
+        state.update { current ->
+            current.copy(
+                profile = current.profile?.let {
+                    it.copy(
+                        user = it.user.copy(
+                            bannerUrl = uploaded.bannerUrl,
+                            bannerType = uploaded.bannerType,
+                        ),
+                    )
+                },
+            )
+        }
+        if (previousUrl != null && previousUrl != updatedUrl) {
+            viewModelScope.launch { container.evictBannerCache(previousUrl) }
+        }
     }
     fun password(old: String, new: String) = action("密码已更新，请确认当前会话") {
         container.profileRepository.password(old, new); dialog.value = null

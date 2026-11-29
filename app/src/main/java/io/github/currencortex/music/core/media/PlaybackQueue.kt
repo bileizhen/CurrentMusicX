@@ -73,6 +73,9 @@ class PlaybackQueue {
         if (s.songs.isEmpty()) return false
         val next = nextIndex(s, automatic, random)
         if (next < 0) return false
+        return advance(s, next)
+    }
+    private fun advance(s: QueueSnapshot, next: Int): Boolean {
         plannedShuffle = null
         state.value = if (s.mode == PlaybackMode.SHUFFLE && s.songs.size > 1) {
             val history = if (s.hasHistory()) s.shuffleHistory else listOf(s.index)
@@ -83,6 +86,68 @@ class PlaybackQueue {
                 s.copy(index = next, positionMs = 0, shuffleHistory = extended, shuffleHistoryIndex = extended.lastIndex)
             }
         } else resetHistory(s.copy(index = next, positionMs = 0))
+        return true
+    }
+    /** Moves like [next] while excluding rejected tracks. Leaves the queue in place if none can play. */
+    fun nextSkipping(skip: (Song) -> Boolean, automatic: Boolean = false, random: Random = Random.Default): Boolean {
+        val s = state.value
+        val next = nextIndex(s, automatic, random)
+        if (next < 0) return false
+        if (!skip(s.songs[next])) return advance(s, next)
+        val shuffled = s.mode == PlaybackMode.SHUFFLE && s.songs.size > 1
+        // Replayed shuffle order is walked like a list.
+        if (shuffled && s.hasHistory()) for (step in 1..s.shuffleHistory.lastIndex - s.shuffleHistoryIndex) {
+            val index = s.shuffleHistory[s.shuffleHistoryIndex + step]
+            if (!skip(s.songs[index])) {
+                plannedShuffle = null
+                state.value = s.copy(index = index, positionMs = 0, shuffleHistoryIndex = s.shuffleHistoryIndex + step)
+                return true
+            }
+        }
+        if (shuffled) {
+            // A fresh draw must not fall back on the track that was just left.
+            val candidates = s.songs.indices.filter { it != s.index && !skip(s.songs[it]) }
+            if (candidates.isNotEmpty()) {
+                // Whatever was replayed is replaced from here on, so the order stays a consistent path.
+                val base = if (s.hasHistory()) s.copy(shuffleHistory = s.shuffleHistory.take(s.shuffleHistoryIndex + 1)) else s
+                return advance(base, candidates[random.nextInt(candidates.size)])
+            }
+        } else for (step in 1 until s.songs.size) {
+            var forward = s.index + step
+            // A radio queue ends at its last recommendation instead of wrapping.
+            if (forward > s.songs.lastIndex) { if (s.radioSession != null) break; forward -= s.songs.size }
+            if (!skip(s.songs[forward])) return advance(s, forward)
+        }
+        if (!automatic || s.radioSession != null || s.current?.let(skip) != false) return false
+        state.value = s.copy(positionMs = 0)
+        return true
+    }
+    /** Moves back past rejected tracks, or restarts the current one if it is eligible. */
+    fun previousSkipping(skip: (Song) -> Boolean): Boolean {
+        val s = state.value
+        val current = s.current ?: return false
+        // Shuffle only knows the order it already played, which may be longer than the queue.
+        val steps = if (s.mode == PlaybackMode.SHUFFLE) {
+            if (s.hasHistory()) s.shuffleHistoryIndex else 0
+        } else s.songs.lastIndex
+        for (step in 1..steps) {
+            val index = if (s.mode == PlaybackMode.SHUFFLE) {
+                s.shuffleHistory.getOrNull(s.shuffleHistoryIndex - step) ?: break
+            } else {
+                var target = s.index - step
+                if (target < 0) { if (s.radioSession != null) break; target += s.songs.size }
+                target
+            }
+            if (!skip(s.songs[index])) {
+                plannedShuffle = null
+                state.value = if (s.mode == PlaybackMode.SHUFFLE) s.copy(index = index, positionMs = 0,
+                    shuffleHistoryIndex = s.shuffleHistoryIndex - step)
+                else resetHistory(s.copy(index = index, positionMs = 0))
+                return true
+            }
+        }
+        if (skip(current)) return false
+        state.value = s.copy(positionMs = 0)
         return true
     }
     fun previous() {

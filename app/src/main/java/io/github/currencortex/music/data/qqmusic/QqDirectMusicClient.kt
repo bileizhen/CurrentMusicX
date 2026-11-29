@@ -1,5 +1,6 @@
 package io.github.currencortex.music.data.qqmusic
 
+import android.content.Context
 import android.os.Build
 import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiException
@@ -19,6 +20,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
@@ -28,6 +30,7 @@ import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -43,6 +46,7 @@ import kotlin.random.Random
 class QqDirectMusicClient(
     baseClient: OkHttpClient = ApiClient.defaultHttpClient(),
     private val log: (String) -> Unit = {},
+    deviceGuid: String? = null,
 ) {
     private companion object {
         const val CGI = "https://u.y.qq.com/cgi-bin/musicu.fcg"
@@ -50,6 +54,9 @@ class QqDirectMusicClient(
         const val FALLBACK_QIMEI36 = "6c9d3cd110abca9b16311cee10001e717614"
         const val DEFAULT_GUID = "abcdef1234567890abcdef1234567890"
         const val STREAM_ORIGIN = "https://isure.stream.qqmusic.qq.com/"
+        /** QQ refuses vkey batches with `msg` "<ip>;invalidq;" when the playback ticket is rejected. */
+        const val VKEY_SESSION_REJECTED = 104009
+        const val VKEY_REJECTED_MESSAGE = "QQ 音乐拒绝了当前网络或登录会话（104009），请重新扫码登录 QQ 音乐或切换网络后重试"
         const val USER_AGENT = "QQMusic 2005000982(android 15) (Phone)"
         const val ANDROID_USER_AGENT = "QQMusic 14090008(android 10)"
         val JSON = "application/json; charset=utf-8".toMediaType()
@@ -169,10 +176,22 @@ class QqDirectMusicClient(
 
     private val sessions = ConcurrentHashMap<String, QrSession>()
     private val ownedPlaylistDirectories = ConcurrentHashMap<String, String>()
+    /**
+     * Playback guid sent with vkey requests. QQ rejects the well-known placeholder values
+     * (`abcdef…`, `1234567890`) as `invalidq`, and a guid that changes on every launch makes the
+     * account look like a new device, so callers persist one per install.
+     */
+    private val playbackGuid: String = deviceGuid?.trim()?.lowercase()
+        ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) } ?: DEFAULT_GUID
     private val http = baseClient.newBuilder()
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(true)
+        .build()
+    /** Follows CDN redirects; used only for the short playback URL availability probe. */
+    private val streamProbe = http.newBuilder()
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
     private val cgiCookieJar = MemoryCookieJar()
     private val cgiHttp = http.newBuilder().cookieJar(cgiCookieJar).build()
@@ -187,7 +206,7 @@ class QqDirectMusicClient(
     private data class AndroidSession(val uid: String, val sid: String)
     private val androidDevice by lazy {
         AndroidDevice(
-            openUdid = DEFAULT_GUID,
+            openUdid = playbackGuid,
             androidId = runCatching {
                 Build.FINGERPRINT.hashCode().toUInt().toString(16).padStart(16, '0')
             }.getOrDefault("0000000000000000"),
@@ -232,6 +251,7 @@ class QqDirectMusicClient(
                 route == "search/suggest" -> suggestions(query)
                 route == "search/hot" -> hotSearch()
                 route == "song/detail" -> songDetail(query)
+                route == "song/dynamic/cover" -> songDynamicCover(query, credential)
                 route == "song/qualities" -> songQualities(query)
                 route == "song/favorite-count" -> songFavoriteCount(query)
                 route == "song/url" -> songUrl(query, credential)
@@ -293,6 +313,10 @@ class QqDirectMusicClient(
                 route == "artist" -> artist(query)
                 route == "artist/songs" -> artistSongs(query)
                 route == "artist/albums" -> artistAlbums(query)
+                route == "artist/mvs" -> artistMvs(query, credential)
+                route == "song/mvs" -> songMvs(query, credential)
+                route == "mv/detail" -> mvDetail(query, credential)
+                route == "mv/url" -> mvUrl(query, credential)
                 route == "user/vip" -> vip(requireNotNull(credential))
                 route == "user/albums" -> favoriteAlbums(requireNotNull(credential), query)
                 else -> throw ApiException(
@@ -804,6 +828,412 @@ class QqDirectMusicClient(
         return wrapped(buildJsonObject { put("songs", JsonArray(tracks)) })
     }
 
+    private fun desktopMvComm(credential: DirectCredential? = null): JsonObject = buildJsonObject {
+        put("ct", 24)
+        put("cv", 0)
+        put("format", "json")
+        if (credential?.valid == true) {
+            put("uid", credential.stringMusicId.ifBlank { "0" })
+            put("qq", credential.stringMusicId.ifBlank { credential.musicId.toString() })
+            put("authst", credential.musicKey)
+            put("tmeLoginType", credential.loginType)
+        }
+    }
+
+    private fun normalizeMediaCandidates(urls: List<String>): List<String> {
+        val result = linkedSetOf<String>()
+        urls.map(String::trim).filter { it.startsWith("https://") }.forEach(result::add)
+        urls.map(String::trim).filter { it.startsWith("http://") }.forEach { httpUrl ->
+            result += httpUrl.replaceFirst("http://", "https://")
+            result += httpUrl
+        }
+        return result.toList()
+    }
+
+    private data class MvStreamCandidate(
+        val filetype: Int,
+        val urls: List<String>,
+        val streamType: String,
+    )
+
+    private fun fetchMvStreamEntries(
+        vids: List<String>,
+        requestType: Int,
+        credential: DirectCredential?,
+        format: Int = 264,
+    ): Map<String, List<MvStreamCandidate>> {
+        if (vids.isEmpty()) return emptyMap()
+        val streamData = cgi(
+            "music.stream.MvUrlProxy",
+            "GetMvUrls",
+            buildJsonObject {
+                put("vids", buildJsonArray { vids.forEach { add(JsonPrimitive(it)) } })
+                put("request_type", requestType)
+                put("guid", playbackGuid)
+                put("videoformat", 0)
+                put("format", format)
+                put("maxFiletype", 90)
+                put("dolby", 0)
+                put("caps", 1)
+                put("testCdn", 0)
+            },
+            credential,
+            commOverride = desktopMvComm(credential),
+        )
+        return buildMap {
+            for (vid in vids) {
+                val vidObj = (streamData[vid] as? JsonObject)
+                    ?: (streamData.values.firstOrNull { it is JsonObject } as? JsonObject)
+                        ?.takeIf { vids.size == 1 }
+                    ?: continue
+                fun playable(key: String, streamType: String): List<MvStreamCandidate> =
+                    vidObj.array(key)
+                        .mapNotNull { it as? JsonObject }
+                        .filter { entry -> entry.firstLong("code") == 0L }
+                        .mapNotNull { entry ->
+                            val urls = normalizeMediaCandidates(
+                                entry.array("freeflow_url").mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                            )
+                            if (urls.isEmpty()) null else MvStreamCandidate(entry.firstLong("filetype").toInt(), urls, streamType)
+                        }
+                val candidates = playable("mp4", "mp4") + playable("hls", "hls")
+                if (candidates.isNotEmpty()) put(vid, candidates)
+            }
+        }
+    }
+
+    private fun resolveMvStreamEntries(
+        vids: List<String>,
+        requestType: Int,
+        credential: DirectCredential?,
+        mp4Only: Boolean = false,
+    ): Map<String, List<MvStreamCandidate>> {
+        val merged = linkedMapOf<String, List<MvStreamCandidate>>()
+        fun accept(batch: Map<String, List<MvStreamCandidate>>) {
+            batch.forEach { (vid, incoming) ->
+                val filtered = if (mp4Only) incoming.filter { it.streamType == "mp4" } else incoming
+                if (filtered.isNotEmpty()) {
+                    merged[vid] = (merged[vid].orEmpty() + filtered).distinct()
+                }
+            }
+        }
+        accept(fetchMvStreamEntries(vids, requestType, credential, format = 264))
+        val needMore = { vid: String ->
+            if (mp4Only) merged[vid].isNullOrEmpty()
+            else merged[vid].orEmpty().none { it.streamType == "mp4" }
+        }
+        val missing = vids.filter(needMore)
+        if (missing.isNotEmpty()) {
+            accept(runCatching { fetchMvStreamEntries(missing, requestType, credential, format = 0) }.getOrDefault(emptyMap()))
+        }
+        val stillMissing = vids.filter(needMore)
+        if (stillMissing.isNotEmpty()) {
+            accept(runCatching { fetchMvStreamEntries(stillMissing, requestType, credential, format = 265) }.getOrDefault(emptyMap()))
+        }
+        return merged
+    }
+
+    private fun fetchVideoInfoBatch(vids: List<String>, credential: DirectCredential?): Map<String, JsonObject> {
+        val clean = vids.map(String::trim).filter { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) }.distinct().take(20)
+        if (clean.isEmpty()) return emptyMap()
+        val data = cgi(
+            "music.video.VideoData",
+            "get_video_info_batch",
+            buildJsonObject {
+                put("vidlist", buildJsonArray { clean.forEach { add(JsonPrimitive(it)) } })
+                put("required", buildJsonArray {
+                    listOf(
+                        "vid", "type", "sid", "cover_pic", "first_frame_pic", "duration",
+                        "name", "desc", "playcnt", "pubdate", "singers",
+                        "uploader_nick", "uploader_headurl", "uploader_uin",
+                        "gmid", "width", "height", "related_songs", "aspect_state",
+                    ).forEach { add(JsonPrimitive(it)) }
+                })
+                put("caps", 1)
+            },
+            credential,
+            commOverride = desktopMvComm(credential),
+        )
+        return buildMap {
+            for (vid in clean) {
+                val obj = (data[vid] as? JsonObject)
+                    ?: (data.values.firstOrNull { it is JsonObject } as? JsonObject)
+                        ?.takeIf { clean.size == 1 }
+                    ?: continue
+                put(vid, enrichVideoObject(obj, fallbackVid = vid))
+            }
+        }
+    }
+
+    private fun enrichVideoObject(obj: JsonObject, fallbackVid: String = "", fallbackArtistName: String = "", fallbackArtistMid: String = ""): JsonObject = buildJsonObject {
+        obj.forEach { (key, value) -> put(key, value) }
+        val resolvedVid = obj.firstText("vid", "mvVid", "mv_vid", "vvid").ifBlank {
+            obj.firstText("gmid").ifBlank { fallbackVid }
+        }
+        if (resolvedVid.isNotBlank()) put("vid", resolvedVid)
+        val sec = obj.firstLong("duration")
+        if (sec in 1L..19_999L && obj.firstLong("durationMs", "duration_ms") <= 0L) {
+            put("durationMs", sec * 1000L)
+        }
+        if (fallbackArtistMid.isNotBlank() && obj.firstText("artistMid", "singerMid", "singermid").isBlank()) {
+            put("artistMid", fallbackArtistMid)
+        }
+        if (fallbackArtistName.isNotBlank() &&
+            obj.firstText("artistName", "singerName", "singer_name").isBlank() &&
+            obj.array("singers", "singer").isEmpty()
+        ) {
+            put("artistName", fallbackArtistName)
+        }
+    }
+
+    private fun songDynamicCover(query: Map<String, String>, credential: DirectCredential? = null): JsonObject {
+        val songMid = query["songMid"].orEmpty().trim()
+        val rawAlbumMid = query["albumMid"].orEmpty().trim()
+        val albumMid = rawAlbumMid.takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) } ?: run {
+            if (!songMid.matches(Regex("[A-Za-z0-9]{1,64}"))) throw ApiException(ErrorKind.NotFound)
+            val detail = cgi("music.trackInfo.UniformRuleCtrl", "CgiGetTrackInfo", buildJsonObject {
+                put("ctx", 0)
+                put("client", 1)
+                put("mids", buildJsonArray { add(JsonPrimitive(songMid)) })
+                put("types", buildJsonArray { add(JsonPrimitive(0)) })
+                put("modify_stamp", buildJsonArray { add(JsonPrimitive(0)) })
+            }, credential)
+            val track = detail.array("tracks", "track_info", "songs", "songlist", "list")
+                .firstOrNull() as? JsonObject
+            (track?.get("album") as? JsonObject)?.firstText("mid", "albumMid", "albumMID")
+                ?: track?.firstText("albumMid", "albummid", "albumMID")
+                ?: ""
+        }.takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
+            ?: return wrapped(buildJsonObject { put("videoUrl", ""); put("squareUrl", ""); put("tallUrl", "") })
+
+        // ct=24 is required so GetAlbumDetail returns headVideoVid / headMediaList alongside dynamicCoverVid.
+        val albumData = cgi("music.musichallAlbum.AlbumInfoServer", "GetAlbumDetail",
+            buildJsonObject { put("albumMid", albumMid) }, credential, commOverride = desktopMvComm(credential))
+        val basic = (albumData["basicInfo"] as? JsonObject) ?: (albumData["album"] as? JsonObject) ?: albumData
+        val dynamicVid = basic.firstText("dynamicCoverVid", "dynamic_cover_vid")
+            .ifBlank { albumData.firstText("dynamicCoverVid", "dynamic_cover_vid") }
+        val headVid = basic.firstText("headVideoVid", "head_video_vid")
+            .ifBlank { albumData.firstText("headVideoVid", "head_video_vid") }
+        val mediaListVid = albumData.array("headMediaList", "head_media_list")
+            .ifEmpty { basic.array("headMediaList", "head_media_list") }
+            .mapNotNull { (it as? JsonObject)?.firstText("vid") }
+            .firstOrNull(String::isNotBlank)
+            .orEmpty()
+        val vidRegex = Regex("[A-Za-z0-9_-]{1,64}")
+        val vids = listOf(dynamicVid, headVid, mediaListVid).filter { it.matches(vidRegex) }.distinct()
+        if (vids.isEmpty()) {
+            return wrapped(buildJsonObject { put("videoUrl", ""); put("squareUrl", ""); put("tallUrl", "") })
+        }
+
+        val infoMap = runCatching { fetchVideoInfoBatch(vids, credential) }.getOrDefault(emptyMap())
+        val streamMap = resolveMvStreamEntries(vids, requestType = 10003, credential = credential)
+        val urlByVid = streamMap.mapValues { (_, entries) ->
+            entries.sortedWith(
+                compareBy<MvStreamCandidate> { if (it.streamType == "mp4") 0 else 1 }
+                    .thenByDescending { it.filetype },
+            ).firstOrNull()?.urls?.firstOrNull().orEmpty()
+        }.filterValues(String::isNotBlank)
+
+        var squareUrl = ""
+        var tallUrl = ""
+        for (vid in vids) {
+            val url = urlByVid[vid] ?: continue
+            val meta = infoMap[vid]
+            val width = meta?.firstLong("width") ?: 0L
+            val height = meta?.firstLong("height") ?: 0L
+            val aspect = meta?.firstLong("aspect_state", "aspectState") ?: 0L
+            val isPortrait = when {
+                aspect == 2L -> true
+                aspect == 1L -> false
+                width > 0L && height > 0L -> height > width
+                vid == dynamicVid && (vid == headVid || vid == mediaListVid || (headVid.isBlank() && mediaListVid.isBlank())) -> false
+                vid == dynamicVid -> true
+                else -> false
+            }
+            if (isPortrait) {
+                if (tallUrl.isBlank()) tallUrl = url
+            } else {
+                if (squareUrl.isBlank()) squareUrl = url
+            }
+        }
+        val videoUrl = squareUrl.ifBlank { tallUrl }.ifBlank { vids.firstNotNullOfOrNull { urlByVid[it] }.orEmpty() }
+        return wrapped(buildJsonObject {
+            put("vid", dynamicVid.ifBlank { vids.first() })
+            put("videoUrl", videoUrl)
+            put("squareUrl", squareUrl)
+            put("tallUrl", tallUrl)
+        })
+    }
+
+    private fun songMvs(query: Map<String, String>, credential: DirectCredential?): JsonObject {
+        val rawId = query["id"]?.trim()?.toLongOrNull() ?: 0L
+        val mid = query["mid"].orEmpty().trim()
+        val hintVid = query["vid"].orEmpty().trim()
+        var songId = rawId
+        val collected = linkedSetOf<String>()
+        if (hintVid.matches(Regex("[A-Za-z0-9_-]{1,64}"))) collected += hintVid
+
+        var trackFallbackVid = ""
+        if (songId <= 0L && mid.matches(Regex("[A-Za-z0-9]{1,64}"))) {
+            val trackData = runCatching {
+                cgi("music.trackInfo.UniformRuleCtrl", "CgiGetTrackInfo", buildJsonObject {
+                    put("ctx", 0); put("client", 1)
+                    put("mids", buildJsonArray { add(JsonPrimitive(mid)) })
+                    put("types", buildJsonArray { add(JsonPrimitive(0)) })
+                    put("modify_stamp", buildJsonArray { add(JsonPrimitive(0)) })
+                }, credential)
+            }.getOrNull()
+            val track = trackData?.array("tracks", "track_info", "songs", "songlist", "list")
+                ?.firstOrNull() as? JsonObject
+            songId = track?.firstLong("id", "songid")?.takeIf { it > 0L } ?: 0L
+            trackFallbackVid = (track?.get("mv") as? JsonObject)?.firstText("vid", "gmid").orEmpty()
+            if (trackFallbackVid.isNotBlank()) collected += trackFallbackVid
+        }
+
+        val fallbackEntries = mutableMapOf<String, JsonObject>()
+        if (songId > 0L) {
+            runCatching {
+                cgi(
+                    "music.video.VideoLogic",
+                    "get_videolist_by_songid",
+                    buildJsonObject { put("song_id", songId); put("song_type", 0) },
+                    credential,
+                    commOverride = desktopMvComm(credential),
+                )
+            }.getOrNull()?.array("vidlist", "vid_list", "list")?.forEach { element ->
+                val vid = (element as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (vid.matches(Regex("[A-Za-z0-9_-]{1,64}"))) collected += vid
+            }
+            if (collected.isEmpty()) {
+                runCatching {
+                    cgi(
+                        "music.video.VideoSong",
+                        "getVideoListBySongidForPlayPage",
+                        buildJsonObject { put("song_id", songId); put("song_type", 0); put("fetchAll", 1) },
+                        credential,
+                        commOverride = desktopMvComm(credential),
+                    )
+                }.getOrNull()?.array("list", "videos")?.forEach { element ->
+                    val obj = element as? JsonObject ?: return@forEach
+                    val vid = obj.firstText("vid", "gmid")
+                    if (vid.matches(Regex("[A-Za-z0-9_-]{1,64}"))) {
+                        collected += vid
+                        fallbackEntries[vid] = enrichVideoObject(obj, fallbackVid = vid)
+                    }
+                }
+            }
+        }
+        val infoMap = runCatching { fetchVideoInfoBatch(collected.toList(), credential) }.getOrDefault(emptyMap())
+        val mvs = collected.map { vid ->
+            infoMap[vid] ?: fallbackEntries[vid] ?: buildJsonObject { put("vid", vid) }
+        }
+        return wrapped(buildJsonObject { put("mvs", JsonArray(mvs)) })
+    }
+
+    private fun mvDetail(query: Map<String, String>, credential: DirectCredential?): JsonObject {
+        val raw = query["vid"]?.trim()?.takeIf(String::isNotBlank) ?: query["id"].orEmpty().trim()
+        val vid = raw.removePrefix("vid_")
+        if (!vid.matches(Regex("[A-Za-z0-9_-]{1,64}"))) throw ApiException(ErrorKind.NotFound)
+        val info = runCatching { fetchVideoInfoBatch(listOf(vid), credential)[vid] }.getOrNull()
+        if (info != null) return wrapped(info)
+        val hasStream = runCatching {
+            resolveMvStreamEntries(listOf(vid), requestType = 0, credential = credential)[vid]?.isNotEmpty() == true
+        }.getOrDefault(false)
+        if (hasStream) {
+            return wrapped(buildJsonObject { put("vid", vid); put("name", "QQ 音乐 MV") })
+        }
+        throw ApiException(ErrorKind.NotFound, userMessage = "未找到 QQ 音乐 MV：$vid")
+    }
+
+    private fun mvUrl(query: Map<String, String>, credential: DirectCredential?): JsonObject {
+        val vid = (query["vid"]?.trim()?.takeIf(String::isNotBlank) ?: query["id"].orEmpty().trim()).removePrefix("vid_")
+        if (!vid.matches(Regex("[A-Za-z0-9_-]{1,64}"))) throw ApiException(ErrorKind.NotFound)
+        val quality = query["quality"]?.toIntOrNull() ?: 1080
+        val mp4Only = query["mp4Only"] == "1" || query["mp4Only"].equals("true", ignoreCase = true)
+        val targetFiletype = when {
+            quality >= 2160 -> 60
+            quality >= 1080 -> 40
+            quality >= 720 -> 30
+            quality >= 480 -> 20
+            quality > 90 -> 10
+            else -> quality.coerceIn(10, 90)
+        }
+        val candidates = resolveMvStreamEntries(listOf(vid), requestType = 0, credential = credential, mp4Only = mp4Only)[vid].orEmpty()
+        if (candidates.isEmpty()) {
+            throw ApiException(
+                ErrorKind.NotFound,
+                userMessage = if (mp4Only) "该 MV 暂不提供可下载的 MP4 视频格式" else "QQ 音乐未提供 MV 播放地址",
+            )
+        }
+        val sorted = candidates.sortedWith(
+            compareBy<MvStreamCandidate> { if (it.streamType == "mp4") 0 else 1 }
+                .thenBy { if (it.filetype <= targetFiletype) 0 else 1 }
+                .thenBy { kotlin.math.abs(it.filetype - targetFiletype) }
+                .thenByDescending { it.filetype },
+        )
+        val allUrls = sorted.flatMap(MvStreamCandidate::urls).distinct()
+        val mp4Urls = sorted.filter { it.streamType == "mp4" }.flatMap(MvStreamCandidate::urls).distinct()
+        return wrapped(buildJsonObject {
+            put("vid", vid)
+            put("url", allUrls.firstOrNull().orEmpty())
+            put("urls", buildJsonArray { allUrls.forEach(::add) })
+            put("mp4Urls", buildJsonArray { mp4Urls.forEach(::add) })
+            put("files", buildJsonArray {
+                sorted.forEach { candidate ->
+                    add(buildJsonObject {
+                        put("filetype", candidate.filetype)
+                        put("streamType", candidate.streamType)
+                        put("format", candidate.streamType)
+                        put("urls", buildJsonArray { candidate.urls.forEach(::add) })
+                    })
+                }
+            })
+        })
+    }
+
+    private fun fetchSingerMvList(
+        singerMid: String,
+        offset: Int,
+        limit: Int,
+        credential: DirectCredential?,
+        artistName: String = "",
+    ): JsonObject {
+        val data = cgi(
+            "MvService.MvInfoProServer",
+            "GetSingerMvList",
+            buildJsonObject {
+                put("singermid", singerMid)
+                put("order", 1)
+                put("start", offset)
+                put("count", limit)
+                put("tagid", 0)
+            },
+            credential,
+            commOverride = desktopMvComm(credential),
+        )
+        val rawList = data.array("list", "mvList", "mvs")
+        val total = data.firstLong("total", "total_mv", "totalMv")
+            .takeIf { it > 0 } ?: (offset + rawList.size).toLong()
+        val mvs = rawList.mapNotNull { item ->
+            val obj = item as? JsonObject ?: return@mapNotNull null
+            enrichVideoObject(obj, fallbackArtistName = artistName, fallbackArtistMid = singerMid)
+        }
+        return buildJsonObject {
+            put("mvs", JsonArray(mvs))
+            put("total", total)
+            put("more", data.flag("hasmore", "has_more") || (total > 0 && offset + mvs.size < total && mvs.isNotEmpty()))
+        }
+    }
+
+    private fun artistMvs(query: Map<String, String>, credential: DirectCredential?): JsonObject {
+        val id = query["id"].orEmpty().trim()
+        if (id.isBlank()) throw ApiException(ErrorKind.NotFound)
+        val offset = query["offset"]?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        val limit = query["limit"]?.toIntOrNull()?.coerceIn(1, 50) ?: 20
+        val artistName = query["artistName"].orEmpty().trim()
+        return wrapped(fetchSingerMvList(id, offset, limit, credential, artistName))
+    }
+
     private fun songQualities(query: Map<String, String>): JsonObject {
         val mid = query["mid"].orEmpty()
         if (!mid.matches(Regex("[A-Za-z0-9]{1,64}"))) throw ApiException(ErrorKind.NotFound)
@@ -858,50 +1288,169 @@ class QqDirectMusicClient(
         val requested = query["level"].orEmpty().ifBlank { "standard" }
         val candidates = QqMusicStreamQuality.candidates(requested, supportsDolby = true, supportsDtsX = true)
         var lastResult = 0L
+        var rejected = false
         for (candidate in candidates) {
-            val filename = candidate.filename(mid, mediaMid)
-            val data = cgi("music.vkey.GetVkey", "UrlGetVkey", buildJsonObject {
-                put("uin", credential?.stringMusicId ?: "0")
-                put("filename", buildJsonArray { add(JsonPrimitive(filename)) })
-                put("guid", randomGuid())
-                put("songmid", buildJsonArray { add(JsonPrimitive(mid)) })
-                put("songtype", buildJsonArray { add(JsonPrimitive(0)) })
-                put("ctx", 0)
-            }, credential, extraComm = buildJsonObject {
-                put("cv", 14_090_008)
-                put("v", 14_090_008)
-                put("chid", "10003505")
-                put("QIMEI", "")
-                put("OpenUDID", DEFAULT_GUID)
-                put("udid", DEFAULT_GUID)
-                put("OpenUDID2", DEFAULT_GUID)
-                put("aid", DEFAULT_GUID.substring(0, 16))
-                put("os_ver", "15")
-                put("phonetype", "MI 6")
-                put("devicelevel", "29")
-                put("newdevicelevel", "29")
-                put("rom", "xiaomi/iarim/sagit:10/eomam.200122.001/7654321:user/release-keys")
-            }, userAgent = "QQMusic 14090008(android 15)")
-            val row = data.array("midurlinfo").firstOrNull() as? JsonObject ?: continue
-            lastResult = row.firstLong("result")
-            val purl = row.firstText("purl", "wifiurl", "flowurl")
-            if (purl.isBlank()) continue
-            val url = if (purl.startsWith("http")) purl else STREAM_ORIGIN + purl.trimStart('/')
+            val resolved = playbackFile(candidate.filename(mid, mediaMid), mid, credential)
+            lastResult = resolved.result
+            if (resolved.url.isBlank()) {
+                if (resolved.rejected) { rejected = true; break }
+                continue
+            }
+            val url = if (resolved.url.startsWith("http")) resolved.url
+                else STREAM_ORIGIN + resolved.url.trimStart('/')
+            // QQ hands out purls for encodings it does not actually host (for example OGG 320 on
+            // a song that only has MP3 320). Such a purl answers `404 file not exist` on the CDN,
+            // so verify the file before handing a dead URL to the player and move to the next
+            // encoding when it is missing.
+            if (!streamAvailable(url)) {
+                log("QQ direct stream ${candidate.prefix} unavailable")
+                continue
+            }
             return wrapped(buildJsonObject {
                 put("url", url)
                 put("level", candidate.level)
                 put("requestedLevel", requested)
                 put("type", candidate.format)
-                put("expi", (data.firstLong("expiration").takeIf { it > 0 } ?: 120) / 2)
+                put("expi", (resolved.data.firstLong("expiration").takeIf { it > 0 } ?: 120) / 2)
                 put("size", payloadSize(candidate.prefix))
                 put("br", candidate.nominalBitrate.takeIf { it > 0 } ?: payloadBitrate(candidate.prefix))
             })
         }
+        // A rejected ticket fails for every quality, so it is reported as a session problem rather
+        // than as "this song has no playable source". Server keeps the cached-audio fallback that a
+        // forbidden-looking kind would suppress.
+        if (rejected) throw ApiException(ErrorKind.Server, VKEY_SESSION_REJECTED, VKEY_REJECTED_MESSAGE)
         throw ApiException(
             ErrorKind.AudioUnavailable,
             lastResult.toInt(),
             "QQ 音乐未提供可播放音源，请检查登录状态、会员权限或地区限制",
         )
+    }
+
+    private data class PlaybackFile(
+        val url: String,
+        val result: Long,
+        val data: JsonObject,
+        val rejected: Boolean = false,
+    )
+
+    /**
+     * Ask the CDN for the first bytes of a resolved stream. The vkey API only proves that QQ
+     * issued a URL, not that the encoding exists; a missing file answers 404 with a JSON body,
+     * while a playable one answers 206 (or 200 when the CDN ignores `Range`).
+     *
+     * Only a client error establishes that the encoding is absent. A transport failure or a 5xx
+     * (500/502/503/504) says nothing about the file, so the URL is kept: dropping it would let a
+     * flaky probe downgrade a tier or report a playable song as unavailable.
+     */
+    private fun streamAvailable(url: String): Boolean {
+        val call = streamProbe.newCall(Request.Builder().url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Range", "bytes=0-1")
+            .get().build())
+        return try {
+            call.timeout().timeout(6, TimeUnit.SECONDS)
+            call.execute().use { response ->
+                response.isSuccessful || response.code !in 400..499
+            }
+        } catch (failure: IOException) {
+            log("QQ direct stream probe skipped: ${failure.message.orEmpty().take(80)}")
+            true
+        }
+    }
+
+    /**
+     * One file's playback address. QQ answers `104009` (`msg` "<ip>;invalidq;") when it rejects the
+     * playback ticket, either as the batch code or per file in `midurlinfo`. Each rejected attempt
+     * falls through to the next route — the stable guid, a fresh guid, then the EVkey CGI, which
+     * accepts the same credential — and only a ticket every route refuses is reported as rejected.
+     */
+    private fun playbackFile(filename: String, mid: String, credential: DirectCredential?): PlaybackFile {
+        var last = PlaybackFile("", 0L, JsonObject(emptyMap()), rejected = true)
+        for (route in 0..2) {
+            val data = try {
+                when (route) {
+                    0 -> vkeyBatch(filename, mid, credential, playbackGuid)
+                    1 -> vkeyBatch(filename, mid, credential, randomGuid())
+                    else -> evkeyBatch(filename, mid, credential)
+                }
+            } catch (failure: ApiException) {
+                if (failure.status != VKEY_SESSION_REJECTED) throw failure
+                log("QQ direct playback route $route rejected: ${failure.userMessage.orEmpty().take(120)}")
+                continue
+            }
+            val row = data.array("midurlinfo").firstOrNull() as? JsonObject
+            val result = row?.firstLong("result") ?: data.firstLong("retcode")
+            val purl = row?.firstText("purl", "wifiurl", "flowurl").orEmpty()
+            if (purl.isNotBlank()) return PlaybackFile(purl, result, data)
+            val rejected = result.toInt() == VKEY_SESSION_REJECTED ||
+                data.firstLong("retcode").toInt() == VKEY_SESSION_REJECTED
+            last = PlaybackFile("", result, data, rejected)
+            // A file QQ refuses on its own (no rights, wrong media mid) will not change with another
+            // route; only a rejected ticket is worth retrying elsewhere.
+            if (!rejected) return last
+        }
+        return last
+    }
+
+    private fun vkeyBatch(filename: String, mid: String, credential: DirectCredential?, guid: String): JsonObject =
+        cgi("music.vkey.GetVkey", "UrlGetVkey", buildJsonObject {
+            put("uin", credential?.stringMusicId ?: "0")
+            put("filename", buildJsonArray { add(JsonPrimitive(filename)) })
+            put("guid", guid)
+            put("songmid", buildJsonArray { add(JsonPrimitive(mid)) })
+            put("songtype", buildJsonArray { add(JsonPrimitive(0)) })
+            put("ctx", 0)
+        }, credential, extraComm = playbackComm(), userAgent = "QQMusic 14090008(android 15)")
+
+    /**
+     * The `music.vkey.GetEVkey` route the web player uses. It accepts the same credential where
+     * `UrlGetVkey` answers 104009, and is keyed by the `ct:24` / `cv:0` comm shape rather than the
+     * Android client identity, so it builds its own comm instead of [playbackComm].
+     */
+    private fun evkeyBatch(filename: String, mid: String, credential: DirectCredential?): JsonObject =
+        cgi("music.vkey.GetEVkey", "CgiGetEVkey", buildJsonObject {
+            put("filename", buildJsonArray { add(JsonPrimitive(filename)) })
+            put("guid", playbackGuid)
+            put("songmid", buildJsonArray { add(JsonPrimitive(mid)) })
+            put("songtype", buildJsonArray { add(JsonPrimitive(0)) })
+            put("uin", credential?.stringMusicId ?: "0")
+            put("loginflag", 1)
+            put("platform", "20")
+            put("xcdn", 1)
+        }, credential, commOverride = buildJsonObject {
+            put("ct", 24)
+            put("cv", 0)
+            put("format", "json")
+            put("inCharset", "utf-8")
+            put("outCharset", "utf-8")
+            put("notice", 0)
+            put("platform", "yqq.json")
+            put("needNewCode", 1)
+            put("uin", credential?.stringMusicId?.ifBlank { "0" } ?: "0")
+            put("OpenUDID", playbackGuid)
+            put("udid", playbackGuid)
+            if (credential?.valid == true) {
+                put("qq", credential.stringMusicId.ifBlank { credential.musicId.toString() })
+                put("authst", credential.musicKey)
+                put("tmeLoginType", credential.loginType)
+            }
+        })
+
+    private fun playbackComm(): JsonObject = buildJsonObject {
+        put("cv", 14_090_008)
+        put("v", 14_090_008)
+        put("chid", "10003505")
+        put("QIMEI", "")
+        put("OpenUDID", playbackGuid)
+        put("udid", playbackGuid)
+        put("OpenUDID2", playbackGuid)
+        put("aid", playbackGuid.substring(0, 16))
+        put("os_ver", "15")
+        put("phonetype", "MI 6")
+        put("devicelevel", "29")
+        put("newdevicelevel", "29")
+        put("rom", "xiaomi/iarim/sagit:10/eomam.200122.001/7654321:user/release-keys")
     }
 
     private fun lyric(query: Map<String, String>): JsonObject {
@@ -1793,14 +2342,16 @@ class QqDirectMusicClient(
 
     private fun topLists(): JsonObject {
         val data = cgi("music.musicToplist.Toplist", "GetAll", buildJsonObject {}, null)
-        val groups = data.array("groups", "v_group", "group").mapNotNull { value ->
+        val groups = data.array("group", "groups", "v_group").mapNotNull { value ->
             val group = value as? JsonObject ?: return@mapNotNull null
+            val groupId = group.firstLong("groupId", "id").toInt()
             buildJsonObject {
-                put("name", group.firstText("name", "title"))
+                put("id", groupId)
+                put("name", group.firstText("groupName", "name", "title"))
+                put("type", group.firstLong("type", "groupType").toInt())
                 put("toplists", JsonArray(
-                    group.array("toplists", "toplist", "list").mapNotNull { item ->
-                        val row = item as? JsonObject ?: return@mapNotNull null
-                        normalizeToplist(row)
+                    group.array("toplist", "toplists", "list").mapNotNull { item ->
+                        (item as? JsonObject)?.let { normalizeToplist(it, groupId) }
                     }
                 ))
             }
@@ -1817,30 +2368,68 @@ class QqDirectMusicClient(
             if (numericId != null) put("topId", numericId) else put("topId", id)
             put("offset", offset)
             put("num", limit)
+            put("withTags", true)
         }, null)
-        val info = (data["toplist"] as? JsonObject) ?: normalizeToplist(data)
-        val songs = data.array("songlist", "songs", "list")
-        val total = data.firstLong("total", "total_num").takeIf { it > 0 }
-            ?: info.firstLong("total", "song_num").takeIf { it > 0 }
+        // GetDetail nests the chart metadata under data.data and returns playable tracks in
+        // songInfoList; the rank rows (with rankType/rankValue) live in data.data.song.
+        val detail = (data["data"] as? JsonObject) ?: data
+        val info = (data["toplist"] as? JsonObject) ?: normalizeToplist(detail, -1)
+        val rankById = detail.array("song", "songs", "songlist").mapNotNull { value ->
+            val row = value as? JsonObject ?: return@mapNotNull null
+            row.identifier("songId", "id").takeIf(String::isNotBlank)?.let { it to row }
+        }.toMap()
+        val songs = data.array("songInfoList", "songlist", "songs", "list")
+            .ifEmpty { detail.array("songInfoList", "songlist", "songs", "list") }
+            .mapNotNull { value ->
+                val row = value as? JsonObject ?: return@mapNotNull null
+                val rank = rankById[row.identifier("id", "songId")] ?: return@mapNotNull row
+                buildJsonObject {
+                    row.forEach { (key, child) -> put(key, child) }
+                    put("rank", rank.firstLong("rank"))
+                    put("rankType", rank.firstLong("rankType"))
+                    put("rankValue", rank.firstText("rankValue"))
+                }
+            }
+        val total = info.firstLong("totalNum", "songnum", "song_num", "total").takeIf { it > 0 }
+            ?: data.firstLong("total", "totalNum").takeIf { it > 0 }
             ?: (offset + songs.size).toLong()
         return wrapped(buildJsonObject {
             put("toplist", info)
             put("songs", JsonArray(songs))
             put("total", total)
-            put("more", data.flag("hasmore") || (offset + songs.size).toLong() < total)
+            put("more", data.flag("hasmore", "more") || (offset + songs.size).toLong() < total)
         })
     }
 
-    private fun normalizeToplist(value: JsonObject): JsonObject {
+    private fun normalizeToplist(value: JsonObject, groupId: Int): JsonObject {
         val nested = (value["Toplist"] as? JsonObject)
             ?: (value["basic"] as? JsonObject)
+            ?: (value["data"] as? JsonObject)?.let { it["data"] as? JsonObject ?: it }
             ?: value
+        // 巅峰榜 (group 0) cards preview the current No.1 album art; the other groups show
+        // the chart's branded square logo, matching RankHallDataSource in the official app.
+        val hallCover = if (groupId == 0) nested.firstText("mbFrontPicUrl", "itemPicUrl")
+        else nested.firstText("mbFrontLogoUrl", "frontLogoUrl")
+        val cover = hallCover.ifBlank {
+            nested.firstText("mbFrontLogoUrl", "mbFrontPicUrl", "frontPicUrl", "headPicUrl", "pic", "cover")
+        }
+        val headerPic = nested.firstText("mbHeadPicUrl", "headPicUrl", "frontPicUrl", "mbFrontPicUrl", "cover", "pic")
         return buildJsonObject {
             nested.forEach { (key, child) -> put(key, child) }
             put("id", nested.identifier("topId", "id", "tid", "topID"))
             put("title", nested.firstText("title", "name", "topName"))
-            put("pic", nested.firstText("pic", "cover", "headPic"))
-            put("songnum", nested.firstLong("song_num", "songNum", "total"))
+            put("pic", cover)
+            put("cover", cover)
+            put("logo", nested.firstText("logoImgURL", "logo"))
+            put("headerPic", headerPic.ifBlank { cover })
+            put("intro", nested.firstText("intro", "description"))
+            put("updateTips", nested.firstText("updateTips"))
+            put("updateTime", nested.firstText("updateTime", "period"))
+            put("period", nested.firstText("period", "updateTime"))
+            put("listenNum", nested.firstLong("listenNum"))
+            put("songnum", nested.firstLong("song_num", "songNum", "totalNum", "total"))
+            put("cornerMark", nested.firstLong("cornerMark"))
+            put("toplistCardStyle", nested.firstLong("toplistCardStyle"))
         }
     }
 
@@ -1969,18 +2558,24 @@ class QqDirectMusicClient(
             }, null)
         }.getOrNull()
         val albums = albumPage?.array("albumList", "albumlist", "albums", "list").orEmpty()
+        val mid = info.firstText("mid", "singermid").ifBlank { id }
+        val artistName = info.firstText("name", "title", "singerName")
+        val mvPage = runCatching { fetchSingerMvList(mid, offset = 0, limit = 12, credential = null, artistName = artistName) }.getOrNull()
+        val mvs = mvPage?.array("mvs").orEmpty()
         val totalSong = data.firstLong("total_song", "totalSong", "total").takeIf { it > 0 }
             ?: info.firstLong("song_total", "songNum", "songnum").takeIf { it > 0 } ?: 0L
         val totalAlbum = data.firstLong("total_album", "totalAlbum").takeIf { it > 0 }
             ?: info.firstLong("album_total", "albumNum", "albumnum").takeIf { it > 0 } ?: 0L
-        val totalMv = data.firstLong("total_mv", "totalMv").takeIf { it > 0 }
-            ?: info.firstLong("mv_total", "mvNum", "mvnum").takeIf { it > 0 } ?: 0L
-        val mid = info.firstText("mid", "singermid").ifBlank { id }
+        val totalMv = maxOf(
+            data.firstLong("total_mv", "totalMv").takeIf { it > 0 }
+                ?: info.firstLong("mv_total", "mvNum", "mvnum").takeIf { it > 0 } ?: 0L,
+            mvPage?.firstLong("total") ?: 0L,
+        )
         return wrapped(buildJsonObject {
             put("artist", buildJsonObject {
                 info.forEach { (key, value) -> put(key, value) }
                 put("mid", mid)
-                put("name", info.firstText("name", "title", "singerName"))
+                put("name", artistName)
                 put("alias", info.firstText("other_name", "otherName", "alias"))
                 put("fans", info.firstLong("fans", "fansNum", "fans_num"))
                 put("cover", info.firstText("cover", "pic", "avatar", "avatarUrl")
@@ -1988,6 +2583,7 @@ class QqDirectMusicClient(
             })
             put("songs", JsonArray(songs))
             put("albums", JsonArray(albums))
+            put("mvs", JsonArray(mvs))
             put("brief", data.firstText("singer_brief", "brief", "desc"))
             put("fans", info.firstLong("fans", "fansNum", "fans_num"))
             put("totalSong", totalSong)
@@ -1997,6 +2593,8 @@ class QqDirectMusicClient(
                 (totalSong > 0 && offset + songs.size < totalSong))
             put("moreAlbums", totalAlbum > 0 && albums.size < totalAlbum)
             put("albumsFailed", albumPage == null)
+            put("moreMvs", mvPage?.flag("more") == true || (totalMv > 0 && mvs.size < totalMv))
+            put("mvsFailed", mvPage == null)
         })
     }
 
@@ -2426,13 +3024,17 @@ class QqDirectMusicClient(
     private fun cgiError(code: Int, data: JsonObject): ApiException = ApiException(
         when (code) {
             401, 1000, 104400, 104401 -> ErrorKind.Unauthorized
+            // QQ rejects the playback ticket with "<ip>;invalidq;" here; that diagnostic is not a
+            // user-facing message, so the callers above get the actionable text instead.
+            VKEY_SESSION_REJECTED -> ErrorKind.Forbidden
             403, 20277, 20278, 20450 -> ErrorKind.Forbidden
             429, 104604 -> ErrorKind.RateLimited
             404, 10007, 104003 -> ErrorKind.NotFound
             else -> ErrorKind.Server
         },
         code,
-        data.firstText("msg", "message", "failureHint").take(180).ifBlank { "QQ 音乐请求失败（$code）" },
+        if (code == VKEY_SESSION_REJECTED) VKEY_REJECTED_MESSAGE
+        else data.firstText("msg", "message", "failureHint").take(180).ifBlank { "QQ 音乐请求失败（$code）" },
     )
 
     private fun wrapped(data: JsonObject): JsonObject = buildJsonObject {
@@ -2599,3 +3201,28 @@ private fun JsonElement?.groupItems(key: String): List<JsonElement> =
 
 private operator fun JsonObject.plus(other: JsonObject): JsonObject =
     JsonObject(toMutableMap().apply { putAll(other) })
+
+/**
+ * Stable per-install playback guid for QQ Music vkey requests.
+ *
+ * QQ answers `104009` (`msg` "<ip>;invalidq;") to the well-known placeholder guids, and a guid
+ * that changes on every launch makes the account look like a new device, so one is generated
+ * once and kept outside backups.
+ */
+internal fun qqPlaybackGuid(context: Context): String {
+    val file = File(context.noBackupFilesDir, "qq-playback-guid")
+    runCatching { file.readText().trim() }.getOrNull()
+        ?.takeIf { it.matches(Regex("[0-9a-f]{32}")) }
+        ?.let { return it }
+    val generated = buildString(32) { repeat(32) { append("0123456789abcdef"[Random.nextInt(16)]) } }
+    runCatching {
+        file.parentFile?.mkdirs()
+        val staged = File(file.parentFile, file.name + ".tmp")
+        staged.writeText(generated)
+        if (!staged.renameTo(file)) {
+            file.writeText(generated)
+            staged.delete()
+        }
+    }
+    return generated
+}
