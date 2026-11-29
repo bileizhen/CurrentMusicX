@@ -12,10 +12,10 @@ class MvDownloadManager(context: Context, private val folders: SongDownloadManag
     private val work get() = WorkManager.getInstance(context)
     val directory get() = folders.directory
     fun setDirectory(uri: android.net.Uri) = folders.setDirectory(uri)
-    private fun key(song: Song) = if (song.musicSource == MusicSource.KUGOU) {
-        "mv-download-kugou-${song.kugou?.mvHash?.takeIf(String::isNotBlank) ?: song.mv}"
-    } else {
-        "mv-download-${song.mv}"
+    private fun key(song: Song) = when (song.musicSource) {
+        MusicSource.KUGOU -> "mv-download-kugou-${song.kugou?.mvHash?.takeIf(String::isNotBlank) ?: song.mv}"
+        MusicSource.QQ_MUSIC -> "mv-download-qq-${song.qqMusic?.mvVid?.takeIf(String::isNotBlank) ?: song.mv}"
+        else -> "mv-download-${song.mv}"
     }
     fun observe(song: Song) = work.getWorkInfosForUniqueWorkFlow(key(song))
     fun start(song: Song, resolution: Int, account: Long, server: String, neteaseUid: Long) {

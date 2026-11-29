@@ -36,26 +36,34 @@ open class MvDownloadWorker(context: Context, params: WorkerParameters) : Corout
         val session = container.musicSession()
         val song = ApiJson.decodeFromString<Song>(requireNotNull(inputData.getString("song")))
         val isKugou = song.musicSource == MusicSource.KUGOU
+        val isQq = song.musicSource == MusicSource.QQ_MUSIC
         fun verify() {
             check(inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
                 inputData.getString("server") == session.server && session == container.musicSession() &&
-                (isKugou || inputData.getLong("netease_uid", -1) < 0 || inputData.getLong("netease_uid", -1) ==
+                (isKugou || isQq || inputData.getLong("netease_uid", -1) < 0 || inputData.getLong("netease_uid", -1) ==
                     (container.neteaseSessions.state.value.profile?.uid ?: 0L))) { "账号已变化，请重新开始 MV 下载" }
         }
         verify()
         return MvDownloadEngine(
             cache = File(applicationContext.cacheDir, "mv-downloads"),
             resolve = { target, resolution ->
-                if (target.musicSource == MusicSource.KUGOU) container.kugou.mvSourceForVideo(target, resolution)
-                else container.libraryRepository.mvSource(target.mv, resolution)
+                when (target.musicSource) {
+                    MusicSource.KUGOU -> container.kugou.mvSourceForVideo(target, resolution)
+                    MusicSource.QQ_MUSIC -> container.qqMusic.mvSourceForVideo(target, resolution)
+                    else -> container.libraryRepository.mvSource(target.mv, resolution)
+                }
             },
             store = SongDownloadStore(applicationContext),
             guard = ::verify,
             headersFor = { target ->
-                if (target.musicSource == MusicSource.KUGOU) mapOf(
-                    "Referer" to KugouProtocol.KUGOU_REFERER,
-                    "User-Agent" to KugouProtocol.USER_AGENT,
-                ) else emptyMap()
+                when (target.musicSource) {
+                    MusicSource.KUGOU -> mapOf(
+                        "Referer" to KugouProtocol.KUGOU_REFERER,
+                        "User-Agent" to KugouProtocol.USER_AGENT,
+                    )
+                    MusicSource.QQ_MUSIC -> mapOf("Referer" to "https://y.qq.com/")
+                    else -> emptyMap()
+                }
             },
         )
     }

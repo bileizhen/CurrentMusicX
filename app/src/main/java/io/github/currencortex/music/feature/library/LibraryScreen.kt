@@ -93,6 +93,9 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
         song.externalIds.qqMusicId?.let { mid ->
             add(GlassMenuItem("qq_comments_$mid", "QQ 音乐评论", onClick = { navigate("qq/comments/$mid") }))
         }
+        song.qqMusic?.mvVid?.takeIf { it.isNotBlank() }?.let { mvVid ->
+            add(GlassMenuItem("qq_mv_$mvVid", "播放 MV", onClick = { navigate("qq/mv/$mvVid") }))
+        }
     }
     if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY) {
         return listOf(GlassMenuItem("song_like_${song.id}", "喜欢 / 取消喜欢", onClick = { vm.togglePrimaryLike(song) }),
@@ -192,11 +195,13 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
     if (LocalMusicPageActive.current && LocalPageContainerSettled.current && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) {
         PreloadMusicCovers(remember(state.songs) { state.songs.take(12).map { it.cover } })
     }
-    if (vm.route.startsWith("lib/mv/") || vm.route.startsWith("kugou/mv/")) {
+    if (vm.route.startsWith("lib/mv/") || vm.route.startsWith("kugou/mv/") || vm.route.startsWith("qq/mv/")) {
         io.github.currencortex.music.feature.mv.MvDetailScreen(state, vm.container, onBack, playMv,
             onArtist = { artistId ->
                 navigate(if (state.mv?.kugou == true || vm.route.startsWith("kugou/")) "kugou/artist/$artistId" else "lib/artist/$artistId")
-            }, onRefresh = { vm.reload(force = true) }, onDialogActive = onDialogActive)
+            },
+            onQqArtist = { mid -> navigate("qq/artist/$mid") },
+            onRefresh = { vm.reload(force = true) }, onDialogActive = onDialogActive)
     } else if (vm.route.split('/').getOrNull(1) in setOf(
         "playlist", "ncmplaylist", "user-playlist", "rank", "chart", "new",
         "album", "likes", "daily", "foryou", "recent", "cloud",

@@ -48,6 +48,11 @@ internal object QqMusicParsing {
         val cover = o.text("pic", "cover", "picurl").ifBlank { album?.text("pic", "cover").orEmpty() }
             .ifBlank { albumMid.takeIf(String::isNotBlank)?.let { "https://y.gtimg.cn/music/photo_new/T002R500x500M000$it.jpg" }.orEmpty() }.https()
         val numericId = o.number("qq_id", "songid").takeIf { it > 0 } ?: o.number("id")
+        val mvObj = o["mv"] as? JsonObject
+        val mvVid = mvObj?.identifier("vid", "gmid", "vvid").orEmpty()
+            .ifBlank { o.identifier("qq_mv_vid", "mv_vid", "mvVid") }
+        val mvId = mvObj?.number("id", "mvid", "mvId")?.takeIf { it > 0L }
+            ?: o.number("mv", "mvid", "mvId").takeIf { it > 0L } ?: 0L
         return Song(localId(mid), o.text("name", "title", "songname").decodeHtmlEntities(),
             artists = o.text("artists").ifBlank {
                 singerObjects.mapNotNull { it["name"]?.decodeHtmlEntities()?.takeIf(String::isNotBlank) }
@@ -56,8 +61,9 @@ internal object QqMusicParsing {
             album = album?.text("name", "title").orEmpty().ifBlank { o.text("album", "albumname") }.decodeHtmlEntities(),
             cover = cover,
             durationMs = if (o["duration"] != null) o.number("duration") else o.number("interval") * 1000,
+            mv = mvId,
             musicSource = MusicSource.QQ_MUSIC, externalIds = SongExternalIds(qqMusicId = mid),
-            qqMusic = QqMusicTrackRef(mid, numericId, albumMid, singerMids, mediaMid))
+            qqMusic = QqMusicTrackRef(mid, numericId, albumMid, singerMids, mediaMid, mvVid))
     }
 
     fun songs(o: JsonObject): List<Song> = o.array("songs", "songlist", "songList", "tracks", "list").mapNotNull(::song).distinctBy { it.id }
@@ -100,7 +106,7 @@ internal object QqMusicParsing {
             else -> outer
         }
         val id = when (type) {
-            "mv" -> o.identifier("vid")
+            "mv" -> o.identifier("vid", "gmid", "vvid", "mvVid", "mv_vid", "mvid", "id")
             "artist" -> o.identifier("mid", "singerMid", "singerMID", "singermid", "id")
             // Search rows (music.search lite) spell the mid "albummid"; the numeric "id" is an
             // albumID the detail endpoints reject, so never fall back to it while a mid exists.
@@ -108,7 +114,7 @@ internal object QqMusicParsing {
             else -> o.identifier("id", "mid", "tid", "albumMID", "albumMid", "singerMID", "singerMid", "dissid")
         }
         if (id.isBlank()) return null
-        val cover = o.text("cover", "pic", "albumPic", "albumCover", "picurl", "picUrl", "logo", "avatar")
+        val cover = o.text("cover", "cover_pic", "first_frame_pic", "pic", "albumPic", "albumCover", "picurl", "picUrl", "logo", "avatar")
             .ifBlank {
                 when (type) {
                     "album" -> "https://y.gtimg.cn/music/photo_new/T002R500x500M000$id.jpg"
@@ -140,6 +146,8 @@ internal object QqMusicParsing {
         }
         val songs = songs(value)
         val albums = value.array("albums").mapNotNull { entry(it, "album") }
+        val mvs = value.array("mvs", "videos", "list").mapNotNull(::mvDetail).map(QqMvDetail::toMvDto)
+            .distinctBy(io.github.currencortex.music.data.library.MvDto::videoKey)
         val totalSong = value.number("totalSong", "total_song").takeIf { it > 0 }?.toInt()
             ?: artist.number("songTotal", "song_total", "songNum", "songnum").toInt()
         val totalAlbum = value.number("totalAlbum", "total_album").takeIf { it > 0 }?.toInt()
@@ -170,6 +178,10 @@ internal object QqMusicParsing {
             hasMoreAlbums = value.flag("albumsFailed", "moreAlbums") ||
                 (totalAlbum > 0 && albums.size < totalAlbum),
             albumsFailed = value.flag("albumsFailed"),
+            mvs = mvs,
+            hasMoreMvs = value.flag("mvsFailed", "moreMvs") ||
+                (totalMv > 0 && mvs.size < totalMv),
+            mvsFailed = value.flag("mvsFailed"),
         )
     }
 
@@ -379,6 +391,90 @@ internal object QqMusicParsing {
         }.distinctBy { it.id }
         return QqMusicCategory(id, name, group, sorts)
     }
+
+    fun mvDetail(value: JsonElement): QqMvDetail? {
+        val raw = value as? JsonObject ?: return null
+        val o = (raw["mv"] as? JsonObject) ?: (raw["video"] as? JsonObject) ?: raw
+        val vid = o.identifier("vid", "mvVid", "mv_vid", "vvid").ifBlank { o.identifier("gmid") }
+        val gmid = o.identifier("gmid")
+        val id = o.number("mvid", "mv_id", "id")
+        if (vid.isBlank() && id <= 0L) return null
+        val singers = o.array("singers", "singer").mapNotNull(::parseLegacySinger)
+        val artistName = o.text("artistName", "singerName", "singer_name").ifBlank {
+            singers.mapNotNull { it["name"]?.decodeHtmlEntities()?.takeIf(String::isNotBlank) }.joinToString(" / ")
+        }.ifBlank {
+            o.text("uploader_nick", "uploaderNick")
+        }.decodeHtmlEntities()
+        val artistMid = o.identifier("artistMid", "singerMid", "singerMID", "singermid").ifBlank {
+            singers.firstNotNullOfOrNull { it["mid"] }.orEmpty()
+        }
+        val artistId = o.number("artistId", "singerId", "singerid").takeIf { it > 0L }
+            ?: o.array("singers", "singer").firstNotNullOfOrNull {
+                (it as? JsonObject)?.number("id", "singerid", "singerId")?.takeIf { n -> n > 0L }
+            } ?: 0L
+        val cover = o.text("cover", "cover_pic", "picurl", "picUrl", "pic", "first_frame_pic").https()
+        val durationMs = o.number("durationMs", "duration_ms").takeIf { it > 0L } ?: run {
+            val rawDuration = o.number("duration", "playtime", "interval")
+            if (rawDuration in 1L..19_999L) rawDuration * 1000L else rawDuration
+        }
+        val publishDate = formatQqPublishDate(o["publishDate"] ?: o["pubdate"] ?: o["publish_date"])
+        return QqMvDetail(
+            id = id,
+            vid = vid,
+            gmid = gmid,
+            name = o.text("name", "title", "mv_name", "mvName").decodeHtmlEntities(),
+            cover = cover,
+            artistName = artistName,
+            artistId = artistId,
+            artistMid = artistMid,
+            desc = o.text("desc", "brief", "intro").decodeHtmlEntities(),
+            durationMs = durationMs,
+            publishDate = publishDate,
+            width = o.number("width").toInt(),
+            height = o.number("height").toInt(),
+            aspectState = o.number("aspect_state", "aspectState").toInt(),
+        )
+    }
+
+    fun mvList(value: JsonObject): List<QqMvDetail> =
+        value.array("mvs", "videos", "list").mapNotNull(::mvDetail)
+
+    fun artistMvPage(value: JsonObject): QqMvPage {
+        val mvs = value.array("mvs", "list", "videos").mapNotNull(::mvDetail)
+            .map(QqMvDetail::toMvDto)
+            .distinctBy(io.github.currencortex.music.data.library.MvDto::videoKey)
+        val total = value.number("total", "totalMv", "total_mv").toInt()
+        val hasMore = when {
+            value["hasMore"] is JsonPrimitive -> value.flag("hasMore")
+            value["moreMvs"] is JsonPrimitive || value["more"] is JsonPrimitive -> value.flag("moreMvs", "more")
+            else -> total > 0 && mvs.size < total
+        }
+        return QqMvPage(mvs = mvs, total = total, hasMore = hasMore)
+    }
+
+    fun dynamicCoverUrls(value: JsonObject): QqDynamicCoverUrls? {
+        val square = value.text("squareUrl", "square_url").https().takeIf {
+            it.startsWith("https://") || it.startsWith("http://")
+        }
+        val tall = value.text("tallUrl", "tall_url").https().takeIf {
+            it.startsWith("https://") || it.startsWith("http://")
+        }
+        val primary = value.text("videoUrl", "video_url").https().takeIf {
+            it.startsWith("https://") || it.startsWith("http://")
+        } ?: square ?: tall ?: return null
+        return QqDynamicCoverUrls(videoUrl = primary, squareUrl = square, tallUrl = tall)
+    }
+}
+
+private fun formatQqPublishDate(value: JsonElement?): String {
+    val raw = (value as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+    if (raw.isBlank() || raw == "0") return ""
+    val epoch = raw.toLongOrNull() ?: return raw
+    if (epoch <= 0L) return ""
+    val millis = if (epoch < 10_000_000_000L) epoch * 1000L else epoch
+    return java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("GMT+8")
+    }.format(java.util.Date(millis))
 }
 
 private fun JsonObject.booleanFeatures(prefix: String = ""): Map<String, Boolean> = buildMap {

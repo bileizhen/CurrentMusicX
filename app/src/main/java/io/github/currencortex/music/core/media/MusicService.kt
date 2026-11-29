@@ -915,9 +915,13 @@ class MusicService : MediaSessionService() {
             when (val result = appResult {
                 if (song.video) {
                     val url = withContext(Dispatchers.IO) {
-                        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
-                            container.kugou.mvSourceForVideo(song, song.videoQuality)
-                        else container.libraryRepository.mvSource(song.mv, song.videoQuality)
+                        when (song.musicSource) {
+                            io.github.currencortex.music.data.song.MusicSource.KUGOU ->
+                                container.kugou.mvSourceForVideo(song, song.videoQuality)
+                            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ->
+                                container.qqMusic.mvSourceForVideo(song, song.videoQuality)
+                            else -> container.libraryRepository.mvSource(song.mv, song.videoQuality)
+                        }
                     }
                     Triple(ResolvedAudio(io.github.currencortex.music.data.song.AudioSource(url, "video", 0, 0), ""), false, false)
                 } else {

@@ -56,11 +56,11 @@ internal fun WorkInfo?.mvLabel(): String = when {
     val context = LocalContext.current
     val manager = container.mvDownloads
     val directory by manager.directory.collectAsStateWithLifecycle()
-    val items by remember(manager, song.mv, song.musicSource, song.kugou?.mvHash) { manager.observe(song) }.collectAsStateWithLifecycle(emptyList())
+    val items by remember(manager, song.mv, song.musicSource, song.kugou?.mvHash, song.qqMusic?.mvVid) { manager.observe(song) }.collectAsStateWithLifecycle(emptyList())
     val info = items.lastOrNull()
     val active = info.mvActive()
     val saved = info?.state == WorkInfo.State.SUCCEEDED
-    var quality by rememberSaveable(song.mv, song.musicSource, song.kugou?.mvHash) { mutableIntStateOf(song.videoQuality) }
+    var quality by rememberSaveable(song.mv, song.musicSource, song.kugou?.mvHash, song.qqMusic?.mvVid) { mutableIntStateOf(song.videoQuality) }
     var choosing by rememberSaveable { mutableStateOf(false) }
     var afterFolder by rememberSaveable { mutableStateOf(false) }
     fun start() {

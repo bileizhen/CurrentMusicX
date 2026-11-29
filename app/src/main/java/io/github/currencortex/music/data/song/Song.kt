@@ -15,7 +15,7 @@ import kotlinx.serialization.SerialName
                               val kugou: KugouTrackRef? = null) {
     val privateLibrary get() = musicSource == MusicSource.NAVIDROME || musicSource == MusicSource.EMBY
     val privateIdentity get() = emby?.identity ?: navidrome?.identity
-    val hasMv get() = mv > 0 || !kugou?.mvHash.isNullOrBlank()
+    val hasMv get() = mv > 0 || !kugou?.mvHash.isNullOrBlank() || !qqMusic?.mvVid.isNullOrBlank()
     val originalQualityLabel get() = if (musicSource == MusicSource.EMBY) "Emby 原音质" else "Navidrome 原音质"
     /** Names a Chinese search result may carry besides its original title. */
     val alternateNames get() = (listOf(translatedName) + aliases).map(String::trim)
@@ -26,7 +26,7 @@ import kotlinx.serialization.SerialName
     /** Persisted by the removed external-service feature; filtered when restoring a saved queue. */
     SERVICE }
 @Serializable data class QqMusicTrackRef(val mid: String, val songId: Long = 0, val albumMid: String = "",
-    val singerMids: List<String> = emptyList(), val mediaMid: String = "")
+    val singerMids: List<String> = emptyList(), val mediaMid: String = "", val mvVid: String = "")
 /** KuGou identifies a recording by file hash; the other hashes are the higher-quality files of the same song. */
 @Serializable data class KugouTrackRef(val hash: String, val albumId: String = "", val albumAudioId: Long = 0, val audioId: Long = 0,
     val hqHash: String = "", val sqHash: String = "", val resHash: String = "",

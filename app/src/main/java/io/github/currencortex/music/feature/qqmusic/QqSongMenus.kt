@@ -22,18 +22,20 @@ internal fun QqSongMenuActions(
     scope: CoroutineScope,
 ) {
     LibrarySongActions(library, song, navigate)
-    val dismiss = LocalDismissSongMenu.current
-    MusicDestinationRow("查看 MV", {
-        dismiss()
-        scope.launch {
-            when (val result = appResult { container.qqMusic.songMvs(song) }) {
-                is AppResult.Success -> {
-                    val mv = result.value.firstOrNull()
-                    if (mv == null) container.errorNotices.show("这首歌暂时没有 MV")
-                    else navigate(qqRoute("mv", mv.id))
+    if (song.qqMusic?.mvVid.isNullOrBlank()) {
+        val dismiss = LocalDismissSongMenu.current
+        MusicDestinationRow("查看 MV", {
+            dismiss()
+            scope.launch {
+                when (val result = appResult { container.qqMusic.songMvs(song) }) {
+                    is AppResult.Success -> {
+                        val mv = result.value.firstOrNull()
+                        if (mv == null) container.errorNotices.show("这首歌暂时没有 MV")
+                        else navigate(qqRoute("mv", mv.id))
+                    }
+                    is AppResult.Failure -> container.errorNotices.show(result.message)
                 }
-                is AppResult.Failure -> container.errorNotices.show(result.message)
             }
-        }
-    }, chevron = false)
+        }, chevron = false)
+    }
 }

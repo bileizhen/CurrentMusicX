@@ -2,8 +2,10 @@ package io.github.currencortex.music.data.library
 
 import io.github.currencortex.music.data.song.KugouTrackRef
 import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.QqMusicTrackRef
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongDto
+import io.github.currencortex.music.data.song.SongExternalIds
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -71,11 +73,40 @@ data class CatalogPage(val entries: List<CatalogEntry>, val more: Boolean, val t
     val desc: String? = null,
     val duration: Long = 0,
     val mvHash: String = "",
-    val kugou: Boolean = false
+    val kugou: Boolean = false,
+    val artistMid: String = "",
+    val mvVid: String = "",
+    val qqMusic: Boolean = false,
 ) {
-    fun videoKey(): String = if (kugou) "kugou:${mvHash.ifBlank { id.toString() }}" else "ncm:$id"
+    fun videoKey(): String = when {
+        kugou -> "kugou:${mvHash.ifBlank { id.toString() }}"
+        qqMusic -> "qq:${mvVid.ifBlank { id.toString() }}"
+        else -> "ncm:$id"
+    }
 
     fun toVideoSong(): Song {
+        if (qqMusic) {
+            val numericId = id.takeIf { it > 0L } ?: run {
+                val hash = mvVid.uppercase().fold(0L) { acc, ch -> (acc * 31L + ch.code.toLong()) and 0x7fffffffL }
+                if (hash > 0L) hash else 1L
+            }
+            return Song(
+                id = -numericId,
+                name = name,
+                artists = artistName,
+                cover = cover,
+                durationMs = duration,
+                mv = id.coerceAtLeast(0L),
+                musicSource = MusicSource.QQ_MUSIC,
+                externalIds = SongExternalIds(qqMusicId = mvVid.ifBlank { numericId.toString() }),
+                qqMusic = QqMusicTrackRef(
+                    mid = mvVid.ifBlank { numericId.toString() },
+                    singerMids = listOfNotNull(artistMid.takeIf(String::isNotBlank)),
+                    mvVid = mvVid,
+                ),
+                video = true,
+            )
+        }
         if (!kugou) {
             return Song(-id, name, artistName, cover = cover, durationMs = duration, mv = id, video = true)
         }

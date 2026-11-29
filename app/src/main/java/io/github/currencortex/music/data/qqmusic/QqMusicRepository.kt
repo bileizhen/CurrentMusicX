@@ -913,18 +913,63 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         return raw.flag("liked")
     }
     suspend fun songMvs(song: Song): List<QqCatalogEntry> {
-        val id = numericSong(song).qqMusic?.songId?.takeIf { it > 0 } ?: throw ApiException(ErrorKind.Parse)
-        return native("song/mvs", mapOf("id" to "$id")).array("mvs", "videos").mapNotNull { QqMusicParsing.entry(it, "mv") }
+        val hintVid = song.qqMusic?.mvVid?.trim().orEmpty()
+        val id = song.qqMusic?.songId?.takeIf { it > 0 }
+            ?: runCatching { numericSong(song).qqMusic?.songId ?: 0L }.getOrDefault(0L)
+        val songMid = runCatching { mid(song) }.getOrDefault("")
+        if (hintVid.isBlank() && id <= 0L && songMid.isBlank()) throw ApiException(ErrorKind.Parse)
+        val raw = native("song/mvs", buildMap {
+            if (id > 0L) put("id", "$id")
+            if (songMid.isNotBlank()) put("mid", songMid)
+            if (hintVid.isNotBlank()) put("vid", hintVid)
+        })
+        return raw.array("mvs", "videos", "list").mapNotNull { QqMusicParsing.entry(it, "mv") }
     }
-    suspend fun mvUrl(id: String): String {
-        val raw = native("mv/url", mapOf("vid" to remoteId(id)), requiresSession = true)
-        return raw.array("files").mapNotNull { it as? JsonObject }.flatMap { it.array("urls") }
-            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            .firstOrNull { it.startsWith("https://") || it.startsWith("http://") }
-            ?: throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供 MV 播放地址")
+    suspend fun mvDetail(id: String): QqMvDetail {
+        val clean = remoteId(id).removePrefix("vid_")
+        if (clean.isBlank()) throw ApiException(ErrorKind.Parse)
+        val raw = native("mv/detail", mapOf("vid" to clean))
+        return QqMusicParsing.mvDetail(raw) ?: QqMvDetail(vid = clean, name = "QQ 音乐 MV")
     }
-    /** Resolve a track's animated album cover video URL when available, or null when absent. */
-    suspend fun dynamicCover(song: Song): String? {
+    suspend fun mvSources(id: String, resolution: Int = 1080): List<String> {
+        val clean = remoteId(id).removePrefix("vid_")
+        if (clean.isBlank()) throw ApiException(ErrorKind.Parse)
+        val raw = native("mv/url", mapOf("vid" to clean, "quality" to "$resolution"))
+        val urls = buildList {
+            raw.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+            raw.array("files").mapNotNull { it as? JsonObject }.flatMap { it.array("urls") }
+                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+            raw.text("url").takeIf(String::isNotBlank)?.let(::add)
+        }.filter { it.startsWith("https://") || it.startsWith("http://") }.distinct()
+        return urls.ifEmpty { throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供 MV 播放地址") }
+    }
+    suspend fun mvUrl(id: String, resolution: Int = 1080): String = mvSources(id, resolution).first()
+    suspend fun mvSourceForSong(song: Song, resolution: Int = 1080): List<String> {
+        val directVid = song.qqMusic?.mvVid?.takeIf(String::isNotBlank)
+        if (directVid != null) return mvSources(directVid, resolution)
+        val resolvedVid = runCatching { songMvs(song).firstOrNull()?.id?.takeIf(String::isNotBlank) }.getOrNull()
+            ?: runCatching { detail(song).qqMusic?.mvVid?.takeIf(String::isNotBlank) }.getOrNull()
+            ?: throw ApiException(ErrorKind.NotFound, userMessage = "这首歌暂时没有 MV")
+        return mvSources(resolvedVid, resolution)
+    }
+    suspend fun mvSourceForVideo(song: Song, resolution: Int = 1080): String {
+        val target = song.qqMusic?.mvVid?.takeIf(String::isNotBlank)
+            ?: song.externalIds.qqMusicId?.takeIf(String::isNotBlank)
+            ?: song.mv.takeIf { it > 0L }?.toString()
+            ?: throw ApiException(ErrorKind.NotFound, userMessage = "找不到可下载的 QQ 音乐 MV")
+        return mvSources(target, resolution).first()
+    }
+    suspend fun artistMvs(mid: String, offset: Int = 0, limit: Int = 20, artistName: String = ""): QqMvPage {
+        val raw = native("artist/mvs", buildMap {
+            put("id", remoteId(mid))
+            put("offset", "$offset")
+            put("limit", "$limit")
+            if (artistName.isNotBlank()) put("artistName", artistName)
+        })
+        return QqMusicParsing.artistMvPage(raw)
+    }
+    /** Resolve a track's animated album cover video URLs (square + tall) when available, or null when absent. */
+    suspend fun dynamicCoverUrls(song: Song): QqDynamicCoverUrls? {
         val songMid = song.qqMusic?.mid?.takeIf(String::isNotBlank) ?: runCatching { mid(song) }.getOrNull().orEmpty()
         val albumMid = song.qqMusic?.albumMid.orEmpty()
         if (songMid.isBlank() && albumMid.isBlank()) return null
@@ -932,8 +977,10 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             if (songMid.isNotBlank()) put("songMid", songMid)
             if (albumMid.isNotBlank()) put("albumMid", albumMid)
         }))
-        return raw.text("videoUrl").takeIf { it.startsWith("https://") || it.startsWith("http://") }
+        return QqMusicParsing.dynamicCoverUrls(raw)
     }
+    /** Resolve a track's animated album cover video URL when available, or null when absent. */
+    suspend fun dynamicCover(song: Song): String? = dynamicCoverUrls(song)?.videoUrl
     suspend fun favoriteAlbums(offset: Int = 0): QqCatalogPage {
         require(offset in 0..10_000) { "QQ 音乐收藏专辑偏移量无效" }
         val raw = native("user/albums", mapOf("offset" to "$offset", "limit" to "30"), requiresSession = true)

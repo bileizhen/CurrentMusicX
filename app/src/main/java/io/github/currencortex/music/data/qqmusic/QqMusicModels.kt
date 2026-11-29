@@ -1,8 +1,9 @@
 package io.github.currencortex.music.data.qqmusic
 
+import io.github.currencortex.music.data.library.Daily
+import io.github.currencortex.music.data.library.MvDto
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.song.Song
-import io.github.currencortex.music.data.library.Daily
 
 data class QqAccountState(val loggedIn: Boolean = false, val nickname: String = "", val avatar: String = "",
     val uin: String = "", val revision: Long = 0)
@@ -55,6 +56,9 @@ data class QqArtistDetail(
     val hasMoreSongs: Boolean = false,
     val hasMoreAlbums: Boolean = false,
     val albumsFailed: Boolean = false,
+    val mvs: List<MvDto> = emptyList(),
+    val hasMoreMvs: Boolean = false,
+    val mvsFailed: Boolean = false,
 )
 data class QqAlbumDetail(
     val mid: String,
@@ -116,4 +120,43 @@ data class QqChartDetail(
     val chart: QqChart,
     val entries: List<QqChartEntry> = emptyList(),
     val total: Int = 0,
+)
+data class QqDynamicCoverUrls(
+    val videoUrl: String,
+    val squareUrl: String? = null,
+    val tallUrl: String? = null,
+)
+data class QqMvDetail(
+    val id: Long = 0L,
+    val vid: String = "",
+    val gmid: String = "",
+    val name: String = "",
+    val cover: String = "",
+    val artistName: String = "",
+    val artistId: Long = 0L,
+    val artistMid: String = "",
+    val desc: String = "",
+    val durationMs: Long = 0L,
+    val publishDate: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val aspectState: Int = 0,
+) {
+    fun toMvDto(): MvDto = MvDto(
+        id = id,
+        name = name,
+        cover = cover,
+        artistName = artistName,
+        artistId = artistId,
+        desc = desc.takeIf(String::isNotBlank),
+        duration = durationMs,
+        artistMid = artistMid,
+        mvVid = vid.ifBlank { gmid },
+        qqMusic = true,
+    )
+}
+data class QqMvPage(
+    val mvs: List<MvDto> = emptyList(),
+    val total: Int = 0,
+    val hasMore: Boolean = false,
 )

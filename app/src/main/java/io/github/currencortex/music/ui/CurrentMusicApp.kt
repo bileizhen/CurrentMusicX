@@ -1058,12 +1058,16 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
                                 platform = io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC)
                             else if (route.startsWith("qq/playlist/") || route.startsWith("qq/chart/") ||
+                                route.startsWith("qq/mv/") ||
                                 route in setOf("qq/daily", "qq/foryou", "qq/likes", "qq/recent")) -> {
                                 val detailVm: LibraryDetailViewModel = viewModel(key = route,
                                     factory = viewModelFactory { LibraryDetailViewModel(container, route) })
                                 LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
                                     play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
-                                    playMv = {}, deleted = ::navigateBack, onDialogActive = { playerDialogOpen = it })
+                                    playMv = { mv -> playWithPermission {
+                                        container.playerController.playVideo(mv.toVideoSong())
+                                        navigateLibrary("lib/video")
+                                    } }, deleted = ::navigateBack, onDialogActive = { playerDialogOpen = it })
                             }
                             else -> io.github.currencortex.music.feature.qqmusic.QqMusicScreen(container, route, ::navigateBack,
                                 navigate = ::navigateLibrary,

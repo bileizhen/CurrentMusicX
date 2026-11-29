@@ -266,8 +266,16 @@ class DynamicCoverRepository(
     private suspend fun resolveQq(song: Song): DynamicCoverMedia? {
         val repo = qqMusic ?: return null
         return try {
-            val videoUrl = repo.dynamicCover(song)?.validHttpUrl() ?: return null
-            DynamicCoverMedia(videoUrl = videoUrl, source = "qqmusic", squareUrl = videoUrl)
+            val urls = repo.dynamicCoverUrls(song) ?: return null
+            val primary = urls.videoUrl.validHttpUrl() ?: return null
+            val square = urls.squareUrl?.validHttpUrl()
+            val tall = urls.tallUrl?.validHttpUrl()
+            DynamicCoverMedia(
+                videoUrl = primary,
+                source = "qqmusic",
+                squareUrl = square ?: primary.takeIf { tall == null },
+                tallUrl = tall,
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
