@@ -2,7 +2,9 @@ package io.github.currencortex.music.core.media
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -12,6 +14,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.widget.RemoteViews
 import androidx.annotation.OptIn
@@ -31,6 +34,7 @@ import androidx.media3.session.SessionCommand
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.FutureCallback
 import com.google.common.util.concurrent.Futures
+import io.github.currencortex.music.MainActivity
 import io.github.currencortex.music.R
 import io.github.currencortex.music.data.settings.NotificationPlayerStyle
 import kotlin.math.min
@@ -47,6 +51,10 @@ internal class MusicNotificationProvider(
     private val styleProvider: () -> NotificationPlayerStyle,
     private val favoriteStateProvider: () -> NotificationFavoriteState,
     private val desktopLyricsEnabledProvider: () -> Boolean,
+    private val canDrawOverlaysProvider: () -> Boolean = { Settings.canDrawOverlays(context) },
+    private val overlayPermissionIntentProvider: () -> PendingIntent = {
+        buildOverlayPermissionPendingIntent(context)
+    },
 ) : MediaNotification.Provider {
 
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
@@ -261,9 +269,10 @@ internal class MusicNotificationProvider(
         }
 
         builder.addAction(
-            actionFactory.createCustomActionFromCustomCommandButton(
-                mediaSession,
-                buildDesktopLyricsCommandButton(desktopLyricsEnabled),
+            buildDesktopLyricsSystemAction(
+                mediaSession = mediaSession,
+                actionFactory = actionFactory,
+                desktopLyricsEnabled = desktopLyricsEnabled,
             )
         )
         actionIndex++
@@ -275,6 +284,38 @@ internal class MusicNotificationProvider(
         builder.setStyle(mediaStyle)
         return builder.build()
     }
+
+    private fun buildDesktopLyricsSystemAction(
+        mediaSession: MediaSession,
+        actionFactory: MediaNotification.ActionFactory,
+        desktopLyricsEnabled: Boolean,
+    ): NotificationCompat.Action =
+        if (needsDesktopLyricsOverlayPermission(desktopLyricsEnabled, canDrawOverlaysProvider())) {
+            NotificationCompat.Action.Builder(
+                IconCompat.createWithResource(context, R.drawable.ic_notification_lyrics_off),
+                "开启桌面歌词",
+                overlayPermissionIntentProvider(),
+            ).build()
+        } else {
+            actionFactory.createCustomActionFromCustomCommandButton(
+                mediaSession,
+                buildDesktopLyricsCommandButton(desktopLyricsEnabled),
+            )
+        }
+
+    private fun buildDesktopLyricsPendingIntent(
+        mediaSession: MediaSession,
+        actionFactory: MediaNotification.ActionFactory,
+        desktopLyricsEnabled: Boolean,
+    ): PendingIntent? =
+        if (needsDesktopLyricsOverlayPermission(desktopLyricsEnabled, canDrawOverlaysProvider())) {
+            overlayPermissionIntentProvider()
+        } else {
+            actionFactory.createCustomActionFromCustomCommandButton(
+                mediaSession,
+                buildDesktopLyricsCommandButton(desktopLyricsEnabled),
+            ).actionIntent
+        }
 
     private fun buildCustomNotification(
         builder: NotificationCompat.Builder,
@@ -306,10 +347,11 @@ internal class MusicNotificationProvider(
                 buildFavoriteCommandButton(favorite),
             ).actionIntent
         } else null
-        val lyricsIntent = actionFactory.createCustomActionFromCustomCommandButton(
-            mediaSession,
-            buildDesktopLyricsCommandButton(desktopLyricsEnabled),
-        ).actionIntent
+        val lyricsIntent = buildDesktopLyricsPendingIntent(
+            mediaSession = mediaSession,
+            actionFactory = actionFactory,
+            desktopLyricsEnabled = desktopLyricsEnabled,
+        )
 
         val iconColor = ContextCompat.getColor(context, R.color.notification_player_icon)
         val favoriteColor = if (favorite.liked) {
@@ -474,6 +516,7 @@ internal class MusicNotificationProvider(
         const val CHANNEL_ID = "currentmusic_playback"
         const val CHANNEL_NAME = "音乐播放"
         const val NOTIFICATION_ID = 1001
+        private const val REQUEST_CODE_OVERLAY_PERMISSION = 1002
         private const val MAX_ARTWORK_PX = 256
 
         fun buildFavoriteCommandButton(state: NotificationFavoriteState): CommandButton =
@@ -500,6 +543,23 @@ internal class MusicNotificationProvider(
                 .setEnabled(true)
                 .build()
 
+        internal fun buildOverlayPermissionPendingIntent(context: Context): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                action = MainActivity.ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP
+                )
+            }
+            return PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_OVERLAY_PERMISSION,
+                intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+
         internal fun centerCropSquare(source: Bitmap, maxSize: Int): Bitmap {
             val side = min(source.width, source.height).coerceAtLeast(1)
             val left = (source.width - side) / 2
@@ -524,3 +584,8 @@ internal class MusicNotificationProvider(
         }
     }
 }
+
+internal fun needsDesktopLyricsOverlayPermission(
+    desktopLyricsEnabled: Boolean,
+    canDrawOverlays: Boolean,
+): Boolean = !desktopLyricsEnabled && !canDrawOverlays

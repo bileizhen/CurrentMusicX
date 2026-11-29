@@ -2,19 +2,38 @@ package io.github.currencortex.music
 
 import android.content.Intent
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.net.toUri
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import io.github.currencortex.music.ui.CurrentMusicApp
 import io.github.currencortex.music.core.update.UpdateInstallAction
 import io.github.currencortex.music.core.links.WebLinkRequest
+import io.github.currencortex.music.feature.lyrics.desktop.DesktopWindowStatus
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var launchAutoplayJob: Job? = null
+    private val desktopLyricsOverlayPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            val app = application as CurrentMusicApplication
+            if (Settings.canDrawOverlays(this)) {
+                lifecycleScope.launch {
+                    app.container.desktopLyrics.ready.await()
+                    app.container.desktopLyrics.edit { it.copy(enabled = true) }
+                    app.container.desktopLyricsStatus.value = DesktopWindowStatus()
+                }
+            } else {
+                app.container.desktopLyricsStatus.value =
+                    DesktopWindowStatus(error = "悬浮窗权限未开启，请先授权悬浮窗权限")
+                app.container.errorNotices.show("尚未授予悬浮窗权限，请在系统设置中允许悬浮窗权限")
+            }
+        }
 
     override fun onPause() {
         launchAutoplayJob?.cancel()
@@ -63,6 +82,7 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(io.github.currencortex.music.core.update.WorkManagerUpdateBackground.OPEN)
         }
         if (intent.getBooleanExtra(io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsHost.OPEN, false)) desktopRequest.intValue++
+        handleDesktopLyricsOverlayRequest(intent)
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -92,6 +112,7 @@ class MainActivity : ComponentActivity() {
                 if (webLinkRequest.value?.id == id) webLinkRequest.value = null
             }) }
         handleUpdateView(intent)
+        if (savedInstanceState == null) handleDesktopLyricsOverlayRequest(intent)
         if (savedInstanceState == null && isTaskRoot && intent.isLauncherIntent() &&
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             launchAutoplayJob = lifecycleScope.launch {
@@ -100,9 +121,44 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+    private fun handleDesktopLyricsOverlayRequest(request: Intent) {
+        if (request.action != ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY &&
+            !request.getBooleanExtra(ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY, false)
+        ) return
+        request.removeExtra(ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY)
+        if (request.action == ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY) {
+            request.action = null
+        }
+        val app = application as CurrentMusicApplication
+        if (Settings.canDrawOverlays(this)) {
+            lifecycleScope.launch {
+                app.container.desktopLyrics.ready.await()
+                app.container.desktopLyrics.edit { it.copy(enabled = true) }
+                app.container.desktopLyricsStatus.value = DesktopWindowStatus()
+            }
+            return
+        }
+        app.container.desktopLyricsStatus.value =
+            DesktopWindowStatus(error = "悬浮窗权限未开启，请先授权悬浮窗权限")
+        app.container.errorNotices.show("请先开启悬浮窗权限以显示桌面歌词")
+        runCatching {
+            desktopLyricsOverlayPermissionLauncher.launch(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    "package:$packageName".toUri(),
+                )
+            )
+        }.onFailure {
+            app.container.errorNotices.show("无法打开授权页，请在系统设置中允许悬浮窗权限")
+        }
+    }
     private fun handleUpdateView(request: android.content.Intent) {
         if (!request.getBooleanExtra(UpdateInstallAction.EXTRA, false)) return
         request.removeExtra(UpdateInstallAction.EXTRA)
         (application as CurrentMusicApplication).container.updates.reopenDownload()
+    }
+    companion object {
+        internal const val ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY =
+            "currentmusic.desktopLyrics.requestOverlayPermission"
     }
 }

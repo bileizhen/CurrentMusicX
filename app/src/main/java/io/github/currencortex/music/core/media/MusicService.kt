@@ -1,12 +1,13 @@
 package io.github.currencortex.music.core.media
 
+import android.app.AppOpsManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import android.os.Binder
 import android.os.IBinder
 import android.os.SystemClock
-import androidx.core.net.toUri
+import android.provider.Settings
 import androidx.media3.ui.PlayerView
 import io.github.currencortex.music.data.song.Song
 import androidx.media3.common.*
@@ -166,6 +167,10 @@ class MusicService : MediaSessionService() {
         return true
     }
     private var desktopLyrics: AutoCloseable? = null
+    private val appOpsManager by lazy { getSystemService(AppOpsManager::class.java) }
+    private val overlayPermissionListener = AppOpsManager.OnOpChangedListener { _, pkg ->
+        if (pkg == packageName) scope.launch { updateNotificationButtons() }
+    }
     private var session: MediaSession? = null
     /** Current lyric line exposed through the session metadata; null keeps the song title. */
     private var sessionLyric: SessionLyricLine? = null
@@ -370,6 +375,13 @@ class MusicService : MediaSessionService() {
             container.desktopLyrics.state.map { it.enabled }.distinctUntilChanged().drop(1).collect {
                 updateNotificationButtons()
             }
+        }
+        runCatching {
+            appOpsManager.startWatchingMode(
+                AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW,
+                packageName,
+                overlayPermissionListener,
+            )
         }
         scope.launch {
             var wasExternal = false
@@ -1039,19 +1051,26 @@ class MusicService : MediaSessionService() {
             container.desktopLyrics.edit { it.copy(enabled = false) }
             return
         }
-        if (!android.provider.Settings.canDrawOverlays(this)) {
+        if (!Settings.canDrawOverlays(this)) {
             container.desktopLyricsStatus.value =
                 io.github.currencortex.music.feature.lyrics.desktop.DesktopWindowStatus(
                     error = "悬浮窗权限未开启，请先授权悬浮窗权限",
                 )
             container.errorNotices.show("请先开启悬浮窗权限以显示桌面歌词")
-            runCatching {
-                startActivity(
-                    Intent(
-                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                        "package:$packageName".toUri(),
-                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+            updateNotificationButtons()
+            if (container.appForeground.value) {
+                runCatching {
+                    startActivity(
+                        Intent(this, MainActivity::class.java).apply {
+                            action = MainActivity.ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                            )
+                        }
+                    )
+                }
             }
             return
         }
@@ -1242,6 +1261,7 @@ class MusicService : MediaSessionService() {
         musicHaptics.close()
         container.adaptiveAudioRuntime.value = AdaptiveAudioRuntime()
         container.volumeNormalizationRuntime.value = VolumeNormalizationRuntime()
+        runCatching { appOpsManager.stopWatchingMode(overlayPermissionListener) }
         desktopLyrics?.close(); desktopLyrics = null
         listening.update(SystemClock.elapsedRealtime(), false)
         flushListening(); trackedSong = null; videoView?.player = null; videoView = null
