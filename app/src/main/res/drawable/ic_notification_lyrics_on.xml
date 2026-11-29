@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 讠 (left radical of 词) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M5.2,5.3 L7.0,7.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4.0,10.5 L6.9,10.5 L6.9,18.0 L9.4,15.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <!-- 司 (right part of 词, leaving bottom-right space for the active checkmark badge) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M10.4,5.4 L18.8,5.4 L18.8,11.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M10.8,8.9 L15.6,8.9"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M10.8,11.9 L14.4,11.9 L14.4,15.6 L10.8,15.6 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.65" />
+    <!-- Active checkmark badge (solid circle with evenOdd cutout checkmark) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M18.2,13.6 A4.2,4.2 0 1,1 18.199,13.6 Z M16.15,17.85 L17.55,19.25 L20.45,16.35 L19.6,15.5 L17.55,17.55 L17.0,17.0 Z" />
+</vector>
