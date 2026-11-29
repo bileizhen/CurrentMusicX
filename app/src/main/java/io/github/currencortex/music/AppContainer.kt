@@ -560,7 +560,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         localLyrics = io.github.currencortex.music.feature.lyrics.data.LocalLyricsProvider(context)::load)
     val playbackQueue = PlaybackQueue()
     val dockAudioLevel = DockAudioLevel()
-    val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope)
+    val autoSkip = AutoSkipPolicy { musicSettings.state.value.autoSkipShortOrFailed }
+    val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope, autoSkip)
     val personalRoaming = io.github.currencortex.music.feature.roaming.PersonalRoamingController(
         io.github.currencortex.music.feature.roaming.PersonalRoamingRepositoryAdapter(
             io.github.currencortex.music.data.roaming.PersonalRoamingRepository(neteaseTransport)),

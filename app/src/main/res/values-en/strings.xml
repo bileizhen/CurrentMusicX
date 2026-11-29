@@ -4,6 +4,9 @@
     <string name="playback_autoplay_on_launch">Autoplay on launch</string>
     <string name="playback_autoplay_on_launch_summary">Resume where you left off on a cold launch</string>
     <string name="playback_autoplay_requires_restore">Requires Restore playback queue</string>
+    <string name="playback_auto_skip">Auto-skip short or failed tracks</string>
+    <string name="playback_auto_skip_summary">Automatically skip tracks that are 30 seconds or shorter or that fail to play</string>
+    <string name="playback_auto_skip_no_track">No playable tracks left in the queue</string>
     <string name="notification_cover_description">Album cover</string>
     <string name="notification_action_favorite">Favorite</string>
     <string name="notification_action_previous">Previous track</string>

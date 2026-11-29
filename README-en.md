@@ -96,6 +96,7 @@ Choose light, dark, or pure black themes with Monet colors. Use circular or imme
 
 - Tapping a track in search inserts and plays that track while preserving the queue. Playlists and albums support full-list playback.
 - Choose either smart transitions or fades for automatic track changes. Both start off. Fades range from 1 to 12 seconds. Playback alongside other apps has its own setting.
+- **Skip short or failed tracks** is off by default. Turn it on to automatically skip tracks that are 30 seconds or shorter or that fail to play.
 - Use **Player menu → Playback background** to choose a system image and preview 0–100% blur. The image stays on the device across restarts. You can restore the artwork-derived background.
 - Enable **Me → NetEase account → NetEase tasks** to add a task shortcut. A local NetEase session is required. Automatic daily and Yunbei check-ins have a separate switch and run in the foreground. NetEase confirms progress and rewards based on actual listening records.
 - The lyrics view prefers genuine word timings and filters server estimates. Set karaoke compatibility to **Always** to generate approximate highlighting for line-by-line lyrics on the device. **Auto-hide the lyrics control panel** is off by default; when enabled, the lyrics page hides its controls after 3 seconds of inactivity and a bottom button brings them back.

@@ -51,6 +51,8 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val volumeNormalizationAdaptive: Boolean = true,
                          val volumeNormalizationAlbumGain: Boolean = false,
                          val autoplayOnLaunch: Boolean = false,
+                         /** Step over tracks that are 30 seconds or shorter, or that fail to play. */
+                         val autoSkipShortOrFailed: Boolean = false,
                          val notificationFavoriteMode: NotificationFavoriteMode = NotificationFavoriteMode.SYNC_PLATFORM,
                          val notificationPlayerStyle: NotificationPlayerStyle = NotificationPlayerStyle.defaultFor()) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
@@ -195,6 +197,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val kugouDownloadQuality = stringPreferencesKey("music.kugouQuality.download")
     private val restore = booleanPreferencesKey("music.restore")
     private val autoplayOnLaunch = booleanPreferencesKey("music.autoplayOnLaunch")
+    private val autoSkipShortOrFailed = booleanPreferencesKey("music.autoSkipShortOrFailed")
     private val nickname = stringPreferencesKey("account.nickname")
     private val account = longPreferencesKey("account.id")
     private val preload = booleanPreferencesKey("music.preload")
@@ -310,6 +313,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             p[volumeNormalizationAdaptive] ?: true,
             p[volumeNormalizationAlbumGain] ?: false,
             autoplayOnLaunch = p[autoplayOnLaunch] ?: false,
+            autoSkipShortOrFailed = p[autoSkipShortOrFailed] ?: false,
             notificationFavoriteMode = NotificationFavoriteMode.from(p[notificationFavoriteMode]),
             notificationPlayerStyle = NotificationPlayerStyle.from(p[notificationPlayerStyle]))
     }
@@ -371,6 +375,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     }
     suspend fun setRestore(value: Boolean) { store.edit { it[restore] = value } }
     suspend fun setAutoplayOnLaunch(value: Boolean) { store.edit { it[autoplayOnLaunch] = value } }
+    suspend fun setAutoSkipShortOrFailed(value: Boolean) { store.edit { it[autoSkipShortOrFailed] = value } }
     suspend fun setConcurrentPlayback(value: Boolean) { store.edit { it[concurrentPlayback] = value } }
     suspend fun setTransitionMode(value: MusicTransitionMode) { store.edit { it[transition] = value.name } }
     suspend fun setCrossfadeSeconds(value: Int) { store.edit { it[crossfadeSeconds] = value.coerceIn(1, 12) } }

@@ -13,7 +13,13 @@ import kotlinx.coroutines.guava.await
 import io.github.currencortex.music.core.network.ApiJson
 import kotlinx.serialization.encodeToString
 
+/** How the track was reached, so auto-skip can keep travelling in the same direction. */
+internal const val SKIP_EXPLICIT = 0
+internal const val SKIP_FORWARD = 1
+internal const val SKIP_BACKWARD = -1
+
 class PlayerController(private val context: Context, override val queue: PlaybackQueue, private val scope: CoroutineScope,
+    private val autoSkip: AutoSkipPolicy? = null,
     private val createController: suspend () -> MediaController = {
         MediaController.Builder(context, SessionToken(context, ComponentName(context, MusicService::class.java))).buildAsync().await()
     }) : ExternalPlayer {
@@ -144,7 +150,9 @@ class PlayerController(private val context: Context, override val queue: Playbac
             old.positionMs != next.positionMs || old.playing != next.playing || old.loading != next.loading ||
             old.playbackSpeed != next.playbackSpeed || old.anchorRealtimeMs == 0L) SystemClock.elapsedRealtime() else old.anchorRealtimeMs)
     }
-    fun load(play: Boolean = true, position: Long = queue.state.value.positionMs, refreshSource: Boolean = false) = scope.launch(Dispatchers.Main.immediate) {
+    private val skips: (Song) -> Boolean = { autoSkip?.skips(it) == true }
+    fun load(play: Boolean = true, position: Long = queue.state.value.positionMs, refreshSource: Boolean = false,
+             direction: Int = SKIP_EXPLICIT) = scope.launch(Dispatchers.Main.immediate) {
         val epoch = generation
         if (queue.state.value.current == null) return@launch
         val action = ++transportGeneration
@@ -156,6 +164,7 @@ class PlayerController(private val context: Context, override val queue: Playbac
             if (epoch != generation || action != transportGeneration || state.value.mode != PlayerMode.LOCAL) return@launch
             connected.sendCustomCommand(SessionCommand(MusicService.LOAD, Bundle.EMPTY), Bundle().apply {
                 putBoolean("play", play); putLong("position", position); putBoolean("refreshSource", refreshSource)
+                putInt("direction", direction)
             }).await()
         } catch (e: CancellationException) { throw e } catch (_: Exception) {
             if (action == transportGeneration) state.value = state.value.copy(playRequested = false, loading = false, resolving = false, error = "无法连接播放器")
@@ -253,8 +262,20 @@ class PlayerController(private val context: Context, override val queue: Playbac
             if (action == transportGeneration) commandIntent = null
         }
     }
-    fun next(play: Boolean = true) { if (!transportAllowed()) return; external?.let { it.next(); return }; if (queue.next()) load(play) else if (queue.state.value.radioSession != null) onRadioBoundary?.invoke() }
-    fun previous(play: Boolean = true) { if (!transportAllowed()) return; external?.let { it.previous(); return }; queue.previous(); load(play) }
+    fun next(play: Boolean = true) {
+        if (!transportAllowed()) return
+        external?.let { it.next(); return }
+        // Stepping by hand is the user's choice of where to go, so it re-arms automatic skipping.
+        autoSkip?.reset()
+        if (queue.nextSkipping(skips)) load(play, direction = SKIP_FORWARD)
+        else if (queue.state.value.radioSession != null) onRadioBoundary?.invoke()
+    }
+    fun previous(play: Boolean = true) {
+        if (!transportAllowed()) return
+        external?.let { it.previous(); return }
+        autoSkip?.reset()
+        if (queue.previousSkipping(skips)) load(play, direction = SKIP_BACKWARD)
+    }
     fun seek(position: Long) { if (!transportAllowed()) return; external?.let { it.seek(position.coerceAtLeast(0)); return }; val target = position.coerceAtLeast(0)
         state.value = state.value.copy(positionMs = target, anchorRealtimeMs = SystemClock.elapsedRealtime(), timelineRevision = state.value.timelineRevision + 1)
         controller?.seekTo(target)

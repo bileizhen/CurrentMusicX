@@ -203,6 +203,14 @@ import kotlin.math.roundToInt
                     else R.string.playback_autoplay_requires_restore),
                 enabled = settings.restoreQueue,
             )
+            SettingsDivider()
+            SettingsSwitch(
+                title = stringResource(R.string.playback_auto_skip),
+                checked = settings.autoSkipShortOrFailed,
+                onCheckedChange = vm::autoSkipShortOrFailed,
+                modifier = Modifier.testTag("auto_skip_short_or_failed"),
+                summary = stringResource(R.string.playback_auto_skip_summary),
+            )
         } }
         item("notification_style") { SettingsSection("通知栏播放器") {
             Column(Modifier.testTag("notification_style_setting").semantics { selectableGroup() }) {
