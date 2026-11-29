@@ -29,6 +29,8 @@ class PlayerController(private val context: Context, override val queue: Playbac
     private var generation = 0L
     private var transportGeneration = 0L
     internal val commandRevision: Long get() = transportGeneration
+    private var sessionTransportUsed = false
+    private var launchAutoplayRequest: LaunchAutoplayRequest? = null
     internal var onRadioBoundary: (() -> Unit)? = null
     private var commandIntent: Boolean? = null
     fun queueForPersistence() = beforeExternal ?: beforeVideo ?: queue.state.value
@@ -159,6 +161,39 @@ class PlayerController(private val context: Context, override val queue: Playbac
             if (action == transportGeneration) state.value = state.value.copy(playRequested = false, loading = false, resolving = false, error = "无法连接播放器")
         } finally { if (action == transportGeneration) commandIntent = null }
     }
+    /** The media session also handles transport directly, without changing commandRevision. */
+    internal fun noteSessionTransport() { sessionTransportUsed = true }
+
+    internal suspend fun playRestoredQueueOnLaunch(restored: QueueSnapshot) {
+        val request = LaunchAutoplayRequest(restored, currentCoroutineContext().job)
+        if (launchAutoplayPosition(request) == null) return
+        launchAutoplayRequest = request
+        try {
+            val connected = connect()
+            if (launchAutoplayPosition(request) == null) return
+            connected.sendCustomCommand(SessionCommand(MusicService.LOAD, Bundle.EMPTY), Bundle().apply {
+                putBoolean(MusicService.EXTRA_LAUNCH_AUTOPLAY, true)
+            }).await()
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) {
+            if (launchAutoplayPosition(request) != null) state.value = state.value.copy(error = "无法连接播放器")
+        } finally {
+            launchAutoplayRequest = null
+        }
+    }
+
+    /** Commit only after the service is ready, so launcher cancellation or transport can still win. */
+    internal fun takeLaunchAutoplayPosition(): Long? {
+        val request = launchAutoplayRequest ?: return null
+        launchAutoplayRequest = null
+        val position = launchAutoplayPosition(request) ?: return null
+        ++transportGeneration
+        return position
+    }
+
+    private fun launchAutoplayPosition(request: LaunchAutoplayRequest): Long? =
+        request.resumePosition(queue.state.value, state.value, commandRevision != 0L || sessionTransportUsed)
+
     fun playList(songs: List<Song>, index: Int) { if (!localOnly()) return; beforeVideo = null; queue.replace(songs, index); load() }
     fun playSong(song: Song) { if (!localOnly()) return; beforeVideo = null; queue.playSong(song); load() }
     fun toggle() = scope.launch(Dispatchers.Main.immediate) {
@@ -239,4 +274,12 @@ class PlayerController(private val context: Context, override val queue: Playbac
     fun refreshSource() { if (localOnly() && !state.value.resolving) load(state.value.showPause, state.value.positionMs, refreshSource = true) }
     fun dismissError() { state.value = state.value.copy(error = null) }
     fun disconnect() { ++transportGeneration; commandIntent = null; controller?.release(); controller = null; connecting?.cancel(); connecting = null }
+}
+
+/** A launch request follows the Activity until the service takes ownership of playback. */
+internal class LaunchAutoplayRequest(private val restored: QueueSnapshot, private val caller: Job) {
+    fun resumePosition(queue: QueueSnapshot, playback: PlayerState, transportUsed: Boolean): Long? =
+        if (caller.isActive && !transportUsed && playback.timelineRevision == 0L &&
+            playback.mode == PlayerMode.LOCAL && !playback.showPause && !playback.loading &&
+            queue === restored && restored.current?.video == false) restored.positionMs else null
 }

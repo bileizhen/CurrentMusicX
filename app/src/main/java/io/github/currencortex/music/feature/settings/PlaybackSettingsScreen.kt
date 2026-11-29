@@ -8,11 +8,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selectableGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.currencortex.music.R
 import io.github.currencortex.music.core.media.PlaybackNetworkKind
 import io.github.currencortex.music.data.settings.ListeningSource
 import io.github.currencortex.music.data.settings.LyricsStyle
@@ -189,6 +191,16 @@ import kotlin.math.roundToInt
             SettingsDivider()
             SettingsSwitch("恢复播放队列", settings.restoreQueue, vm::restore,
                 summary = "重新打开应用时回到上次的播放位置", modifier = Modifier.testTag("restore_queue"))
+            SettingsDivider()
+            SettingsSwitch(
+                title = stringResource(R.string.playback_autoplay_on_launch),
+                checked = settings.autoplayOnLaunch,
+                onCheckedChange = vm::autoplayOnLaunch,
+                modifier = Modifier.testTag("autoplay_on_launch"),
+                summary = stringResource(if (settings.restoreQueue) R.string.playback_autoplay_on_launch_summary
+                    else R.string.playback_autoplay_requires_restore),
+                enabled = settings.restoreQueue,
+            )
         } }
         item("preload") { SettingsSection("预加载") {
             SettingsSwitch("预加载下一首", settings.preloadAudio, vm::preload, modifier = Modifier.testTag("preload_audio"))
