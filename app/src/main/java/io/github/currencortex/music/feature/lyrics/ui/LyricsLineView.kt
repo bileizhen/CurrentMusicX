@@ -87,7 +87,11 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
     // Blur each vocal independently so an active background vocal never inherits main-vocal blur.
     // Silence keeps one readable paragraph; it never counts as an active vocal
     // for translation, glow or karaoke progress.
-    val blur = if ((monetTone.blur == 0f) && effects && android.os.Build.VERSION.SDK_INT >= 31 && !focused && !resting)
+    // Only the rows around the sung one are blurred. Past ±2 the rail already fades text to
+    // 0.36/0.28 alpha, where a 2.2dp blur cannot be told apart, yet every blurred row pays for an
+    // offscreen RenderEffect on API 31+ — and the rail keeps a whole window of rows mounted.
+    val blur = if ((monetTone.blur == 0f) && effects && android.os.Build.VERSION.SDK_INT >= 31 &&
+        !focused && !resting && distance <= 2)
         Modifier.blur(if (distance <= 1) 1.4.dp else 2.2.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded) else Modifier
     val phonetics = remember(line, romanization) {
         if (romanization) classicLyricPhonetics(line) else ClassicPhoneticLine(emptyList(), line.romanization)
