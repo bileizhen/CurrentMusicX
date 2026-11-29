@@ -49,7 +49,8 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val volumeNormalizationEnabled: Boolean = false,
                          val volumeNormalizationTarget: VolumeNormalizationTarget = VolumeNormalizationTarget.STANDARD,
                          val volumeNormalizationAdaptive: Boolean = true,
-                         val volumeNormalizationAlbumGain: Boolean = false) {
+                         val volumeNormalizationAlbumGain: Boolean = false,
+                         val autoplayOnLaunch: Boolean = false) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
@@ -168,6 +169,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val kugouWirelessQuality = stringPreferencesKey("music.kugouQuality.wireless")
     private val kugouDownloadQuality = stringPreferencesKey("music.kugouQuality.download")
     private val restore = booleanPreferencesKey("music.restore")
+    private val autoplayOnLaunch = booleanPreferencesKey("music.autoplayOnLaunch")
     private val nickname = stringPreferencesKey("account.nickname")
     private val account = longPreferencesKey("account.id")
     private val preload = booleanPreferencesKey("music.preload")
@@ -279,7 +281,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             p[volumeNormalizationEnabled] ?: false,
             VolumeNormalizationTarget.from(p[volumeNormalizationTarget]),
             p[volumeNormalizationAdaptive] ?: true,
-            p[volumeNormalizationAlbumGain] ?: false)
+            p[volumeNormalizationAlbumGain] ?: false,
+            autoplayOnLaunch = p[autoplayOnLaunch] ?: false)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
     val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
@@ -338,6 +341,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         }
     }
     suspend fun setRestore(value: Boolean) { store.edit { it[restore] = value } }
+    suspend fun setAutoplayOnLaunch(value: Boolean) { store.edit { it[autoplayOnLaunch] = value } }
     suspend fun setConcurrentPlayback(value: Boolean) { store.edit { it[concurrentPlayback] = value } }
     suspend fun setTransitionMode(value: MusicTransitionMode) { store.edit { it[transition] = value.name } }
     suspend fun setCrossfadeSeconds(value: Int) { store.edit { it[crossfadeSeconds] = value.coerceIn(1, 12) } }

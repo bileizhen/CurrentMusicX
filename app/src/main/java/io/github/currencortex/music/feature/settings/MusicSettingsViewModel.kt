@@ -286,6 +286,7 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         container.musicSettings.setDownloadQuality(value, qq = platform == MusicPlatform.QQ_MUSIC, kugou = platform == MusicPlatform.KUGOU)
     }
     fun restore(value: Boolean) = viewModelScope.launch { container.musicSettings.setRestore(value) }
+    fun autoplayOnLaunch(value: Boolean) = viewModelScope.launch { container.musicSettings.setAutoplayOnLaunch(value) }
     fun concurrentPlayback(value: Boolean) = viewModelScope.launch { container.musicSettings.setConcurrentPlayback(value) }
     fun transition(value: io.github.currencortex.music.data.settings.MusicTransitionMode) = viewModelScope.launch { container.musicSettings.setTransitionMode(value) }
     fun crossfadeSeconds(value: Int) = viewModelScope.launch { container.musicSettings.setCrossfadeSeconds(value) }
