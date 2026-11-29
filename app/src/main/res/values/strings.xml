@@ -31,4 +31,5 @@
     <string name="notification_action_previous">上一首</string>
     <string name="notification_action_play_pause">播放或暂停</string>
     <string name="notification_action_next">下一首</string>
+    <string name="notification_action_desktop_lyrics">桌面歌词</string>
 </resources>

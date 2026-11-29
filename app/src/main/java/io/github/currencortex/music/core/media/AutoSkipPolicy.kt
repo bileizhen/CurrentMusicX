@@ -2,6 +2,7 @@ package io.github.currencortex.music.core.media
 
 import androidx.media3.common.PlaybackException
 import io.github.currencortex.music.core.network.ErrorKind
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 
 /**
@@ -14,10 +15,12 @@ import io.github.currencortex.music.data.song.Song
  * turning into an endless run of requests.
  */
 class AutoSkipPolicy(private val enabled: () -> Boolean) {
-    private val shortClips = object : LinkedHashMap<String, Boolean>(32, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > MAX_REMEMBERED
+    private data class TrackKey(val source: MusicSource, val id: Long, val libraryIdentity: String?)
+
+    private val shortClips = object : LinkedHashMap<TrackKey, Boolean>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TrackKey, Boolean>?): Boolean = size > MAX_REMEMBERED
     }
-    private val failedTracks = mutableSetOf<String>()
+    private val failedTracks = mutableSetOf<TrackKey>()
     private var spent = 0
 
     val active: Boolean get() = enabled()
@@ -45,7 +48,7 @@ class AutoSkipPolicy(private val enabled: () -> Boolean) {
         failedTracks.clear()
     }
 
-    private val Song.key: String get() = "$musicSource:${privateIdentity ?: id}"
+    private val Song.key: TrackKey get() = TrackKey(musicSource, id, privateIdentity)
 
     companion object {
         /** 30 seconds, inclusive. */
