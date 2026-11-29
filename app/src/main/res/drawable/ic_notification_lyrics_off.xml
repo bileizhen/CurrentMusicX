@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 讠 (left radical of 词) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M5.2,5.3 L7.0,7.2"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M4.0,10.5 L6.9,10.5 L6.9,18.0 L9.4,15.6"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <!-- 司 (right part of 词, inactive state without checkmark badge) -->
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M10.4,5.4 L18.8,5.4 L18.8,17.5 Q18.8,18.9 17.3,18.9 L15.8,18.9"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.75" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M10.8,8.9 L15.6,8.9"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.7" />
+    <path
+        android:fillColor="@android:color/transparent"
+        android:pathData="M10.8,11.9 L14.8,11.9 L14.8,15.8 L10.8,15.8 Z"
+        android:strokeAlpha="0.68"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.65" />
+</vector>

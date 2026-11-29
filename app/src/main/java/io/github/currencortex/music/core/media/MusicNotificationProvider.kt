@@ -46,6 +46,7 @@ internal class MusicNotificationProvider(
     private val context: Context,
     private val styleProvider: () -> NotificationPlayerStyle,
     private val favoriteStateProvider: () -> NotificationFavoriteState,
+    private val desktopLyricsEnabledProvider: () -> Boolean,
 ) : MediaNotification.Provider {
 
     private val notificationManager = context.getSystemService(NotificationManager::class.java)
@@ -144,6 +145,7 @@ internal class MusicNotificationProvider(
         val album = metadata.albumTitle?.takeIf { it.isNotBlank() }?.toString().orEmpty()
         val showPause = !Util.shouldShowPlayButton(player, mediaSession.showPlayButtonIfPlaybackIsSuppressed)
         val favorite = favoriteStateProvider()
+        val desktopLyricsEnabled = desktopLyricsEnabledProvider()
         val canPrev = commands.containsAny(Player.COMMAND_SEEK_TO_PREVIOUS, Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
         val canPlayPause = commands.contains(Player.COMMAND_PLAY_PAUSE)
         val canNext = commands.containsAny(Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
@@ -175,6 +177,7 @@ internal class MusicNotificationProvider(
                 canPlayPause = canPlayPause,
                 canNext = canNext,
                 favorite = favorite,
+                desktopLyricsEnabled = desktopLyricsEnabled,
             )
             NotificationPlayerStyle.CUSTOM -> buildCustomNotification(
                 builder = builder,
@@ -188,6 +191,7 @@ internal class MusicNotificationProvider(
                 canPlayPause = canPlayPause,
                 canNext = canNext,
                 favorite = favorite,
+                desktopLyricsEnabled = desktopLyricsEnabled,
                 roundedArtwork = roundedArtwork,
             )
         }
@@ -202,6 +206,7 @@ internal class MusicNotificationProvider(
         canPlayPause: Boolean,
         canNext: Boolean,
         favorite: NotificationFavoriteState,
+        desktopLyricsEnabled: Boolean,
     ): android.app.Notification {
         val compactIndices = ArrayList<Int>(3)
         var actionIndex = 0
@@ -255,6 +260,14 @@ internal class MusicNotificationProvider(
             actionIndex++
         }
 
+        builder.addAction(
+            actionFactory.createCustomActionFromCustomCommandButton(
+                mediaSession,
+                buildDesktopLyricsCommandButton(desktopLyricsEnabled),
+            )
+        )
+        actionIndex++
+
         val mediaStyle = MediaStyleNotificationHelper.MediaStyle(mediaSession)
         if (compactIndices.isNotEmpty()) {
             mediaStyle.setShowActionsInCompactView(*compactIndices.take(3).toIntArray())
@@ -275,6 +288,7 @@ internal class MusicNotificationProvider(
         canPlayPause: Boolean,
         canNext: Boolean,
         favorite: NotificationFavoriteState,
+        desktopLyricsEnabled: Boolean,
         roundedArtwork: Bitmap?,
     ): android.app.Notification {
         val prevIntent = if (canPrev) {
@@ -292,6 +306,10 @@ internal class MusicNotificationProvider(
                 buildFavoriteCommandButton(favorite),
             ).actionIntent
         } else null
+        val lyricsIntent = actionFactory.createCustomActionFromCustomCommandButton(
+            mediaSession,
+            buildDesktopLyricsCommandButton(desktopLyricsEnabled),
+        ).actionIntent
 
         val iconColor = ContextCompat.getColor(context, R.color.notification_player_icon)
         val favoriteColor = if (favorite.liked) {
@@ -308,6 +326,11 @@ internal class MusicNotificationProvider(
             R.drawable.player_symbol_favorite_fill1
         } else {
             R.drawable.player_symbol_favorite
+        }
+        val lyricsIconRes = if (desktopLyricsEnabled) {
+            R.drawable.ic_notification_lyrics_on
+        } else {
+            R.drawable.ic_notification_lyrics_off
         }
 
         fun populate(views: RemoteViews, expanded: Boolean) {
@@ -372,6 +395,18 @@ internal class MusicNotificationProvider(
             } else {
                 if (expanded) views.setViewVisibility(R.id.notification_next_slot, View.GONE)
                 views.setViewVisibility(R.id.notification_next, View.GONE)
+            }
+
+            if (expanded) {
+                views.setViewVisibility(R.id.notification_lyrics_slot, View.VISIBLE)
+                views.setViewVisibility(R.id.notification_lyrics, View.VISIBLE)
+                views.setImageViewResource(R.id.notification_lyrics, lyricsIconRes)
+                views.setInt(R.id.notification_lyrics, "setColorFilter", iconColor)
+                views.setContentDescription(
+                    R.id.notification_lyrics,
+                    if (desktopLyricsEnabled) "关闭桌面歌词" else "开启桌面歌词",
+                )
+                views.setOnClickPendingIntent(R.id.notification_lyrics, lyricsIntent)
             }
         }
 
@@ -452,6 +487,17 @@ internal class MusicNotificationProvider(
                 )
                 .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
                 .setEnabled(!state.busy)
+                .build()
+
+        fun buildDesktopLyricsCommandButton(enabled: Boolean): CommandButton =
+            CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setSessionCommand(SessionCommand(MusicService.TOGGLE_DESKTOP_LYRICS, Bundle.EMPTY))
+                .setDisplayName(if (enabled) "关闭桌面歌词" else "开启桌面歌词")
+                .setCustomIconResId(
+                    if (enabled) R.drawable.ic_notification_lyrics_on else R.drawable.ic_notification_lyrics_off
+                )
+                .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
+                .setEnabled(true)
                 .build()
 
         internal fun centerCropSquare(source: Bitmap, maxSize: Int): Bitmap {

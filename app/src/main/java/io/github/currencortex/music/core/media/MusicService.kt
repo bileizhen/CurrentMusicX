@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Binder
 import android.os.IBinder
 import android.os.SystemClock
+import androidx.core.net.toUri
 import androidx.media3.ui.PlayerView
 import io.github.currencortex.music.data.song.Song
 import androidx.media3.common.*
@@ -332,12 +333,13 @@ class MusicService : MediaSessionService() {
                 previous = output
             }
         }
-        notificationFavorite = NotificationFavoriteController(container, scope, ::updateNotificationButtons)
+        notificationFavorite = NotificationFavoriteController(container, scope) { updateNotificationButtons() }
         setMediaNotificationProvider(
             MusicNotificationProvider(
                 context = this,
                 styleProvider = { container.musicSettings.state.value.notificationPlayerStyle },
                 favoriteStateProvider = { notificationFavorite.state.value },
+                desktopLyricsEnabledProvider = { container.desktopLyrics.state.value.enabled },
             )
         )
         val bitmapLoader = CacheBitmapLoader(
@@ -355,13 +357,18 @@ class MusicService : MediaSessionService() {
                 PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             )
             .setBitmapLoader(bitmapLoader)
-            .setMediaButtonPreferences(favoriteButtonPreferences(notificationFavorite.state.value))
+            .setMediaButtonPreferences(sessionButtonPreferences())
             .setCallback(MusicSessionCallback())
             .build()
         startSessionLyrics()
         scope.launch {
             container.musicSettings.state.map { it.notificationPlayerStyle }.distinctUntilChanged().drop(1).collect {
                 triggerNotificationUpdate()
+            }
+        }
+        scope.launch {
+            container.desktopLyrics.state.map { it.enabled }.distinctUntilChanged().drop(1).collect {
+                updateNotificationButtons()
             }
         }
         scope.launch {
@@ -1013,18 +1020,49 @@ class MusicService : MediaSessionService() {
             }
         }
     }
-    private fun favoriteButtonPreferences(state: NotificationFavoriteState): List<CommandButton> =
-        if (state.supported) listOf(MusicNotificationProvider.buildFavoriteCommandButton(state)) else emptyList()
+    private fun sessionButtonPreferences(
+        favorite: NotificationFavoriteState = notificationFavorite.state.value,
+        desktopLyricsEnabled: Boolean = container.desktopLyrics.state.value.enabled,
+    ): List<CommandButton> = buildList(2) {
+        if (favorite.supported) add(MusicNotificationProvider.buildFavoriteCommandButton(favorite))
+        add(MusicNotificationProvider.buildDesktopLyricsCommandButton(desktopLyricsEnabled))
+    }
 
-    private fun updateNotificationButtons(state: NotificationFavoriteState) {
-        session?.setMediaButtonPreferences(favoriteButtonPreferences(state))
+    private fun updateNotificationButtons() {
+        session?.setMediaButtonPreferences(sessionButtonPreferences())
         triggerNotificationUpdate()
+    }
+
+    private suspend fun toggleDesktopLyrics() {
+        container.desktopLyrics.ready.await()
+        if (container.desktopLyrics.state.value.enabled) {
+            container.desktopLyrics.edit { it.copy(enabled = false) }
+            return
+        }
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            container.desktopLyricsStatus.value =
+                io.github.currencortex.music.feature.lyrics.desktop.DesktopWindowStatus(
+                    error = "悬浮窗权限未开启，请先授权悬浮窗权限",
+                )
+            container.errorNotices.show("请先开启悬浮窗权限以显示桌面歌词")
+            runCatching {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        "package:$packageName".toUri(),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            return
+        }
+        container.desktopLyrics.edit { it.copy(enabled = true) }
     }
 
     inner class MusicSessionCallback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
             val baseCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                 .add(SessionCommand(TOGGLE_FAVORITE, Bundle.EMPTY))
+                .add(SessionCommand(TOGGLE_DESKTOP_LYRICS, Bundle.EMPTY))
             val commands = if (controller.packageName == packageName) {
                 baseCommands
                     .add(SessionCommand(LOAD, Bundle.EMPTY))
@@ -1037,13 +1075,17 @@ class MusicService : MediaSessionService() {
             }
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
-                .setMediaButtonPreferences(favoriteButtonPreferences(notificationFavorite.state.value))
+                .setMediaButtonPreferences(sessionButtonPreferences())
                 .build()
         }
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
                                      command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> = scope.future {
             if (command.customAction == TOGGLE_FAVORITE) {
                 notificationFavorite.toggleCurrent()
+                return@future SessionResult(SessionResult.RESULT_SUCCESS)
+            }
+            if (command.customAction == TOGGLE_DESKTOP_LYRICS) {
+                toggleDesktopLyrics()
                 return@future SessionResult(SessionResult.RESULT_SUCCESS)
             }
             // Queue mutation commands are reserved for this application's controller.
@@ -1216,6 +1258,7 @@ class MusicService : MediaSessionService() {
         const val LOAD = "currentmusic.load"
         internal const val EXTRA_LAUNCH_AUTOPLAY = "launchAutoplay"
         const val TOGGLE_FAVORITE = "currentmusic.toggleFavorite"
+        const val TOGGLE_DESKTOP_LYRICS = "currentmusic.toggleDesktopLyrics"
         const val QUIESCE = "currentmusic.quiesce"; const val ROOM_TRACK = "currentmusic.roomTrack"; const val ROOM_SYNC = "currentmusic.roomSync"
         const val VIDEO_SURFACE = "io.github.currencortex.music.VIDEO_SURFACE"
     }
