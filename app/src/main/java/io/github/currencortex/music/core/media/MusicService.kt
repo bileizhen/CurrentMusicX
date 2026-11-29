@@ -269,9 +269,9 @@ class MusicService : MediaSessionService() {
                     val frame = playerSlots[source]?.haptics?.poll(source.currentPosition * 1000, period)
                     if (frame != null) {
                         musicHaptics.play(frame, options, source.volume); lastFrameAt = SystemClock.elapsedRealtime()
-                    } else if (SystemClock.elapsedRealtime() - lastFrameAt > 100) musicHaptics.stop()
-                } else musicHaptics.stop()
-                delay(if (!options.enabled || !options.haptics) 500 else if (allowed) 20 else 80)
+                    } else if (lastFrameAt != 0L && SystemClock.elapsedRealtime() - lastFrameAt > 140) musicHaptics.stop()
+                } else { musicHaptics.stop(); lastFrameAt = 0 }
+                delay(if (!options.enabled || !options.haptics) 500 else if (allowed) 10 else 80)
             }
         }
         scope.launch {

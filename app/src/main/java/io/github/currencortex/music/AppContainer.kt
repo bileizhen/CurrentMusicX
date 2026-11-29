@@ -104,14 +104,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val adaptiveAudio = io.github.currencortex.music.data.settings.AdaptiveAudioSettingsRepository(settingsStore, appScope)
     val adaptiveAudioRuntime = kotlinx.coroutines.flow.MutableStateFlow(io.github.currencortex.music.core.media.AdaptiveAudioRuntime())
     val musicHapticsSupported by lazy {
-        @Suppress("DEPRECATION")
-        val vibrator = context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        vibrator?.hasVibrator() == true
+        io.github.currencortex.music.core.media.systemMusicVibrator(context)?.hasVibrator() == true
     }
     val musicHapticsAmplitudeControl by lazy {
-        @Suppress("DEPRECATION")
-        val vibrator = context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        vibrator?.hasAmplitudeControl() == true
+        io.github.currencortex.music.core.media.systemMusicVibrator(context)?.hasAmplitudeControl() == true
     }
     val originalEffectsSettings = io.github.currencortex.music.data.settings.OriginalSoundEffectsSettingsRepository(settingsStore, appScope)
     val originalSmartSettings = io.github.currencortex.music.data.settings.OriginalSmartSettingsRepository(settingsStore, appScope)

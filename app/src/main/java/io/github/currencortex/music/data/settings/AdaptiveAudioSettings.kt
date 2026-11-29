@@ -11,7 +11,11 @@ enum class DynamicEqCurve(val label: String, val tilt: List<Float>) {
     VOCAL("人声", listOf(-1f, -1f, 0f, .5f, 1f, 2f, 2f, 1f, 0f, -1f)),
     BRIGHT("明亮", listOf(-2f, -1.5f, -1f, -.5f, 0f, .5f, 1f, 1.5f, 2f, 2f))
 }
-enum class MusicHapticMode(val label: String) { BASS("低频悦动"), FULL("全频能量") }
+enum class MusicHapticMode(val label: String, val summary: String) {
+    BEAT("节拍律动", "自动分析 BPM，鼓点重拍清晰"),
+    BASS("低频重击", "强化鼓点与重低音冲击感"),
+    FULL("全频共振", "动态响应全频能量与瞬态"),
+}
 
 data class AdaptiveAudioSettings(
     val enabled: Boolean = false,
@@ -24,7 +28,7 @@ data class AdaptiveAudioSettings(
     val bassStrength: Int = 50,
     val haptics: Boolean = false,
     val hapticStrength: Int = 50,
-    val hapticMode: MusicHapticMode = MusicHapticMode.BASS,
+    val hapticMode: MusicHapticMode = MusicHapticMode.BEAT,
 ) {
     fun normalized() = copy(gains = FREQUENCIES.indices.map { gains.getOrElse(it) { 0f }.let { v ->
         if (v.isFinite()) v.coerceIn(-6f, 6f) else 0f
@@ -52,7 +56,7 @@ class AdaptiveAudioSettingsRepository(private val store: DataStore<Preferences>,
         p[dynamic] ?: true, DynamicEqCurve.entries.firstOrNull { it.name == p[curve] } ?: DynamicEqCurve.V_SHAPE,
         p[strength] ?: 1, p[speed] ?: 1, p[bass] ?: false, p[bassStrength] ?: 50,
         p[haptics] ?: false, p[hapticStrength] ?: 50,
-        MusicHapticMode.entries.firstOrNull { it.name == p[mode] } ?: MusicHapticMode.BASS).normalized()
+        MusicHapticMode.entries.firstOrNull { it.name == p[mode] } ?: MusicHapticMode.BEAT).normalized()
     val state = store.data.map(::decode).stateIn(scope, SharingStarted.Eagerly, AdaptiveAudioSettings())
     private class Preview(val transform: (AdaptiveAudioSettings) -> AdaptiveAudioSettings)
     private val preview = MutableStateFlow<Preview?>(null)
