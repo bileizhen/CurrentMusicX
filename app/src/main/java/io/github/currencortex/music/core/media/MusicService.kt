@@ -88,7 +88,9 @@ class MusicService : MediaSessionService() {
         var loudnessJob: Job? = null,
         var lastLoudnessRuntime: VolumeNormalizationRuntime = VolumeNormalizationRuntime(),
         var originalProcessed: NeteaseOriginalPreset? = null,
-        var originalFailed: Pair<NeteaseOriginalPreset, String>? = null)
+        var originalFailed: Pair<NeteaseOriginalPreset, String>? = null,
+        /** Set once the real length of the item this deck was handed has been examined. */
+        var durationChecked: Boolean = false)
     private val playerSlots = mutableMapOf<ExoPlayer, PlayerSlot>()
     private val outputManager by lazy { getSystemService(android.media.AudioManager::class.java) }
     private val playbackAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
@@ -171,6 +173,9 @@ class MusicService : MediaSessionService() {
     private val sessionWindow = Timeline.Window()
     private lateinit var notificationFavorite: NotificationFavoriteController
     private var loading: Job? = null
+    /** How the track being loaded was reached; decides whether a skip may move on by itself. */
+    private var loadDirection = SKIP_EXPLICIT
+    private var loadStartedAt = 0L
     private var lxRetrySongId: Long? = null
     private val lxRetrySources = mutableSetOf<String>()
     private var lxRetryJob: Job? = null
@@ -221,7 +226,7 @@ class MusicService : MediaSessionService() {
             playbackQuality(), player.currentPosition, player.playWhenReady && !pauseFade.pausedIntent)
             ?: return false
         container.logger.info("Player", if (vivid) "Retrying playback without Vivid" else "Retrying playback without Dolby")
-        prepareSong(resume.play, resume.positionMs, retryWithoutDolby = true, retryWithoutVivid = vivid)
+        prepareSong(resume.play, resume.positionMs, retryWithoutDolby = true, retryWithoutVivid = vivid, direction = loadDirection)
         return true
     }
     private fun flushListening() {
@@ -401,6 +406,8 @@ class MusicService : MediaSessionService() {
                 checkDolbyRoute()
                 val now = SystemClock.elapsedRealtime()
                 updateListening(player.isPlaying)
+                // A track that really played re-arms automatic skipping.
+                if (player.isPlaying && player.currentPosition >= 5_000) container.autoSkip.reset()
                 if (now - lastFlush >= 15_000) { flushListening(); lastFlush = now }
                 val queue = container.playbackQueue
                 if (player.currentMediaItem?.mediaId == queue.state.value.current?.id?.toString())
@@ -460,7 +467,7 @@ class MusicService : MediaSessionService() {
             .combine(container.playerController.state) { (settings, account), state ->
                 val next = if (settings.preloadAudio && state.song?.video != true && (account != null || container.nativeNetease != null || container.navidrome.state.value.configured || container.emby.state.value.configured) && state.mode == PlayerMode.LOCAL && state.playing &&
                     !state.loading && !state.resolving &&
-                    player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id?.toString()) container.playbackQueue.previewNext() else null
+                    player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id?.toString()) container.playbackQueue.previewNext()?.takeUnless(container.autoSkip::skips) else null
                 if (next == null || next.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL) { preloadBudget.reset(); null } else {
                     val request = audioRequest(next, playbackQuality(next))
                     if (preloadBudget.allow("${state.song?.id}:${request.key}", state.positionMs, state.bufferedPositionMs, state.durationMs))
@@ -574,6 +581,10 @@ class MusicService : MediaSessionService() {
                 musicHaptics.stop()
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) hapticTimeline.clear()
             }
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                // Only a prepared source knows the real length; the placeholder repeats the metadata.
+                if (reason == Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE) decodedDurationKnown(source)
+            }
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 if (primary()) container.equalizer.attach(audioSessionId) else secondaryEqualizer.attach(audioSessionId)
             }
@@ -610,11 +621,16 @@ class MusicService : MediaSessionService() {
                 if (state == Player.STATE_ENDED && container.playerController.state.value.mode == PlayerMode.ROOM) container.playerController.external?.ended()
                 if (state == Player.STATE_ENDED && container.playerController.state.value.mode == PlayerMode.LOCAL) {
                     if (container.playbackQueue.state.value.current?.video == true) player.pause()
-                    else if (container.playbackQueue.next(automatic = true)) prepareSong(true, 0, newPlayback = true)
-                    else if (container.playbackQueue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
+                    else {
+                        if (container.playbackQueue.nextSkipping(container.autoSkip::skips, automatic = true))
+                            prepareSong(true, 0, newPlayback = true, direction = SKIP_FORWARD)
+                        else if (container.playbackQueue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
+                        else player.pause()
+                    }
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
+                if (primary() && container.playerController.state.value.mode == PlayerMode.LOCAL && !failedTrackIsLoaded()) return
                 val formatFailure = isDolbyPlaybackFailure(error.errorCode) ||
                     error is ExoPlaybackException && error.type == ExoPlaybackException.TYPE_RENDERER
                 val item = source.currentMediaItem
@@ -628,6 +644,7 @@ class MusicService : MediaSessionService() {
                     }
                 }) return
                 if (retryFailedLxSource(source, error)) return
+                if (AutoSkipPolicy.isTrackFailure(error.errorCode) && leaveFailedTrack()) return
                 if (container.audioOutput.state.value.mode.rawPcm)
                     CurrentMusicAudioDiagnostics.record("player.finalState=ERROR errorCode=${error.errorCode}")
                 if (container.audioOutput.state.value.mode.rawPcm &&
@@ -672,11 +689,12 @@ class MusicService : MediaSessionService() {
         if (state.mode != PlayerMode.LOCAL || state.resolving || state.error != null || from.video ||
             container.sleepTimer.state.value.waitingForSongEnd || container.audioCache.clearing.value ||
             player.currentMediaItem?.mediaId != from.id.toString()) return null
-        val next = container.playbackQueue.previewNext()?.takeUnless { it.video } ?: return null
+        val next = container.playbackQueue.previewNext()?.takeUnless { it.video || container.autoSkip.skips(it) } ?: return null
         return TransitionOffer(from, next, audioRequest(next, playbackQuality(next)))
     }
     private fun promoteTransition(song: Song, outgoing: ExoPlayer, incoming: ExoPlayer) {
         failedStagedSpatial = null
+        loadDirection = SKIP_FORWARD; loadStartedAt = SystemClock.elapsedRealtime()
         container.audioDiagnostics.resetTrack()
         playerSlots[incoming]?.formats?.publish(container.audioDiagnostics)
         flushListening()
@@ -767,8 +785,15 @@ class MusicService : MediaSessionService() {
                     container.playerController.state.value = container.playerController.state.value.copy(playing = false, playRequested = false, loading = false, resolving = false)
                     pauseFade.pause(!directOutput() && player.isPlaying && container.playbackQueue.state.value.current?.video != true)
                     return Futures.immediateVoidFuture()
-                } else if (player.currentMediaItem?.mediaId != container.playbackQueue.state.value.current?.id?.toString()) {
-                    prepareSong(true, container.playbackQueue.state.value.positionMs)
+                }
+                val queue = container.playbackQueue.state.value
+                val song = queue.current
+                val matchesItem = player.currentMediaItem?.mediaId == song?.id?.toString()
+                if (matchesItem && song != null && container.autoSkip.isShort(player.duration))
+                    container.autoSkip.learnShort(song)
+                if (!matchesItem || song?.let(container.autoSkip::skips) == true) {
+                    container.autoSkip.reset()
+                    prepareSong(true, queue.positionMs)
                     return Futures.immediateVoidFuture()
                 }
                 if (directOutput()) resetPauseFade() else pauseFade.resume()
@@ -861,10 +886,15 @@ class MusicService : MediaSessionService() {
         if (container.ready.isCompleted) queueCheckpoints.offer(container.playerController.queueForPersistence())
     }
     private fun nextSong() {
-        if (container.playbackQueue.next()) prepareSong(true, 0)
+        container.autoSkip.reset()
+        if (container.playbackQueue.nextSkipping(container.autoSkip::skips)) prepareSong(true, 0, direction = SKIP_FORWARD)
         else if (container.playbackQueue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
     }
-    private fun previousSong() { container.playbackQueue.previous(); prepareSong(true, 0) }
+    private fun previousSong() {
+        container.autoSkip.reset()
+        if (container.playbackQueue.previousSkipping(container.autoSkip::skips))
+            prepareSong(true, 0, direction = SKIP_BACKWARD)
+    }
     private fun retryFailedLxSource(failedPlayer: ExoPlayer, error: PlaybackException): Boolean {
         if (failedPlayer !== player || container.playerController.state.value.mode != PlayerMode.LOCAL) return false
         val access = container.audioSettings.access()
@@ -913,13 +943,14 @@ class MusicService : MediaSessionService() {
                 container.playerController.state.value = container.playerController.state.value.copy(
                     playing = false, loading = false, resolving = false, error = null, playRequested = play,
                     audioFullyCached = resolved.source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(resolved.source))
-                engine.prepare(resolved.toPlaybackItem(song, false, positionMs = position), position, play)
+                handOff(resolved.toPlaybackItem(song, false, positionMs = position), position, play)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 if (container.playbackQueue.state.value.current?.id != song.id) return@launch
                 if (container.audioSettings.access().identity != access.identity) return@launch
                 lxRetryExhausted = true
+                if (failure is LxSourceException && failureBlamesTrack(ErrorKind.Network) && leaveFailedTrack(play = play)) return@launch
                 player.playWhenReady = false
                 pauseFade.finishPause()
                 container.playerController.state.value = container.playerController.state.value.copy(
@@ -934,8 +965,9 @@ class MusicService : MediaSessionService() {
         return true
     }
     private fun prepareSong(play: Boolean, position: Long, newPlayback: Boolean = false, refreshSource: Boolean = false,
-        retryWithoutDolby: Boolean = false, retryWithoutVivid: Boolean = false) {
+        retryWithoutDolby: Boolean = false, retryWithoutVivid: Boolean = false, direction: Int = SKIP_EXPLICIT) {
         if (container.playerController.state.value.mode != PlayerMode.LOCAL) return
+        loadDirection = direction; loadStartedAt = SystemClock.elapsedRealtime()
         loading?.cancel()
         lxRetryJob?.cancel()
         lxRetryJob = null
@@ -957,6 +989,10 @@ class MusicService : MediaSessionService() {
         }
         container.playerController.state.value = PlayerState(song = song, loading = true, resolving = true,
             playRequested = play, positionMs = position, durationMs = song.durationMs)
+        if (play && container.autoSkip.skips(song)) {
+            skipShortTrack(song, charge = false)
+            return
+        }
         if (retryWithoutDolby) {
             container.playbackQueue.state.value = container.playbackQueue.state.value.copy(positionMs = position)
             player.clearForDolbyRetry()
@@ -1000,7 +1036,9 @@ class MusicService : MediaSessionService() {
                     } else Triple(resolved, autoDolby, request.selectedVivid(resolved.source))
                 }
             }) {
-                is AppResult.Failure -> container.playerController.state.value = container.playerController.state.value.copy(playing = false,
+                is AppResult.Failure -> if (failureBlamesTrack(result.kind) &&
+                    leaveFailedTrack(play = container.playerController.state.value.playRequested)) return@launch
+                else container.playerController.state.value = container.playerController.state.value.copy(playing = false,
                     playRequested = false, loading = false, resolving = false, error = result.message)
                 is AppResult.Success -> {
                     if (container.playbackQueue.state.value.current?.id != song.id) return@launch
@@ -1008,10 +1046,86 @@ class MusicService : MediaSessionService() {
                     val source = resolved.source
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false, error = null,
                         audioFullyCached = source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(source))
-                    engine.prepare(resolved.toPlaybackItem(song, autoDolby, autoVivid, position), position, play)
+                    handOff(resolved.toPlaybackItem(song, autoDolby, autoVivid, position), position, play)
                 }
             }
         }
+    }
+    private fun handOff(item: MediaItem, position: Long, play: Boolean) {
+        playerSlots[player]?.durationChecked = false
+        engine.prepare(item, position, play)
+    }
+    /** LX reports a song it cannot resolve as a plain I/O failure; offline, that is no evidence against the song. */
+    private fun failureBlamesTrack(kind: ErrorKind): Boolean = if (kind != ErrorKind.Network)
+        AutoSkipPolicy.isTrackFailure(kind)
+    else container.playbackNetworkStatus.value.online && container.audioSettings.access().provider == AudioProvider.LX &&
+        SystemClock.elapsedRealtime() - loadStartedAt < SLOW_FAILURE_MS
+    private fun failedTrackIsLoaded(): Boolean =
+        player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id.toString()
+    /**
+     * A clip shorter than its metadata claims is only recognisable once the source is prepared.
+     * A staged one is dropped, so the ordinary end-of-track path steps over it instead.
+     */
+    private fun decodedDurationKnown(source: ExoPlayer) {
+        val slot = playerSlots[source] ?: return
+        val duration = source.duration
+        if (slot.durationChecked || duration <= 0) return
+        slot.durationChecked = true
+        val policy = container.autoSkip
+        if (!policy.active || !policy.isShort(duration) ||
+            container.playerController.state.value.mode != PlayerMode.LOCAL) return
+        val item = source.currentMediaItem ?: return
+        val queue = container.playbackQueue.state.value
+        val song = if (source === player) queue.current?.takeIf { it.id.toString() == item.mediaId }
+            else resolvedTransitionSongs[item.mediaId]
+        if (song == null || song.video) return
+        policy.learnShort(song)
+        if (source !== player) { transitions.failed(source); return }
+        if (source.playWhenReady && !pauseFade.pausedIntent) skipShortTrack(song, charge = true)
+    }
+
+    private fun skipShortTrack(song: Song, charge: Boolean) {
+        if (leaveTrack("《${song.name}》时长不超过 ${AutoSkipPolicy.SHORT_TRACK_MS / 1000} 秒，已跳过", charge)) return
+        player.pause()
+        player.stop()
+        player.clearMediaItems()
+        container.playerController.state.value = container.playerController.state.value.copy(playing = false,
+            playRequested = false, loading = false, resolving = false, error = getString(R.string.playback_auto_skip_no_track))
+    }
+
+    private fun leaveFailedTrack(play: Boolean = player.playWhenReady && !pauseFade.pausedIntent): Boolean {
+        val failed = container.playbackQueue.state.value.current ?: return false
+        if (!play || failed.video || !container.autoSkip.active ||
+            container.playerController.state.value.mode != PlayerMode.LOCAL) return false
+        container.autoSkip.markFailed(failed)
+        return leaveTrack("《${failed.name}》播放失败，已跳过", charge = true)
+    }
+
+    /** Leaves the current track in the direction of travel, or asks the station for more tracks. */
+    private fun leaveTrack(notice: String, charge: Boolean): Boolean {
+        val queue = container.playbackQueue
+        val snapshot = queue.state.value
+        val policy = container.autoSkip
+        val radio = snapshot.radioSession != null
+        if (charge && !policy.canSpend(snapshot.songs.size, radio)) return false
+        val leaving: (Song) -> Boolean = { policy.skips(it) || policy.alreadyFailed(it) || sameTrack(it, snapshot.current) }
+        val backwards = loadDirection == SKIP_BACKWARD
+        val moved = if (backwards) queue.previousSkipping(leaving) else queue.nextSkipping(leaving)
+        if (moved) {
+            if (charge) policy.spend()
+            container.errorNotices.showMessage(notice)
+            prepareSong(true, 0, newPlayback = true, direction = loadDirection)
+            return true
+        }
+        if (!radio || backwards || !policy.canSpend(snapshot.songs.size, radio)) return false
+        val refill = container.playerController.onRadioBoundary ?: return false
+        policy.spend()
+        container.errorNotices.showMessage(notice)
+        player.pause()
+        container.playerController.state.value = container.playerController.state.value.copy(playing = false,
+            playRequested = false, loading = false, resolving = false, error = null)
+        refill()
+        return true
     }
     private fun favoriteButtonPreferences(state: NotificationFavoriteState): List<CommandButton> =
         if (state.supported) listOf(MusicNotificationProvider.buildFavoriteCommandButton(state)) else emptyList()
@@ -1055,7 +1169,7 @@ class MusicService : MediaSessionService() {
                     val song = ApiJson.decodeFromString<Song>(args.getString("song") ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE))
                     val url = args.getString("url") ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE)
                     loading?.cancel(); transitions.cancel(); player.pause(); resetPauseFade(); flushListening(); trackedSong = song; trackedSession = currentSession(song); recorded = false
-                    player.setPlaybackSpeed(1f); engine.prepare(MediaItemFactory.create(song, url), args.getLong("position"), args.getBoolean("play"))
+                    player.setPlaybackSpeed(1f); handOff(MediaItemFactory.create(song, url), args.getLong("position"), args.getBoolean("play"))
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false)
                     player.playWhenReady = args.getBoolean("play")
                 }
@@ -1074,8 +1188,12 @@ class MusicService : MediaSessionService() {
                 }
                 LOAD -> if (args.getBoolean(EXTRA_LAUNCH_AUTOPLAY)) {
                     container.playerController.takeLaunchAutoplayPosition()?.let { prepareSong(play = true, position = it) }
-                } else prepareSong(args.getBoolean("play", true), args.getLong("position", 0),
-                    refreshSource = args.getBoolean("refreshSource"))
+                } else {
+                    val direction = args.getInt("direction", SKIP_EXPLICIT)
+                    if (direction == SKIP_EXPLICIT) container.autoSkip.reset()
+                    prepareSong(args.getBoolean("play", true), args.getLong("position", 0),
+                        refreshSource = args.getBoolean("refreshSource"), direction = direction)
+                }
                 else -> return@future SessionResult(SessionError.ERROR_NOT_SUPPORTED)
             }
             SessionResult(SessionResult.RESULT_SUCCESS)
@@ -1236,3 +1354,9 @@ private fun truncateAvrcpTitle(text: String): String {
 
 /** Leave room for the AVRCP protocol header within the L2CAP MTU. */
 private const val SESSION_LYRIC_MAX_BYTES = 240
+
+/** Below the shortest transport timeout, so a stalled connection is never mistaken for a bad track. */
+private const val SLOW_FAILURE_MS = 8_000L
+
+private fun sameTrack(a: Song?, b: Song?): Boolean = a != null && b != null && a.id == b.id &&
+    a.musicSource == b.musicSource && a.privateIdentity == b.privateIdentity

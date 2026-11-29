@@ -3,6 +3,9 @@
     <string name="playback_autoplay_on_launch">启动应用时自动播放</string>
     <string name="playback_autoplay_on_launch_summary">冷启动时从上次的播放位置继续</string>
     <string name="playback_autoplay_requires_restore">需要开启「恢复播放队列」</string>
+    <string name="playback_auto_skip">跳过短歌曲和播放失败的歌曲</string>
+    <string name="playback_auto_skip_summary">自动跳过时长不超过 30 秒的歌曲和播放失败的歌曲</string>
+    <string name="playback_auto_skip_no_track">队列中没有可继续播放的歌曲</string>
     <string name="profile_banner_video_trim_limit">拖动框选最多 %1$d 秒，按 3:2 居中裁剪</string>
     <string name="profile_banner_video_keep_audio">保留原声</string>
     <string name="profile_banner_video_remove_audio">当前账号只可上传无音轨视频，升至 Lv.3 可上传有声视频</string>

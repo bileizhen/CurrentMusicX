@@ -163,7 +163,9 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 } else {
                     seen.addAll(songs.map { it.id }); while (seen.size > 200) seen.remove(seen.first())
                     val resume = waitingRevision
-                    if (resume != null && resume == player.commandRevision && player.queue.next()) player.load()
+                    // The recommendation that follows is an automatic step, and keeps counting against the skip budget.
+                    if (resume != null && resume == player.commandRevision && player.queue.next())
+                        player.load(direction = SKIP_FORWARD)
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
