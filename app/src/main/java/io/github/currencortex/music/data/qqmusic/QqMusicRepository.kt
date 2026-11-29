@@ -931,17 +931,57 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         val raw = native("mv/detail", mapOf("vid" to clean))
         return QqMusicParsing.mvDetail(raw) ?: QqMvDetail(vid = clean, name = "QQ 音乐 MV")
     }
-    suspend fun mvSources(id: String, resolution: Int = 1080): List<String> {
+    private fun isHlsPlaylistUrl(url: String): Boolean {
+        val cleanPath = url.substringBefore('?').substringBefore('#')
+        return cleanPath.endsWith(".m3u8", ignoreCase = true) ||
+            url.contains(".m3u8", ignoreCase = true)
+    }
+    private fun requireVideoTarget(song: Song): String =
+        song.qqMusic?.mvVid?.takeIf(String::isNotBlank)
+            ?: song.externalIds.qqMusicId?.takeIf(String::isNotBlank)
+            ?: song.mv.takeIf { it > 0L }?.toString()
+            ?: throw ApiException(ErrorKind.NotFound, userMessage = "找不到可播放的 QQ 音乐 MV")
+    suspend fun mvSources(id: String, resolution: Int = 1080, mp4Only: Boolean = false): List<String> {
         val clean = remoteId(id).removePrefix("vid_")
         if (clean.isBlank()) throw ApiException(ErrorKind.Parse)
-        val raw = native("mv/url", mapOf("vid" to clean, "quality" to "$resolution"))
-        val urls = buildList {
-            raw.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
-            raw.array("files").mapNotNull { it as? JsonObject }.flatMap { it.array("urls") }
-                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
-            raw.text("url").takeIf(String::isNotBlank)?.let(::add)
+        val raw = native("mv/url", buildMap {
+            put("vid", clean)
+            put("quality", "$resolution")
+            if (mp4Only) put("mp4Only", "1")
+        })
+        val files = raw.array("files").mapNotNull { it as? JsonObject }
+        val urls = if (mp4Only) {
+            buildList {
+                raw.array("mp4Urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+                files.filter { file ->
+                    val kind = file.text("streamType", "format").lowercase()
+                    kind == "mp4" || (kind.isBlank() && file.array("urls").none {
+                        isHlsPlaylistUrl((it as? JsonPrimitive)?.contentOrNull.orEmpty())
+                    })
+                }.flatMap { it.array("urls") }
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                    .filterNot(::isHlsPlaylistUrl)
+                    .forEach(::add)
+                if (files.isEmpty()) {
+                    raw.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                        .filterNot(::isHlsPlaylistUrl).forEach(::add)
+                    raw.text("url").takeIf { it.isNotBlank() && !isHlsPlaylistUrl(it) }?.let(::add)
+                }
+            }
+        } else {
+            buildList {
+                raw.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+                files.flatMap { it.array("urls") }
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+                raw.text("url").takeIf(String::isNotBlank)?.let(::add)
+            }
         }.filter { it.startsWith("https://") || it.startsWith("http://") }.distinct()
-        return urls.ifEmpty { throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供 MV 播放地址") }
+        return urls.ifEmpty {
+            throw ApiException(
+                ErrorKind.NotFound,
+                userMessage = if (mp4Only) "该 MV 暂不提供可下载的 MP4 视频格式" else "QQ 音乐未提供 MV 播放地址",
+            )
+        }
     }
     suspend fun mvUrl(id: String, resolution: Int = 1080): String = mvSources(id, resolution).first()
     suspend fun mvSourceForSong(song: Song, resolution: Int = 1080): List<String> {
@@ -952,13 +992,10 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             ?: throw ApiException(ErrorKind.NotFound, userMessage = "这首歌暂时没有 MV")
         return mvSources(resolvedVid, resolution)
     }
-    suspend fun mvSourceForVideo(song: Song, resolution: Int = 1080): String {
-        val target = song.qqMusic?.mvVid?.takeIf(String::isNotBlank)
-            ?: song.externalIds.qqMusicId?.takeIf(String::isNotBlank)
-            ?: song.mv.takeIf { it > 0L }?.toString()
-            ?: throw ApiException(ErrorKind.NotFound, userMessage = "找不到可下载的 QQ 音乐 MV")
-        return mvSources(target, resolution).first()
-    }
+    suspend fun mvSourceForVideo(song: Song, resolution: Int = 1080): String =
+        mvSources(requireVideoTarget(song), resolution, mp4Only = false).first()
+    suspend fun mvDownloadSource(song: Song, resolution: Int = 1080): String =
+        mvSources(requireVideoTarget(song), resolution, mp4Only = true).first()
     suspend fun artistMvs(mid: String, offset: Int = 0, limit: Int = 20, artistName: String = ""): QqMvPage {
         val raw = native("artist/mvs", buildMap {
             put("id", remoteId(mid))

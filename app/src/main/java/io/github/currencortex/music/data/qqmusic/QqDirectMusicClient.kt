@@ -850,12 +850,18 @@ class QqDirectMusicClient(
         return result.toList()
     }
 
+    private data class MvStreamCandidate(
+        val filetype: Int,
+        val urls: List<String>,
+        val streamType: String,
+    )
+
     private fun fetchMvStreamEntries(
         vids: List<String>,
         requestType: Int,
         credential: DirectCredential?,
         format: Int = 264,
-    ): Map<String, List<Pair<Int, List<String>>>> {
+    ): Map<String, List<MvStreamCandidate>> {
         if (vids.isEmpty()) return emptyMap()
         val streamData = cgi(
             "music.stream.MvUrlProxy",
@@ -880,7 +886,7 @@ class QqDirectMusicClient(
                     ?: (streamData.values.firstOrNull { it is JsonObject } as? JsonObject)
                         ?.takeIf { vids.size == 1 }
                     ?: continue
-                fun playable(key: String): List<Pair<Int, List<String>>> =
+                fun playable(key: String, streamType: String): List<MvStreamCandidate> =
                     vidObj.array(key)
                         .mapNotNull { it as? JsonObject }
                         .filter { entry -> entry.firstLong("code") == 0L }
@@ -888,9 +894,9 @@ class QqDirectMusicClient(
                             val urls = normalizeMediaCandidates(
                                 entry.array("freeflow_url").mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
                             )
-                            if (urls.isEmpty()) null else entry.firstLong("filetype").toInt() to urls
+                            if (urls.isEmpty()) null else MvStreamCandidate(entry.firstLong("filetype").toInt(), urls, streamType)
                         }
-                val candidates = playable("mp4").ifEmpty { playable("hls") }
+                val candidates = playable("mp4", "mp4") + playable("hls", "hls")
                 if (candidates.isNotEmpty()) put(vid, candidates)
             }
         }
@@ -900,16 +906,29 @@ class QqDirectMusicClient(
         vids: List<String>,
         requestType: Int,
         credential: DirectCredential?,
-    ): Map<String, List<Pair<Int, List<String>>>> {
-        val merged = linkedMapOf<String, List<Pair<Int, List<String>>>>()
-        merged.putAll(fetchMvStreamEntries(vids, requestType, credential, format = 264))
-        val missing = vids.filterNot(merged::containsKey)
-        if (missing.isNotEmpty()) {
-            merged.putAll(runCatching { fetchMvStreamEntries(missing, requestType, credential, format = 0) }.getOrDefault(emptyMap()))
+        mp4Only: Boolean = false,
+    ): Map<String, List<MvStreamCandidate>> {
+        val merged = linkedMapOf<String, List<MvStreamCandidate>>()
+        fun accept(batch: Map<String, List<MvStreamCandidate>>) {
+            batch.forEach { (vid, incoming) ->
+                val filtered = if (mp4Only) incoming.filter { it.streamType == "mp4" } else incoming
+                if (filtered.isNotEmpty()) {
+                    merged[vid] = (merged[vid].orEmpty() + filtered).distinct()
+                }
+            }
         }
-        val stillMissing = vids.filterNot(merged::containsKey)
+        accept(fetchMvStreamEntries(vids, requestType, credential, format = 264))
+        val needMore = { vid: String ->
+            if (mp4Only) merged[vid].isNullOrEmpty()
+            else merged[vid].orEmpty().none { it.streamType == "mp4" }
+        }
+        val missing = vids.filter(needMore)
+        if (missing.isNotEmpty()) {
+            accept(runCatching { fetchMvStreamEntries(missing, requestType, credential, format = 0) }.getOrDefault(emptyMap()))
+        }
+        val stillMissing = vids.filter(needMore)
         if (stillMissing.isNotEmpty()) {
-            merged.putAll(runCatching { fetchMvStreamEntries(stillMissing, requestType, credential, format = 265) }.getOrDefault(emptyMap()))
+            accept(runCatching { fetchMvStreamEntries(stillMissing, requestType, credential, format = 265) }.getOrDefault(emptyMap()))
         }
         return merged
     }
@@ -1009,7 +1028,10 @@ class QqDirectMusicClient(
         val infoMap = runCatching { fetchVideoInfoBatch(vids, credential) }.getOrDefault(emptyMap())
         val streamMap = resolveMvStreamEntries(vids, requestType = 10003, credential = credential)
         val urlByVid = streamMap.mapValues { (_, entries) ->
-            entries.maxByOrNull { (ft, _) -> ft }?.second?.firstOrNull().orEmpty()
+            entries.sortedWith(
+                compareBy<MvStreamCandidate> { if (it.streamType == "mp4") 0 else 1 }
+                    .thenByDescending { it.filetype },
+            ).firstOrNull()?.urls?.firstOrNull().orEmpty()
         }.filterValues(String::isNotBlank)
 
         var squareUrl = ""
@@ -1127,6 +1149,7 @@ class QqDirectMusicClient(
         val vid = (query["vid"]?.trim()?.takeIf(String::isNotBlank) ?: query["id"].orEmpty().trim()).removePrefix("vid_")
         if (!vid.matches(Regex("[A-Za-z0-9_-]{1,64}"))) throw ApiException(ErrorKind.NotFound)
         val quality = query["quality"]?.toIntOrNull() ?: 1080
+        val mp4Only = query["mp4Only"] == "1" || query["mp4Only"].equals("true", ignoreCase = true)
         val targetFiletype = when {
             quality >= 2160 -> 60
             quality >= 1080 -> 40
@@ -1135,25 +1158,33 @@ class QqDirectMusicClient(
             quality > 90 -> 10
             else -> quality.coerceIn(10, 90)
         }
-        val candidates = resolveMvStreamEntries(listOf(vid), requestType = 0, credential = credential)[vid].orEmpty()
+        val candidates = resolveMvStreamEntries(listOf(vid), requestType = 0, credential = credential, mp4Only = mp4Only)[vid].orEmpty()
         if (candidates.isEmpty()) {
-            throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供 MV 播放地址")
+            throw ApiException(
+                ErrorKind.NotFound,
+                userMessage = if (mp4Only) "该 MV 暂不提供可下载的 MP4 视频格式" else "QQ 音乐未提供 MV 播放地址",
+            )
         }
         val sorted = candidates.sortedWith(
-            compareBy<Pair<Int, List<String>>> { (ft, _) -> if (ft <= targetFiletype) 0 else 1 }
-                .thenBy { (ft, _) -> kotlin.math.abs(ft - targetFiletype) }
-                .thenByDescending { (ft, _) -> ft },
+            compareBy<MvStreamCandidate> { if (it.streamType == "mp4") 0 else 1 }
+                .thenBy { if (it.filetype <= targetFiletype) 0 else 1 }
+                .thenBy { kotlin.math.abs(it.filetype - targetFiletype) }
+                .thenByDescending { it.filetype },
         )
-        val allUrls = sorted.flatMap { it.second }.distinct()
+        val allUrls = sorted.flatMap(MvStreamCandidate::urls).distinct()
+        val mp4Urls = sorted.filter { it.streamType == "mp4" }.flatMap(MvStreamCandidate::urls).distinct()
         return wrapped(buildJsonObject {
             put("vid", vid)
             put("url", allUrls.firstOrNull().orEmpty())
             put("urls", buildJsonArray { allUrls.forEach(::add) })
+            put("mp4Urls", buildJsonArray { mp4Urls.forEach(::add) })
             put("files", buildJsonArray {
-                sorted.forEach { (ft, urls) ->
+                sorted.forEach { candidate ->
                     add(buildJsonObject {
-                        put("filetype", ft)
-                        put("urls", buildJsonArray { urls.forEach(::add) })
+                        put("filetype", candidate.filetype)
+                        put("streamType", candidate.streamType)
+                        put("format", candidate.streamType)
+                        put("urls", buildJsonArray { candidate.urls.forEach(::add) })
                     })
                 }
             })

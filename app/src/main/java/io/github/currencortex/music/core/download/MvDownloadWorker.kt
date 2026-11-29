@@ -49,7 +49,7 @@ open class MvDownloadWorker(context: Context, params: WorkerParameters) : Corout
             resolve = { target, resolution ->
                 when (target.musicSource) {
                     MusicSource.KUGOU -> container.kugou.mvSourceForVideo(target, resolution)
-                    MusicSource.QQ_MUSIC -> container.qqMusic.mvSourceForVideo(target, resolution)
+                    MusicSource.QQ_MUSIC -> container.qqMusic.mvDownloadSource(target, resolution)
                     else -> container.libraryRepository.mvSource(target.mv, resolution)
                 }
             },
