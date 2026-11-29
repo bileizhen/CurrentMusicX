@@ -18,6 +18,7 @@ import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
+import io.github.currencortex.music.ui.component.nativeui.GlassSlider
 import io.github.currencortex.music.ui.component.nativeui.SettingsPage
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
 import io.github.suqi8.coui.kmp.basic.*
@@ -82,7 +83,7 @@ import kotlin.math.roundToInt
                             Modifier.weight(1f), fontSize = 14.sp)
                         Text(String.format(Locale.ROOT, "%+.1f dB", preview[index] / 100f), color = hint, fontSize = 13.sp)
                     }
-                    Slider(value = preview[index] / 100f, valueRange = -12f..12f,
+                    GlassSlider(value = preview[index] / 100f, valueRange = -12f..12f,
                         enabled = settings.enabled && runtime.supported,
                         onValueChange = { value ->
                             val gain = value.roundToInt() * 100
