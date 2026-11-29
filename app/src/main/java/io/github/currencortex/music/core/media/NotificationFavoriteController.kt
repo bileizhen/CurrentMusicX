@@ -75,6 +75,29 @@ internal fun notificationSongKey(song: Song?): String? = song?.let {
     "${it.musicSource.name}:${it.id}:${it.privateIdentity.orEmpty()}:${it.video}"
 }
 
+internal fun notificationFavoriteRefreshKey(
+    songKey: String?,
+    target: NotificationFavoriteTarget,
+    accountSessionRevision: Long,
+    neteaseRevision: Long,
+    qqAudioIdentity: String,
+    kugouAudioIdentity: String,
+    embyRevision: String,
+): String? {
+    if (songKey == null || target == NotificationFavoriteTarget.UNSUPPORTED || target == NotificationFavoriteTarget.NAVIDROME) {
+        return null
+    }
+    return buildString {
+        append(songKey)
+        append('|').append(target.name)
+        append('|').append(accountSessionRevision)
+        append('|').append(neteaseRevision)
+        append('|').append(qqAudioIdentity)
+        append('|').append(kugouAudioIdentity)
+        append('|').append(embyRevision)
+    }
+}
+
 /**
  * Keeps the media notification's favorite button synchronized with the active track,
  * user-selected favorite sync mode, and platform/app repositories.
@@ -98,6 +121,11 @@ internal class NotificationFavoriteController(
     private var refreshJob: Job? = null
     private var lastRefreshedKey: String? = null
 
+    private data class ObservedFavorite(
+        val state: NotificationFavoriteState,
+        val refreshKey: String?,
+    )
+
     init {
         scope.launch {
             combine(
@@ -119,10 +147,11 @@ internal class NotificationFavoriteController(
                 container.emby.likes,
                 container.emby.state.map { it.revision }.distinctUntilChanged(),
             ) {
-                buildCurrentState()
-            }.distinctUntilChanged().collect { snapshot ->
+                val snapshot = buildCurrentState()
+                ObservedFavorite(snapshot, buildRefreshKey(snapshot))
+            }.distinctUntilChanged().collect { (snapshot, refreshKey) ->
                 publish(snapshot)
-                maybeRefreshAuthoritative(snapshot)
+                maybeRefreshAuthoritative(snapshot, refreshKey)
             }
         }
     }
@@ -174,24 +203,28 @@ internal class NotificationFavoriteController(
         }
     }
 
-    private fun maybeRefreshAuthoritative(snapshot: NotificationFavoriteState) {
+    private fun buildRefreshKey(snapshot: NotificationFavoriteState): String? =
+        notificationFavoriteRefreshKey(
+            songKey = snapshot.songKey,
+            target = snapshot.target,
+            accountSessionRevision = container.accountRepository.sessionRevision.value,
+            neteaseRevision = container.neteaseSessions.state.value.revision,
+            qqAudioIdentity = container.qqMusic.audioIdentity,
+            kugouAudioIdentity = container.kugou.audioIdentity,
+            embyRevision = container.emby.state.value.revision,
+        )
+
+    private fun maybeRefreshAuthoritative(snapshot: NotificationFavoriteState, refreshKey: String?) {
         val song = container.playbackQueue.state.value.current ?: run {
             lastRefreshedKey = null
             refreshJob?.cancel()
             return
         }
         val target = snapshot.target
-        if (target == NotificationFavoriteTarget.UNSUPPORTED || target == NotificationFavoriteTarget.NAVIDROME) {
+        if (refreshKey == null) {
+            lastRefreshedKey = null
+            refreshJob?.cancel()
             return
-        }
-        val refreshKey = buildString {
-            append(snapshot.songKey.orEmpty())
-            append('|').append(target.name)
-            append('|').append(container.accountRepository.sessionRevision.value)
-            append('|').append(container.neteaseSessions.state.value.revision)
-            append('|').append(container.qqMusic.audioIdentity)
-            append('|').append(container.kugou.audioIdentity)
-            append('|').append(container.emby.state.value.revision)
         }
         if (refreshKey == lastRefreshedKey) return
         lastRefreshedKey = refreshKey

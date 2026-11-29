@@ -383,7 +383,14 @@ internal class MusicNotificationProvider(
         }
 
         builder
-            .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+            .setStyle(MediaStyleNotificationHelper.DecoratedMediaCustomViewStyle(mediaSession))
+            .addExtras(
+                Bundle().apply {
+                    // Media3's DecoratedMediaCustomViewStyle helper omits the platform MediaSession token;
+                    // attach it explicitly so SystemUI media carousel and lockscreen controls stay linked.
+                    putParcelable(android.app.Notification.EXTRA_MEDIA_SESSION, mediaSession.platformToken)
+                }
+            )
             .setCustomContentView(compactViews)
             .setCustomBigContentView(expandedViews)
         return builder.build()
