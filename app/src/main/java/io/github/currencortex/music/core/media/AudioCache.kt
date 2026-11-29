@@ -168,6 +168,28 @@ class AudioCache(context: Context, directory: File,
         cache.applyContentMetadataMutations(key, metadata)
     }
 
+    /** Read only the contiguous cached prefix, with no upstream even if a span is evicted. Call on IO. */
+    internal suspend fun readPreloadedPrefix(audio: ResolvedAudio): ByteArray? {
+        if (!capacityReady.isCompleted || clearing.value || !audio.key.startsWith(PREFIX)) return null
+        val length = cache.getCachedLength(audio.key, 0, PRELOAD_BYTES)
+        if (length <= 0) return null
+        val bytes = ByteArray(length.toInt())
+        val reader = CacheDataSource.Factory().setCache(cache).createDataSource()
+        try {
+            reader.open(DataSpec.Builder().setUri(audio.source.url).setKey(audio.key).setLength(length).build())
+            var offset = 0
+            while (offset < bytes.size) {
+                currentCoroutineContext().ensureActive()
+                val count = reader.read(bytes, offset, bytes.size - offset)
+                if (count <= 0) return null
+                offset += count
+            }
+            return bytes
+        } finally {
+            reader.close()
+        }
+    }
+
     /** Only the next track's opening bytes, not a background whole-library download. */
     suspend fun preload(key: String, source: AudioSource, limit: Long = PRELOAD_BYTES) {
         capacityReady.await()

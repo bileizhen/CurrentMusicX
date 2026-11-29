@@ -182,7 +182,19 @@ class MusicService : MediaSessionService() {
     private var videoView: PlayerView? = null
     private val readyForPreload = MutableStateFlow(false)
     private val dolbyAvailable = MutableStateFlow(false)
-    private data class PreloadPlan(val request: AudioRequest, val metered: Boolean)
+    private data class PreloadPlan(val request: AudioRequest, val metered: Boolean, val analyzeLoudness: Boolean)
+    // Keep only a startup estimate for the last analyzed rendition, separate from the track-level store.
+    private data class PreloadRendition(val key: String, val level: String, val format: String,
+        val sampleRate: Int, val channels: Int, val md5: String)
+    private data class PreloadedLoudness(val rendition: PreloadRendition, val lufs: Float)
+    private var preloadedLoudness: PreloadedLoudness? = null
+    private fun ResolvedAudio.preloadRendition() = PreloadRendition(key, source.level, source.format,
+        source.sampleRate, source.channelCount, source.md5)
+
+    private fun ResolvedAudio.toPlaybackItem(song: Song, autoDolby: Boolean, autoVivid: Boolean = false, positionMs: Long = 0): MediaItem {
+        val startupLufs = preloadedLoudness?.takeIf { positionMs <= 0 && it.rendition == preloadRendition() }?.lufs
+        return MediaItemFactory.create(song, source.url, key.takeIf(String::isNotBlank), source, autoDolby, autoVivid, startupLufs)
+    }
     private fun currentSession(song: Song? = container.playbackQueue.state.value.current) =
         if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) container.qqMusic.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) container.kugou.session()
@@ -260,7 +272,7 @@ class MusicService : MediaSessionService() {
                 resolvedTransitionSongs[trackLoudnessKey(offer.next, resolved.source)] = offer.next
                 val autoDolby = offer.request.selectedDolby(resolved.source)
                 if (autoDolby && !updateDolbySupport()) null
-                else resolved.toMediaItem(offer.next, autoDolby, offer.request.selectedVivid(resolved.source))
+                else resolved.toPlaybackItem(offer.next, autoDolby, offer.request.selectedVivid(resolved.source))
             }, promote = ::promoteTransition, discard = { playerSlots.remove(it)?.let { slot -> slot.loudnessJob?.cancel(); slot.equalizer.close() }; deckVolumes.remove(it) },
             currentSong = { container.playbackQueue.state.value.current },
             readVolume = { deckVolumes[it] ?: 1f }, writeVolume = ::deckVolume)
@@ -417,34 +429,48 @@ class MusicService : MediaSessionService() {
             val preloadBudget = AudioPreloadBudget()
             combine(container.playbackQueue.state, container.musicSettings.state, container.accountRepository.state) { _, settings, account ->
                 settings to account.account
-            }.combine(container.playbackNetworkStatus) { data, network ->
-                Triple(data.first, data.second, network)
-            }.combine(container.audioSettings.state) { data, _ -> data }
+            }.combine(container.playbackNetworkStatus) { data, _ -> data }
+            .combine(container.audioSettings.state) { data, _ -> data }
             .combine(container.neteaseSessions.state) { data, _ -> data }
             .combine(container.navidrome.state) { data, _ -> data }
             .combine(container.emby.state) { data, _ -> data }
             .combine(dolbyAvailable) { data, _ -> data }
-            .combine(container.playerController.state) { (settings, account, network), state ->
+            .combine(container.playerController.state) { (settings, account), state ->
                 val next = if (settings.preloadAudio && state.song?.video != true && (account != null || container.nativeNetease != null || container.navidrome.state.value.configured || container.emby.state.value.configured) && state.mode == PlayerMode.LOCAL && state.playing &&
                     !state.loading && !state.resolving &&
                     player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id?.toString()) container.playbackQueue.previewNext() else null
                 if (next == null || next.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL) { preloadBudget.reset(); null } else {
                     val request = audioRequest(next, playbackQuality(next))
                     if (preloadBudget.allow("${state.song?.id}:${request.key}", state.positionMs, state.bufferedPositionMs, state.durationMs))
-                        PreloadPlan(request, settings.preloadMetered) else null
+                        PreloadPlan(request, settings.preloadMetered, settings.volumeNormalizationEnabled && settings.volumeNormalizationAdaptive)
+                    else null
                 }
             }.combine(readyForPreload) { plan, ready -> plan.takeIf { ready } }
                 .combine(container.playbackNetworkStatus) { plan, network ->
                     plan?.takeIf { network.online && (!network.metered || it.metered) }
                 }
+                .combine(container.audioOutput.state) { plan, output ->
+                    if (plan?.analyzeLoudness == true && output.mode.bypassProcessing) plan.copy(analyzeLoudness = false) else plan
+                }
                 .combine(container.audioCache.clearing) { plan, clearing -> plan.takeUnless { clearing } }
                 .distinctUntilChanged().collectLatest { plan ->
                     if (plan == null) return@collectLatest
                     delay(800)
+                    var attempted: PreloadRendition? = null
                     NextAudioPreloader(
                         resolve = { refresh -> container.audioSources.resolve(plan.request, refresh) },
                         preload = { resolved ->
                             container.audioCache.preload(resolved.key, resolved.source)
+                            if (plan.analyzeLoudness) {
+                                val rendition = resolved.preloadRendition()
+                                val next = plan.request.song
+                                if (next != null && attempted != rendition && preloadedLoudness?.rendition != rendition) {
+                                    attempted = rendition
+                                    measurePreloadedLoudness(next, resolved)?.let { lufs ->
+                                        preloadedLoudness = PreloadedLoudness(rendition, lufs)
+                                    }
+                                }
+                            }
                             true
                         },
                         onFailure = { container.logger.info("Player", "Next audio preload unavailable; foreground playback is unaffected") },
@@ -865,7 +891,7 @@ class MusicService : MediaSessionService() {
                 container.playerController.state.value = container.playerController.state.value.copy(
                     playing = false, loading = false, resolving = false, error = null, playRequested = play,
                     audioFullyCached = resolved.source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(resolved.source))
-                engine.prepare(resolved.toMediaItem(song, false), position, play)
+                engine.prepare(resolved.toPlaybackItem(song, false, positionMs = position), position, play)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -960,7 +986,7 @@ class MusicService : MediaSessionService() {
                     val source = resolved.source
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false, error = null,
                         audioFullyCached = source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(source))
-                    engine.prepare(resolved.toMediaItem(song, autoDolby, autoVivid), position, play)
+                    engine.prepare(resolved.toPlaybackItem(song, autoDolby, autoVivid, position), position, play)
                 }
             }
         }
@@ -1021,6 +1047,22 @@ class MusicService : MediaSessionService() {
             ): Boolean = size > 16
         }
     )
+
+    private suspend fun measurePreloadedLoudness(song: Song, audio: ResolvedAudio): Float? = withContext(Dispatchers.IO) {
+        try {
+            val trackKey = trackLoudnessKey(song, audio.source)
+            val metadata = LoudnessMetadataMapper.fromSongAndSource(song, audio.source)
+            if (trackKey.isBlank() || (metadata?.authoritative == true && metadata.trackLufs != null) ||
+                container.trackLoudnessStore.lookup(trackKey) != null) return@withContext null
+            val prefix = container.audioCache.readPreloadedPrefix(audio) ?: return@withContext null
+            analyzeStartupLoudness(prefix)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // A truncated container, cache eviction or unsupported decoder must not affect playback or URL renewal.
+            null
+        }
+    }
 
     private fun scheduleLoudnessEnrichment(mediaItem: androidx.media3.common.MediaItem?, slot: PlayerSlot) {
         slot.loudnessJob?.cancel()
