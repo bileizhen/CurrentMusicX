@@ -30,6 +30,7 @@ object MediaItemFactory {
                 if (autoVivid) putBoolean("cm.audio.autoVivid", true)
             }
         }).setTitle(song.name).setArtist(song.artists).setAlbumTitle(song.album)
+            .setDurationMs(song.durationMs.takeIf { it > 0 })
             .setArtworkUri(song.cover.takeIf { it.isNotBlank() }?.let(Uri::parse)).build()).build()
 }
 

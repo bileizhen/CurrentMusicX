@@ -204,6 +204,16 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { container.errorNotices.show("专辑响度设置保存失败，请重试") }
     }
+    fun notificationFavoriteMode(value: io.github.currencortex.music.data.settings.NotificationFavoriteMode) = viewModelScope.launch {
+        try { container.musicSettings.setNotificationFavoriteMode(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("通知栏收藏设置保存失败，请重试") }
+    }
+    fun notificationPlayerStyle(value: io.github.currencortex.music.data.settings.NotificationPlayerStyle) = viewModelScope.launch {
+        try { container.musicSettings.setNotificationPlayerStyle(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("通知栏样式设置保存失败，请重试") }
+    }
     fun lyricsSource(value: io.github.currencortex.music.data.settings.LyricsSource) = viewModelScope.launch {
         try { container.musicSettings.setLyricsSource(value) }
         catch (e: CancellationException) { throw e }

@@ -169,6 +169,7 @@ class MusicService : MediaSessionService() {
     /** Current lyric line exposed through the session metadata; null keeps the song title. */
     private var sessionLyric: SessionLyricLine? = null
     private val sessionWindow = Timeline.Window()
+    private lateinit var notificationFavorite: NotificationFavoriteController
     private var loading: Job? = null
     private var lxRetrySongId: Long? = null
     private val lxRetrySources = mutableSetOf<String>()
@@ -256,13 +257,6 @@ class MusicService : MediaSessionService() {
     override fun onBind(intent: Intent?): IBinder? = if (intent?.action == VIDEO_SURFACE) VideoBinder() else super.onBind(intent)
     override fun onCreate() {
         super.onCreate()
-        // Media3 falls back to a generic circular play badge; show the app mark instead so the
-        // media notification and MIUI/HyperOS media cards stay visually consistent with the app.
-        setMediaNotificationProvider(
-            DefaultMediaNotificationProvider.Builder(this).build().apply {
-                setSmallIcon(R.drawable.ic_notification)
-            }
-        )
         desktopLyrics = io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsHosts.acquire(this, container)
         val probe = TrackEnergyProbe()
         transitions = PlaybackTransitions(createPlaybackPlayer(probe), probe, scope, ::createPlaybackPlayer,
@@ -338,10 +332,38 @@ class MusicService : MediaSessionService() {
                 previous = output
             }
         }
-        session = MediaSession.Builder(this, sessionPlayer()).setSessionActivity(
-            PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        ).setCallback(MusicSessionCallback()).build()
+        notificationFavorite = NotificationFavoriteController(container, scope, ::updateNotificationButtons)
+        setMediaNotificationProvider(
+            MusicNotificationProvider(
+                context = this,
+                styleProvider = { container.musicSettings.state.value.notificationPlayerStyle },
+                favoriteStateProvider = { notificationFavorite.state.value },
+            )
+        )
+        val bitmapLoader = CacheBitmapLoader(
+            androidx.media3.datasource.DataSourceBitmapLoader.Builder(this)
+                .setDataSourceFactory(
+                    androidx.media3.datasource.DefaultDataSource.Factory(
+                        this,
+                        androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(container.navidromeMedia),
+                    )
+                )
+                .build()
+        )
+        session = MediaSession.Builder(this, sessionPlayer())
+            .setSessionActivity(
+                PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            )
+            .setBitmapLoader(bitmapLoader)
+            .setMediaButtonPreferences(favoriteButtonPreferences(notificationFavorite.state.value))
+            .setCallback(MusicSessionCallback())
+            .build()
         startSessionLyrics()
+        scope.launch {
+            container.musicSettings.state.map { it.notificationPlayerStyle }.distinctUntilChanged().drop(1).collect {
+                triggerNotificationUpdate()
+            }
+        }
         scope.launch {
             var wasExternal = false
             container.playerController.state.collect { state ->
@@ -991,16 +1013,39 @@ class MusicService : MediaSessionService() {
             }
         }
     }
+    private fun favoriteButtonPreferences(state: NotificationFavoriteState): List<CommandButton> =
+        if (state.supported) listOf(MusicNotificationProvider.buildFavoriteCommandButton(state)) else emptyList()
+
+    private fun updateNotificationButtons(state: NotificationFavoriteState) {
+        session?.setMediaButtonPreferences(favoriteButtonPreferences(state))
+        triggerNotificationUpdate()
+    }
+
     inner class MusicSessionCallback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-            val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
-                .add(SessionCommand(LOAD, Bundle.EMPTY)).build()
-            val remoteCommands = commands.buildUpon().add(SessionCommand(QUIESCE, Bundle.EMPTY))
-                .add(SessionCommand(ROOM_TRACK, Bundle.EMPTY)).add(SessionCommand(ROOM_SYNC, Bundle.EMPTY)).build()
-            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailableSessionCommands(remoteCommands).build()
+            val baseCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                .add(SessionCommand(TOGGLE_FAVORITE, Bundle.EMPTY))
+            val commands = if (controller.packageName == packageName) {
+                baseCommands
+                    .add(SessionCommand(LOAD, Bundle.EMPTY))
+                    .add(SessionCommand(QUIESCE, Bundle.EMPTY))
+                    .add(SessionCommand(ROOM_TRACK, Bundle.EMPTY))
+                    .add(SessionCommand(ROOM_SYNC, Bundle.EMPTY))
+                    .build()
+            } else {
+                baseCommands.build()
+            }
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(commands)
+                .setMediaButtonPreferences(favoriteButtonPreferences(notificationFavorite.state.value))
+                .build()
         }
         override fun onCustomCommand(session: MediaSession, controller: MediaSession.ControllerInfo,
                                      command: SessionCommand, args: Bundle): ListenableFuture<SessionResult> = scope.future {
+            if (command.customAction == TOGGLE_FAVORITE) {
+                notificationFavorite.toggleCurrent()
+                return@future SessionResult(SessionResult.RESULT_SUCCESS)
+            }
             // Queue mutation commands are reserved for this application's controller.
             if (controller.packageName != packageName) return@future SessionResult(SessionError.ERROR_PERMISSION_DENIED)
             audioFocusReady.await()
@@ -1170,6 +1215,7 @@ class MusicService : MediaSessionService() {
     companion object {
         const val LOAD = "currentmusic.load"
         internal const val EXTRA_LAUNCH_AUTOPLAY = "launchAutoplay"
+        const val TOGGLE_FAVORITE = "currentmusic.toggleFavorite"
         const val QUIESCE = "currentmusic.quiesce"; const val ROOM_TRACK = "currentmusic.roomTrack"; const val ROOM_SYNC = "currentmusic.roomSync"
         const val VIDEO_SURFACE = "io.github.currencortex.music.VIDEO_SURFACE"
     }
