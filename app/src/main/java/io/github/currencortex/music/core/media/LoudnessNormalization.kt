@@ -36,6 +36,8 @@ data class TrackLoudnessSpec(
     val cachedLufs: Float? = null,
     val cachedPeak: Float? = null,
     val cachedGatedBlocks: Int = 0,
+    // Intro-only measurement: a startup hint, not a track/album loudness measurement.
+    val startupLufs: Float? = null,
 ) {
     /**
      * Resolve the initial reference loudness before real-time estimation.

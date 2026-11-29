@@ -703,6 +703,22 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         trace = { if (BuildConfig.DEBUG) android.util.Log.d("ListenTogetherSync", it) })
     val ready = CompletableDeferred<Unit>()
     val sessionRestored = CompletableDeferred<Unit>()
+    // Set before ready completes. Only a foreground launcher Activity can consume it, on Main.
+    private var launchAutoplayQueue: QueueSnapshot? = null
+
+    @androidx.annotation.MainThread
+    internal suspend fun autoplayRestoredQueueOnLaunch() {
+        ready.await()
+        val restored = launchAutoplayQueue ?: return
+        launchAutoplayQueue = null
+        sessionRestored.await()
+        val options = try { musicSettings.snapshot() } catch (error: java.io.IOException) {
+            logger.warn("Player", "Cannot read launch autoplay setting", error)
+            return
+        }
+        if (options.restoreQueue && options.autoplayOnLaunch) playerController.playRestoredQueueOnLaunch(restored)
+    }
+
     init {
         if (storageNamespace.isEmpty() && externalPlayer == null) playerScope.launch {
             ready.await()
@@ -729,6 +745,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         }
         playerScope.launch {
+            navidrome.ready.await()
             var previous = navidrome.state.value.revision
             navidrome.state.collect { account ->
                 if (previous != account.revision) {
@@ -739,6 +756,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         }
         playerScope.launch {
+            emby.ready.await()
             var previous = emby.state.value.revision
             emby.state.collect { account ->
                 if (previous != account.revision) {
@@ -838,6 +856,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 }
                 if (initial.restoreQueue) database.music().queue()?.let {
                     playbackQueue.restore(ApiJson.decodeFromString<QueueSnapshot>(it.payload))
+                    if (initial.autoplayOnLaunch) launchAutoplayQueue = playbackQueue.state.value
                 }
                 ready.complete(Unit)
                 if (nativeNetease != null) {
