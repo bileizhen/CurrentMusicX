@@ -23,4 +23,9 @@
     <string name="profile_banner_preview_change">更换背景</string>
     <string name="profile_banner_preview_error">横幅加载失败</string>
     <string name="profile_banner_preview_retry">重新加载</string>
+    <string name="notification_cover_description">专辑封面</string>
+    <string name="notification_action_favorite">收藏</string>
+    <string name="notification_action_previous">上一首</string>
+    <string name="notification_action_play_pause">播放或暂停</string>
+    <string name="notification_action_next">下一首</string>
 </resources>

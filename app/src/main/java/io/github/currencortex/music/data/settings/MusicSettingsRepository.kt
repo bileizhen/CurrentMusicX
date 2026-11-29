@@ -50,7 +50,9 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val volumeNormalizationTarget: VolumeNormalizationTarget = VolumeNormalizationTarget.STANDARD,
                          val volumeNormalizationAdaptive: Boolean = true,
                          val volumeNormalizationAlbumGain: Boolean = false,
-                         val autoplayOnLaunch: Boolean = false) {
+                         val autoplayOnLaunch: Boolean = false,
+                         val notificationFavoriteMode: NotificationFavoriteMode = NotificationFavoriteMode.SYNC_PLATFORM,
+                         val notificationPlayerStyle: NotificationPlayerStyle = NotificationPlayerStyle.defaultFor()) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
@@ -72,6 +74,29 @@ enum class MusicPlatform(val label: String) {
 enum class ListeningSource(val label: String) {
     LOCAL("CurrentMusicX"), NETEASE("网易云");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: LOCAL }
+}
+
+enum class NotificationFavoriteMode(val label: String) {
+    SYNC_PLATFORM("同步到对应音乐平台"),
+    APP_ONLY("仅收藏在软件内");
+    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: SYNC_PLATFORM }
+}
+
+enum class NotificationPlayerStyle(val label: String) {
+    SYSTEM("系统原生样式"),
+    CUSTOM("自定义经典样式");
+    companion object {
+        fun defaultFor(manufacturer: String? = android.os.Build.MANUFACTURER): NotificationPlayerStyle {
+            val vendor = manufacturer.orEmpty().trim()
+            return if (vendor.equals("vivo", ignoreCase = true) || vendor.equals("iqoo", ignoreCase = true)) {
+                CUSTOM
+            } else {
+                SYSTEM
+            }
+        }
+        fun from(value: String?, manufacturer: String? = android.os.Build.MANUFACTURER) =
+            entries.firstOrNull { it.name == value } ?: defaultFor(manufacturer)
+    }
 }
 
 enum class LyricsFont(val label: String) {
@@ -215,6 +240,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val volumeNormalizationTarget = stringPreferencesKey("playback.volumeNormalizationTarget")
     private val volumeNormalizationAdaptive = booleanPreferencesKey("playback.volumeNormalizationAdaptive")
     private val volumeNormalizationAlbumGain = booleanPreferencesKey("playback.volumeNormalizationAlbumGain")
+    private val notificationFavoriteMode = stringPreferencesKey("notification.favoriteMode")
+    private val notificationPlayerStyle = stringPreferencesKey("notification.playerStyle")
     init {
         scope.launch {
             try {
@@ -282,7 +309,9 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             VolumeNormalizationTarget.from(p[volumeNormalizationTarget]),
             p[volumeNormalizationAdaptive] ?: true,
             p[volumeNormalizationAlbumGain] ?: false,
-            autoplayOnLaunch = p[autoplayOnLaunch] ?: false)
+            autoplayOnLaunch = p[autoplayOnLaunch] ?: false,
+            notificationFavoriteMode = NotificationFavoriteMode.from(p[notificationFavoriteMode]),
+            notificationPlayerStyle = NotificationPlayerStyle.from(p[notificationPlayerStyle]))
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
     val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
@@ -391,6 +420,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setNeteaseMainLibrary(value: Boolean) { store.edit { it[neteaseMain] = value } }
     suspend fun setMusicPlatform(value: MusicPlatform) { store.edit { it[platform] = value.name } }
     suspend fun setListeningSource(value: ListeningSource) { store.edit { it[listeningSource] = value.name } }
+    suspend fun setNotificationFavoriteMode(value: NotificationFavoriteMode) { store.edit { it[notificationFavoriteMode] = value.name } }
+    suspend fun setNotificationPlayerStyle(value: NotificationPlayerStyle) { store.edit { it[notificationPlayerStyle] = value.name } }
 }
 
 private const val LYRICS_SOURCE_AUTOMATIC_VERSION = 1

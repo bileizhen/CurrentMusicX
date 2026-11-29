@@ -20,6 +20,8 @@ import io.github.currencortex.music.data.settings.ListeningSource
 import io.github.currencortex.music.data.settings.LyricsStyle
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.data.settings.MusicTransitionMode
+import io.github.currencortex.music.data.settings.NotificationFavoriteMode
+import io.github.currencortex.music.data.settings.NotificationPlayerStyle
 import io.github.currencortex.music.data.settings.VolumeNormalizationTarget
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.player.AudioQualitySheet
@@ -201,6 +203,42 @@ import kotlin.math.roundToInt
                     else R.string.playback_autoplay_requires_restore),
                 enabled = settings.restoreQueue,
             )
+        } }
+        item("notification_style") { SettingsSection("通知栏播放器") {
+            Column(Modifier.testTag("notification_style_setting").semantics { selectableGroup() }) {
+                NotificationPlayerStyle.entries.forEachIndexed { index, style ->
+                    if (index > 0) SettingsDivider()
+                    SettingsChoiceRow(
+                        title = style.label,
+                        selected = settings.notificationPlayerStyle == style,
+                        onClick = { vm.notificationPlayerStyle(style) },
+                        modifier = Modifier.testTag("notification_style_${style.name.lowercase()}"),
+                        summary = if (style == NotificationPlayerStyle.CUSTOM) {
+                            "折叠状态直接显示切歌与收藏按钮，展开后居中均分布局"
+                        } else {
+                            "使用系统原生媒体通知样式，适配控制中心与锁屏媒体控件"
+                        },
+                    )
+                }
+            }
+        } }
+        item("notification_favorite") { SettingsSection("通知栏收藏") {
+            Column(Modifier.testTag("notification_favorite_mode_setting").semantics { selectableGroup() }) {
+                NotificationFavoriteMode.entries.forEachIndexed { index, mode ->
+                    if (index > 0) SettingsDivider()
+                    SettingsChoiceRow(
+                        title = mode.label,
+                        selected = settings.notificationFavoriteMode == mode,
+                        onClick = { vm.notificationFavoriteMode(mode) },
+                        modifier = Modifier.testTag("notification_favorite_mode_${mode.name.lowercase()}"),
+                        summary = if (mode == NotificationFavoriteMode.SYNC_PLATFORM) {
+                            "同步到网易云音乐、QQ 音乐、酷狗音乐、Navidrome 或 Emby，未绑定平台时回退到软件内收藏"
+                        } else {
+                            "仅保存在 CurrentMusicX 账号收藏中，不同步到第三方音乐平台"
+                        },
+                    )
+                }
+            }
         } }
         item("preload") { SettingsSection("预加载") {
             SettingsSwitch("预加载下一首", settings.preloadAudio, vm::preload, modifier = Modifier.testTag("preload_audio"))
