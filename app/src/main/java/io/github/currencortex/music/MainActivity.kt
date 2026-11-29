@@ -1,14 +1,28 @@
 package io.github.currencortex.music
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import io.github.currencortex.music.ui.CurrentMusicApp
 import io.github.currencortex.music.core.update.UpdateInstallAction
 import io.github.currencortex.music.core.links.WebLinkRequest
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var launchAutoplayJob: Job? = null
+
+    override fun onPause() {
+        launchAutoplayJob?.cancel()
+        super.onPause()
+    }
+
+    private fun Intent.isLauncherIntent() = action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER)
+
     override fun onStart() {
         super.onStart()
         (application as CurrentMusicApplication).container.appForeground.value = true
@@ -37,8 +51,9 @@ class MainActivity : ComponentActivity() {
             recognitionRequest.intValue++
         }
     }
-    override fun onNewIntent(intent: android.content.Intent) {
+    override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (!intent.isLauncherIntent()) launchAutoplayJob?.cancel()
         setIntent(intent)
         handleWebLink(intent)
         handleRecognition(intent)
@@ -77,6 +92,13 @@ class MainActivity : ComponentActivity() {
                 if (webLinkRequest.value?.id == id) webLinkRequest.value = null
             }) }
         handleUpdateView(intent)
+        if (savedInstanceState == null && isTaskRoot && intent.isLauncherIntent() &&
+            (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
+            launchAutoplayJob = lifecycleScope.launch {
+                lifecycle.withResumed { }
+                app.container.autoplayRestoredQueueOnLaunch()
+            }
+        }
     }
     private fun handleUpdateView(request: android.content.Intent) {
         if (!request.getBooleanExtra(UpdateInstallAction.EXTRA, false)) return

@@ -719,6 +719,7 @@ class MusicService : MediaSessionService() {
             }
             fun remoteChanged() { invalidateState() }
             override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+                container.playerController.noteSessionTransport()
                 container.playerController.external?.let {
                     when (seekCommand) {
                         Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> it.next()
@@ -737,6 +738,7 @@ class MusicService : MediaSessionService() {
                 return Futures.immediateVoidFuture()
             }
             override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
+                container.playerController.noteSessionTransport()
                 container.playerController.external?.let { it.play(playWhenReady); return Futures.immediateVoidFuture() }
                 if (!playWhenReady) {
                     loading?.cancel()
@@ -764,6 +766,7 @@ class MusicService : MediaSessionService() {
                 return Futures.immediateVoidFuture()
             }
             override fun handleStop(): ListenableFuture<*> {
+                container.playerController.noteSessionTransport()
                 container.playerController.external?.let { it.stop(); return Futures.immediateVoidFuture() }
                 loading?.cancel()
                 transitions.cancel()
@@ -1024,7 +1027,9 @@ class MusicService : MediaSessionService() {
                         pauseFade.pause(!directOutput() && player.isPlaying)
                     } else if (args.getBoolean("seek") && player.playbackState == Player.STATE_READY) player.seekTo(position)
                 }
-                LOAD -> prepareSong(args.getBoolean("play", true), args.getLong("position", 0),
+                LOAD -> if (args.getBoolean(EXTRA_LAUNCH_AUTOPLAY)) {
+                    container.playerController.takeLaunchAutoplayPosition()?.let { prepareSong(play = true, position = it) }
+                } else prepareSong(args.getBoolean("play", true), args.getLong("position", 0),
                     refreshSource = args.getBoolean("refreshSource"))
                 else -> return@future SessionResult(SessionError.ERROR_NOT_SUPPORTED)
             }
@@ -1164,6 +1169,7 @@ class MusicService : MediaSessionService() {
     }
     companion object {
         const val LOAD = "currentmusic.load"
+        internal const val EXTRA_LAUNCH_AUTOPLAY = "launchAutoplay"
         const val QUIESCE = "currentmusic.quiesce"; const val ROOM_TRACK = "currentmusic.roomTrack"; const val ROOM_SYNC = "currentmusic.roomSync"
         const val VIDEO_SURFACE = "io.github.currencortex.music.VIDEO_SURFACE"
     }
