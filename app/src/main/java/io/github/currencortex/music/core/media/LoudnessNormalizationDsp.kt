@@ -436,19 +436,21 @@ internal class LoudnessNormalizationDsp(val sampleRate: Int, val channels: Int) 
             return (target - fallbackLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         }
 
+        // A quiet intro is not evidence that the whole song needs a boost. Use the
+        // measured prefix for attenuation only, then let live integration take over.
+        val startup = spec.startupLufs?.takeIf { it.isFinite() }?.toDouble()?.coerceAtLeast(target)
+        val hintLufs = startup ?: ref?.lufs?.toDouble()
         val activeBlocks = meter.activeSignalBlocks
-        val desiredRaw: Double = if (ref != null) {
-            // Heuristic initial hint (e.g., NetEase song/url `gain`), refine smoothly once live LUFS settles.
+        val desiredRaw: Double = if (hintLufs != null) {
             val integrated = meter.integratedLufs
-            if (activeBlocks >= 30 && integrated != null) {
-                val blend = ((activeBlocks - 30) / 50.0).coerceIn(0.0, 1.0)
-                val blendedLufs = ref.lufs + blend * (integrated - ref.lufs)
-                activeSourceLabel = if (blend >= 0.8) "实时测算" else ref.sourceLabel
-                (target - blendedLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
-            } else {
-                activeSourceLabel = ref.sourceLabel
-                (target - ref.lufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+            val blend = if (integrated != null) ((activeBlocks - 30) / 50.0).coerceIn(0.0, 1.0) else 0.0
+            val lufs = if (integrated != null) hintLufs + blend * (integrated - hintLufs) else hintLufs
+            activeSourceLabel = when {
+                blend >= 0.8 -> "实时测算"
+                startup != null -> "预分析响度"
+                else -> ref?.sourceLabel.orEmpty()
             }
+            (target - lufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         } else {
             // Pure real-time adaptive estimation.
             if (activeBlocks == 0) {

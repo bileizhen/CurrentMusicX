@@ -8,7 +8,8 @@ import io.github.currencortex.music.data.song.Song
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 object MediaItemFactory {
     fun create(song: Song, url: String, cacheKey: String? = null, source: io.github.currencortex.music.data.song.AudioSource? = null,
-        autoDolby: Boolean = false, autoVivid: Boolean = false) = MediaItem.Builder().setMediaId(song.id.toString()).setUri(url)
+        autoDolby: Boolean = false, autoVivid: Boolean = false, startupLufs: Float? = null) =
+        MediaItem.Builder().setMediaId(song.id.toString()).setUri(url)
         .setCustomCacheKey(cacheKey)
         .setMediaMetadata(MediaMetadata.Builder().setExtras(android.os.Bundle().apply {
             val loudnessKey = trackLoudnessKey(song, source)
@@ -16,6 +17,7 @@ object MediaItemFactory {
                 val spec = TrackLoudnessSpec(
                     trackKey = loudnessKey,
                     metadata = LoudnessMetadataMapper.fromSongAndSource(song, source),
+                    startupLufs = startupLufs,
                 )
                 putString("cm.loudness.track", io.github.currencortex.music.core.network.ApiJson.encodeToString(
                     TrackLoudnessSpec.serializer(), spec))
@@ -38,6 +40,3 @@ internal val MediaItem.loudnessSpec: TrackLoudnessSpec?
     get() = mediaMetadata.extras?.getString("cm.loudness.track")?.let {
         runCatching { io.github.currencortex.music.core.network.ApiJson.decodeFromString(TrackLoudnessSpec.serializer(), it) }.getOrNull()
     }
-
-internal fun ResolvedAudio.toMediaItem(song: Song, autoDolby: Boolean, autoVivid: Boolean = false) =
-    MediaItemFactory.create(song, source.url, key.takeIf(String::isNotBlank), source, autoDolby, autoVivid)
