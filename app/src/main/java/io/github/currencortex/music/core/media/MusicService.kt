@@ -92,7 +92,9 @@ class MusicService : MediaSessionService() {
         var originalProcessed: NeteaseOriginalPreset? = null,
         var originalFailed: Pair<NeteaseOriginalPreset, String>? = null,
         /** Set once the real length of the item this deck was handed has been examined. */
-        var durationChecked: Boolean = false)
+        var durationChecked: Boolean = false,
+        var startPositionMs: Long = 0,
+        var startedPlayback: Boolean = false)
     private val playerSlots = mutableMapOf<ExoPlayer, PlayerSlot>()
     private val outputManager by lazy { getSystemService(android.media.AudioManager::class.java) }
     private val playbackAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
@@ -224,12 +226,12 @@ class MusicService : MediaSessionService() {
     private fun checkDolbyRoute(): Boolean = playbackQuality() in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) &&
         !updateDolbySupport() && retryAutoSpatial()
 
-    private fun retryAutoSpatial(vivid: Boolean = false): Boolean {
+    private fun retryAutoSpatial(vivid: Boolean = false, positionMs: Long = player.currentPosition): Boolean {
         val item = player.currentMediaItem ?: return false
         val current = container.playbackQueue.state.value.current
         val sameTrack = current == trackedSong && item.mediaId == current?.id?.toString()
         val resume = dolbyResume(if (vivid) item.autoVivid else item.autoDolby, sameTrack, container.playerController.state.value,
-            playbackQuality(), player.currentPosition, player.playWhenReady && !pauseFade.pausedIntent)
+            playbackQuality(), positionMs, player.playWhenReady && !pauseFade.pausedIntent)
             ?: return false
         container.logger.info("Player", if (vivid) "Retrying playback without Vivid" else "Retrying playback without Dolby")
         prepareSong(resume.play, resume.positionMs, retryWithoutDolby = true, retryWithoutVivid = vivid, direction = loadDirection)
@@ -593,9 +595,12 @@ class MusicService : MediaSessionService() {
         source.addListener(object : Player.Listener {
             private fun primary() = ::transitions.isInitialized && source === player
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                slot.startedPlayback = false
+                slot.startPositionMs = source.currentPosition.coerceAtLeast(0)
                 scheduleLoudnessEnrichment(mediaItem, slot)
             }
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) slot.startPositionMs = newPosition.positionMs.coerceAtLeast(0)
                 if (!primary()) return
                 musicHaptics.stop()
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) hapticTimeline.clear()
@@ -608,6 +613,7 @@ class MusicService : MediaSessionService() {
                 if (primary()) container.equalizer.attach(audioSessionId) else secondaryEqualizer.attach(audioSessionId)
             }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && source.isPlaying) slot.startedPlayback = true
                 if (!primary()) return
                 if (!isPlaying) musicHaptics.stop()
                 container.audioDiagnostics.update { it.copy(playing = isPlaying) }
@@ -623,7 +629,8 @@ class MusicService : MediaSessionService() {
                     pauseFade.finishPause()
             }
             override fun onPlaybackStateChanged(state: Int) {
-                if (!::transitions.isInitialized) return
+                // A listener may already have replaced the item while Media3 is dispatching events.
+                if (!::transitions.isInitialized || state != source.playbackState) return
                 val item = source.currentMediaItem
                 if (state == Player.STATE_READY && (item?.autoDolby == true || item?.autoVivid == true) &&
                     !source.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) {
@@ -633,19 +640,14 @@ class MusicService : MediaSessionService() {
                         failedStagedSpatial = StagedSpatialFailure(it, dolby = item.autoDolby, vivid = item.autoVivid)
                     }) return
                 }
-                if (state == Player.STATE_ENDED && pauseFade.pausedIntent) { pauseFade.finishPause(); return }
-                if (state == Player.STATE_ENDED && transitions.ended(source)) return
-                if (!primary()) return
-                readyForPreload.value = state == Player.STATE_READY
-                if (state == Player.STATE_ENDED && container.playerController.state.value.mode == PlayerMode.ROOM) container.playerController.external?.ended()
-                if (state == Player.STATE_ENDED && container.playerController.state.value.mode == PlayerMode.LOCAL) {
-                    if (container.playbackQueue.state.value.current?.video == true) player.pause()
-                    else {
-                        if (container.playbackQueue.nextSkipping(container.autoSkip::skips, automatic = true))
-                            prepareSong(true, 0, newPlayback = true, direction = SKIP_FORWARD)
-                        else if (container.playbackQueue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
-                        else player.pause()
-                    }
+                if (primary()) readyForPreload.value = state == Player.STATE_READY
+                if (state != Player.STATE_ENDED) return
+                if (pauseFade.pausedIntent) { pauseFade.finishPause(); return }
+                if (transitions.ended(source) || !primary()) return
+                when (container.playerController.state.value.mode) {
+                    PlayerMode.ROOM -> container.playerController.external?.ended()
+                    PlayerMode.LOCAL -> finishLocalTrack(source, slot)
+                    else -> Unit
                 }
             }
             override fun onPlayerError(error: PlaybackException) {
@@ -904,7 +906,50 @@ class MusicService : MediaSessionService() {
         // Capture the controller's local queue on Main, after startup has restored it.
         if (container.ready.isCompleted) queueCheckpoints.offer(container.playerController.queueForPersistence())
     }
+    private fun finishLocalTrack(source: ExoPlayer, slot: PlayerSlot) {
+        val queue = container.playbackQueue
+        val song = queue.state.value.current
+        val item = source.currentMediaItem
+        val owner = trackedSong
+        val matchesQueue = song != null && item?.mediaId == song.id.toString() &&
+            owner?.id == song.id && owner.musicSource == song.musicSource &&
+            owner.privateIdentity == song.privateIdentity && owner.video == song.video
+        val state = container.playerController.state
+        if (song?.video == true) {
+            if (matchesQueue && !state.value.resolving) source.pause()
+            return
+        }
+        val position = source.currentPosition
+        val hasAudio = source.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+        val duration = song?.durationMs?.takeIf { it > 0 } ?: source.duration
+        val vivid = item?.autoVivid == true
+        val autoSpatial = vivid || item?.autoDolby == true
+        when (localPlaybackEnd(matchesQueue, state.value.resolving, source.playWhenReady, hasAudio,
+            position, duration, slot.startPositionMs, unstartedAutoSpatial = autoSpatial && !slot.startedPlayback)) {
+            LocalPlaybackEnd.IGNORE -> Unit
+            LocalPlaybackEnd.PREMATURE -> {
+                container.logger.warn("Player", "Audio ended early: selected=$hasAudio started=${slot.startedPlayback} " +
+                    "positionMs=$position durationMs=${source.duration} autoSpatial=$autoSpatial")
+                // An ended spatial stream may report its full duration as the position. Retry from
+                // the original start/seek target, not that synthetic end position.
+                if (autoSpatial && retryAutoSpatial(vivid = vivid, positionMs = slot.startPositionMs)) return
+                transitions.cancel()
+                source.pause()
+                state.value = state.value.copy(playing = false, playRequested = false, loading = false,
+                    resolving = false, error = "音频提前结束，已停止自动切歌。请重试或降低音质")
+            }
+            LocalPlaybackEnd.ADVANCE -> {
+                container.logger.info("Player", "Track ended; advancing local queue")
+                if (queue.nextSkipping(container.autoSkip::skips, automatic = true))
+                    prepareSong(true, 0, newPlayback = true, direction = SKIP_FORWARD)
+                else if (queue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
+                else source.pause()
+            }
+        }
+    }
+
     private fun nextSong() {
+        container.logger.info("Player", "Next track requested by media session")
         container.autoSkip.reset()
         if (container.playbackQueue.nextSkipping(container.autoSkip::skips)) prepareSong(true, 0, direction = SKIP_FORWARD)
         else if (container.playbackQueue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
@@ -1226,7 +1271,12 @@ class MusicService : MediaSessionService() {
             if (controller.packageName != packageName) return@future SessionResult(SessionError.ERROR_PERMISSION_DENIED)
             audioFocusReady.await()
             when (command.customAction) {
-                QUIESCE -> { loading?.cancel(); transitions.cancel(); player.pause(); resetPauseFade(); player.clearMediaItems(); player.setPlaybackSpeed(1f); flushListening(); trackedSong = null }
+                QUIESCE -> {
+                    loading?.cancel(); transitions.cancel(); player.pause(); resetPauseFade()
+                    // Removing a prepared last item can emit STATE_ENDED unless stopped first.
+                    player.stop(); player.clearMediaItems(); player.setPlaybackSpeed(1f)
+                    flushListening(); trackedSong = null
+                }
                 ROOM_TRACK -> if (container.playerController.state.value.mode == PlayerMode.ROOM) {
                     val song = ApiJson.decodeFromString<Song>(args.getString("song") ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE))
                     val url = args.getString("url") ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE)
