@@ -83,7 +83,9 @@ import kotlin.math.roundToInt
                             Modifier.weight(1f), fontSize = 14.sp)
                         Text(String.format(Locale.ROOT, "%+.1f dB", preview[index] / 100f), color = hint, fontSize = 13.sp)
                     }
-                    GlassSlider(value = preview[index] / 100f, valueRange = -12f..12f,
+                    // The band is saved as whole dB, so the slider steps in whole dB too: arrow keys
+                    // then move 1 dB instead of a fraction the screen rounds away.
+                    GlassSlider(value = preview[index] / 100f, valueRange = -12f..12f, steps = 23,
                         enabled = settings.enabled && runtime.supported,
                         onValueChange = { value ->
                             val gain = value.roundToInt() * 100
