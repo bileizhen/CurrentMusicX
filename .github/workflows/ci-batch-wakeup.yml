@@ -30,7 +30,7 @@ jobs:
           ref: refs/heads/main
           sparse-checkout: .github/scripts
           persist-credentials: false
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         with:
           script: |
             const {releaseDecision} = require('./.github/scripts/ci-batch.cjs');
