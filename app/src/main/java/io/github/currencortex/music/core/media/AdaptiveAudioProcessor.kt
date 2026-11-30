@@ -31,14 +31,28 @@ internal class MusicHapticTimeline {
         val halfPulse: Float = 0f,
         val bpm: Float? = null,
         val bpmConfidence: Float = 0f,
+        val fluxBeat: Boolean = false,
+        val bassFluxBeat: Boolean = false,
+        val splDb: Float = SpectralFluxOnsetDetector.SILENCE_FLOOR_DB,
+        val fluxStrength: Float = 0f,
+        val hasFluxDetector: Boolean = false,
     )
     private val frames = ArrayDeque<Frame>()
+    // Only the playback slot the service is actually polling needs a fine-grained media clock.
+    @Volatile private var polling = false
+    fun stopPolling() { polling = false }
+    fun rendererWakeupIntervalUs(normalUs: Long): Long =
+        if (polling) minOf(normalUs, POLL_INTERVAL_MS * 1000) else normalUs
+
+    companion object { const val POLL_INTERVAL_MS = 10L }
+
     @Synchronized fun offer(frame: Frame) {
         if (frames.size >= 512) frames.removeFirst()
         frames.addLast(frame)
     }
     @Synchronized fun clear() = frames.clear()
     @Synchronized fun poll(positionUs: Long, period: Any?): Frame? {
+        if (!polling) polling = true
         var result: Frame? = null
         while (frames.isNotEmpty()) {
             val first = frames.first()
@@ -53,6 +67,16 @@ internal class MusicHapticTimeline {
                 highTransient = maxOf(result.highTransient, next.highTransient),
                 beatPulse = maxOf(result.beatPulse, next.beatPulse),
                 halfPulse = maxOf(result.halfPulse, next.halfPulse),
+                fluxBeat = result.fluxBeat || next.fluxBeat,
+                bassFluxBeat = result.bassFluxBeat || next.bassFluxBeat,
+                splDb = when {
+                    result.fluxBeat && next.fluxBeat -> maxOf(result.splDb, next.splDb)
+                    result.fluxBeat -> result.splDb
+                    next.fluxBeat -> next.splDb
+                    else -> maxOf(result.splDb, next.splDb)
+                },
+                fluxStrength = maxOf(result.fluxStrength, next.fluxStrength),
+                hasFluxDetector = result.hasFluxDetector || next.hasFluxDetector,
             )
         }
         return result?.takeIf { positionUs - it.positionUs <= 120_000 }
@@ -67,6 +91,7 @@ internal class AdaptiveAudioProcessor(
 ) : BaseAudioProcessor() {
     private var dsp: AdaptiveAudioDsp? = null
     private val beatAnalyzer = MusicBeatAnalyzer()
+    private val onsetDetector = SpectralFluxOnsetDetector()
     private var frame = DoubleArray(0)
     private var positionUs = 0L
     private var period: Any? = null
@@ -89,6 +114,7 @@ internal class AdaptiveAudioProcessor(
         lastBpm = null; lastConfidence = 0f
         reported = false; lastReport = 0; bypassReset = false
         beatAnalyzer.reset()
+        onsetDetector.reset()
         haptics.clear()
         val format = inputAudioFormat
         val configured = format.channelCount > 0 && format.sampleRate > 0
@@ -96,6 +122,7 @@ internal class AdaptiveAudioProcessor(
         // surround PCM or high sample rates before the output sink can route them.
         dsp = if (configured && format.encoding in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT))
             AdaptiveAudioDsp(format.sampleRate, format.channelCount) else null
+        if (configured && dsp != null) onsetDetector.ensureSampleRate(format.sampleRate)
         frame = DoubleArray(if (dsp != null) format.channelCount else 0)
         val message = when {
             !configured -> "等待音频格式"
@@ -109,6 +136,7 @@ internal class AdaptiveAudioProcessor(
     override fun onReset() {
         dsp = null
         beatAnalyzer.reset()
+        onsetDetector.reset()
         lastBpm = null; lastConfidence = 0f
         haptics.clear()
         report(AdaptiveAudioRuntime())
@@ -124,7 +152,7 @@ internal class AdaptiveAudioProcessor(
                 // and analysis history once, so enabling on a later passage starts cleanly.
                 dsp = AdaptiveAudioDsp(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
                 samples = 0; full = 0.0; sub = 0.0; punch = 0.0; high = 0.0; bypassReset = true
-                beatAnalyzer.reset(); lastBpm = null; lastConfidence = 0f
+                beatAnalyzer.reset(); onsetDetector.reset(); lastBpm = null; lastConfidence = 0f
             }
             if (bytes > 0) frames += inputBuffer.remaining() / bytes
             haptics.clear()
@@ -144,6 +172,7 @@ internal class AdaptiveAudioProcessor(
             samples = 0; full = 0.0; sub = 0.0; punch = 0.0; high = 0.0
             lastBpm = null; lastConfidence = 0f
             beatAnalyzer.reset()
+            onsetDetector.reset()
             haptics.clear()
         }
         while (input.hasRemaining()) {
@@ -158,6 +187,7 @@ internal class AdaptiveAudioProcessor(
             if (hapticsEnabled) {
                 samples++; full += engine.fullPower; sub += engine.subPower
                 punch += engine.punchPower; high += engine.highPower
+                onsetDetector.pushSample(engine.monoSample.toFloat(), rate)
                 if (samples >= hopSamples) {
                     val beat = beatAnalyzer.processFrame(
                         sqrt(sub / samples).toFloat(),
@@ -166,6 +196,7 @@ internal class AdaptiveAudioProcessor(
                         sqrt(full / samples).toFloat(),
                         samples.toFloat() / rate,
                     )
+                    val onset = onsetDetector.consumeDetection()
                     lastBpm = beat.bpm?.roundToInt()?.toFloat()
                     lastConfidence = (beat.bpmConfidence * 20f).roundToInt() / 20f
                     haptics.offer(MusicHapticTimeline.Frame(
@@ -179,6 +210,11 @@ internal class AdaptiveAudioProcessor(
                         beat.halfPulse,
                         beat.bpm,
                         beat.bpmConfidence,
+                        fluxBeat = onset.fluxBeat,
+                        bassFluxBeat = onset.bassFluxBeat,
+                        splDb = onset.splDb,
+                        fluxStrength = onset.fluxStrength,
+                        hasFluxDetector = true,
                     ))
                     samples = 0; full = 0.0; sub = 0.0; punch = 0.0; high = 0.0
                 }

@@ -36,6 +36,7 @@ internal sealed interface HapticPlan {
     val strength: Float
     val busyMs: Long
     val legacyCooldownMs: Long
+    val cancelBeforeTrigger: Boolean
 
     data class Waveform(
         override val kind: HapticImpulseKind,
@@ -44,6 +45,7 @@ internal sealed interface HapticPlan {
         val timings: LongArray,
         val amplitudes: IntArray,
         override val legacyCooldownMs: Long = 0L,
+        override val cancelBeforeTrigger: Boolean = false,
     ) : HapticPlan
 
     data class Primitive(
@@ -52,7 +54,8 @@ internal sealed interface HapticPlan {
         override val busyMs: Long,
         val primitive: HapticPrimitive,
         val scale: Float,
-        override val legacyCooldownMs: Long = 100L,
+        override val legacyCooldownMs: Long = 85L,
+        override val cancelBeforeTrigger: Boolean = true,
     ) : HapticPlan
 
     data class OneShot(
@@ -61,6 +64,7 @@ internal sealed interface HapticPlan {
         override val busyMs: Long,
         val durationMs: Long,
         override val legacyCooldownMs: Long,
+        override val cancelBeforeTrigger: Boolean = true,
     ) : HapticPlan
 }
 
@@ -83,11 +87,20 @@ internal class MusicHapticPlanner(
         lastMode = null
     }
 
+    private data class Candidate(
+        val kind: HapticImpulseKind,
+        val level: Float,
+        val splDb: Float,
+        val isFluxOnset: Boolean = false,
+        val allowCancelOverride: Boolean = false,
+    )
+
     fun plan(
         frame: MusicHapticTimeline.Frame,
         settings: AdaptiveAudioSettings,
         volume: Float,
         nowMs: Long,
+        splBoostDb: Float = 0f,
     ): HapticPlan? {
         if (!capabilities.supported || !settings.enabled || !settings.haptics ||
             settings.hapticStrength <= 0 || volume <= 0f
@@ -102,39 +115,103 @@ internal class MusicHapticPlanner(
             lastMode = settings.hapticMode
         }
 
-        val (kind, rawLevel) = selectCandidate(frame, settings.hapticMode) ?: return null
+        val effectiveSplDb = if (frame.splDb > SpectralFluxOnsetDetector.SILENCE_FLOOR_DB) {
+            (frame.splDb + splBoostDb).coerceAtMost(0f)
+        } else {
+            frame.splDb
+        }
+        val candidate = selectCandidate(frame, settings.hapticMode, effectiveSplDb) ?: return null
         val userScale = (settings.hapticStrength / 100f) * volume.coerceIn(0f, 1f)
-        val strength = (rawLevel * userScale).coerceIn(0f, 1f)
+        val strength = (candidate.level * userScale).coerceIn(0f, 1f)
         val amp = (strength.pow(0.78f) * 255f).roundToInt().coerceIn(0, 255)
         if (amp < 10) return null
 
-        if (!canDispatch(kind, strength, nowMs)) return null
+        if (!canDispatch(candidate.kind, strength, candidate.allowCancelOverride, nowMs)) return null
         if (!capabilities.amplitudeControl && nowMs < nextLegacyPulseAt) return null
 
-        val effect = buildPlan(kind, strength, amp, frame.bpm, settings.hapticMode)
+        val effect = buildPlan(candidate, frame, effectiveSplDb, settings, volume, strength, amp)
         lastTriggeredAt = nowMs
         playingUntilMs = nowMs + effect.busyMs
         playingStrength = strength
-        playingKind = kind
+        playingKind = candidate.kind
         if (!capabilities.amplitudeControl) {
-            nextLegacyPulseAt = nowMs + effect.legacyCooldownMs + ((255 - amp) * 1.4f).roundToLong()
+            nextLegacyPulseAt = nowMs + effect.legacyCooldownMs
         }
         return effect
     }
 
-    private fun selectCandidate(frame: MusicHapticTimeline.Frame, mode: MusicHapticMode): Pair<HapticImpulseKind, Float>? =
+    private fun selectCandidate(
+        frame: MusicHapticTimeline.Frame,
+        mode: MusicHapticMode,
+        effectiveSplDb: Float,
+    ): Candidate? =
         when (mode) {
-            MusicHapticMode.BEAT -> when {
-                frame.beatPulse > 0.08f -> HapticImpulseKind.KICK to frame.beatPulse.coerceIn(0f, 1f)
-                frame.halfPulse > 0.12f -> HapticImpulseKind.SNARE to (frame.halfPulse * 0.72f).coerceIn(0f, 1f)
-                else -> null
+            MusicHapticMode.BEAT -> if (frame.hasFluxDetector) {
+                // On live audio, trigger exclusively from spectral-flux peaks so IIR/PLL estimates
+                // never double-fire on the same musical onset.
+                if (frame.fluxBeat) Candidate(
+                    kind = HapticImpulseKind.KICK,
+                    level = splToNormalizedLevel(effectiveSplDb, maxOf(frame.fluxStrength, frame.beatPulse, 0.45f)),
+                    splDb = effectiveSplDb,
+                    isFluxOnset = true,
+                    allowCancelOverride = !capabilities.amplitudeControl,
+                ) else null
+            } else {
+                when {
+                    !capabilities.amplitudeControl && frame.fluxBeat -> Candidate(
+                        kind = HapticImpulseKind.KICK,
+                        level = splToNormalizedLevel(effectiveSplDb, maxOf(frame.fluxStrength, frame.beatPulse, 0.45f)),
+                        splDb = effectiveSplDb,
+                        isFluxOnset = true,
+                        allowCancelOverride = true,
+                    )
+                    frame.beatPulse > 0.08f -> Candidate(
+                        kind = HapticImpulseKind.KICK,
+                        level = frame.beatPulse.coerceIn(0f, 1f),
+                        splDb = effectiveSplDb,
+                        allowCancelOverride = !capabilities.amplitudeControl,
+                    )
+                    capabilities.amplitudeControl && frame.fluxBeat -> Candidate(
+                        kind = HapticImpulseKind.KICK,
+                        level = splToNormalizedLevel(effectiveSplDb, maxOf(frame.fluxStrength, 0.45f)),
+                        splDb = effectiveSplDb,
+                        isFluxOnset = true,
+                    )
+                    frame.halfPulse > 0.12f -> Candidate(
+                        kind = HapticImpulseKind.SNARE,
+                        level = (frame.halfPulse * 0.72f).coerceIn(0f, 1f),
+                        splDb = effectiveSplDb,
+                        allowCancelOverride = !capabilities.amplitudeControl,
+                    )
+                    else -> null
+                }
             }
             MusicHapticMode.BASS -> {
                 val impact = maxOf(frame.subTransient, frame.beatPulse * 0.92f)
+                val bassTriggered = if (frame.hasFluxDetector) {
+                    frame.bassFluxBeat || impact > 0.35f
+                } else {
+                    frame.bassFluxBeat || impact > 0.10f
+                }
                 when {
-                    impact > 0.10f -> HapticImpulseKind.KICK to impact.coerceIn(0f, 1f)
-                    capabilities.amplitudeControl && frame.bass > 0.56f ->
-                        HapticImpulseKind.TEXTURE to ((frame.bass - 0.56f) / 0.44f * 0.36f).coerceIn(0f, 0.36f)
+                    bassTriggered -> {
+                        val level = if (frame.bassFluxBeat) {
+                            maxOf(impact, splToNormalizedLevel(effectiveSplDb, maxOf(frame.fluxStrength, 0.55f)))
+                        } else {
+                            impact
+                        }
+                        Candidate(
+                            kind = HapticImpulseKind.KICK,
+                            level = level.coerceIn(0f, 1f),
+                            splDb = effectiveSplDb,
+                            isFluxOnset = frame.bassFluxBeat,
+                        )
+                    }
+                    capabilities.amplitudeControl && frame.bass > 0.56f -> Candidate(
+                        kind = HapticImpulseKind.TEXTURE,
+                        level = ((frame.bass - 0.56f) / 0.44f * 0.36f).coerceIn(0f, 0.36f),
+                        splDb = effectiveSplDb,
+                    )
                     else -> null
                 }
             }
@@ -142,16 +219,45 @@ internal class MusicHapticPlanner(
                 val lowImpact = maxOf(frame.subTransient, frame.beatPulse * 0.85f)
                 val highImpact = maxOf(frame.highTransient, frame.halfPulse * 0.80f)
                 when {
-                    lowImpact >= highImpact && lowImpact > 0.12f -> HapticImpulseKind.KICK to lowImpact.coerceIn(0f, 1f)
-                    highImpact > 0.14f -> HapticImpulseKind.SNARE to (highImpact * 0.85f).coerceIn(0f, 1f)
-                    capabilities.amplitudeControl && frame.full > 0.20f ->
-                        HapticImpulseKind.TEXTURE to (((frame.full - 0.20f) / 0.80f).coerceIn(0f, 1f).pow(1.35f) * 0.55f)
+                    frame.fluxBeat -> {
+                        val isLowWeight = lowImpact >= highImpact || effectiveSplDb >= -14f
+                        Candidate(
+                            kind = if (isLowWeight) HapticImpulseKind.KICK else HapticImpulseKind.SNARE,
+                            level = splToNormalizedLevel(effectiveSplDb, maxOf(frame.fluxStrength, lowImpact, highImpact, 0.45f)),
+                            splDb = effectiveSplDb,
+                            isFluxOnset = true,
+                            allowCancelOverride = !capabilities.amplitudeControl,
+                        )
+                    }
+                    !frame.hasFluxDetector && lowImpact >= highImpact && lowImpact > 0.12f -> Candidate(
+                        kind = HapticImpulseKind.KICK,
+                        level = lowImpact.coerceIn(0f, 1f),
+                        splDb = effectiveSplDb,
+                        allowCancelOverride = !capabilities.amplitudeControl,
+                    )
+                    !frame.hasFluxDetector && highImpact > 0.14f -> Candidate(
+                        kind = HapticImpulseKind.SNARE,
+                        level = (highImpact * 0.85f).coerceIn(0f, 1f),
+                        splDb = effectiveSplDb,
+                        allowCancelOverride = !capabilities.amplitudeControl,
+                    )
+                    capabilities.amplitudeControl && frame.full > 0.20f -> Candidate(
+                        kind = HapticImpulseKind.TEXTURE,
+                        level = (((frame.full - 0.20f) / 0.80f).coerceIn(0f, 1f).pow(1.35f) * 0.55f),
+                        splDb = effectiveSplDb,
+                    )
                     else -> null
                 }
             }
         }
 
-    private fun canDispatch(kind: HapticImpulseKind, strength: Float, nowMs: Long): Boolean {
+    private fun canDispatch(
+        kind: HapticImpulseKind,
+        strength: Float,
+        allowCancelOverride: Boolean,
+        nowMs: Long,
+    ): Boolean {
+        if (!capabilities.amplitudeControl && allowCancelOverride) return true
         if (nowMs >= playingUntilMs) return true
         return when (playingKind) {
             HapticImpulseKind.KICK ->
@@ -165,24 +271,33 @@ internal class MusicHapticPlanner(
     }
 
     private fun buildPlan(
-        kind: HapticImpulseKind,
+        candidate: Candidate,
+        frame: MusicHapticTimeline.Frame,
+        effectiveSplDb: Float,
+        settings: AdaptiveAudioSettings,
+        volume: Float,
         strength: Float,
         amp: Int,
-        bpm: Float?,
-        mode: MusicHapticMode,
-    ): HapticPlan = when (kind) {
+    ): HapticPlan = when (candidate.kind) {
         HapticImpulseKind.KICK -> {
-            val beatMs = bpm?.takeIf { it.isFinite() && it > 0f }?.let { (60_000f / it).roundToInt() } ?: 500
+            val beatMs = frame.bpm?.takeIf { it.isFinite() && it > 0f }?.let { (60_000f / it).roundToInt() } ?: 500
             val baseMs = 42 + ((beatMs - 360).coerceIn(0, 440) * 26) / 440 +
-                if (mode == MusicHapticMode.BASS) 6 else 0
+                if (settings.hapticMode == MusicHapticMode.BASS) 6 else 0
             when {
                 capabilities.amplitudeControl -> {
-                    val attackMs = (baseMs * 0.24f).roundToLong().coerceAtLeast(10L)
-                    val bodyMs = (baseMs * 0.42f).roundToLong().coerceAtLeast(16L)
-                    val decayMs = (baseMs - attackMs - bodyMs).coerceAtLeast(12L)
+                    val envelopeMs = if (candidate.isFluxOnset && frame.beatPulse <= 0.08f) {
+                        splDurationMs(effectiveSplDb, strength, settings, volume, settings.hapticMode, candidate.kind)
+                            .coerceIn(24L, 68L)
+                            .toInt()
+                    } else {
+                        baseMs
+                    }
+                    val attackMs = (envelopeMs * 0.24f).roundToLong().coerceAtLeast(10L)
+                    val bodyMs = (envelopeMs * 0.42f).roundToLong().coerceAtLeast(14L)
+                    val decayMs = (envelopeMs - attackMs - bodyMs).coerceAtLeast(10L)
                     val total = attackMs + bodyMs + decayMs
                     HapticPlan.Waveform(
-                        kind = kind,
+                        kind = candidate.kind,
                         strength = strength,
                         busyMs = total,
                         timings = longArrayOf(attackMs, bodyMs, decayMs),
@@ -193,17 +308,18 @@ internal class MusicHapticPlanner(
                         ),
                     )
                 }
-                capabilities.supportsThud -> HapticPlan.Primitive(
-                    kind = kind,
+                capabilities.supportsThud && !candidate.isFluxOnset -> HapticPlan.Primitive(
+                    kind = candidate.kind,
                     strength = strength,
                     busyMs = 45L,
                     primitive = HapticPrimitive.THUD,
                     scale = strength.coerceIn(0.15f, 1f),
-                    legacyCooldownMs = 115L,
+                    legacyCooldownMs = if (settings.hapticMode == MusicHapticMode.BASS) 85L else 55L,
                 )
                 else -> {
-                    val pulseMs = (8 + 18 * amp / 255.0).roundToLong()
-                    HapticPlan.OneShot(kind, strength, pulseMs, pulseMs, legacyCooldownMs = 115L)
+                    val pulseMs = splDurationMs(effectiveSplDb, strength, settings, volume, settings.hapticMode, candidate.kind)
+                    val cooldown = if (settings.hapticMode == MusicHapticMode.BASS) 85L else 55L
+                    HapticPlan.OneShot(candidate.kind, strength, pulseMs, pulseMs, legacyCooldownMs = cooldown)
                 }
             }
         }
@@ -216,18 +332,18 @@ internal class MusicHapticPlanner(
                 else -> null
             }
             when {
-                primitive != null -> HapticPlan.Primitive(
-                    kind = kind,
+                primitive != null && (!candidate.isFluxOnset || capabilities.amplitudeControl) -> HapticPlan.Primitive(
+                    kind = candidate.kind,
                     strength = strength,
                     busyMs = 28L,
                     primitive = primitive,
                     scale = strength.coerceIn(0.14f, 0.90f),
-                    legacyCooldownMs = 95L,
+                    legacyCooldownMs = 55L,
                 )
                 capabilities.amplitudeControl -> {
                     val peak = amp.coerceIn(12, 230)
                     HapticPlan.Waveform(
-                        kind = kind,
+                        kind = candidate.kind,
                         strength = strength,
                         busyMs = 19L,
                         timings = longArrayOf(9L, 10L),
@@ -235,21 +351,63 @@ internal class MusicHapticPlanner(
                     )
                 }
                 else -> {
-                    val pulseMs = (5 + 9 * amp / 255.0).roundToLong()
-                    HapticPlan.OneShot(kind, strength, pulseMs, pulseMs, legacyCooldownMs = 95L)
+                    val pulseMs = splDurationMs(effectiveSplDb, strength, settings, volume, settings.hapticMode, candidate.kind)
+                    HapticPlan.OneShot(candidate.kind, strength, pulseMs, pulseMs, legacyCooldownMs = 55L)
                 }
             }
         }
         HapticImpulseKind.TEXTURE -> {
             val level = amp.coerceIn(10, 165)
             HapticPlan.Waveform(
-                kind = kind,
+                kind = candidate.kind,
                 strength = strength,
                 busyMs = 32L,
                 timings = longArrayOf(18L, 18L),
                 amplitudes = intArrayOf(level, (level * 0.85f).roundToInt().coerceAtLeast(1)),
             )
         }
+    }
+
+    private fun splToNormalizedLevel(splDb: Float, fallback: Float): Float =
+        if (splDb >= SpectralFluxOnsetDetector.SILENCE_THRESHOLD_DB) {
+            ((splDb + 40f) / 34f).coerceIn(0.25f, 1f)
+        } else {
+            fallback.coerceIn(0.25f, 1f)
+        }
+
+    private fun splDurationMs(
+        effectiveSplDb: Float,
+        strength: Float,
+        settings: AdaptiveAudioSettings,
+        volume: Float,
+        mode: MusicHapticMode,
+        kind: HapticImpulseKind,
+    ): Long {
+        val splBase = SpectralFluxOnsetDetector.splDbToBaseDurationMs(effectiveSplDb)
+        val rawMs = if (splBase > 0.0) {
+            splBase
+        } else {
+            when (kind) {
+                HapticImpulseKind.SNARE -> 16.0 + 48.0 * strength
+                else -> 28.0 + 95.0 * strength
+            }
+        }
+        val modeBias = when {
+            mode == MusicHapticMode.BASS -> 1.15
+            kind == HapticImpulseKind.SNARE -> 0.55
+            else -> 1.0
+        }
+        // Calibrate default 50% slider to exact 1.00x reference curve (~142 ms drops + 35..60 ms snaps).
+        val slider = (settings.hapticStrength / 100.0).coerceIn(0.0, 1.0)
+        val strengthMultiplier = if (slider <= 0.5) {
+            0.28 + (slider / 0.5) * 0.72
+        } else {
+            1.00 + ((slider - 0.5) / 0.5) * 0.35
+        }
+        val netEaseGain = strengthMultiplier * volume.coerceIn(0f, 1f)
+        val minMs = if (mode == MusicHapticMode.BASS) 24L else 10L
+        val maxMs = if (kind == HapticImpulseKind.SNARE) 85L else 145L
+        return (rawMs * modeBias * netEaseGain).roundToLong().coerceIn(minMs, maxMs)
     }
 }
 
@@ -274,14 +432,22 @@ internal class MusicHapticDriver(context: Context) : AutoCloseable {
             runCatching { v.areAllPrimitivesSupported(primitiveId) }.getOrDefault(false)
     }
 
-    fun play(frame: MusicHapticTimeline.Frame, settings: AdaptiveAudioSettings, volume: Float): Boolean {
+    fun play(
+        frame: MusicHapticTimeline.Frame,
+        settings: AdaptiveAudioSettings,
+        volume: Float,
+        splBoostDb: Float = 0f,
+    ): Boolean {
         if (!supported || !settings.enabled || !settings.haptics || settings.hapticStrength <= 0 || volume <= 0f) {
             stop()
             return false
         }
-        val plan = planner.plan(frame, settings, volume, SystemClock.elapsedRealtime()) ?: return false
+        val plan = planner.plan(frame, settings, volume, SystemClock.elapsedRealtime(), splBoostDb) ?: return false
         val effect = toEffect(plan) ?: return false
         return try {
+            if (active && plan.cancelBeforeTrigger) {
+                runCatching { vibrator?.cancel() }
+            }
             vibrate(effect)
             active = true
             true
@@ -308,8 +474,11 @@ internal class MusicHapticDriver(context: Context) : AutoCloseable {
     private fun vibrate(effect: VibrationEffect) {
         val v = vibrator ?: return
         if (Build.VERSION.SDK_INT >= 33) {
-            v.vibrate(effect, VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_MEDIA).build())
-        } else {
+            // Non-amplitude OEM HALs (e.g. ColorOS) attenuate USAGE_MEDIA to medium preset while
+            // USAGE_TOUCH keeps full crisp prebaked/Step strength; playback/mute is gated above.
+            val usage = if (amplitudeControl) VibrationAttributes.USAGE_MEDIA else VibrationAttributes.USAGE_TOUCH
+            v.vibrate(effect, VibrationAttributes.Builder().setUsage(usage).build())
+        } else if (amplitudeControl) {
             @Suppress("DEPRECATION")
             v.vibrate(
                 effect,
@@ -318,6 +487,8 @@ internal class MusicHapticDriver(context: Context) : AutoCloseable {
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build(),
             )
+        } else {
+            v.vibrate(effect)
         }
     }
 

@@ -37,6 +37,14 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
         // precision instead of Media3's automatic float preference in bit-perfect mode.
         out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecAdapterFactory,
             mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
+            override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long,
+                isOnBufferAvailableListenerRegistered: Boolean): Long {
+                val normalUs = super.getDurationToProgressUs(positionUs, elapsedRealtimeUs, isOnBufferAvailableListenerRegistered)
+                // With a full AudioTrack, Media3 can sleep for half its buffer. currentPosition then
+                // advances in large steps, folding distinct onsets into one service poll.
+                return if (state == androidx.media3.exoplayer.Renderer.STATE_STARTED)
+                    hapticTimeline.rendererWakeupIntervalUs(normalUs) else normalUs
+            }
             override fun getMediaFormat(format: androidx.media3.common.Format, codecMimeType: String,
                 codecMaxInputSize: Int, codecOperatingRate: Float): android.media.MediaFormat {
                 val result = super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)

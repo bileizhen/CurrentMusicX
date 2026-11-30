@@ -322,18 +322,29 @@ class MusicService : MediaSessionService() {
                 val period = if (!timeline.isEmpty && source.currentPeriodIndex in 0 until timeline.periodCount)
                     timeline.getUidOfPeriod(source.currentPeriodIndex) else null
                 if (source !== lastDeck || period != lastPeriod) {
+                    lastDeck?.let { playerSlots[it]?.haptics?.stopPolling() }
                     musicHaptics.stop(); lastFrameAt = 0; lastDeck = source; lastPeriod = period
                 }
-                val allowed = options.enabled && options.haptics && !directOutput() && source.isPlaying &&
+                val slot = playerSlots[source]
+                val allowed = options.enabled && options.haptics && options.hapticStrength > 0 && !directOutput() && source.isPlaying &&
                     !pauseFade.pausedIntent && source.volume > 0f &&
                     outputManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > 0
                 if (allowed) {
-                    val frame = playerSlots[source]?.haptics?.poll(source.currentPosition * 1000, period)
+                    // Compensate ~64 ms STFT + zero-phase peak-picker group delay so beats land in sync.
+                    val pollPositionUs = source.currentPosition * 1000 + HAPTIC_DSP_LOOKAHEAD_US
+                    val frame = slot?.haptics?.poll(pollPositionUs, period)
                     if (frame != null) {
-                        musicHaptics.play(frame, options, source.volume); lastFrameAt = SystemClock.elapsedRealtime()
-                    } else if (lastFrameAt != 0L && SystemClock.elapsedRealtime() - lastFrameAt > 140) musicHaptics.stop()
-                } else { musicHaptics.stop(); lastFrameAt = 0 }
-                delay(if (!options.enabled || !options.haptics) 500 else if (allowed) 10 else 80)
+                        val splBoostDb = slot.lastLoudnessRuntime
+                            .takeIf { it.active && it.gainDb < 0f }
+                            ?.let { -it.gainDb } ?: 0f
+                        musicHaptics.play(frame, options, source.volume, splBoostDb)
+                        lastFrameAt = SystemClock.elapsedRealtime()
+                    } else if (lastFrameAt != 0L && SystemClock.elapsedRealtime() - lastFrameAt > 350) musicHaptics.stop()
+                } else {
+                    slot?.haptics?.stopPolling()
+                    musicHaptics.stop(); lastFrameAt = 0
+                }
+                delay(if (!options.enabled || !options.haptics) 500 else if (allowed) MusicHapticTimeline.POLL_INTERVAL_MS else 80)
             }
         }
         scope.launch {
@@ -1450,6 +1461,7 @@ class MusicService : MediaSessionService() {
         const val TOGGLE_DESKTOP_LYRICS = "currentmusic.toggleDesktopLyrics"
         const val QUIESCE = "currentmusic.quiesce"; const val ROOM_TRACK = "currentmusic.roomTrack"; const val ROOM_SYNC = "currentmusic.roomSync"
         const val VIDEO_SURFACE = "io.github.currencortex.music.VIDEO_SURFACE"
+        private const val HAPTIC_DSP_LOOKAHEAD_US = 60_000L
     }
 }
 
