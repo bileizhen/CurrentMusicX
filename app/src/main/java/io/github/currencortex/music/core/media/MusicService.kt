@@ -330,9 +330,7 @@ class MusicService : MediaSessionService() {
                     !pauseFade.pausedIntent && source.volume > 0f &&
                     outputManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > 0
                 if (allowed) {
-                    // Compensate ~64 ms STFT + zero-phase peak-picker group delay so beats land in sync.
-                    val pollPositionUs = source.currentPosition * 1000 + HAPTIC_DSP_LOOKAHEAD_US
-                    val frame = slot?.haptics?.poll(pollPositionUs, period)
+                    val frame = slot?.haptics?.poll(source.currentPosition * 1000L, period)
                     if (frame != null) {
                         val splBoostDb = slot.lastLoudnessRuntime
                             .takeIf { it.active && it.gainDb < 0f }
@@ -1461,7 +1459,6 @@ class MusicService : MediaSessionService() {
         const val TOGGLE_DESKTOP_LYRICS = "currentmusic.toggleDesktopLyrics"
         const val QUIESCE = "currentmusic.quiesce"; const val ROOM_TRACK = "currentmusic.roomTrack"; const val ROOM_SYNC = "currentmusic.roomSync"
         const val VIDEO_SURFACE = "io.github.currencortex.music.VIDEO_SURFACE"
-        private const val HAPTIC_DSP_LOOKAHEAD_US = 60_000L
     }
 }
 

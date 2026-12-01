@@ -37,50 +37,74 @@ internal class MusicHapticTimeline {
         val fluxStrength: Float = 0f,
         val hasFluxDetector: Boolean = false,
     )
-    private val frames = ArrayDeque<Frame>()
+    private val windows = ArrayDeque<Frame>()
+    private val onsets = ArrayDeque<Frame>()
     // Only the playback slot the service is actually polling needs a fine-grained media clock.
     @Volatile private var polling = false
     fun stopPolling() { polling = false }
     fun rendererWakeupIntervalUs(normalUs: Long): Long =
         if (polling) minOf(normalUs, POLL_INTERVAL_MS * 1000) else normalUs
 
-    companion object { const val POLL_INTERVAL_MS = 10L }
-
-    @Synchronized fun offer(frame: Frame) {
-        if (frames.size >= 512) frames.removeFirst()
-        frames.addLast(frame)
+    companion object {
+        const val POLL_INTERVAL_MS = 10L
+        private const val SPECTRAL_DELAY_US = 60_000L // STFT window and peak-picker latency
+        private const val MAX_AGE_US = 120_000L
+        private const val MAX_FRAMES = 512
     }
-    @Synchronized fun clear() = frames.clear()
+
+    @Synchronized fun offer(window: Frame, onset: SpectralFluxOnsetDetector.Detection? = null) {
+        windows.addBounded(window)
+        if (onset != null && (onset.fluxBeat || onset.bassFluxBeat)) {
+            // Only the confirmed peak refers to earlier audio. The window's RMS, transients and BPM do not.
+            onsets.addBounded(Frame(
+                (window.positionUs - SPECTRAL_DELAY_US).coerceAtLeast(0L), window.period, bass = 0f, full = 0f,
+                fluxBeat = onset.fluxBeat, bassFluxBeat = onset.bassFluxBeat, splDb = onset.splDb,
+                fluxStrength = onset.fluxStrength, hasFluxDetector = true,
+            ))
+        }
+    }
+
+    private fun ArrayDeque<Frame>.addBounded(frame: Frame) {
+        if (size >= MAX_FRAMES) removeFirst()
+        addLast(frame)
+    }
+
+    @Synchronized fun clear() { windows.clear(); onsets.clear() }
+
     @Synchronized fun poll(positionUs: Long, period: Any?): Frame? {
         if (!polling) polling = true
-        var result: Frame? = null
-        while (frames.isNotEmpty()) {
-            val first = frames.first()
-            if (first.period != period) break // The decoder may already be preparing the next period.
-            if (first.positionUs > positionUs + 15_000) break
-            val next = frames.removeFirst()
-            // Preserve the strongest beat/transient impulse if multiple 10 ms windows elapsed between ticks.
-            result = if (result == null || positionUs - result.positionUs > 120_000) next else next.copy(
-                bass = maxOf(result.bass, next.bass),
-                full = maxOf(result.full, next.full),
-                subTransient = maxOf(result.subTransient, next.subTransient),
-                highTransient = maxOf(result.highTransient, next.highTransient),
-                beatPulse = maxOf(result.beatPulse, next.beatPulse),
-                halfPulse = maxOf(result.halfPulse, next.halfPulse),
-                fluxBeat = result.fluxBeat || next.fluxBeat,
-                bassFluxBeat = result.bassFluxBeat || next.bassFluxBeat,
-                splDb = when {
-                    result.fluxBeat && next.fluxBeat -> maxOf(result.splDb, next.splDb)
-                    result.fluxBeat -> result.splDb
-                    next.fluxBeat -> next.splDb
-                    else -> maxOf(result.splDb, next.splDb)
-                },
-                fluxStrength = maxOf(result.fluxStrength, next.fluxStrength),
-                hasFluxDetector = result.hasFluxDetector || next.hasFluxDetector,
-            )
-        }
-        return result?.takeIf { positionUs - it.positionUs <= 120_000 }
+        // Fold sparse peaks into the PCM windows that are actually audible, not the later windows
+        // that confirmed them. With a short output buffer a late peak can still be delivered once.
+        val peaks = onsets.takeDue(positionUs, period, null)
+        return windows.takeDue(positionUs, period, peaks)
     }
+
+    private fun ArrayDeque<Frame>.takeDue(positionUs: Long, period: Any?, initial: Frame?): Frame? {
+        var result = initial
+        while (isNotEmpty()) {
+            val next = first()
+            if (next.period != period || next.positionUs > positionUs) break
+            removeFirst()
+            if (positionUs - next.positionUs <= MAX_AGE_US) result = result?.let { next.merge(it) } ?: next
+        }
+        return result
+    }
+
+    private val Frame.hasOnset get() = fluxBeat || bassFluxBeat
+
+    private fun Frame.merge(previous: Frame) = copy(
+        positionUs = maxOf(positionUs, previous.positionUs),
+        bass = maxOf(bass, previous.bass), full = maxOf(full, previous.full),
+        subTransient = maxOf(subTransient, previous.subTransient), highTransient = maxOf(highTransient, previous.highTransient),
+        beatPulse = maxOf(beatPulse, previous.beatPulse), halfPulse = maxOf(halfPulse, previous.halfPulse),
+        fluxBeat = fluxBeat || previous.fluxBeat, bassFluxBeat = bassFluxBeat || previous.bassFluxBeat,
+        splDb = when {
+            hasOnset == previous.hasOnset -> maxOf(splDb, previous.splDb)
+            hasOnset -> splDb
+            else -> previous.splDb
+        },
+        fluxStrength = maxOf(fluxStrength, previous.fluxStrength), hasFluxDetector = hasFluxDetector || previous.hasFluxDetector,
+    )
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -189,11 +213,12 @@ internal class AdaptiveAudioProcessor(
                 punch += engine.punchPower; high += engine.highPower
                 onsetDetector.pushSample(engine.monoSample.toFloat(), rate)
                 if (samples >= hopSamples) {
+                    val meanSquare = full / samples
                     val beat = beatAnalyzer.processFrame(
                         sqrt(sub / samples).toFloat(),
                         sqrt(punch / samples).toFloat(),
                         sqrt(high / samples).toFloat(),
-                        sqrt(full / samples).toFloat(),
+                        sqrt(meanSquare).toFloat(),
                         samples.toFloat() / rate,
                     )
                     val onset = onsetDetector.consumeDetection()
@@ -210,12 +235,9 @@ internal class AdaptiveAudioProcessor(
                         beat.halfPulse,
                         beat.bpm,
                         beat.bpmConfidence,
-                        fluxBeat = onset.fluxBeat,
-                        bassFluxBeat = onset.bassFluxBeat,
-                        splDb = onset.splDb,
-                        fluxStrength = onset.fluxStrength,
+                        splDb = (10.0 * kotlin.math.log10(meanSquare.coerceAtLeast(1e-12))).toFloat(),
                         hasFluxDetector = true,
-                    ))
+                    ), onset)
                     samples = 0; full = 0.0; sub = 0.0; punch = 0.0; high = 0.0
                 }
             }
