@@ -115,7 +115,6 @@ internal class AdaptiveAudioProcessor(
 ) : BaseAudioProcessor() {
     private var dsp: AdaptiveAudioDsp? = null
     private val beatAnalyzer = MusicBeatAnalyzer()
-    private val onsetDetector = SpectralFluxOnsetDetector()
     private var frame = DoubleArray(0)
     private var positionUs = 0L
     private var period: Any? = null
@@ -138,7 +137,6 @@ internal class AdaptiveAudioProcessor(
         lastBpm = null; lastConfidence = 0f
         reported = false; lastReport = 0; bypassReset = false
         beatAnalyzer.reset()
-        onsetDetector.reset()
         haptics.clear()
         val format = inputAudioFormat
         val configured = format.channelCount > 0 && format.sampleRate > 0
@@ -146,7 +144,6 @@ internal class AdaptiveAudioProcessor(
         // surround PCM or high sample rates before the output sink can route them.
         dsp = if (configured && format.encoding in listOf(C.ENCODING_PCM_16BIT, C.ENCODING_PCM_FLOAT))
             AdaptiveAudioDsp(format.sampleRate, format.channelCount) else null
-        if (configured && dsp != null) onsetDetector.ensureSampleRate(format.sampleRate)
         frame = DoubleArray(if (dsp != null) format.channelCount else 0)
         val message = when {
             !configured -> "等待音频格式"
@@ -160,7 +157,6 @@ internal class AdaptiveAudioProcessor(
     override fun onReset() {
         dsp = null
         beatAnalyzer.reset()
-        onsetDetector.reset()
         lastBpm = null; lastConfidence = 0f
         haptics.clear()
         report(AdaptiveAudioRuntime())
@@ -176,7 +172,7 @@ internal class AdaptiveAudioProcessor(
                 // and analysis history once, so enabling on a later passage starts cleanly.
                 dsp = AdaptiveAudioDsp(inputAudioFormat.sampleRate, inputAudioFormat.channelCount)
                 samples = 0; full = 0.0; sub = 0.0; punch = 0.0; high = 0.0; bypassReset = true
-                beatAnalyzer.reset(); onsetDetector.reset(); lastBpm = null; lastConfidence = 0f
+                beatAnalyzer.reset(); lastBpm = null; lastConfidence = 0f
             }
             if (bytes > 0) frames += inputBuffer.remaining() / bytes
             haptics.clear()
@@ -196,7 +192,6 @@ internal class AdaptiveAudioProcessor(
             samples = 0; full = 0.0; sub = 0.0; punch = 0.0; high = 0.0
             lastBpm = null; lastConfidence = 0f
             beatAnalyzer.reset()
-            onsetDetector.reset()
             haptics.clear()
         }
         while (input.hasRemaining()) {
@@ -211,7 +206,6 @@ internal class AdaptiveAudioProcessor(
             if (hapticsEnabled) {
                 samples++; full += engine.fullPower; sub += engine.subPower
                 punch += engine.punchPower; high += engine.highPower
-                onsetDetector.pushSample(engine.monoSample.toFloat(), rate)
                 if (samples >= hopSamples) {
                     val meanSquare = full / samples
                     val beat = beatAnalyzer.processFrame(
@@ -221,7 +215,7 @@ internal class AdaptiveAudioProcessor(
                         sqrt(meanSquare).toFloat(),
                         samples.toFloat() / rate,
                     )
-                    val onset = onsetDetector.consumeDetection()
+                    val onset = engine.consumeOnset()
                     lastBpm = beat.bpm?.roundToInt()?.toFloat()
                     lastConfidence = (beat.bpmConfidence * 20f).roundToInt() / 20f
                     haptics.offer(MusicHapticTimeline.Frame(

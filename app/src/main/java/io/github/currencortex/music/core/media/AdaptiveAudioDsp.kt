@@ -23,19 +23,46 @@ internal class AdaptiveAudioDsp(private val sampleRate: Int, private val channel
     private val switchSmoothing = 1 - exp(-1.0 / (.008 * sampleRate))
     private val gainSmoothing = 1 - exp(-COEFFICIENT_FRAMES.toDouble() / (.024 * sampleRate))
     private val limiterRelease = 1 - exp(-1.0 / (.100 * sampleRate))
-    private val coherenceAlpha = 1 - exp(-1.0 / (.015 * sampleRate))
+    // One detector per input channel: a loud channel must not mask attacks on another, and
+    // opposite-phase channels must never be mixed before the spectral analysis.
+    private val onsetDetectors = Array(channels) {
+        SpectralFluxOnsetDetector().also { it.ensureSampleRate(sampleRate) }
+    }
     private var coefficientFrames = 0
     private var mix = 0.0
     private var limiterGain = 1.0
     private var hapticsActive = false
-    private var ch0Energy = 0.0
-    private var channelEnergy = 0.0
     var subPower = 0.0; private set
     var punchPower = 0.0; private set
     var highPower = 0.0; private set
     var fullPower = 0.0; private set
-    var monoSample = 0.0; private set
     val gains: List<Float> get() = currentGains.map { it.toFloat() }
+
+    /** Audio thread: drain once per haptic analysis window, after processing its last PCM frame. */
+    fun consumeOnset(): SpectralFluxOnsetDetector.Detection {
+        var fluxBeat = false
+        var bassFluxBeat = false
+        var firedSpl = SpectralFluxOnsetDetector.SILENCE_FLOOR_DB
+        var latestSpl = SpectralFluxOnsetDetector.SILENCE_FLOOR_DB
+        var fluxStrength = 0f
+        var bassFluxStrength = 0f
+        var fired = false
+        for (detector in onsetDetectors) {
+            val detection = detector.consumeDetection()
+            fluxBeat = fluxBeat || detection.fluxBeat
+            bassFluxBeat = bassFluxBeat || detection.bassFluxBeat
+            if (detection.fluxBeat || detection.bassFluxBeat) {
+                fired = true
+                firedSpl = maxOf(firedSpl, detection.splDb)
+            }
+            latestSpl = maxOf(latestSpl, detection.splDb)
+            fluxStrength = maxOf(fluxStrength, detection.fluxStrength)
+            bassFluxStrength = maxOf(bassFluxStrength, detection.bassFluxStrength)
+        }
+        return SpectralFluxOnsetDetector.Detection(
+            fluxBeat, bassFluxBeat, if (fired) firedSpl else latestSpl, fluxStrength, bassFluxStrength,
+        )
+    }
 
     /** One interleaved frame, in-place. Scratch memory and channel history stay on the audio thread. */
     fun process(frame: DoubleArray, settings: AdaptiveAudioSettings) {
@@ -43,11 +70,10 @@ internal class AdaptiveAudioDsp(private val sampleRate: Int, private val channel
         val measureHaptics = settings.enabled && settings.haptics
         if (!measureHaptics && hapticsActive) {
             sub1.fill(0.0); sub2.fill(0.0); mid1.fill(0.0); mid2.fill(0.0); highLow.fill(0.0)
-            ch0Energy = 0.0; channelEnergy = 0.0; monoSample = 0.0
-            hapticsActive = false
+            onsetDetectors.forEach { it.reset() }
         }
+        hapticsActive = measureHaptics
         fullPower = 0.0; subPower = 0.0; punchPower = 0.0; highPower = 0.0
-        var drySum = 0.0
         for (channel in 0 until channels) {
             // NaN comparisons are cheap; Double.isFinite() lowers to repeated raw-bit
             // conversions on ART and dominates this per-sample loop at 192 kHz.
@@ -55,8 +81,7 @@ internal class AdaptiveAudioDsp(private val sampleRate: Int, private val channel
             dry[channel] = input
             frame[channel] = input
             if (measureHaptics) {
-                hapticsActive = true
-                drySum += input
+                onsetDetectors[channel].pushSample(input.toFloat(), sampleRate)
                 fullPower += input * input / channels
                 sub1[channel] += subAlpha * (input - sub1[channel])
                 sub2[channel] += subAlpha * (sub1[channel] - sub2[channel])
@@ -69,23 +94,6 @@ internal class AdaptiveAudioDsp(private val sampleRate: Int, private val channel
                 highLow[channel] += highAlpha * (input - highLow[channel])
                 val high = input - highLow[channel]
                 highPower += high * high / channels
-            }
-        }
-        if (measureHaptics) {
-            val averaged = drySum / channels
-            if (channels > 1) {
-                val left = dry[0]
-                ch0Energy += coherenceAlpha * (left * left - ch0Energy)
-                channelEnergy += coherenceAlpha * (fullPower - channelEnergy)
-                // Analyze one stereo channel: opposite-phase attacks must not cancel, and a
-                // right-only attack must not lose 6 dB against the detector's silence gate.
-                monoSample = when {
-                    channelEnergy <= 1e-10 || ch0Energy >= 0.05 * channelEnergy -> left
-                    channels == 2 -> dry[1]
-                    else -> averaged
-                }
-            } else {
-                monoSample = averaged
             }
         }
 
