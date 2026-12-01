@@ -322,18 +322,27 @@ class MusicService : MediaSessionService() {
                 val period = if (!timeline.isEmpty && source.currentPeriodIndex in 0 until timeline.periodCount)
                     timeline.getUidOfPeriod(source.currentPeriodIndex) else null
                 if (source !== lastDeck || period != lastPeriod) {
+                    lastDeck?.let { playerSlots[it]?.haptics?.stopPolling() }
                     musicHaptics.stop(); lastFrameAt = 0; lastDeck = source; lastPeriod = period
                 }
-                val allowed = options.enabled && options.haptics && !directOutput() && source.isPlaying &&
+                val slot = playerSlots[source]
+                val allowed = options.enabled && options.haptics && options.hapticStrength > 0 && !directOutput() && source.isPlaying &&
                     !pauseFade.pausedIntent && source.volume > 0f &&
                     outputManager.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > 0
                 if (allowed) {
-                    val frame = playerSlots[source]?.haptics?.poll(source.currentPosition * 1000, period)
+                    val frame = slot?.haptics?.poll(source.currentPosition * 1000L, period)
                     if (frame != null) {
-                        musicHaptics.play(frame, options, source.volume); lastFrameAt = SystemClock.elapsedRealtime()
-                    } else if (SystemClock.elapsedRealtime() - lastFrameAt > 100) musicHaptics.stop()
-                } else musicHaptics.stop()
-                delay(if (!options.enabled || !options.haptics) 500 else if (allowed) 20 else 80)
+                        val splBoostDb = slot.lastLoudnessRuntime
+                            .takeIf { it.active && it.gainDb < 0f }
+                            ?.let { -it.gainDb } ?: 0f
+                        musicHaptics.play(frame, options, source.volume, splBoostDb)
+                        lastFrameAt = SystemClock.elapsedRealtime()
+                    } else if (lastFrameAt != 0L && SystemClock.elapsedRealtime() - lastFrameAt > 350) musicHaptics.stop()
+                } else {
+                    slot?.haptics?.stopPolling()
+                    musicHaptics.stop(); lastFrameAt = 0
+                }
+                delay(if (!options.enabled || !options.haptics) 500 else if (allowed) MusicHapticTimeline.POLL_INTERVAL_MS else 80)
             }
         }
         scope.launch {
