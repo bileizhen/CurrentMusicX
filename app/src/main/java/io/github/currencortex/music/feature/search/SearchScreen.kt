@@ -35,7 +35,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     actions: (@Composable (Song) -> Unit)? = null, roomName: String? = null, onBack: (() -> Unit)? = null,
     navigate: (String) -> Unit = {}, sheet: SearchSheetState? = null, autoFocus: Boolean = false, onFocused: () -> Unit = {},
     recommendations: List<Song> = emptyList(), recent: List<Song> = emptyList(),
-    quickActions: (@Composable (Song, Boolean) -> Unit)? = null, onResults: (List<Song>) -> Unit = {},
+    quickActions: (@Composable (Song, Boolean, () -> Unit) -> Unit)? = null,
+    onQueuedNext: (Song, Rect) -> Unit = { _, _ -> }, onResults: (List<Song>) -> Unit = {},
     onPlayAll: ((List<Song>) -> Unit)? = null,
     qqMusic: Boolean = false,
     kugouMusic: Boolean = false,
@@ -200,9 +201,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         itemsIndexed(page.songs, key = { _, song -> song.id }, contentType = { _, _ -> category }) { _, song ->
             Column(Modifier.testTag("search_song_${song.id}")) {
                 SearchResultSongRow(song, state.submitted, playing.first == song.id && playing.second,
-                    { onPlay(song) }, { player.add(song, true) }, { player.add(song) },
+                    onPlay = { onPlay(song) },
+                    onNext = { from -> if (player.add(song, next = true)) onQueuedNext(song, from) },
+                    onQueue = { player.add(song) },
                     lyric = page.matchedLyrics[song.id].takeIf { category == SearchCategory.LYRIC },
-                    quickActions = quickActions?.let { render -> { render(song, category != SearchCategory.LYRIC) } },
+                    quickActions = quickActions?.let { actions -> { playNext -> actions(song, category != SearchCategory.LYRIC, playNext) } },
                     extraActions = { actions?.invoke(song) },
                     compactActions = category == SearchCategory.LYRIC, retryLyric = { vm.retryLyricContext(song.id) })
             }

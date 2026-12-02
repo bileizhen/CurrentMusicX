@@ -77,8 +77,8 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
 }
 
 @Composable internal fun SearchResultSongRow(song: Song, query: String, active: Boolean, onPlay: () -> Unit,
-    onNext: () -> Unit, onQueue: () -> Unit, lyric: SearchLyricContext? = null,
-    quickActions: (@Composable () -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null,
+    onNext: (Rect) -> Unit, onQueue: () -> Unit, lyric: SearchLyricContext? = null,
+    quickActions: (@Composable (playNext: () -> Unit) -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null,
     compactActions: Boolean = false, retryLyric: () -> Unit = {}) {
     val colors = COUITheme.colorScheme
     val request = LocalRoomSongRequest.current
@@ -88,8 +88,10 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     var coverBounds by remember(song.id) { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
     var localMenu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
+    val playNext = { onNext(coverBounds) }
     val openMenu = {
-        val menu = SongMenu(song, primary, onNext, onQueue, request != null, extraActions, previewAnchor = coverBounds)
+        val menu = SongMenu(song, primary, playNext, onQueue, request != null, extraActions, previewAnchor = coverBounds,
+            queueAsNext = true)
         if (host == null) localMenu = menu else host(menu)
     }
     ElasticPress(Modifier.fillMaxWidth().testTag("search_result_row_${song.id}")
@@ -150,7 +152,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                         subtitleBlock()
                     }
                     quickActions?.let { actions ->
-                        GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions() }
+                        GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions(playNext) }
                     }
                 }
                 lyricBlock()
@@ -162,7 +164,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         }
         if (!compactActions) {
             quickActions?.let { actions ->
-                GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions() }
+                GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions(playNext) }
             }
         }
     }
@@ -184,9 +186,9 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("search_result_original_${song.id}"))
 }
 
-/** Reuses the selected heart destination; the list button appends the song to the play queue. */
+/** Reuses the selected heart destination; the list button queues the song to play next. */
 @Composable internal fun SearchResultLibraryActions(vm: LibraryViewModel, song: Song, showLike: Boolean = true,
-    onAddToQueue: (Song) -> Unit) {
+    onPlayNext: () -> Unit) {
     val statuses by vm.statuses.collectAsStateWithLifecycle()
     val nativeLikes by vm.container.neteaseSongActions.likedState.collectAsStateWithLifecycle()
     val qqLikes by vm.container.qqMusic.likedState.collectAsStateWithLifecycle()
@@ -217,8 +219,8 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                 vm.togglePrimaryLike(song, desiredLiked = true.takeIf { qqStateUnknown || kugouStateUnknown })
             }
     }
-    SearchResultIconAction(playlistAddIcon, "添加到播放列表：${song.name}", Modifier.testTag("search_playlist_${song.id}"),
-        grouped = true) { onAddToQueue(song) }
+    SearchResultIconAction(playlistAddIcon, "下一首播放：${song.name}", Modifier.testTag("search_play_next_${song.id}"),
+        grouped = true, onClick = onPlayNext)
 }
 
 @Composable internal fun SearchResultsToolbar(count: Int, total: Int, onPlayAll: () -> Unit, onQueueAll: () -> Unit) {

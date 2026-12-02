@@ -166,12 +166,13 @@ class PlaybackQueue {
     /** A search selection keeps the current queue and reuses a track already in it. */
     fun playSong(song: Song) {
         val current = state.value
-        val existing = current.songs.indexOfFirst { it.id == song.id && it.musicSource == song.musicSource && it.video == song.video &&
-            it.privateIdentity == song.privateIdentity }
+        val existing = current.songs.indexOfFirst { sameTrack(it, song) }
         val index = if (existing >= 0) existing else (current.index + 1).coerceIn(0, current.songs.size)
         val songs = if (existing >= 0) current.songs else current.songs.toMutableList().apply { add(index, song) }
         state.value = resetHistory(current.copy(songs = songs, index = index, positionMs = 0, radioSession = null))
     }
+    private fun sameTrack(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource && a.video == b.video &&
+        a.privateIdentity == b.privateIdentity
     fun setMode(mode: PlaybackMode) {
         if (state.value.mode != mode) state.value = resetHistory(state.value.copy(mode = mode, heartPlaylistId = 0, radioSession = null))
     }
@@ -188,10 +189,33 @@ class PlaybackQueue {
         val additions = songs.distinctBy { it.id }.filter { it.id !in existing }
         if (additions.isNotEmpty()) state.value = s.copy(songs = s.songs + additions)
     }
-    fun add(song: Song, next: Boolean = false) {
+    /** Returns true when the queue changes. Play next keeps a single copy of the requested track. */
+    fun add(song: Song, next: Boolean = false): Boolean {
         val s = state.value
-        val songs = s.songs.toMutableList().apply { add(if (next) (s.index + 1).coerceAtLeast(0) else size, song) }
-        state.value = resetHistory(s.copy(songs = songs, index = if (s.index < 0) 0 else s.index))
+        if (!next) {
+            state.value = resetHistory(s.copy(songs = s.songs + song, index = s.index.coerceAtLeast(0)))
+            return true
+        }
+
+        val songs = ArrayList<Song>(s.songs.size + 1)
+        var currentIndex = -1
+        var queued: Song? = null
+        for ((index, entry) in s.songs.withIndex()) {
+            when {
+                index == s.index -> {
+                    // Anchor to the playing occurrence even if the same song appears earlier.
+                    currentIndex = songs.size
+                    songs.add(entry)
+                }
+                sameTrack(entry, song) -> if (queued == null) queued = entry
+                else -> songs.add(entry)
+            }
+        }
+        if (s.current?.let { sameTrack(it, song) } != true) songs.add(currentIndex + 1, queued ?: song)
+        val index = currentIndex.coerceAtLeast(0)
+        if (index == s.index && songs == s.songs) return false
+        state.value = resetHistory(s.copy(songs = songs, index = index))
+        return true
     }
     /** Move one occurrence without restarting playback or losing shuffle navigation history. */
     fun move(from: Int, to: Int, expectedSongs: List<Song>): Boolean {

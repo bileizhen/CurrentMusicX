@@ -16,7 +16,8 @@ import io.github.currencortex.music.ui.component.nativeui.*
 @Composable internal fun SongArtworkPreview(vm: LibraryViewModel, song: Song, anchor: Rect,
     play: () -> Unit, queue: () -> Unit, roomRequest: Boolean, playEnabled: Boolean = true,
     playVersion: (Song) -> Unit, navigate: (String) -> Unit, share: (Song) -> Unit,
-    download: ((Song) -> Unit)?, onDismiss: () -> Unit, onMultiSelect: (() -> Unit)? = null) {
+    download: ((Song) -> Unit)?, onDismiss: () -> Unit, onMultiSelect: (() -> Unit)? = null,
+    next: (() -> Unit)? = null) {
     val libraryActions = librarySongMenuItems(vm, song, navigate)
     val like = libraryActions.firstOrNull { it.id == "song_like_${song.id}" }
     val nativeLikes by vm.container.neteaseSongActions.likedState.collectAsStateWithLifecycle()
@@ -58,7 +59,9 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 like?.let { add(it.copy(id = "like", label = if (liked) "已喜欢" else "喜欢",
                     icon = if (liked) Icons.Default.Favorite else MusicIcons.Heart,
                     enabled = it.enabled && !likeBusy, keepOpen = true)) }
-                add(GlassMenuItem("queue", "加入队列", MusicIcons.List, onClick = queue))
+                // A searched song is usually wanted right away, so search offers play next in the queue slot.
+                if (next != null) add(GlassMenuItem("next", "下一首播放", MusicIcons.List, onClick = next))
+                else add(GlassMenuItem("queue", "加入队列", MusicIcons.List, onClick = queue))
             }
         }, destinations = buildList {
             onMultiSelect?.let { add(GlassMenuItem("playlist_multi_select", "多选", onClick = it)) }
