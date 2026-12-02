@@ -331,6 +331,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         var dockOrigin by remember { mutableStateOf<(() -> PlayerSheetOrigin?)?>(null) }
         var playerOrigin by remember { mutableStateOf<PlayerSheetOrigin?>(null) }
         var miniOpenBounds by remember { mutableStateOf<Rect?>(null) }
+        val queueCoverFlights = rememberQueueCoverFlights()
+        var miniQueueBounds by remember { mutableStateOf<(() -> Rect?)?>(null) }
         val playerExpansion = remember { PlayerSheetState() }
         val artworkRotation = rememberPlayerArtworkRotation(playerVm)
         val artworkTransition = remember { PlayerArtworkTransition(playerExpansion::value) }
@@ -785,8 +787,12 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         onBack = ::navigateBack) {
                         CompositionLocalProvider(LocalMusicBottomInset provides if (miniAvailable) miniHeight else 0.dp) {
                             SearchScreen(searchVm, container.playerController,
-                                quickActions = { song, showLike -> io.github.currencortex.music.feature.search.SearchResultLibraryActions(libraryVm, song, showLike,
-                                    onAddToQueue = { container.playerController.add(it) }) },
+                                quickActions = { song, showLike, playNext ->
+                                    io.github.currencortex.music.feature.search.SearchResultLibraryActions(libraryVm, song, showLike, playNext)
+                                },
+                                onQueuedNext = { song, from ->
+                                    if (showMini) queueCoverFlights.launch(song.cover, from, miniQueueBounds?.invoke())
+                                },
                                 onResults = { songs -> libraryVm.refreshSearchLikes(songs) },
                                 onPlayAll = { songs -> playWithPermission { container.playerController.playList(songs, 0) } },
                                 actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) }, navigate = ::navigateLibrary,
@@ -1256,7 +1262,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             onSurfaceBounds = { miniBounds = it }, active = showMini, onSurfaceCoordinates = { miniCoordinates = it },
             onArtworkOrigin = { miniArtworkOrigin = it }, artworkVisible = { !artworkTransition.moving && !miniQueueTransition.coverMoving },
             onOpenBounds = { miniOpenBounds = it }, glow = if (!unifiedDock && !glowOnStandardBar) glow else null,
-            onLocateCurrentSong = { currentSongLocateRequests.tryEmit(Unit) })
+            onLocateCurrentSong = { currentSongLocateRequests.tryEmit(Unit) },
+            onQueueBounds = { miniQueueBounds = it })
         }
         if (unifiedDock) {
             val glassNavigation = LocalMusicDockNavigation.current
@@ -1294,6 +1301,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 miniOverlay()
             }
         }
+        QueueCoverFlyOverlay(queueCoverFlights)
         Box(Modifier.fillMaxSize().then(if (playerEffectsPresented) Modifier.clearAndSetSemantics {} else Modifier)) {
         PlayerSheetHost(open = playerOpen, motion = playerSheetMotion, expansion = playerExpansion,
             origin = playerOrigin, viewport = navigationBounds, artwork = artworkTransition,
@@ -1342,7 +1350,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 playVersion = { song -> if (menu.roomRequest) requestSong(song)
                     else playWithPermission { container.playerController.playSong(song) } },
                 navigate = ::navigateLibrary, share = { songMenu = menu.copy(previewAnchor = null, shareInitially = true) },
-                download = download, onDismiss = { songMenu = null }, onMultiSelect = menu.onMultiSelect)
+                download = download, onDismiss = { songMenu = null }, onMultiSelect = menu.onMultiSelect,
+                next = menu.next.takeIf { menu.queueAsNext })
             else SongActionsSheet(menu, onDismiss = { songMenu = null }, onDownload = download)
         }
         downloadSongJson?.let { raw ->

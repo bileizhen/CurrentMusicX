@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
@@ -82,7 +83,7 @@ private fun PlayerState.miniTransport() =
     onSurfaceCoordinates: (androidx.compose.ui.layout.LayoutCoordinates) -> Unit = {},
     onArtworkOrigin: (() -> PlayerArtworkOrigin?) -> Unit = {}, artworkVisible: () -> Boolean = { true },
     onOpenBounds: (Rect) -> Unit = {}, glow: (@Composable (Modifier) -> Unit)? = null,
-    onLocateCurrentSong: (() -> Unit)? = null) {
+    onLocateCurrentSong: (() -> Unit)? = null, onQueueBounds: (() -> Rect?) -> Unit = {}) {
     val playback = vm.state.collectAsStateWithLifecycle()
     val queue = vm.queue.collectAsStateWithLifecycle()
     val state by remember(playback) { derivedStateOf(structuralEqualityPolicy()) { playback.value.miniTransport() } }
@@ -114,6 +115,7 @@ private fun PlayerState.miniTransport() =
     val loading = state.loading
     val openAreas = remember { arrayOfNulls<Rect>(2) }
     val reportOpenBounds by rememberUpdatedState(onOpenBounds)
+    val reportQueueBounds by rememberUpdatedState(onQueueBounds)
     fun reportOpenArea(index: Int, coordinates: androidx.compose.ui.layout.LayoutCoordinates) {
         openAreas[index] = coordinates.boundsInRoot()
         val cover = openAreas[0] ?: return
@@ -202,7 +204,9 @@ private fun PlayerState.miniTransport() =
                 PlayerSharedControlIcon(PlayerSharedControl.TOGGLE, ink, Modifier.size(18.dp),
                     playing = state.showPause, mini = true)
             }
-            MiniControl("播放队列", onQueue, Modifier.testTag("mini_queue")) { ink ->
+            MiniControl("播放队列", onQueue, Modifier.testTag("mini_queue").onGloballyPositioned { coordinates ->
+                reportQueueBounds { coordinates.takeIf { it.isAttached }?.boundsInWindow() }
+            }) { ink ->
                 PlayerSharedControlIcon(PlayerSharedControl.QUEUE, ink, Modifier.size(24.dp), mini = true)
             }
         }
