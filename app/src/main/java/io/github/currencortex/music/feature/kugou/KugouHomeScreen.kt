@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
@@ -49,6 +48,7 @@ import io.github.currencortex.music.ui.component.LoadingSongList
 import io.github.currencortex.music.ui.component.LocalMusicBottomInset
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.MusicPlatformSwitcher
+import io.github.currencortex.music.ui.component.MusicPullToRefresh
 import io.github.currencortex.music.ui.component.MusicSearchBar
 import io.github.currencortex.music.ui.component.MusicTextAction
 import io.github.currencortex.music.ui.component.PreloadMusicCovers
@@ -127,10 +127,22 @@ fun KugouHomeScreen(
     var refresh by remember { mutableIntStateOf(0) }
     val initial = remember { container.kugou.cachedHome() }
     var state by remember(initial) { mutableStateOf(initial.toState()) }
+    var loadedRevision by remember { mutableStateOf(kugouAccount.revision) }
+    fun triggerRefresh() {
+        if (state.loading) return
+        state = state.copy(loading = true, errors = emptyMap())
+        refresh++
+    }
 
     LaunchedEffect(kugouAccount.revision, refresh) {
+        val sameRevision = loadedRevision == kugouAccount.revision
+        loadedRevision = kugouAccount.revision
         val cached = container.kugou.cachedHome()
-        state = if (cached.complete) cached.toState() else KugouHomeState()
+        state = when {
+            cached.complete -> cached.toState().copy(loading = true, errors = emptyMap())
+            sameRevision && state.loaded -> state.copy(loading = true, errors = emptyMap())
+            else -> KugouHomeState(loading = true)
+        }
         coroutineScope {
             val daily = async { appResult { container.kugou.daily() } }
             val recommended = async { appResult { container.kugou.recommendedPlaylists() } }
@@ -187,6 +199,12 @@ fun KugouHomeScreen(
                     }
                 },
             ) { topInset ->
+                MusicPullToRefresh(
+                    loading = state.loading,
+                    onRefresh = ::triggerRefresh,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = topInset),
+                ) {
                 SpringLazyColumn(
                     Modifier.fillMaxSize().testTag("kugou_music_home"),
                     contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottom),
@@ -210,7 +228,7 @@ fun KugouHomeScreen(
                         }
                         if (state.errors.isNotEmpty() && !state.loading && state.daily.isEmpty() && state.ranks.isEmpty() && state.recommendedPlaylists.isEmpty()) {
                             item(key = "retry") {
-                                MusicTextAction("部分内容加载失败，重新加载", { refresh++ }, enabled = !state.loading)
+                                MusicTextAction("部分内容加载失败，重新加载", ::triggerRefresh, enabled = !state.loading)
                             }
                         }
                         item(key = "daily") {
@@ -222,7 +240,7 @@ fun KugouHomeScreen(
                                 playback = playback,
                                 onPlay = { index -> state.daily.getOrNull(index)?.let { play(state.daily, index) } },
                                 onOpen = { navigate("kugou/daily") },
-                                onRetry = { refresh++ },
+                                onRetry = ::triggerRefresh,
                                 onConnect = { navigate("kugou/account") },
                                 dateLabel = "${LocalDate.now().monthValue}月${LocalDate.now().dayOfMonth}日",
                                 discoveryProvider = "酷狗音乐",
@@ -320,11 +338,8 @@ fun KugouHomeScreen(
                         if (!state.loading && state.newSongs.isEmpty() && state.errors["新歌速递"] == null) item(key = "new-empty") {
                             Text("暂时没有新歌，稍后再来看看", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                         }
-                        item(key = "refresh") {
-                            MusicTextAction(if (state.loading) "正在更新酷狗音乐…" else "刷新酷狗音乐", { refresh++ },
-                                Modifier.fillMaxWidth().testTag("refresh_kugou_home"), enabled = !state.loading)
-                        }
                     }
+                }
                 }
             }
         }

@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -51,6 +50,7 @@ import io.github.currencortex.music.feature.library.rememberPlaylistPreviewPlayb
 import io.github.currencortex.music.ui.component.HomeProfileAvatar
 import io.github.currencortex.music.ui.component.HomeBrandTitle
 import io.github.currencortex.music.ui.component.MusicPlatformSwitcher
+import io.github.currencortex.music.ui.component.MusicPullToRefresh
 import io.github.currencortex.music.ui.component.LoadingArtworkCards
 import io.github.currencortex.music.ui.component.LocalMusicBottomInset
 import io.github.currencortex.music.ui.component.LocalSongDownload
@@ -154,10 +154,22 @@ fun QqMusicHomeScreen(
     val downloadSong = LocalSongDownload.current
     val playlistPlayback = rememberPlaylistPreviewPlayback(libraryVm, play)
     val identity = "${preferences.server}|$sessionRevision|${qqAccount.revision}|${qqAccount.loggedIn}"
+    var loadedIdentity by remember { mutableStateOf(identity) }
+    fun triggerRefresh() {
+        if (state.loading) return
+        state = state.copy(loading = true, errors = emptyMap())
+        refresh++
+    }
 
     LaunchedEffect(identity, refresh) {
+        val sameIdentity = loadedIdentity == identity
+        loadedIdentity = identity
         val cached = container.qqMusic.cachedHome()
-        state = if (cached.complete) cached.toUiState(qqAccount.loggedIn) else QqHomeState()
+        state = when {
+            cached.complete -> cached.toUiState(qqAccount.loggedIn).copy(loading = true, errors = emptyMap())
+            sameIdentity && state.loaded -> state.copy(loading = true, errors = emptyMap())
+            else -> QqHomeState(loading = true)
+        }
         coroutineScope {
             val dailyTask = async { appResult { container.qqMusic.daily() } }
             val recommendedTask = async { appResult { container.qqMusic.recommendedPlaylists() } }
@@ -247,6 +259,12 @@ fun QqMusicHomeScreen(
                     }
                 },
             ) { topInset ->
+                MusicPullToRefresh(
+                    loading = state.loading,
+                    onRefresh = ::triggerRefresh,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = topInset),
+                ) {
                 SpringLazyColumn(
                     Modifier.fillMaxSize().testTag("qq_music_home"),
                     contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottom),
@@ -276,7 +294,7 @@ fun QqMusicHomeScreen(
                             state.recent.isEmpty() && state.recommendedPlaylists.isEmpty() &&
                             state.playlists.isEmpty()
                         if (state.errors.isNotEmpty() && !state.loading && nothingLoaded) item(key = "retry") {
-                            MusicTextAction("部分内容加载失败，重新加载", { refresh++ }, enabled = !state.loading)
+                            MusicTextAction("部分内容加载失败，重新加载", ::triggerRefresh, enabled = !state.loading)
                         }
                         item(key = "daily") {
                             DailyRecommendationHero(
@@ -287,7 +305,7 @@ fun QqMusicHomeScreen(
                                 playback = playback,
                                 onPlay = { index -> state.daily.getOrNull(index)?.let { play(state.daily, index) } },
                                 onOpen = { navigate("qq/daily") },
-                                onRetry = { refresh++ },
+                                onRetry = ::triggerRefresh,
                                 onConnect = { navigate("qq/account") },
                                 dateLabel = "${LocalDate.now().monthValue}月${LocalDate.now().dayOfMonth}日",
                                 discoveryProvider = "QQ 音乐",
@@ -425,15 +443,8 @@ fun QqMusicHomeScreen(
                                 EmptyHomeText(if (qqAccount.loggedIn) "QQ 音乐本周的常听歌曲会出现在这里" else "登录后查看 QQ 音乐本周常听")
                             }
                         }
-                        item(key = "refresh") {
-                            MusicTextAction(
-                                if (state.loading) "正在更新 QQ 音乐…" else "刷新 QQ 音乐",
-                                { refresh++ },
-                                Modifier.fillMaxWidth().testTag("refresh_qq_home"),
-                                enabled = !state.loading,
-                            )
-                        }
                     }
+                }
                 }
             }
         }
