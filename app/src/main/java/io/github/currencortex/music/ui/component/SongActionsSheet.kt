@@ -12,10 +12,11 @@ import io.github.currencortex.music.data.song.Song
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
+/** [queueAsNext] makes play next the only queue action in a search result's menu. */
 data class SongMenu(val song: Song, val play: () -> Unit, val next: () -> Unit, val queue: () -> Unit,
     val roomRequest: Boolean = false, val extra: (@Composable () -> Unit)? = null, val transport: Boolean = true,
     val previewAnchor: androidx.compose.ui.geometry.Rect? = null, val shareInitially: Boolean = false,
-    val onMultiSelect: (() -> Unit)? = null)
+    val onMultiSelect: (() -> Unit)? = null, val queueAsNext: Boolean = false)
 data class RoomSongRequest(val request: (Song) -> Unit, val pending: (Long) -> Boolean)
 val LocalSongMenu = staticCompositionLocalOf<((SongMenu) -> Unit)?> { null }
 val LocalSongDownload = staticCompositionLocalOf<((Song) -> Unit)?> { null }
@@ -35,7 +36,7 @@ val LocalRoomSongRequest = staticCompositionLocalOf<RoomSongRequest?> { null }
             if (menu.transport) MusicDestinationRow(if (menu.roomRequest) "为房间点歌" else "立即播放", { onDismiss(); menu.play() }, chevron = false)
             if (menu.transport && !menu.roomRequest) {
                 MusicDestinationRow("下一首播放", { onDismiss(); menu.next() }, chevron = false)
-                MusicDestinationRow("加入队列", { onDismiss(); menu.queue() }, chevron = false)
+                if (!menu.queueAsNext) MusicDestinationRow("加入队列", { onDismiss(); menu.queue() }, chevron = false)
             }
             if (!menu.song.video && menu.song.musicSource != io.github.currencortex.music.data.song.MusicSource.LOCAL && onDownload != null) MusicDestinationRow("下载歌曲", {
                 onDismiss(); onDownload(menu.song)
