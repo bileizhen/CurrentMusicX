@@ -636,4 +636,5 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
     fun lyricsWeight(value: io.github.currencortex.music.data.settings.LyricsWeight) = viewModelScope.launch { container.musicSettings.setLyricsWeight(value) }
     fun lyricsDisplay(transform: (io.github.currencortex.music.data.settings.LyricsDisplayOptions) -> io.github.currencortex.music.data.settings.LyricsDisplayOptions) =
         viewModelScope.launch { container.musicSettings.editLyricsDisplay(transform) }
+    fun playerKeepScreenOn(value: Boolean) = viewModelScope.launch { container.musicSettings.setPlayerKeepScreenOn(value) }
 }

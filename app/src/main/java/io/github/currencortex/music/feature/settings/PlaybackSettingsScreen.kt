@@ -211,6 +211,9 @@ import kotlin.math.roundToInt
                 modifier = Modifier.testTag("auto_skip_short_or_failed"),
                 summary = stringResource(R.string.playback_auto_skip_summary),
             )
+            SettingsDivider()
+            SettingsSwitch("播放页屏幕常亮", settings.playerKeepScreenOn, vm::playerKeepScreenOn,
+                summary = "播放页播放时不自动息屏", modifier = Modifier.testTag("player_keep_screen_on"))
         } }
         item("notification_style") { SettingsSection("通知栏播放器") {
             Column(Modifier.testTag("notification_style_setting").semantics { selectableGroup() }) {
