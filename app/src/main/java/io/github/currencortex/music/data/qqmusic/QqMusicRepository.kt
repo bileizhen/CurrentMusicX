@@ -121,6 +121,13 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         likes.value = if (liked) likes.value + song.id else likes.value - song.id
         mutableKnownLikeState.value = knownLikes.toSet()
     }
+    private fun removeLegacyDirectEntriesLocked(activeKey: String, ownerSession: RequestSession?) {
+        val directClient = direct ?: return
+        val legacyKey = ownerSession?.let(::legacyDirectOwnerKey)
+        persisted.entries.removeAll { (entryKey, entryValue) ->
+            entryKey != activeKey && (entryKey == legacyKey || directClient.isCredential(entryValue.text("session")))
+        }
+    }
     @Synchronized fun selectOwner() {
         val next = owner()
         if (selectedOwner == next) return
@@ -129,10 +136,13 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         resetKnownLikes(); likes.value = emptySet()
         val key = ownerKey(next)
         val saved = persisted[key] ?: if (direct != null) {
-            val migrated = persisted[legacyDirectOwnerKey(next)]
-                ?: persisted.values.firstOrNull { direct.isCredential(it.text("session")) }
+            val migrated = persisted[legacyDirectOwnerKey(next)]?.takeIf { direct.isCredential(it.text("session")) }
+                ?: persisted.entries.firstOrNull { (entryKey, entryValue) ->
+                    entryKey != key && direct.isCredential(entryValue.text("session"))
+                }?.value
             migrated?.also { persisted[key] = it }
         } else null
+        removeLegacyDirectEntriesLocked(key, next)
         val stored = saved?.text("session")?.takeIf(String::isNotBlank)
         credential = stored?.takeIf { direct == null || direct.isCredential(it) }
         val activeProfile = saved?.takeIf { credential != null }
@@ -146,10 +156,12 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
 
     private suspend fun persist() = persistenceMutex.withLock {
         val snapshot = synchronized(this) {
-            val key = selectedOwner?.let(::ownerKey) ?: return@withLock
+            val ownerSession = selectedOwner ?: return@withLock
+            val key = ownerKey(ownerSession)
             if (credential == null) persisted.remove(key) else persisted[key] = buildJsonObject {
                 put("session", credential); put("nickname", state.value.nickname); put("avatar", state.value.avatar); put("uin", state.value.uin)
             }
+            removeLegacyDirectEntriesLocked(key, ownerSession)
             while (persisted.size > 8) persisted.remove(persisted.keys.first())
             JsonObject(persisted.toMap()).toString()
         }
