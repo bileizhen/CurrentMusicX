@@ -22,6 +22,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.File
 import java.io.IOException
+import java.net.URI
+import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.charset.Charset
 import java.nio.charset.CodingErrorAction
@@ -47,10 +49,14 @@ class QqDirectMusicClient(
     baseClient: OkHttpClient = ApiClient.defaultHttpClient(),
     private val log: (String) -> Unit = {},
     deviceGuid: String? = null,
+    private val cgiUrl: String = CGI,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
 ) {
     private companion object {
         const val CGI = "https://u.y.qq.com/cgi-bin/musicu.fcg"
         const val APP_VERSION = 7658
+        const val ANDROID_APP_VERSION = 14_090_008
+        const val PROACTIVE_REFRESH_INTERVAL_SECONDS = 6 * 60 * 60L
         const val FALLBACK_QIMEI36 = "6c9d3cd110abca9b16311cee10001e717614"
         const val DEFAULT_GUID = "abcdef1234567890abcdef1234567890"
         const val STREAM_ORIGIN = "https://isure.stream.qqmusic.qq.com/"
@@ -90,8 +96,40 @@ class QqDirectMusicClient(
         val expiredAt: Long = 0,
         val unionId: String = "",
         val refreshKey: String = "",
+        val loginMethod: Int = 0,
+        val musickeyCreateTime: Long = 0,
+        val refreshedAt: Long = 0,
     ) {
         val valid get() = musicId > 0 && musicKey.isNotBlank()
+        val canRefresh get() = valid && (refreshKey.isNotBlank() || refreshToken.isNotBlank())
+
+        fun effectiveLoginMethod(): Int = when {
+            loginMethod > 0 -> loginMethod
+            loginType == 1 -> 1
+            else -> 2
+        }
+
+        fun needsProactiveRefresh(nowSeconds: Long): Boolean {
+            if (!canRefresh) return false
+            val referenceTime = maxOf(refreshedAt, musickeyCreateTime)
+            return nowSeconds - referenceTime >= PROACTIVE_REFRESH_INTERVAL_SECONDS
+        }
+
+        fun mergeWith(previous: DirectCredential, nowSeconds: Long): DirectCredential = copy(
+            musicId = if (musicId > 0) musicId else previous.musicId,
+            stringMusicId = stringMusicId.ifBlank { previous.stringMusicId },
+            encryptUin = encryptUin.ifBlank { previous.encryptUin },
+            loginType = if (loginType > 0) loginType else previous.loginType,
+            openId = openId.ifBlank { previous.openId },
+            refreshToken = refreshToken.ifBlank { previous.refreshToken },
+            accessToken = accessToken.ifBlank { previous.accessToken },
+            expiredAt = if (expiredAt > 0) expiredAt else previous.expiredAt,
+            unionId = unionId.ifBlank { previous.unionId },
+            refreshKey = refreshKey.ifBlank { previous.refreshKey },
+            loginMethod = if (loginMethod > 0) loginMethod else previous.loginMethod,
+            musickeyCreateTime = if (musickeyCreateTime > 0) musickeyCreateTime else nowSeconds,
+            refreshedAt = nowSeconds,
+        )
 
         fun encode(): String = buildJsonObject {
             put("musicid", musicId)
@@ -105,6 +143,9 @@ class QqDirectMusicClient(
             put("expired_at", expiredAt)
             put("unionid", unionId)
             put("refresh_key", refreshKey)
+            put("loginMethod", loginMethod)
+            put("musickeyCreateTime", musickeyCreateTime)
+            put("refreshedAt", refreshedAt)
         }.toString()
 
         fun profile(): JsonObject = buildJsonObject {
@@ -121,6 +162,8 @@ class QqDirectMusicClient(
             refreshToken,
             unionId,
             refreshKey,
+            accessToken,
+            musickeyCreateTime,
         )
 
         companion object {
@@ -130,12 +173,23 @@ class QqDirectMusicClient(
                 return fromJson(json)
             }
 
-            fun fromJson(value: JsonObject): DirectCredential? {
+            fun fromJson(
+                value: JsonObject,
+                defaultLoginType: Int = 2,
+                defaultLoginMethod: Int = 0,
+                nowSeconds: Long = 0,
+            ): DirectCredential? {
                 val data = (value["data"] as? JsonObject) ?: value
                 val id = data.firstLong("musicid", "musicId", "uin", "qq")
                 val key = data.firstText("musickey", "musicKey", "qqmusic_key", "authst")
                 if (id <= 0 || key.isBlank()) return null
-                val login = data.firstLong("loginType", "tmeLoginType").toInt().takeIf { it > 0 } ?: 2
+                val login = data.firstLong("loginType", "tmeLoginType").toInt().takeIf { it > 0 } ?: defaultLoginType
+                val method = data.firstLong("loginMethod", "tmeLoginMethod").toInt().takeIf { it > 0 }
+                    ?: defaultLoginMethod
+                val createTime = data.firstLong("musickeyCreateTime", "musickey_create_time")
+                    .takeIf { it > 0 } ?: nowSeconds
+                val refreshed = data.firstLong("refreshedAt", "refreshed_at")
+                    .takeIf { it > 0 } ?: createTime
                 return DirectCredential(
                     musicId = id,
                     stringMusicId = data.firstText("str_musicid", "strMusicId", "uin", "qq")
@@ -149,6 +203,9 @@ class QqDirectMusicClient(
                     expiredAt = data.firstLong("expired_at", "expiredAt", "expired_in"),
                     unionId = data.firstText("unionid", "unionId"),
                     refreshKey = data.firstText("refresh_key", "refreshKey"),
+                    loginMethod = method,
+                    musickeyCreateTime = createTime,
+                    refreshedAt = refreshed,
                 )
             }
         }
@@ -220,17 +277,25 @@ class QqDirectMusicClient(
     @Volatile private var androidSessionAt = 0L
 
     fun isCredential(raw: String?): Boolean = DirectCredential.parse(raw)?.valid == true
+    fun credentialUin(raw: String?): String = DirectCredential.parse(raw)?.let {
+        it.stringMusicId.ifBlank { it.musicId.toString() }
+    }.orEmpty()
+    fun needsProactiveRefresh(raw: String?): Boolean =
+        DirectCredential.parse(raw)?.needsProactiveRefresh(clockMillis() / 1_000) == true
+    fun canRefresh(raw: String?): Boolean = DirectCredential.parse(raw)?.canRefresh == true
 
     suspend fun call(path: String, query: Map<String, String>, body: JsonObject?,
         method: String, requiresSession: Boolean, login: Boolean, qr: Boolean): JsonObject =
         withContext(Dispatchers.IO) {
             val credential = DirectCredential.parse(query["credential"])
             if (requiresSession && credential?.valid != true)
-                throw ApiException(ErrorKind.Forbidden, userMessage = "请先扫码登录 QQ 音乐")
+                throw ApiException(ErrorKind.Forbidden, userMessage = "请先登录 QQ 音乐")
             val rawRoute = path.trim('/')
             val route = rawRoute.removePrefix("native/")
             when {
                 route == "login/channels" -> channels()
+                route == "login/phone/code" -> sendPhoneAuthCode(body ?: buildJsonObject {})
+                route == "login/phone/verify" -> loginWithPhone(body ?: buildJsonObject {})
                 route == "login/qr/key" -> qrKey(body?.firstText("channel").orEmpty())
                 route == "login/qr/create" -> qrImage(body?.firstText("key").orEmpty())
                 route == "login/qr/check" -> qrCheck(body?.firstText("key").orEmpty())
@@ -329,13 +394,169 @@ class QqDirectMusicClient(
     private fun channels(): JsonObject = wrapped(buildJsonObject {
         put("configured", true)
         put("sessionMode", "qq-oauth-direct")
-        put("channels", buildJsonArray { add("qq"); add("qqmusic") })
+        put("channels", buildJsonArray { add("phone"); add("qq"); add("qqmusic") })
         put("features", buildJsonObject {
             put("auth.getQrKey", true)
             put("auth.createQr", true)
             put("auth.checkQr", true)
+            put("auth.phoneLogin", true)
         })
     })
+
+    private fun sendPhoneAuthCode(body: JsonObject): JsonObject {
+        val phone = body.firstText("phone", "phoneNo").trim().replace(Regex("[\\s-]+"), "")
+        if (!phone.matches(Regex("\\d{6,15}"))) {
+            throw ApiException(ErrorKind.Parse, userMessage = "请输入有效的手机号")
+        }
+        val areaCode = body.firstText("areaCode").trim().removePrefix("+").ifBlank { "86" }
+        val (nodeCode, data) = cgiRawNode(
+            "music.login.LoginServer",
+            "SendPhoneAuthCode",
+            buildJsonObject {
+                put("tmeAppid", "qqmusic")
+                put("phoneNo", phone)
+                put("areaCode", areaCode)
+            },
+            null,
+            extraComm = androidLoginComm(loginType = 0, loginMethod = "3"),
+            client = http,
+            userAgent = ANDROID_USER_AGENT,
+        )
+        if (nodeCode == 0) return wrapped(buildJsonObject { put("sent", true) })
+        val securityUrl = extractSecurityUrl(data)
+        val securityHost = runCatching {
+            securityUrl.takeIf(String::isNotBlank)?.toHttpUrlOrNull()?.host.orEmpty()
+        }.getOrDefault("")
+        log("QQ direct SendPhoneAuthCode code=$nodeCode keys=${data.keys.joinToString(",")} securityHost=$securityHost")
+        val errMsg = data.firstText("errMsg", "errtip", "msg", "message")
+        if (securityUrl.isNotBlank()) {
+            return wrapped(buildJsonObject {
+                put("sent", false)
+                put("code", nodeCode)
+                put("securityUrl", securityUrl)
+                put("message", "需要完成人机安全验证，完成后请重新获取验证码")
+            })
+        }
+        val lowerErr = errMsg.lowercase()
+        if (listOf("robot", "defense", "captcha", "verify").any { it in lowerErr }) {
+            throw ApiException(
+                ErrorKind.Forbidden,
+                nodeCode,
+                "触发 QQ 音乐人机验证（${errMsg.take(80)}），服务端未返回网页验证入口，请改用「QQ 扫码」或「QQ 音乐扫码」登录",
+            )
+        }
+        when (nodeCode) {
+            10017 -> throw ApiException(ErrorKind.RateLimited, nodeCode, "验证码获取过于频繁，请稍后重试")
+            30003 -> throw ApiException(ErrorKind.Forbidden, nodeCode, "该手机号已绑定其他账号")
+            else -> throw ApiException(
+                cgiErrorKind(nodeCode),
+                nodeCode,
+                errMsg.take(180).ifBlank { "获取验证码失败（$nodeCode）" },
+            )
+        }
+    }
+
+    private fun extractSecurityUrl(element: JsonElement, depth: Int = 0): String {
+        if (depth > 3) return ""
+        val keys = setOf(
+            "securityurl", "security_url", "verifyurl", "verify_url",
+            "captchaurl", "captcha_url", "jumpurl", "h5url", "url",
+        )
+        return when (element) {
+            is JsonObject -> {
+                element.entries.firstNotNullOfOrNull { (key, value) ->
+                    if (key.lowercase() in keys) {
+                        (value as? JsonPrimitive)?.contentOrNull?.let(::normalizeSecurityUrl)?.takeIf(String::isNotBlank)
+                    } else null
+                } ?: element.values.firstNotNullOfOrNull { child ->
+                    extractSecurityUrl(child, depth + 1).takeIf(String::isNotBlank)
+                }.orEmpty()
+            }
+            is JsonArray -> element.firstNotNullOfOrNull { child ->
+                extractSecurityUrl(child, depth + 1).takeIf(String::isNotBlank)
+            }.orEmpty()
+            else -> ""
+        }
+    }
+
+    private fun normalizeSecurityUrl(raw: String): String {
+        val cleaned = raw.trim().replace("\\/", "/")
+        if (cleaned.isBlank()) return ""
+        if (cleaned.startsWith("//")) return "https:$cleaned"
+        if (cleaned.startsWith("https://", ignoreCase = true) || cleaned.startsWith("http://", ignoreCase = true)) {
+            return cleaned
+        }
+        if (cleaned.startsWith("qqmusic://", ignoreCase = true)) {
+            val query = runCatching { URI(cleaned).rawQuery }.getOrNull().orEmpty()
+            val params = query.split('&').mapNotNull { part ->
+                val idx = part.indexOf('=')
+                if (idx <= 0) null else {
+                    val k = URLDecoder.decode(part.substring(0, idx), Charsets.UTF_8.name())
+                    val v = URLDecoder.decode(part.substring(idx + 1), Charsets.UTF_8.name())
+                    k to v
+                }
+            }.toMap()
+            params["url"]?.let(::normalizeSecurityUrl)?.takeIf(String::isNotBlank)?.let { return it }
+            params["p"]?.let { payload ->
+                val json = runCatching { ApiJson.parseToJsonElement(payload) as? JsonObject }.getOrNull()
+                if (json != null) {
+                    val nested = extractSecurityUrl(json, depth = 0)
+                    if (nested.isNotBlank()) return nested
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun loginWithPhone(body: JsonObject): JsonObject {
+        val phone = body.firstText("phone", "phoneNo").trim().replace(Regex("[\\s-]+"), "")
+        val code = body.firstText("code").trim()
+        if (!phone.matches(Regex("\\d{6,15}")) || code.isBlank()) {
+            throw ApiException(ErrorKind.Parse, userMessage = "请输入手机号和验证码")
+        }
+        val (nodeCode, data) = cgiRawNode(
+            "music.login.LoginServer",
+            "Login",
+            buildJsonObject {
+                put("code", code)
+                put("phoneNo", phone)
+                put("loginMode", 1)
+            },
+            null,
+            extraComm = androidLoginComm(loginType = 0, loginMethod = "3"),
+            client = http,
+            userAgent = ANDROID_USER_AGENT,
+        )
+        if (nodeCode != 0) {
+            val errMsg = data.firstText("errMsg", "errtip", "tips", "msg", "message")
+            when (nodeCode) {
+                20261 -> throw ApiException(ErrorKind.Unauthorized, nodeCode, "验证码已过期，请重新获取")
+                20271 -> throw ApiException(ErrorKind.Unauthorized, nodeCode, "验证码不正确，请重新输入")
+                20274 -> throw ApiException(
+                    ErrorKind.Forbidden,
+                    nodeCode,
+                    "该手机号尚未绑定 QQ 或微信账号，请先在 QQ 音乐 App 绑定后再登录",
+                )
+                20279 -> throw ApiException(
+                    ErrorKind.Forbidden,
+                    nodeCode,
+                    "账号登录设备数已达上限，请在 QQ 音乐 App 管理设备后重试",
+                )
+                20450 -> throw ApiException(
+                    ErrorKind.Forbidden,
+                    nodeCode,
+                    "账号登录受限，请在 QQ 音乐 App 查看安全提示",
+                )
+                104604 -> throw ApiException(ErrorKind.RateLimited, nodeCode, "验证码错误次数过多，请 1 小时后重试")
+                else -> throw ApiException(
+                    cgiErrorKind(nodeCode),
+                    nodeCode,
+                    errMsg.take(180).ifBlank { "手机号登录失败（$nodeCode）" },
+                )
+            }
+        }
+        return finishLogin(data, defaultLoginType = 2, defaultLoginMethod = 3, resultCode = 0)
+    }
 
     private fun qrKey(channel: String): JsonObject {
         val selected = channel.ifBlank { "qq" }
@@ -414,10 +635,15 @@ class QqDirectMusicClient(
             is QqMusicQrSubscription.Event.Failed -> throw ApiException(event.kind, userMessage = event.message)
             is QqMusicQrSubscription.Event.Authorized -> finishLogin(
                 cgi("music.login.LoginServer", "Login", buildJsonObject {
+                    put("tmeAppID", "qqmusic")
+                    put("str_musicid", event.musicId.toString())
                     put("musicid", event.musicId)
-                    put("qrCodeID", session.secret)
+                    put("qrCodeID", event.qrCodeId.ifBlank { session.secret })
                     put("token", event.token)
-                }, null, extraComm = buildJsonObject { put("tmeLoginType", 6) }, client = http),
+                }, null, extraComm = androidLoginComm(loginType = 6, loginMethod = "6"),
+                    client = http, userAgent = ANDROID_USER_AGENT),
+                defaultLoginType = 2,
+                defaultLoginMethod = 3,
             )
             else -> error("Expected a terminal QR event")
         }
@@ -595,10 +821,10 @@ class QqDirectMusicClient(
             "QQLogin",
             buildJsonObject { put("code", code) },
             null,
-            extraComm = buildJsonObject { put("tmeLoginType", 2) },
+            extraComm = androidLoginComm(loginType = 2, loginMethod = "2"),
             client = http,
         )
-        return finishLogin(data)
+        return finishLogin(data, defaultLoginType = 2, defaultLoginMethod = 2)
     }
 
     private fun checkWeChatQr(key: String, session: QrSession): JsonObject {
@@ -628,20 +854,30 @@ class QqDirectMusicClient(
                 put("strAppid", "wx48db31d50e334801")
             },
             null,
-            extraComm = buildJsonObject { put("tmeLoginType", 1) },
+            extraComm = androidLoginComm(loginType = 1, loginMethod = "1"),
         )
-        return finishLogin(data)
+        return finishLogin(data, defaultLoginType = 1, defaultLoginMethod = 1)
     }
 
-    private fun finishLogin(data: JsonObject): JsonObject {
-        val credential = DirectCredential.fromJson(data)
-            ?: throw ApiException(ErrorKind.Parse, userMessage = "QQ 音乐登录结果缺少账号凭证")
+    private fun finishLogin(
+        data: JsonObject,
+        defaultLoginType: Int = 2,
+        defaultLoginMethod: Int = 0,
+        resultCode: Int = 803,
+    ): JsonObject {
+        val nowSeconds = clockMillis() / 1_000
+        val credential = DirectCredential.fromJson(
+            data,
+            defaultLoginType = defaultLoginType,
+            defaultLoginMethod = defaultLoginMethod,
+            nowSeconds = nowSeconds,
+        ) ?: throw ApiException(ErrorKind.Parse, userMessage = "QQ 音乐登录结果缺少账号凭证")
         val profile = (data["profile"] as? JsonObject)?.let(::normalizeProfile)
             ?: credential.profile()
         return buildJsonObject {
-            put("code", 803)
+            put("code", resultCode)
             put("data", buildJsonObject {
-                put("code", 803)
+                put("code", resultCode)
                 put("session", credential.encode())
                 put("profile", profile)
             })
@@ -665,24 +901,54 @@ class QqDirectMusicClient(
     }
 
     private fun refresh(credential: DirectCredential): JsonObject {
+        val loginMethod = credential.effectiveLoginMethod()
         val param = buildJsonObject {
-            put("openid", credential.openId)
-            put("access_token", credential.accessToken)
-            put("refresh_token", credential.refreshToken)
-            put("expired_in", credential.expiredAt)
             put("musicid", credential.musicId)
             put("musickey", credential.musicKey)
             put("refresh_key", credential.refreshKey)
-            put("unionid", credential.unionId)
-            put("str_musicid", credential.stringMusicId)
             put("loginMode", 2)
+            credential.stringMusicId.takeIf(String::isNotBlank)?.let { put("str_musicid", it) }
+            when (credential.loginType) {
+                1 -> {
+                    credential.openId.takeIf(String::isNotBlank)?.let { put("openid", it) }
+                    credential.refreshToken.takeIf(String::isNotBlank)?.let { put("refresh_token", it) }
+                    credential.unionId.takeIf(String::isNotBlank)?.let { put("unionid", it) }
+                }
+                2 -> {
+                    put("openid", credential.openId)
+                    put("access_token", credential.accessToken)
+                    put("refresh_token", credential.refreshToken)
+                    put("expired_in", credential.expiredAt)
+                }
+                else -> {
+                    credential.openId.takeIf(String::isNotBlank)?.let { put("openid", it) }
+                    credential.accessToken.takeIf(String::isNotBlank)?.let { put("access_token", it) }
+                    credential.refreshToken.takeIf(String::isNotBlank)?.let { put("refresh_token", it) }
+                    credential.unionId.takeIf(String::isNotBlank)?.let { put("unionid", it) }
+                    if (credential.expiredAt > 0) put("expired_in", credential.expiredAt)
+                }
+            }
         }
-        val data = cgi("music.login.LoginServer", "Login", param, credential,
-            extraComm = buildJsonObject { put("tmeLoginType", credential.loginType) })
-        val refreshed = DirectCredential.fromJson(data) ?: credential
+        val data = cgi(
+            "music.login.LoginServer",
+            "Login",
+            param,
+            credential,
+            extraComm = androidLoginComm(credential.loginType, loginMethod.toString()),
+            client = http,
+            userAgent = ANDROID_USER_AGENT,
+        )
+        val nowSeconds = clockMillis() / 1_000
+        val parsed = DirectCredential.fromJson(
+            data,
+            defaultLoginType = credential.loginType,
+            defaultLoginMethod = loginMethod,
+            nowSeconds = nowSeconds,
+        ) ?: throw ApiException(ErrorKind.Unauthorized, 401, "QQ 音乐登录态续期失败，请重新登录")
+        val merged = parsed.mergeWith(credential, nowSeconds)
         return wrapped(buildJsonObject {
-            put("token", refreshed.encode())
-            put("session", refreshed.encode())
+            put("token", merged.encode())
+            put("session", merged.encode())
         })
     }
 
@@ -2668,11 +2934,38 @@ class QqDirectMusicClient(
         })
     }
 
+    private fun androidLoginComm(loginType: Int, loginMethod: String): JsonObject = buildJsonObject {
+        put("ct", 11)
+        put("cv", ANDROID_APP_VERSION)
+        put("v", ANDROID_APP_VERSION)
+        put("chid", "10003505")
+        put("tmeAppID", "qqmusic")
+        put("QIMEI", "")
+        put("QIMEI36", FALLBACK_QIMEI36)
+        put("tmeLoginType", loginType)
+        if (loginMethod.isNotBlank()) put("tmeLoginMethod", loginMethod)
+    }
+
+    private fun JsonObjectBuilder.putCredentialComm(credential: DirectCredential) {
+        put("qq", credential.stringMusicId.ifBlank { credential.musicId.toString() })
+        put("authst", credential.musicKey)
+        put("tmeLoginType", credential.loginType)
+        put("tmeLoginMethod", credential.effectiveLoginMethod().toString())
+        if (credential.loginType == 1) {
+            credential.openId.takeIf(String::isNotBlank)?.let { put("wxopenid", it) }
+            credential.refreshToken.takeIf(String::isNotBlank)?.let { put("wxrefresh_token", it) }
+        } else if (credential.loginType == 2) {
+            credential.accessToken.takeIf(String::isNotBlank)?.let { put("psrf_qqaccess_token", it) }
+            credential.openId.takeIf(String::isNotBlank)?.let { put("psrf_qqopenid", it) }
+            if (credential.expiredAt > 0) put("psrf_access_token_expiresAt", credential.expiredAt.toString())
+        }
+    }
+
     private fun androidComm(credential: DirectCredential?, session: AndroidSession?,
         includeAuth: Boolean = credential?.valid == true): JsonObject = buildJsonObject {
         put("ct", 11)
-        put("cv", 14_090_008)
-        put("v", 14_090_008)
+        put("cv", ANDROID_APP_VERSION)
+        put("v", ANDROID_APP_VERSION)
         put("chid", "10003505")
         put("tmeAppID", "qqmusic")
         put("QIMEI", "")
@@ -2689,9 +2982,7 @@ class QqDirectMusicClient(
         session?.uid?.takeIf(String::isNotBlank)?.let { put("uid", it) }
         session?.sid?.takeIf(String::isNotBlank)?.let { put("sid", it) }
         if (includeAuth && credential?.valid == true) {
-            put("qq", credential.stringMusicId.ifBlank { credential.musicId.toString() })
-            put("authst", credential.musicKey)
-            put("tmeLoginType", credential.loginType)
+            putCredentialComm(credential)
         }
     }
 
@@ -2705,7 +2996,7 @@ class QqDirectMusicClient(
                 put("param", param)
             })
         }
-        val url = CGI.toHttpUrl().newBuilder()
+        val url = cgiUrl.toHttpUrl().newBuilder()
             .addQueryParameter("format", "json")
             .addQueryParameter("g_tk", gTk.toString())
             .build()
@@ -2868,7 +3159,7 @@ class QqDirectMusicClient(
                 put("param", param)
             })
         }
-        val response = execute(cgiHttp, Request.Builder().url(CGI)
+        val response = execute(cgiHttp, Request.Builder().url(cgiUrl)
             .header("User-Agent", "okhttp/3.14.9")
             .header("Cookie", "tmeLoginType=-1")
             .post(root.toString().toRequestBody(JSON))
@@ -2944,6 +3235,33 @@ class QqDirectMusicClient(
         credential: DirectCredential?, extraComm: JsonObject = JsonObject(emptyMap()),
         client: OkHttpClient = cgiHttp, commOverride: JsonObject? = null,
         userAgent: String = USER_AGENT): JsonObject {
+        val (nodeCode, data) = cgiRawNode(
+            module = module,
+            method = method,
+            param = param,
+            credential = credential,
+            extraComm = extraComm,
+            client = client,
+            commOverride = commOverride,
+            userAgent = userAgent,
+        )
+        if (nodeCode != 0) {
+            log("QQ direct $module/$method node code $nodeCode")
+            throw cgiError(nodeCode, data)
+        }
+        return data
+    }
+
+    private fun cgiRawNode(
+        module: String,
+        method: String,
+        param: JsonObject,
+        credential: DirectCredential?,
+        extraComm: JsonObject = JsonObject(emptyMap()),
+        client: OkHttpClient = cgiHttp,
+        commOverride: JsonObject? = null,
+        userAgent: String = USER_AGENT,
+    ): Pair<Int, JsonObject> {
         val key = "$module.$method"
         val root = buildJsonObject {
             put("comm", commOverride ?: common(credential, extraComm))
@@ -2953,7 +3271,7 @@ class QqDirectMusicClient(
                 put("param", param)
             })
         }
-        val request = Request.Builder().url(CGI)
+        val request = Request.Builder().url(cgiUrl)
             .header("User-Agent", userAgent)
             .header("Referer", "https://y.qq.com/")
             .post(root.toString().toRequestBody(JSON))
@@ -2974,11 +3292,8 @@ class QqDirectMusicClient(
         val node = json[key] as? JsonObject
             ?: throw ApiException(ErrorKind.Parse, userMessage = "QQ 音乐响应缺少 $key")
         val nodeCode = node.firstLong("code", "ret").toInt()
-        if (nodeCode != 0) {
-            log("QQ direct $module/$method node code $nodeCode")
-            throw cgiError(nodeCode, node)
-        }
-        return (node["data"] as? JsonObject) ?: node
+        val data = (node["data"] as? JsonObject) ?: node
+        return nodeCode to data
     }
 
     private fun common(credential: DirectCredential?, extra: JsonObject): JsonObject = buildJsonObject {
@@ -2992,9 +3307,7 @@ class QqDirectMusicClient(
         put("outCharset", "utf-8")
         put("uid", credential?.stringMusicId?.ifBlank { "0" } ?: "0")
         if (credential?.valid == true) {
-            put("qq", credential.stringMusicId.ifBlank { credential.musicId.toString() })
-            put("authst", credential.musicKey)
-            put("tmeLoginType", credential.loginType)
+            putCredentialComm(credential)
         }
         extra.forEach { (key, value) -> put(key, value) }
     }
@@ -3021,20 +3334,22 @@ class QqDirectMusicClient(
         throw ApiException(ErrorKind.Parse, userMessage = "QQ 音乐响应格式异常")
     }
 
+    private fun cgiErrorKind(code: Int): ErrorKind = when (code) {
+        401, 1000, 104400, 104401 -> ErrorKind.Unauthorized
+        // QQ rejects the playback ticket with "<ip>;invalidq;" here; that diagnostic is not a
+        // user-facing message, so the callers above get the actionable text instead.
+        VKEY_SESSION_REJECTED -> ErrorKind.Forbidden
+        403, 20277, 20278, 20450 -> ErrorKind.Forbidden
+        429, 104604 -> ErrorKind.RateLimited
+        404, 10007, 104003 -> ErrorKind.NotFound
+        else -> ErrorKind.Server
+    }
+
     private fun cgiError(code: Int, data: JsonObject): ApiException = ApiException(
-        when (code) {
-            401, 1000, 104400, 104401 -> ErrorKind.Unauthorized
-            // QQ rejects the playback ticket with "<ip>;invalidq;" here; that diagnostic is not a
-            // user-facing message, so the callers above get the actionable text instead.
-            VKEY_SESSION_REJECTED -> ErrorKind.Forbidden
-            403, 20277, 20278, 20450 -> ErrorKind.Forbidden
-            429, 104604 -> ErrorKind.RateLimited
-            404, 10007, 104003 -> ErrorKind.NotFound
-            else -> ErrorKind.Server
-        },
+        cgiErrorKind(code),
         code,
         if (code == VKEY_SESSION_REJECTED) VKEY_REJECTED_MESSAGE
-        else data.firstText("msg", "message", "failureHint").take(180).ifBlank { "QQ 音乐请求失败（$code）" },
+        else data.firstText("msg", "message", "failureHint", "errMsg", "errtip").take(180).ifBlank { "QQ 音乐请求失败（$code）" },
     )
 
     private fun wrapped(data: JsonObject): JsonObject = buildJsonObject {
@@ -3157,6 +3472,8 @@ internal fun qqAuthCookieHeader(
     refreshToken: String = "",
     unionId: String = "",
     refreshKey: String = "",
+    accessToken: String = "",
+    musickeyCreateTime: Long = 0,
 ): String? {
     val safeUin = uin.trim().takeIf { value ->
         value.isNotBlank() && value.none { it <= ' ' || it == ';' }
@@ -3172,6 +3489,7 @@ internal fun qqAuthCookieHeader(
         "qqmusic_uin" to safeUin,
         "qm_keyst" to safeKey,
         "qqmusic_key" to safeKey,
+        "tmeLoginType" to loginType.toString(),
     )
     if (loginType == 1) {
         cookies["login_type"] = "2"
@@ -3182,9 +3500,12 @@ internal fun qqAuthCookieHeader(
     } else {
         cookies["login_type"] = "1"
         safe(openId)?.let { cookies["psrf_qqopenid"] = it }
+        safe(accessToken)?.let { cookies["psrf_qqaccess_token"] = it }
         safe(refreshToken)?.let { cookies["psrf_qqrefresh_token"] = it }
     }
-    if (refreshKey.isNotBlank()) cookies["psrf_musickey_createtime"] = (System.currentTimeMillis() / 1_000).toString()
+    val createTime = musickeyCreateTime.takeIf { it > 0 }
+        ?: if (refreshKey.isNotBlank()) System.currentTimeMillis() / 1_000 else 0L
+    if (createTime > 0) cookies["psrf_musickey_createtime"] = createTime.toString()
     return cookies.entries.joinToString("; ") { (name, value) -> "$name=$value" }
 }
 

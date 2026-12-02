@@ -80,3 +80,11 @@
 # System UI and its models cross that Binder boundary, so keep the small SDK intact
 # instead of relying on whole-program analysis of a cross-process API.
 -keep class io.github.proify.lyricon.** { *; }
+
+# Eclipse Paho MQTT v5 discovers NetworkModuleFactory implementations via
+# ServiceLoader and instantiates JSR47Logger / ResourceBundleCatalog reflectively
+# without shipping consumer ProGuard rules.
+-keep class org.eclipse.paho.mqttv5.client.spi.NetworkModuleFactory { *; }
+-keep class * implements org.eclipse.paho.mqttv5.client.spi.NetworkModuleFactory { *; }
+-keep class org.eclipse.paho.mqttv5.client.logging.JSR47Logger { *; }
+-keep class org.eclipse.paho.mqttv5.client.internal.ResourceBundleCatalog { *; }

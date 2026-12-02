@@ -34,6 +34,7 @@ import io.github.currencortex.music.data.settings.AudioSourceAccess
 import androidx.room.Room
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -868,6 +869,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 accountRepository.state.value = AccountState(error = "CurrentMusic 本地会话恢复失败，请重新登录")
             } finally {
                 sessionRestored.complete(Unit)
+                appScope.launch { appResult { qqMusic.ensureFreshSession() } }
+            }
+        }
+        appScope.launch {
+            sessionRestored.await()
+            appForeground.filter { it }.collect {
+                if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
             }
         }
     }
