@@ -1,9 +1,17 @@
 package io.github.currencortex.music.ui.component
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -21,6 +29,8 @@ import io.github.suqi8.coui.kmp.basic.RefreshState
 import io.github.suqi8.coui.kmp.basic.rememberPullToRefreshState
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
+internal val LocalMusicPullToRefreshActive = staticCompositionLocalOf { false }
+
 /** Loading data on entry must not start the refresh header's viewport-resizing spring.
  * Only a user's pull gesture owns that header; initial loading uses the page placeholders.
  */
@@ -29,9 +39,12 @@ fun MusicPullToRefresh(loading: Boolean, onRefresh: () -> Unit, modifier: Modifi
     indicatorColor: Color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f),
     showIndicator: Boolean = true,
     enabled: Boolean = true,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
     content: @Composable () -> Unit) {
     if (!enabled) {
-        Box(modifier) { content() }
+        CompositionLocalProvider(LocalMusicPullToRefreshActive provides false) {
+            Box(modifier) { content() }
+        }
         return
     }
     if (!showIndicator) {
@@ -66,14 +79,30 @@ fun MusicPullToRefresh(loading: Boolean, onRefresh: () -> Unit, modifier: Modifi
                 }
             }
         }
-        Box(modifier.nestedScroll(connection)) { content() }
+        Box(modifier.nestedScroll(connection)) {
+            CompositionLocalProvider(LocalMusicPullToRefreshActive provides true) { content() }
+        }
         return
     }
     val pull = rememberPullToRefreshState()
-    PullToRefresh(isRefreshing = loading && pull.refreshState != RefreshState.Idle,
-        onRefresh = onRefresh, modifier = modifier, pullToRefreshState = pull,
+    var refreshPending by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshPending, loading) {
+        if (refreshPending) {
+            if (!loading) withFrameNanos { }
+            refreshPending = false
+        }
+    }
+    PullToRefresh(isRefreshing = (loading || refreshPending) && pull.refreshState != RefreshState.Idle,
+        onRefresh = {
+            refreshPending = true
+            onRefresh()
+        },
+        modifier = modifier, pullToRefreshState = pull,
+        contentPadding = contentPadding,
         color = indicatorColor, circleSize = 18.dp,
         refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新", "刷新结束"),
         refreshTextStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = indicatorColor),
-        content = content)
+        content = {
+            CompositionLocalProvider(LocalMusicPullToRefreshActive provides true) { content() }
+        })
 }

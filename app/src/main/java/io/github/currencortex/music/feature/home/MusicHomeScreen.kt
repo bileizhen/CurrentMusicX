@@ -89,6 +89,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                 decorationUrl = decorationUrl, decorationScale = scales[decoration] ?: 1.0)
         }
     }) { topInset ->
+        MusicPullToRefresh(
+            loading = home.loading,
+            onRefresh = vm::refresh,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topInset),
+        ) {
         SpringLazyColumn(Modifier.fillMaxSize().testTag("music_home"), state = listState,
             contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -192,9 +198,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             } }
             if ((!account.loading || direct) && "我的歌单" !in home.pendingSections && home.playlists.isEmpty() && home.errors["我的歌单"] == null)
                 item { Text("把喜欢的音乐，收进自己的歌单", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f)) }
-            item(key = "refresh") { MusicTextAction(if (home.loading) "正在更新音乐库…" else "刷新音乐库", vm::refresh,
-                Modifier.fillMaxWidth().testTag("refresh_home"), !home.loading) }
             account.error?.let { item { Text(it, fontSize = 13.sp) } }
+        }
         }
     }
     }
