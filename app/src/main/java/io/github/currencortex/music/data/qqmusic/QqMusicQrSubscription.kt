@@ -28,19 +28,15 @@ internal class QqMusicQrSubscription(qrId: String) : AutoCloseable {
         data object Expired : Event
         data object Cancelled : Event
         data class Failed(val kind: ErrorKind, val message: String) : Event
-        class Authorized(val musicId: Long, val token: String) : Event
+        class Authorized(val musicId: Long, val token: String, val qrCodeId: String = "") : Event
     }
 
     private val topic = "management.qrcode_login/$qrId"
     private val current = AtomicReference<Event>(Event.Waiting)
     val event: Event get() = current.get()
     @Volatile private var connected = false
+    @Volatile private var activeClient: MqttAsyncClient? = null
 
-    private val client = MqttAsyncClient(
-        "wss://mu.y.qq.com:443/ws/handshake",
-        UUID.randomUUID().toString(),
-        MemoryPersistence(),
-    )
     private val options = MqttConnectionOptions().apply {
         connectionTimeout = 10
         keepAliveInterval = 45
@@ -61,28 +57,33 @@ internal class QqMusicQrSubscription(qrId: String) : AutoCloseable {
     }
 
     fun connect() {
-        client.setCallback(object : MqttCallback {
-            override fun disconnected(response: MqttDisconnectResponse) = connectionLost()
-            override fun mqttErrorOccurred(exception: MqttException) = connectionLost()
-            override fun deliveryComplete(token: IMqttToken) = Unit
-            override fun connectComplete(reconnect: Boolean, serverURI: String) = Unit
-            override fun authPacketArrived(reasonCode: Int, properties: MqttProperties) = Unit
-
-            override fun messageArrived(topic: String, message: MqttMessage) {
-                if (topic != this@QqMusicQrSubscription.topic) return
-                val type = message.properties?.userProperties?.firstOrNull { it.key == "type" }?.value
-                val event = when (type) {
-                    "scanned" -> Event.Scanned
-                    "canceled" -> Event.Cancelled
-                    "timeout" -> Event.Expired
-                    "loginFailed" -> Event.Failed(ErrorKind.Unauthorized, "QQ 音乐扫码授权失败")
-                    "cookies" -> parseAuthorization(message.payload.decodeToString())
-                    else -> return
-                }
-                publish(event)
-            }
-        })
         try {
+            val client = MqttAsyncClient(
+                "wss://mu.y.qq.com:443/ws/handshake",
+                UUID.randomUUID().toString(),
+                MemoryPersistence(),
+            ).also { activeClient = it }
+            client.setCallback(object : MqttCallback {
+                override fun disconnected(response: MqttDisconnectResponse) = connectionLost()
+                override fun mqttErrorOccurred(exception: MqttException) = connectionLost()
+                override fun deliveryComplete(token: IMqttToken) = Unit
+                override fun connectComplete(reconnect: Boolean, serverURI: String) = Unit
+                override fun authPacketArrived(reasonCode: Int, properties: MqttProperties) = Unit
+
+                override fun messageArrived(topic: String, message: MqttMessage) {
+                    if (topic != this@QqMusicQrSubscription.topic) return
+                    val type = message.properties?.userProperties?.firstOrNull { it.key == "type" }?.value
+                    val event = when (type) {
+                        "scanned" -> Event.Scanned
+                        "canceled" -> Event.Cancelled
+                        "timeout" -> Event.Expired
+                        "loginFailed" -> Event.Failed(ErrorKind.Unauthorized, "QQ 音乐扫码授权失败")
+                        "cookies" -> parseAuthorization(message.payload.decodeToString())
+                        else -> return
+                    }
+                    publish(event)
+                }
+            })
             for (attempt in 1..3) {
                 try {
                     client.connect(options).waitForCompletion(12_000)
@@ -104,18 +105,23 @@ internal class QqMusicQrSubscription(qrId: String) : AutoCloseable {
             if (subscription.reasonCodes.singleOrNull() !in setOf(0, 1, 2)) {
                 throw ApiException(ErrorKind.Server, userMessage = "QQ 音乐未接受二维码状态订阅")
             }
-        } catch (failure: MqttException) {
-            throw ApiException(ErrorKind.Network, userMessage = "无法连接 QQ 音乐扫码服务")
+        } catch (failure: ApiException) {
+            throw failure
+        } catch (failure: Exception) {
+            val detail = failure.message?.take(80).orEmpty()
+            val suffix = if (detail.isNotBlank()) "（$detail）" else ""
+            throw ApiException(ErrorKind.Network, userMessage = "无法连接 QQ 音乐扫码服务$suffix")
         }
     }
 
-    private fun parseAuthorization(payload: String): Event = runCatching {
+    internal fun parseAuthorization(payload: String): Event = runCatching {
         val data = ApiJson.parseToJsonElement(payload) as? JsonObject
         val cookies = data?.get("cookies") as? JsonObject
         fun value(name: String) = ((cookies?.get(name) as? JsonObject)?.get("value") as? JsonPrimitive)?.contentOrNull
         val musicId = value("qqmusic_uin")?.toLongOrNull()?.takeIf { it > 0 }
         val token = value("qqmusic_key")?.takeIf { it.isNotBlank() }
-        if (musicId != null && token != null) Event.Authorized(musicId, token) else null
+        val qrCodeId = value("qrcode_id").orEmpty()
+        if (musicId != null && token != null) Event.Authorized(musicId, token, qrCodeId) else null
     }.getOrNull() ?: Event.Failed(ErrorKind.Parse, "QQ 音乐扫码结果缺少授权信息")
 
     private fun connectionLost() {
@@ -128,6 +134,8 @@ internal class QqMusicQrSubscription(qrId: String) : AutoCloseable {
 
     override fun close() {
         connected = false
+        val client = activeClient ?: return
+        activeClient = null
         runCatching { if (client.isConnected) client.disconnectForcibly(0, 500, false) }
         runCatching { client.close(true) }
     }

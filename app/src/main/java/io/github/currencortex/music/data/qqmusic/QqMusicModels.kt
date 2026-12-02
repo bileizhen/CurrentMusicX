@@ -15,6 +15,7 @@ data class QqHomeSnapshot(
     val recent: QqListeningRankPage? = null,
     val complete: Boolean = false,
 )
+data class QqPhoneCodeResult(val sent: Boolean, val securityUrl: String = "", val message: String = "")
 data class QqLoginChannel(val id: String)
 data class QqLoginCapabilities(
     val configured: Boolean = false,
@@ -24,11 +25,19 @@ data class QqLoginCapabilities(
 ) {
     val availableChannels: List<QqLoginChannel>
         get() = if (configured) channels.filter { it.id in SUPPORTED_CHANNELS } else emptyList()
+    val supportsQrLogin: Boolean
+        get() = listOf("auth.getQrKey", "auth.createQr", "auth.checkQr").all { features[it] != false }
+    val supportsPhoneLogin: Boolean
+        get() = features["auth.phoneLogin"] != false && availableChannels.any { it.id == "phone" }
+    val usableChannels: List<QqLoginChannel>
+        get() = availableChannels.filter { channel ->
+            if (channel.id == "phone") features["auth.phoneLogin"] != false else supportsQrLogin
+        }
     val defaultChannelId: String?
-        get() = availableChannels.firstOrNull()?.id
+        get() = usableChannels.firstOrNull()?.id
 
     private companion object {
-        val SUPPORTED_CHANNELS = setOf("qq", "qqmusic", "wechat")
+        val SUPPORTED_CHANNELS = setOf("phone", "qq", "qqmusic", "wechat")
     }
 }
 data class QqMusicCategorySort(val id: Int, val name: String)

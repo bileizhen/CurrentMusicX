@@ -1,13 +1,19 @@
 package io.github.currencortex.music.feature.qqmusic
 
 import android.graphics.BitmapFactory
+import android.os.SystemClock
 import android.util.Base64
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -17,9 +23,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.github.currencortex.music.AppContainer
@@ -30,6 +39,7 @@ import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import kotlinx.coroutines.*
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.currencortex.music.feature.binding.BindingAction
 
@@ -56,11 +66,21 @@ import io.github.currencortex.music.feature.binding.BindingAction
     var notice by remember { mutableStateOf<String?>(null) }
     var statusChecked by remember { mutableStateOf(false) }
     var vipLevel by remember { mutableStateOf("") }
+    var phoneNumber by rememberSaveable { mutableStateOf("") }
+    var smsCode by remember { mutableStateOf("") }
+    var codeUntil by remember { mutableLongStateOf(0L) }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    var securityUrl by remember { mutableStateOf<String?>(null) }
+    var showSecurityWebView by remember { mutableStateOf(false) }
     val canLogin = repository.directMode
-    val qrSupported = capabilities?.let { value ->
-        listOf("auth.getQrKey", "auth.createQr", "auth.checkQr").all { value.features[it] != false }
-    } == true
-    val availableChannels = if (qrSupported) capabilities?.availableChannels.orEmpty() else emptyList()
+    val availableChannels = capabilities?.usableChannels.orEmpty()
+    LaunchedEffect(codeUntil) {
+        now = SystemClock.elapsedRealtime()
+        while (now < codeUntil) {
+            delay(1_000)
+            now = SystemClock.elapsedRealtime()
+        }
+    }
     fun action(success: String? = null, block: suspend () -> Unit) {
         if (busy) return
         busy = true
@@ -80,7 +100,7 @@ import io.github.currencortex.music.feature.binding.BindingAction
         when (val result = appResult { repository.channels() }) {
             is AppResult.Success -> {
                 capabilities = result.value
-                val available = result.value.availableChannels
+                val available = result.value.usableChannels
                 if (available.none { it.id == channel }) channel = result.value.defaultChannelId.orEmpty()
                 if (channel.isBlank()) loginRequested = false
             }
@@ -117,8 +137,8 @@ import io.github.currencortex.music.feature.binding.BindingAction
     // Keep the QR session alive while the user briefly switches to the scanner app.
     LaunchedEffect(pageActive, canLogin, revision, settings.server, generation, channel, loginRequested) {
         qrImage = ""
-        if (!loginRequested) qrStatus = ""
-        if (!canLogin || !pageActive || !loginRequested || channel.isBlank()) return@LaunchedEffect
+        if (!loginRequested || channel == "phone") qrStatus = ""
+        if (!canLogin || !pageActive || !loginRequested || channel.isBlank() || channel == "phone") return@LaunchedEffect
         var key: String? = null
         try {
             error = null
@@ -127,8 +147,12 @@ import io.github.currencortex.music.feature.binding.BindingAction
                 val current = repository.qrKey(channel)
                 key = current
                 qrImage = repository.qrImage(current)
-                val scanHint = if (channel == "qqmusic") "请用 QQ 音乐 App 扫码并确认登录"
-                    else "请用手机 ${channelLabel(channel)} App 扫码并确认登录"
+                val scanHint = when (channel) {
+                    "qqmusic" -> "请用 QQ 音乐 App 扫码并确认登录"
+                    "qq" -> "请用手机 QQ App 扫码并确认登录"
+                    "wechat" -> "请用微信 App 扫码并确认登录"
+                    else -> "请使用对应 App 扫码并确认登录"
+                }
                 qrStatus = scanHint
                 val terminalStatus = withTimeoutOrNull(180_000) {
                     var status: Int
@@ -249,7 +273,7 @@ import io.github.currencortex.music.feature.binding.BindingAction
                             availableChannels.isEmpty() -> SettingsHint(
                                 if (capabilities?.configured == false)
                                     "当前服务器未配置 QQ 音乐登录，请联系服务管理员。"
-                                else "当前服务器没有可用的扫码登录方式，请联系服务管理员。",
+                                else "当前服务器没有可用的登录方式，请联系服务管理员。",
                                 error = true,
                             )
                             else -> {
@@ -257,24 +281,125 @@ import io.github.currencortex.music.feature.binding.BindingAction
                                     MusicCategoryTabs(
                                         availableChannels.map { it.id to channelLabel(it.id) },
                                         channel,
-                                        { channel = it; generation++ },
+                                        { selected ->
+                                            channel = selected
+                                            error = null
+                                            notice = null
+                                            securityUrl = null
+                                            if (selected != "phone" && loginRequested) generation++
+                                        },
                                         "qq_login_channel",
                                     )
                                 }
-                                if (!loginRequested) GlassActionButton(
-                                    "获取登录二维码",
-                                    { loginRequested = true; generation++ },
-                                    primary = true,
-                                    enabled = channel.isNotBlank(),
-                                )
-                                bitmap?.let {
-                                    Image(it.asImageBitmap(), "QQ 音乐登录二维码", Modifier.size(232.dp).testTag("qq_login_qr"))
+                                if (channel == "phone") {
+                                    val phoneDigits = phoneNumber.filter(Char::isDigit)
+                                    val canSendCode = phoneDigits.length >= 6 && !busy && now >= codeUntil
+                                    val canSubmitPhone = phoneDigits.length >= 6 && smsCode.length >= 4 && !busy
+                                    fun submitPhoneLogin() {
+                                        if (!canSubmitPhone) return
+                                        action("QQ 音乐登录成功") {
+                                            repository.loginWithPhone(phoneNumber, smsCode)
+                                            smsCode = ""
+                                            loginRequested = false
+                                            securityUrl = null
+                                        }
+                                    }
+                                    Text(
+                                        "使用已绑定 QQ 或微信的手机号验证码登录。",
+                                        fontSize = 13.sp,
+                                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                                    )
+                                    TextField(
+                                        phoneNumber,
+                                        {
+                                            phoneNumber = it.filter { ch -> ch in '0'..'9' || ch == '+' || ch == ' ' || ch == '-' }.take(20)
+                                            error = null
+                                        },
+                                        label = "手机号",
+                                        singleLine = true,
+                                        enabled = !busy,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone, imeAction = ImeAction.Next),
+                                        modifier = Modifier.fillMaxWidth().testTag("qq_phone_input"),
+                                    )
+                                    TextField(
+                                        smsCode,
+                                        {
+                                            smsCode = it.filter { ch -> ch in '0'..'9' }.take(6)
+                                            error = null
+                                        },
+                                        label = "短信验证码",
+                                        singleLine = true,
+                                        enabled = !busy,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { submitPhoneLogin() }),
+                                        modifier = Modifier.fillMaxWidth().testTag("qq_phone_code_input"),
+                                    )
+                                    GlassActionButton(
+                                        if (codeUntil > now) "${(codeUntil - now + 999) / 1000}s 后重发" else "获取验证码",
+                                        {
+                                            if (!canSendCode) return@GlassActionButton
+                                            busy = true
+                                            error = null
+                                            notice = null
+                                            scope.launch {
+                                                try {
+                                                    when (val result = appResult { repository.sendPhoneCode(phoneNumber) }) {
+                                                        is AppResult.Success -> when {
+                                                            result.value.sent -> {
+                                                                codeUntil = SystemClock.elapsedRealtime() + 60_000
+                                                                securityUrl = null
+                                                                notice = "验证码已发送，请注意查收"
+                                                            }
+                                                            result.value.securityUrl.isNotBlank() -> {
+                                                                securityUrl = result.value.securityUrl
+                                                                showSecurityWebView = true
+                                                                notice = result.value.message.ifBlank { "请完成安全验证后重新获取验证码" }
+                                                            }
+                                                            else -> error = result.value.message.ifBlank { "验证码发送失败，请重试" }
+                                                        }
+                                                        is AppResult.Failure -> error = result.message
+                                                    }
+                                                } finally {
+                                                    busy = false
+                                                }
+                                            }
+                                        },
+                                        Modifier.fillMaxWidth().testTag("qq_phone_send_code"),
+                                        enabled = canSendCode,
+                                    )
+                                    if (!securityUrl.isNullOrBlank()) {
+                                        BindingAction(
+                                            "前往安全验证",
+                                            { showSecurityWebView = true },
+                                            Modifier.fillMaxWidth().testTag("qq_phone_security_verify"),
+                                            enabled = !busy,
+                                            fillWidth = true,
+                                        )
+                                    }
+                                    GlassActionButton(
+                                        "登录 QQ 音乐",
+                                        ::submitPhoneLogin,
+                                        Modifier.fillMaxWidth().testTag("qq_phone_submit"),
+                                        primary = true,
+                                        enabled = canSubmitPhone,
+                                    )
+                                    SettingsHint("手机号需已在 QQ 音乐 App 绑定 QQ 或微信账号；登录凭证仅保存在本机。")
+                                } else {
+                                    if (!loginRequested) GlassActionButton(
+                                        "获取登录二维码",
+                                        { loginRequested = true; generation++ },
+                                        primary = true,
+                                        enabled = channel.isNotBlank(),
+                                    )
+                                    bitmap?.let {
+                                        Image(it.asImageBitmap(), "QQ 音乐登录二维码", Modifier.size(232.dp).testTag("qq_login_qr"))
+                                    }
+                                    if (bitmap == null && qrImage.isNotBlank() && !qrImage.startsWith("data:"))
+                                        AsyncImage(qrImage, "QQ 音乐登录二维码", Modifier.size(232.dp))
+                                    if (qrStatus.isNotBlank()) Text(qrStatus, fontSize = 14.sp)
+                                    if (loginRequested) MusicTextAction("重新获取二维码", { generation++ })
+                                    SettingsHint("扫码授权只保存在本机，播放与收藏直接使用你自己的 QQ 音乐权限。")
                                 }
-                                if (bitmap == null && qrImage.isNotBlank() && !qrImage.startsWith("data:"))
-                                    AsyncImage(qrImage, "QQ 音乐登录二维码", Modifier.size(232.dp))
-                                if (qrStatus.isNotBlank()) Text(qrStatus, fontSize = 14.sp)
-                                if (loginRequested) MusicTextAction("重新获取二维码", { generation++ })
-                                SettingsHint("扫码授权只保存在本机，播放与收藏直接使用你自己的 QQ 音乐权限。")
                             }
                         }
                     }
@@ -283,8 +408,38 @@ import io.github.currencortex.music.feature.binding.BindingAction
             item { SettingsHint("切换音乐平台会保留两边的账号与收藏。QQ 音乐会员及地区限制以账号实际权限为准。") }
         }
     }
+    if (showSecurityWebView && !securityUrl.isNullOrBlank()) {
+        val targetUrl = securityUrl.orEmpty()
+        MusicDialog("安全验证", { showSecurityWebView = false }, alignContent = false) {
+            AndroidView(
+                factory = { context ->
+                    WebView(context).apply {
+                        getSettings().javaScriptEnabled = true
+                        getSettings().domStorageEnabled = true
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val scheme = request?.url?.scheme?.lowercase()
+                                if (scheme == "qqmusic") {
+                                    showSecurityWebView = false
+                                    notice = "安全验证已返回，请重新点击「获取验证码」"
+                                    return true
+                                }
+                                return scheme != "https" && scheme != "http"
+                            }
+                        }
+                        if (targetUrl.startsWith("https://") || targetUrl.startsWith("http://")) {
+                            loadUrl(targetUrl)
+                        }
+                    }
+                },
+                onRelease = { it.destroy() },
+                modifier = Modifier.fillMaxWidth().height(360.dp),
+            )
+            MusicTextAction("已完成验证，重新获取验证码", { showSecurityWebView = false })
+        }
+    }
     if (confirmLogout) MusicDialog("退出 QQ 音乐？", { confirmLogout = false }) {
-        Text("下次使用个人音乐库时需要重新扫码登录。")
+        Text("下次使用个人音乐库时需要重新登录。")
         MusicTextAction("退出登录", {
             confirmLogout = false
             loginRequested = false
@@ -294,8 +449,9 @@ import io.github.currencortex.music.feature.binding.BindingAction
 }
 
 private fun channelLabel(channel: String): String = when (channel) {
-    "qq" -> "QQ"
-    "wechat" -> "微信"
-    "qqmusic" -> "QQ 音乐"
+    "phone" -> "手机号"
+    "qq" -> "QQ 扫码"
+    "wechat" -> "微信扫码"
+    "qqmusic" -> "QQ 音乐扫码"
     else -> channel
 }
