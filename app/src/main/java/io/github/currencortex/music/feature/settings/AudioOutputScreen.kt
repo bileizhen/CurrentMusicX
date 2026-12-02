@@ -29,6 +29,7 @@ import io.github.currencortex.music.core.media.outputLabel
 import io.github.currencortex.music.data.settings.AudioOutputSettings
 import io.github.currencortex.music.data.settings.AudioOutputMode
 import io.github.currencortex.music.data.settings.AudioBufferPolicy
+import io.github.currencortex.music.data.settings.UsbVolumeMode
 import io.github.currencortex.music.core.media.engine.BitPerfectEvidence
 import io.github.currencortex.music.ui.component.*
 import kotlinx.coroutines.Dispatchers
@@ -82,8 +83,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         AudioOutputMode.AAUDIO to "固定 AAudio，原生低延迟输出",
         AudioOutputMode.OBOE to "自动选择 AAudio 或 OpenSL ES",
         AudioOutputMode.DIRECT to "PCM 16 bit，按音源采样率请求 AAudio 独占，跳过音效与重采样",
-        AudioOutputMode.BIT_PERFECT to "Android 14+ 与兼容 USB DAC，保留解码后的 PCM 位深、采样率和声道",
-        AudioOutputMode.NETEASE_USB to "内置 USB Host 驱动，需授权独占设备；实验性输出"
+        AudioOutputMode.BIT_PERFECT to "Android 14+ 与兼容 USB / 内置 DAC，保留解码后的 PCM 位深、采样率和声道",
+        AudioOutputMode.NETEASE_USB to "USB Host 独占与手机内置 3.5mm / 4.4mm DAC 直连；不回退混音"
     )
     var capabilitiesOpen by remember { mutableStateOf(false) }
     SettingsPage("音频输出", "audio_output_settings") {
@@ -92,6 +93,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 SettingsOption("output_mode_${mode.name}", mode.label, settings.mode == mode,
                     summary = modeDescriptions.getValue(mode), onSelect = { save { container.audioOutput.setMode(mode) } })
             }, Modifier.testTag("output_mode"))
+            if (settings.mode == AudioOutputMode.NETEASE_USB) {
+                SettingsDivider()
+                SettingsOptionsRow("USB 音量模式", settings.usbVolumeMode.label, UsbVolumeMode.entries.map { volumeMode ->
+                    SettingsOption(
+                        "usb_volume_mode_${volumeMode.name}",
+                        volumeMode.label,
+                        settings.usbVolumeMode == volumeMode,
+                        summary = when (volumeMode) {
+                            UsbVolumeMode.AUTO_HARDWARE -> "优先使用 DAC 硬件音量调节，保持 PCM 零衰减；无硬件音量时回退系统媒体音量"
+                            UsbVolumeMode.FIXED_FULL_SCALE -> "始终输出满幅未衰减 PCM（仅由 DAC 或外接耳放控制音量）"
+                        },
+                        onSelect = { save { container.audioOutput.setUsbVolumeMode(volumeMode) } },
+                    )
+                }, Modifier.testTag("usb_volume_mode"))
+            }
             SettingsDivider()
             SettingsPreference("运行状态", outputStatus, Modifier.testTag("output_status"))
             diagnostics.fallbackReason?.let { reason ->
@@ -101,7 +117,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 })
             }
             if (settings.mode == AudioOutputMode.BIT_PERFECT)
-                SettingsHint(bitPerfectDevices ?: "正在读取 USB 逐位输出能力…", Modifier.testTag("bit_perfect_capability"))
+                SettingsHint(bitPerfectDevices ?: "正在读取 DAC 逐位输出能力…", Modifier.testTag("bit_perfect_capability"))
         } }
         item("format") { SettingsSection("音频格式", MusicIcons.File) {
             SettingsOptionsRow("输出采样率", if (settings.mode.bypassProcessing || settings.sampleRate == 0) "跟随音源" else "${settings.sampleRate} Hz",
@@ -124,7 +140,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SettingsListHeader("输出设备",
                     marginStartType = io.github.suqi8.coui.kmp.preference.PreferenceCategoryMarginStartType.Small)
-                NeteaseUsbOutputSettings(settings) { key -> save { container.audioOutput.setUsbDevice(key) } }
+                NeteaseUsbOutputSettings(
+                    settings = settings,
+                    audioDevices = devices,
+                    select = { key -> save { container.audioOutput.setUsbDevice(key) } },
+                    onRetry = { container.audioOutputRetry.tryEmit(Unit) },
+                )
             }
         } else item("device") { SettingsSection("输出设备", MusicIcons.Device) {
             SettingsOptionsRow("首选设备", selectedDevice?.outputLabel() ?: if (settings.deviceKey.isEmpty()) "跟随系统" else "设备未连接",
@@ -157,6 +178,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     BitPerfectEvidence.INACTIVE -> "未启用"
                     BitPerfectEvidence.REQUESTED -> "已请求，等待验证"
                     BitPerfectEvidence.ANDROID_CONFIGURATION_VERIFIED -> "Android 路由与格式配置已核实，最终硬件未验证"
+                    BitPerfectEvidence.USB_HOST_BIT_EXACT -> "USB Host 逐位直出已启用（物理 DAC 时钟未实测）"
+                    BitPerfectEvidence.BUILTIN_DAC_DIRECT -> "手机内置 DAC 直连已启用（物理 DAC 时钟未实测）"
                     BitPerfectEvidence.UNVERIFIED -> "无法验证"
                     BitPerfectEvidence.FALLBACK -> "已回退标准路径"
                 },

@@ -21,18 +21,46 @@ internal class BitPerfectAudioSink(normal: AudioSink, private val settings: () -
     private val open: (Format, AudioAttributes, Clock) -> BitPerfectStream,
 ) : ForwardingAudioSink(normal) {
     constructor(context: Context, normal: AudioSink, settings: () -> AudioOutputSettings, report: (String) -> Unit,
-        diagnostics: io.github.currencortex.music.core.media.engine.AudioDiagnostics? = null, primary: () -> Boolean = { true }) :
+        diagnostics: io.github.currencortex.music.core.media.engine.AudioDiagnostics? = null, primary: () -> Boolean = { true },
+        sourceBits: () -> Int = { 16 }) :
         this(normal, settings, report, { format, attributes, clock ->
-            if (settings().mode == AudioOutputMode.NETEASE_USB) {
-                val usb = NeteaseUsbStream.open(context, format, settings()) { message -> runCatching { report(message) }; Unit }
-                if (diagnostics == null) usb else io.github.currencortex.music.core.media.engine.UsbDiagnosticStream(usb, diagnostics, primary)
+            val current = settings()
+            if (current.mode == AudioOutputMode.NETEASE_USB) {
+                val usbKey = current.usbDeviceKey
+                val manager = context.getSystemService(android.media.AudioManager::class.java)
+                val useBuiltin = when {
+                    usbKey.startsWith(BUILTIN_DAC_KEY_PREFIX) -> true
+                    usbKey.isNotEmpty() -> false
+                    NeteaseUsbDevices.devices(context).isNotEmpty() -> false
+                    manager.builtInDacOutputs(0).isNotEmpty() -> true
+                    else -> throw BitPerfectFailure(
+                        BitPerfectFailureCode.USB_MISSING,
+                        "未连接 USB DAC 或手机内置 DAC（3.5mm / 4.4mm 有线耳机）",
+                    )
+                }
+                if (useBuiltin) {
+                    BuiltinDacStream.open(
+                        context = context,
+                        format = format,
+                        sourceBits = sourceBits(),
+                        settings = current,
+                        mediaAttributes = attributes,
+                        clock = clock,
+                        report = { message -> runCatching { report(message) }; Unit },
+                        diagnostics = diagnostics,
+                        primary = primary,
+                    )
+                } else {
+                    val usb = NeteaseUsbStream.open(context, format, sourceBits(), current) { message -> runCatching { report(message) }; Unit }
+                    if (diagnostics == null) usb else io.github.currencortex.music.core.media.engine.UsbDiagnosticStream(usb, diagnostics, primary)
+                }
             }
             else if (Build.VERSION.SDK_INT >= 34)
-                AndroidBitPerfectStream.open(context, format, settings(), attributes, clock, report, diagnostics, primary)
+                AndroidBitPerfectStream.open(context, format, current, attributes, clock, report, diagnostics, primary)
             else throw BitPerfectFailure(BitPerfectFailureCode.ANDROID_VERSION, "Bit-perfect 需要 Android API 34 或更新版本")
         })
     private fun selected() = settings().mode.rawPcm
-    private val label get() = if (settings().mode == AudioOutputMode.NETEASE_USB) "USB 独占（网易云）" else "Bit-perfect"
+    private val label get() = settings().mode.label
     private var active = false
     private var usbVolume = false
     private var format = Format.Builder().build()
@@ -114,9 +142,11 @@ internal class BitPerfectAudioSink(normal: AudioSink, private val settings: () -
                 override fun onUnderrun() { listener?.onUnderrun(0, 0, 0) }
                 override fun onReleased() = Unit
             })
-            if (usbVolume) stream!!.output.setVolume(volume)
-            if (playing && (usbVolume || volume == 1f)) stream!!.output.play()
-            else if (!usbVolume && volume != 1f) report("$label 已暂停：静音或音频焦点衰减；请使用 DAC 调节音量")
+            val canScaleVolume = stream!!.supportsPlayerVolume
+            usbVolume = canScaleVolume
+            if (canScaleVolume) stream!!.output.setVolume(volume)
+            if (playing && (canScaleVolume || volume == 1f)) stream!!.output.play()
+            else if (!canScaleVolume && volume != 1f) report("$label 已暂停：静音或音频焦点衰减；请使用 DAC 调节音量")
         } catch (error: Exception) { releaseRaw(); fail(error) }
     }
     private fun drain() {
@@ -184,14 +214,21 @@ internal class BitPerfectAudioSink(normal: AudioSink, private val settings: () -
         pending.hasRemaining() || (stream != null && (stream!!.output.positionUs.coerceAtLeast(0) < durationUs()))
     override fun isEnded() = if (!active) super.isEnded() else ending && !hasPendingData()
     override fun handleDiscontinuity() { if (active) discontinuity = true else super.handleDiscontinuity() }
-    override fun play() { playing = true; if (active) { if (usbVolume || volume == 1f) stream?.output?.play() } else super.play() }
+    override fun play() {
+        playing = true
+        if (active) {
+            val s = stream
+            if (s == null || s.supportsPlayerVolume || volume == 1f) s?.output?.play()
+        } else super.play()
+    }
     override fun pause() { playing = false; if (active) stream?.output?.pause() else super.pause() }
     override fun setVolume(volume: Float) {
         this.volume = volume
         if (!active) { super.setVolume(volume); return }
-        if (usbVolume) { stream?.output?.setVolume(volume); return }
-        if (volume != 1f) { stream?.output?.pause(); report("$label 已暂停：静音或音频焦点衰减；请使用 DAC 调节音量") }
-        else if (playing) stream?.output?.play()
+        val s = stream ?: return
+        if (s.supportsPlayerVolume) { s.output.setVolume(volume); return }
+        if (volume != 1f) { s.output.pause(); report("$label 已暂停：静音或音频焦点衰减；请使用 DAC 调节音量") }
+        else if (playing) s.output.play()
     }
     override fun setPlaybackParameters(parameters: PlaybackParameters) { super.setPlaybackParameters(if (selected()) PlaybackParameters.DEFAULT else parameters) }
     override fun getPlaybackParameters() = if (active || selected()) PlaybackParameters.DEFAULT else super.getPlaybackParameters()

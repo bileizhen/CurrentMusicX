@@ -6,7 +6,11 @@ import android.os.Build
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.logging.LogRedactor
 import io.github.currencortex.music.core.media.CurrentMusicAudioDiagnostics
+import io.github.currencortex.music.core.media.inspectBuiltInDac
+import io.github.currencortex.music.core.media.isExclusiveDacCandidate
+import io.github.currencortex.music.core.media.isWiredBuiltInDac
 import io.github.currencortex.music.core.media.outputKey
+import io.github.currencortex.music.core.media.outputLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -21,7 +25,7 @@ internal suspend fun audioOutputDiagnosticReport(container: AppContainer, usbCap
             deviceKey = container.audioOutput.state.value.deviceKey,
         )
         val nativeSnapshot = CurrentMusicAudioDiagnostics.fullSnapshot()
-        LogRedactor.redact("$structured\nUSB 系统能力查询:\n$capability\n\n完整原生诊断:\n$nativeSnapshot")
+        LogRedactor.redact("$structured\nDAC 系统能力查询:\n$capability\n\n完整原生诊断:\n$nativeSnapshot")
     }
 
 internal fun audioOutputUsbCapabilities(
@@ -29,13 +33,20 @@ internal fun audioOutputUsbCapabilities(
     deviceKey: String,
     devices: List<AudioDeviceInfo>? = null,
 ): String {
-    if (Build.VERSION.SDK_INT < 34) return "当前系统低于 Android 14，无法启用 Bit-perfect"
-    if (manager == null) return "系统未提供 AudioManager，无法查询 USB DAC 能力"
+    if (manager == null) return "系统未提供 AudioManager，无法查询 DAC 能力"
 
-    val usbDevices = (devices ?: manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()).filter { device ->
-        (device.type == AudioDeviceInfo.TYPE_USB_DEVICE || device.type == AudioDeviceInfo.TYPE_USB_HEADSET) &&
-            (deviceKey.isEmpty() || device.outputKey() == deviceKey)
+    val dacDevices = (devices ?: manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()).filter { device ->
+        device.isExclusiveDacCandidate() && (deviceKey.isEmpty() || device.outputKey() == deviceKey)
     }
-    if (usbDevices.isEmpty()) return "当前未连接或未选择 USB DAC"
-    return usbDevices.joinToString("\n") { CurrentMusicAudioDiagnostics.capabilities(manager, it) }
+    if (dacDevices.isEmpty()) return "当前未连接或未选择 USB / 内置 DAC"
+
+    return dacDevices.joinToString("\n") { device ->
+        val builtInSummary = if (device.isWiredBuiltInDac()) "\n" + inspectBuiltInDac(manager, device).summary else ""
+        if (Build.VERSION.SDK_INT >= 34) {
+            CurrentMusicAudioDiagnostics.capabilities(manager, device) + builtInSummary
+        } else {
+            val rates = if (device.sampleRates.isEmpty()) "未限定采样率" else device.sampleRates.sorted().joinToString("/") { "${it}Hz" }
+            "${device.outputLabel()}（API ${Build.VERSION.SDK_INT}）：$rates$builtInSummary"
+        }
+    }
 }

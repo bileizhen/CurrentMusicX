@@ -11,7 +11,15 @@ data class AudioPcmFormat(val sampleRate: Int? = null, val encoding: Int? = null
     fun describe(): String = "${sampleRate?.let { "$it Hz" } ?: "采样率未知"} · ${bitDepth?.let { "$it bit" } ?: "位深未知"}" +
         (if (encoding == 4) " float" else "") + " · ${channels?.let { "$it ch" } ?: "声道未知"}"
 }
-enum class BitPerfectEvidence { INACTIVE, REQUESTED, ANDROID_CONFIGURATION_VERIFIED, UNVERIFIED, FALLBACK }
+enum class BitPerfectEvidence {
+    INACTIVE,
+    REQUESTED,
+    ANDROID_CONFIGURATION_VERIFIED,
+    USB_HOST_BIT_EXACT,
+    BUILTIN_DAC_DIRECT,
+    UNVERIFIED,
+    FALLBACK,
+}
 data class AudioDiagnosticsSnapshot(
     val requestedMode: AudioOutputMode = AudioOutputMode.AUDIO_TRACK,
     val backend: String? = null,

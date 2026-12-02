@@ -23,15 +23,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal interface BitPerfectStream : AutoCloseable {
     val output: AudioOutput
+    val supportsPlayerVolume: Boolean get() = false
     fun verify()
 }
 
 /** Uses only Android-advertised BIT_PERFECT formats; never substitutes the default mixer. */
 @androidx.annotation.RequiresApi(34)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-internal class AndroidBitPerfectStream private constructor(private val manager: AudioManager,
-    private val session: BitPerfectSession, private val native: AndroidBitPerfectPlatform,
-    override val output: AudioTrackAudioOutput) : BitPerfectStream {
+internal class AndroidBitPerfectStream private constructor(
+    private val manager: AudioManager,
+    private val session: BitPerfectSession,
+    private val native: AndroidBitPerfectPlatform,
+    override val output: AudioOutput,
+) : BitPerfectStream {
     private val track = native.createdTrack!!.track
     private val closed = AtomicBoolean(false)
     private val handler = Handler(Looper.getMainLooper())
@@ -42,17 +46,20 @@ internal class AndroidBitPerfectStream private constructor(private val manager: 
     private val devices = object : android.media.AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) {
             if (removed.any { it.id == session.device.id }) {
-                session.invalidate(BitPerfectFailureCode.DISCONNECTED, "USB 输出设备已断开")
+                session.invalidate(BitPerfectFailureCode.DISCONNECTED, "DAC 输出设备已断开")
                 close()
             }
         }
     }
+
     private fun verifyEvent() {
         if (closed.get()) return
         CurrentMusicAudioDiagnostics.record("routing/mixer callback targetId=${session.device.id} actualRoute=${track.routedDevice?.id ?: "unknown"}")
         try { session.verify(forcePolicyCheck = true) } catch (_: Exception) { close() }
     }
+
     override fun verify() = session.verify()
+
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { track.removeOnRoutingChangedListener(routing) }
@@ -64,44 +71,81 @@ internal class AndroidBitPerfectStream private constructor(private val manager: 
     companion object {
         private val ownership = Any()
         private var owner: AndroidBitPerfectStream? = null
-        fun open(context: Context, format: Format, settings: AudioOutputSettings, mediaAttributes: AudioAttributes,
-            clock: Clock, report: (String) -> Unit,
+
+        fun open(
+            context: Context,
+            format: Format,
+            settings: AudioOutputSettings,
+            mediaAttributes: AudioAttributes,
+            clock: Clock,
+            report: (String) -> Unit,
             diagnostics: io.github.currencortex.music.core.media.engine.AudioDiagnostics? = null,
-            primary: () -> Boolean = { true }): BitPerfectStream = synchronized(ownership) {
+            primary: () -> Boolean = { true },
+        ): BitPerfectStream = synchronized(ownership) {
             check(owner == null) { "已有 Bit-perfect 输出占用设备，请先停止另一段播放" }
             val manager = context.getSystemService(AudioManager::class.java)
             val native = AndroidBitPerfectPlatform(manager, mediaAttributes, format, clock)
             val mask = if (format.channelMask != Format.NO_VALUE) format.channelMask else Util.getAudioTrackChannelConfig(format.channelCount)
             val decoded = BitPerfectPcm(format.sampleRate, format.pcmEncoding, format.channelCount, mask)
-            val session = BitPerfectSession.open(native, decoded, settings.deviceKey,
-                { android.os.SystemClock.elapsedRealtime() }, CurrentMusicAudioDiagnostics::record, report) { actual ->
-                runCatching { if (primary()) diagnostics?.update { it.copy(
-                    output = io.github.currencortex.music.core.media.engine.AudioPcmFormat(actual.rate, actual.encoding, actual.channels),
-                    backend = "AudioTrack / Android Bit-perfect",
-                    bitPerfect = io.github.currencortex.music.core.media.engine.BitPerfectEvidence.ANDROID_CONFIGURATION_VERIFIED,
-                    formatEvidence = "Android API 已确认逐位配置和实际 USB 路由；最终 DAC 逐位透明度未验证",
-                    device = sessionDeviceLabel(native, settings.deviceKey)) } }
+            val session = BitPerfectSession.open(
+                native,
+                decoded,
+                settings.deviceKey,
+                { android.os.SystemClock.elapsedRealtime() },
+                CurrentMusicAudioDiagnostics::record,
+                report,
+            ) { actual ->
+                runCatching {
+                    if (primary()) diagnostics?.update {
+                        it.copy(
+                            output = io.github.currencortex.music.core.media.engine.AudioPcmFormat(actual.rate, actual.encoding, actual.channels),
+                            backend = "AudioTrack / Android Bit-perfect",
+                            bitPerfect = io.github.currencortex.music.core.media.engine.BitPerfectEvidence.ANDROID_CONFIGURATION_VERIFIED,
+                            formatEvidence = "Android API 已确认逐位配置和实际 DAC 路由；最终 DAC 逐位透明度未验证",
+                            device = sessionDeviceLabel(native, settings.deviceKey),
+                        )
+                    }
+                }
             }
-            val result = AndroidBitPerfectStream(manager, session, native, native.createdTrack!!.output)
+            val created = native.createdTrack!!
+            val baseOutput: AudioOutput = if (diagnostics == null) {
+                created.output
+            } else {
+                val actualFormat = session.mixer.format
+                val diagMask = if (actualFormat.positionMask != 0) actualFormat.positionMask else mask
+                val config = AudioOutputProvider.OutputConfig.Builder()
+                    .setEncoding(actualFormat.encoding)
+                    .setSampleRate(actualFormat.rate)
+                    .setChannelMask(diagMask)
+                    .setBufferSize(0)
+                    .setAudioAttributes(mediaAttributes)
+                    .build()
+                io.github.currencortex.music.core.media.engine.DiagnosticAudioOutput(
+                    created.output,
+                    config,
+                    diagnostics,
+                    primary,
+                    "AudioTrack / Android Bit-perfect",
+                ) { id ->
+                    manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }?.outputLabel()
+                }
+            }
+            val adaptedOutput: AudioOutput = if (session.mixer.format.encoding != format.pcmEncoding) {
+                CurrentMusicAudioDiagnostics.record(
+                    "bitPerfect.pcmWidening from=${format.pcmEncoding} to=${session.mixer.format.encoding} lossless=true",
+                )
+                PcmConvertingAudioOutput(baseOutput, format.pcmEncoding, session.mixer.format.encoding, format.channelCount)
+            } else {
+                baseOutput
+            }
+            val result = AndroidBitPerfectStream(manager, session, native, adaptedOutput)
             owner = result
             try {
-                result.track.addOnRoutingChangedListener(result.routing, result.handler)
+                created.track.addOnRoutingChangedListener(result.routing, result.handler)
                 manager.addOnPreferredMixerAttributesChangedListener(context.mainExecutor, result.changed)
                 manager.registerAudioDeviceCallback(result.devices, result.handler)
                 CurrentMusicAudioDiagnostics.record("callbacks=registered; no ordinary-mixer fallback")
-                if (diagnostics == null) result else {
-                    val config = AudioOutputProvider.OutputConfig.Builder().setEncoding(format.pcmEncoding)
-                        .setSampleRate(format.sampleRate).setChannelMask(mask).setBufferSize(0)
-                        .setAudioAttributes(mediaAttributes).build()
-                    object : BitPerfectStream {
-                        override val output = io.github.currencortex.music.core.media.engine.DiagnosticAudioOutput(result.output,
-                            config, diagnostics, primary, "AudioTrack / Android Bit-perfect") { id ->
-                            manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id == id }?.productName?.toString()
-                        }
-                        override fun verify() = result.verify()
-                        override fun close() = result.close()
-                    }
-                }
+                result
             } catch (e: Exception) {
                 session.invalidate(BitPerfectFailureCode.PLATFORM_ERROR, "注册音频路由监听失败（${e.javaClass.simpleName}）")
                 result.close()
@@ -111,32 +155,50 @@ internal class AndroidBitPerfectStream private constructor(private val manager: 
     }
 }
 
-private fun sessionDeviceLabel(platform: BitPerfectPlatform, key: String): String? =
-    platform.devices().firstOrNull { it.key == key || key.isEmpty() && (it.type == 11 || it.type == 22) }?.label
+private fun sessionDeviceLabel(platform: BitPerfectPlatform, key: String): String? {
+    val candidates = platform.devices()
+    return candidates.firstOrNull { it.key == key }?.label
+        ?: if (key.isEmpty()) candidates.firstOrNull()?.label else null
+}
 
 @androidx.annotation.RequiresApi(34)
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class AndroidBitPerfectPlatform(private val manager: AudioManager, private val media: AudioAttributes,
-    private val decoded: Format, private val clock: Clock) : BitPerfectPlatform {
+private class AndroidBitPerfectPlatform(
+    private val manager: AudioManager,
+    private val media: AudioAttributes,
+    private val decoded: Format,
+    private val clock: Clock,
+) : BitPerfectPlatform {
     private val attributes = media.audioAttributesV21.audioAttributes
     private val nativeDevices = mutableMapOf<Int, AudioDeviceInfo>()
     private var supported = emptyList<AudioMixerAttributes>()
     var createdTrack: AndroidBitPerfectTrack? = null
         private set
+
     override val sdk get() = Build.VERSION.SDK_INT
     override val usage get() = attributes.usage
+
     override fun devices(): List<BitPerfectDevice> = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-        .filter { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
-        .onEach { nativeDevices[it.id] = it }.map(CurrentMusicAudioDiagnostics::device)
+        .filter { it.isExclusiveDacCandidate() }
+        .onEach { nativeDevices[it.id] = it }
+        .map(CurrentMusicAudioDiagnostics::device)
+
     private fun nativeDevice(value: BitPerfectDevice) = requireNotNull(nativeDevices[value.id])
+
     override fun mixers(device: BitPerfectDevice): List<BitPerfectMixer> {
         supported = manager.getSupportedMixerAttributes(nativeDevice(device))
         return supported.mapIndexed { index, mixer -> mixer.snapshot(index) }
     }
+
     override fun setPreferred(device: BitPerfectDevice, mixer: BitPerfectMixer) =
         manager.setPreferredMixerAttributes(attributes, nativeDevice(device), supported[mixer.token])
-    override fun getPreferred(device: BitPerfectDevice) = manager.getPreferredMixerAttributes(attributes, nativeDevice(device))?.snapshot(-1)
-    override fun clearPreferred(device: BitPerfectDevice) = manager.clearPreferredMixerAttributes(attributes, nativeDevice(device))
+
+    override fun getPreferred(device: BitPerfectDevice) =
+        manager.getPreferredMixerAttributes(attributes, nativeDevice(device))?.snapshot(-1)
+
+    override fun clearPreferred(device: BitPerfectDevice) =
+        manager.clearPreferredMixerAttributes(attributes, nativeDevice(device))
+
     override fun createTrack(mixer: BitPerfectMixer): BitPerfectTrack {
         // Keep the exact HAL-returned AudioFormat, including its positional/index masks.
         val actualFormat = supported[mixer.token].format
@@ -162,8 +224,11 @@ private class AndroidBitPerfectPlatform(private val manager: AudioManager, priva
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class AndroidBitPerfectTrack(val track: AudioTrack, val output: AudioTrackAudioOutput,
-    private val devices: Map<Int, AudioDeviceInfo>) : BitPerfectTrack {
+private class AndroidBitPerfectTrack(
+    val track: AudioTrack,
+    val output: AudioTrackAudioOutput,
+    private val devices: Map<Int, AudioDeviceInfo>,
+) : BitPerfectTrack {
     override val initialized get() = track.state == AudioTrack.STATE_INITIALIZED
     override val format get() = track.format.snapshot()
     override val playing get() = track.playState == AudioTrack.PLAYSTATE_PLAYING

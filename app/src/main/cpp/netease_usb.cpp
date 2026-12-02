@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -54,6 +55,10 @@ struct Api {
     bool (*isOutput)(void*);
     std::vector<currentmusic_usb::StreamingInfo> (*infos)(void*);
     bool (*suggest)(void*, AudioFormat, AudioFormat&, int&, bool);
+    bool (*isSupportVolume)(void*);
+    bool (*setCurrentVolume)(void*, float);
+    bool (*setMute)(void*, bool);
+    void (*startFadeIn)(void*, unsigned);
     Api() {
         if (!library) throw std::runtime_error("[USB_DRIVER_LOAD] NetEase USB engine unavailable");
         try {
@@ -80,6 +85,10 @@ struct Api {
         LOAD(isOutput, "_ZN3Usb23AudioStreamingInterface8IsOutputEv");
         LOAD(infos, "_ZN3Usb23AudioStreamingInterface8GetInfosEv");
         LOAD(suggest, "_ZN3Usb15AudioDeviceImpl21GetSuggestAudioFormatENS_11AudioFormatERS1_Rib");
+        LOAD(isSupportVolume, "_ZN3Usb15AudioDeviceImpl22IsSupportVolumeControlEv");
+        LOAD(setCurrentVolume, "_ZN3Usb15AudioDeviceImpl16SetCurrentVolumeEf");
+        LOAD(setMute, "_ZN3Usb15AudioDeviceImpl7SetMuteEb");
+        LOAD(startFadeIn, "_ZN3Usb15AudioDeviceImpl11startFadeInEj");
 #undef LOAD
         } catch (...) { dlclose(library); throw; }
     }
@@ -89,6 +98,10 @@ struct Stream {
     void* manager = nullptr;
     std::shared_ptr<void> device;
     int fd = -1, rate = 0, frameBytes = 0;
+    bool hwVolume = false;
+    float lastVolume = -1.0f;
+    int wireBytes = 0;
+    int validBits = 0;
     int64_t bytes = 0, position = 0;
     std::chrono::steady_clock::time_point emptySince{};
     bool playing = false;
@@ -205,19 +218,28 @@ Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_checkAbi(JNIEnv* e
 extern "C" JNIEXPORT jboolean JNICALL
 Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_testFormatSelection(JNIEnv*, jobject) {
     using namespace currentmusic_usb;
-    StreamingInfo i;
-    i.channels = 2; i.validBits = 24; i.subslotBytes = 4; i.uacFormat = 1; i.rates = {44100, 48000, 192000};
-    if (!accepts(i, 192000, 2, 4, 24) || accepts(i, 192000, 2, 4, 32)) return false;
-    if (accepts(i, 96000, 2, 4, 24) || accepts(i, 192000, 1, 4, 24)) return false;
-    i.subslotBytes = 3;
-    if (accepts(i, 192000, 2, 4, 24)) return false;
-    i.subslotBytes = 4; i.uacFormat = 3;
-    if (accepts(i, 192000, 2, 4, 24)) return false;
-    i.uacFormat = 1;
-    auto wider = i; wider.validBits = 32;
-    if (select({i, wider}, 192000, 2, 4, 24) != 1 || select({i}, 192000, 2, 4, 32) != -1) return false;
-    auto lower = i; lower.rates = {48000};
-    if (select({lower, i}, 192000, 2, 4, 24) != 1) return false;
+    StreamingInfo i24_4;
+    i24_4.channels = 2; i24_4.validBits = 24; i24_4.subslotBytes = 4; i24_4.uacFormat = 1; i24_4.rates = {44100, 48000, 192000, 384000};
+    if (!accepts(i24_4, 192000, 2, 4, 24) || accepts(i24_4, 192000, 2, 4, 32)) return false;
+    if (accepts(i24_4, 96000, 2, 4, 24) || accepts(i24_4, 192000, 1, 4, 24)) return false;
+    if (!acceptsLossless(i24_4, 384000, 2, 24) || !acceptsLossless(i24_4, 384000, 2, 16)) return false;
+
+    StreamingInfo i24_3 = i24_4;
+    i24_3.subslotBytes = 3;
+    if (!acceptsLossless(i24_3, 192000, 2, 24) || acceptsLossless(i24_3, 192000, 2, 32)) return false;
+    if (selectBest({i24_3, i24_4}, 192000, 2, 24) != 1) return false;
+    if (selectBest({i24_3}, 192000, 2, 24) != 0) return false;
+
+    StreamingInfo i16_2 = i24_4;
+    i16_2.validBits = 16; i16_2.subslotBytes = 2;
+    if (selectBest({i24_4, i16_2}, 192000, 2, 16) != 1) return false;
+    if (selectBest({i24_4}, 192000, 2, 16) != 0) return false;
+
+    auto wider32 = i24_4; wider32.validBits = 32;
+    if (select({i24_4, wider32}, 192000, 2, 4, 24) != 1 || select({i24_4}, 192000, 2, 4, 32) != -1) return false;
+    if (selectBest({i24_4, wider32}, 384000, 2, 32) != 1 || selectBest({i24_4}, 384000, 2, 32) != -1) return false;
+    auto lower = i24_4; lower.rates = {48000};
+    if (select({lower, i24_4}, 192000, 2, 4, 24) != 1) return false;
     return true;
 }
 extern "C" JNIEXPORT jboolean JNICALL
@@ -239,15 +261,17 @@ Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_testWritePolicy(JN
 }
 #endif
 extern "C" JNIEXPORT jlong JNICALL
-Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_open(JNIEnv* env, jobject, jint fd, jint rate, jint channels, jint encoding, jint sourceBits) {
+Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_open(JNIEnv* env, jobject, jint fd, jint rate, jint channels,
+    jint sourceBits, jfloat initialVolume, jboolean disableFadeIn, jintArray outNegotiated) {
     std::lock_guard<std::mutex> lock(mutex);
     try {
         diagnostics.clear();
-        record("usbHost.adapter=ncm-usb-v4-high-rate-write-retry");
+        record("usbHost.adapter=ncm-usb-v5-hwvol-nofade-3byte-384k");
         if (active) throw std::runtime_error("[USB_BUSY] another exclusive stream owns the DAC");
-        if (fd < 0 || rate < 8000 || rate > 192000 || channels < 1 || channels > 2 || (encoding != 2 && encoding != 22) ||
-            (sourceBits != 16 && sourceBits != 24 && sourceBits != 32) || sourceBits > (encoding == 2 ? 16 : 32))
-            throw std::runtime_error("[USB_PCM] this pinned adapter accepts only native 16/32-bit integer PCM, mono/stereo, 8-192 kHz");
+        if (fd < 0 || rate < 8000 || rate > 384000 || channels < 1 || channels > 2 ||
+            (sourceBits != 16 && sourceBits != 24 && sourceBits != 32) ||
+            !outNegotiated || env->GetArrayLength(outNegotiated) < 4)
+            throw std::runtime_error("[USB_PCM] this pinned adapter accepts only 16/24/32-bit integer PCM, mono/stereo, 8-384 kHz");
         auto next = std::make_unique<Stream>();
         next->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
         if (next->fd < 0) throw std::runtime_error("[USB_FD] could not retain authorized USB descriptor");
@@ -257,27 +281,40 @@ Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_open(JNIEnv* env, 
         a.use(next->manager, next->fd);
         next->device = a.create(next->manager, next->fd);
         if (!next->device) throw std::runtime_error("[USB_OPEN] engine could not open the authorized USB device");
-        AudioFormat format{uint8_t(channels), uint8_t(encoding == 2 ? 16 : 32), 0, uint32_t(rate), uint32_t(encoding == 2 ? 1 : 2)};
         const auto all = candidates(next->device.get());
-        int shortcutIndex = -1;
-        const bool shortcut = a.supports(next->device.get(), format, shortcutIndex);
-        record("usbHost.shortcut.accepted=" + std::to_string(shortcut) + " index=" + std::to_string(shortcutIndex));
-        const int index = currentmusic_usb::select(all, rate, channels, encoding == 2 ? 2 : 4, sourceBits);
+        const int index = currentmusic_usb::selectBest(all, rate, channels, sourceBits);
         if (index < 0) {
+            AudioFormat probeFormat{uint8_t(channels), uint8_t(sourceBits <= 16 ? 16 : 32), 0, uint32_t(rate), uint32_t(sourceBits <= 16 ? 1 : 2)};
             AudioFormat suggested{}; int suggestedIndex = -1;
-            if (a.suggest(next->device.get(), format, suggested, suggestedIndex, false)) {
+            if (a.suggest(next->device.get(), probeFormat, suggested, suggestedIndex, false)) {
                 record("usbHost.suggestion=index=" + std::to_string(suggestedIndex) + " rate=" + std::to_string(suggested.rate) +
                     " channels=" + std::to_string(suggested.channels) + " bits=" + std::to_string(suggested.bits) + " applied=false");
             }
-            throw std::runtime_error("[USB_FORMAT] USB candidates do not preserve requested rate, channels, sample precision and container; see supported configurations in diagnostics");
+            throw std::runtime_error("[USB_FORMAT] USB candidates do not preserve requested rate, channels, and sample precision; see supported configurations in diagnostics");
         }
         const auto& chosen = all[index];
+        const int wireBytes = chosen.subslotBytes;
+        const int wireBits = wireBytes * 8;
+        const uint32_t sampleFormat = wireBytes == 2 ? 1u : wireBytes == 4 ? 2u : 0xFFu;
+        AudioFormat format{uint8_t(channels), uint8_t(wireBits), 0, uint32_t(rate), sampleFormat};
+        int shortcutIndex = -1;
+        const bool shortcut = a.supports(next->device.get(), format, shortcutIndex);
+        record("usbHost.shortcut.accepted=" + std::to_string(shortcut) + " index=" + std::to_string(shortcutIndex));
         record("usbHost.selected=index=" + std::to_string(index) + " rate=" + std::to_string(rate) +
             " sourceBits=" + std::to_string(sourceBits) + " validBits=" + std::to_string(chosen.validBits) +
-            " containerBytes=" + std::to_string(chosen.subslotBytes) + " shortcutBypassed=" + std::to_string(!shortcut));
+            " containerBytes=" + std::to_string(wireBytes) + " shortcutBypassed=" + std::to_string(!shortcut));
         if (a.select(next->device.get(), index, format) != 0)
             throw std::runtime_error("[USB_NEGOTIATION] USB interface claim or sample-rate negotiation failed");
         a.floatInput(next->device.get(), false);
+        const bool hwVol = a.isSupportVolume(next->device.get());
+        const float targetVol = hwVol
+            ? (std::isfinite(initialVolume) ? std::clamp(float(initialVolume), 0.0f, 1.0f) : 1.0f)
+            : 1.0f;
+        // SetCurrentVolume before Start prevents Start() from defaulting volume to 0.5f.
+        // When hardware volume is absent, setting 1.0f keeps streamingThreadFunc bit-exact.
+        const bool volApplied = a.setCurrentVolume(next->device.get(), targetVol);
+        record("usbHost.hardwareVolume supported=" + std::to_string(hwVol) +
+            " applied=" + std::to_string(volApplied) + " initial=" + std::to_string(targetVol));
         // Start clears the ring. Do it before accepting any PCM, then pause. Later
         // play uses Resume, so audio queued while paused is preserved.
         const int started = a.start(next->device.get());
@@ -286,8 +323,18 @@ Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_open(JNIEnv* env, 
         const int paused = a.pause(next->device.get());
         record("usbHost.initialize stage=pause-after-start return=" + std::to_string(paused));
         if (paused != 0) throw std::runtime_error("[USB_INIT_PAUSE] native initial Pause failed; result=" + std::to_string(paused));
+        if (disableFadeIn == JNI_TRUE) {
+            a.startFadeIn(next->device.get(), 0);
+            record("usbHost.fadeIn=disabled");
+        }
         next->rate = rate;
-        next->frameBytes = channels * (encoding == 2 ? 2 : 4);
+        next->frameBytes = channels * wireBytes;
+        next->hwVolume = hwVol;
+        next->lastVolume = targetVol;
+        next->wireBytes = wireBytes;
+        next->validBits = chosen.validBits;
+        const jint negotiated[4] = { wireBytes, int(chosen.validBits), hwVol ? 1 : 0, index };
+        env->SetIntArrayRegion(outNegotiated, 0, 4, negotiated);
         record("usbHost.buffer policy=auto-high-rate targetMs=" + std::to_string(currentmusic_usb::queueTargetMs(rate)) +
             " nativeRingMinBytes=524288 maxPushBytes=8192 retryAttempts=3 retryWindowMs=500");
         active = std::move(next);
@@ -295,6 +342,22 @@ Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_open(JNIEnv* env, 
         try { stream(id, "start-paused"); } catch (...) { active.reset(); throw; }
         return id;
     } catch (const std::exception& error) { fail(env, error); return 0; }
+}
+extern "C" JNIEXPORT jboolean JNICALL
+Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_setVolume(JNIEnv* env, jobject, jlong id, jfloat volume) {
+    std::lock_guard<std::mutex> lock(mutex);
+    try {
+        auto& s = stream(id, "volume");
+        if (!s.hwVolume) return JNI_FALSE;
+        const float clamped = std::isfinite(volume) ? std::clamp(float(volume), 0.0f, 1.0f) : 0.0f;
+        if (std::abs(clamped - s.lastVolume) < 0.002f) return JNI_TRUE;
+        const bool ok = api().setCurrentVolume(s.device.get(), clamped);
+        if (ok) {
+            s.lastVolume = clamped;
+            record("usbHost.hardwareVolume.set=" + std::to_string(clamped));
+        }
+        return ok ? JNI_TRUE : JNI_FALSE;
+    } catch (const std::exception& error) { fail(env, error); return JNI_FALSE; }
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_diagnostics(JNIEnv* env, jobject) {

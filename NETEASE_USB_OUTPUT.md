@@ -145,3 +145,16 @@ Debug APK、AndroidTest APK 构建及 Lint 通过。
 
 这些测试不执行 USB PCM I/O，不包含 Snowsky Tiny-A，也没有证明全部 `WRITE_FAILED` 的根因。
 192 kHz 长时间播放、96 kHz 回归、暂停恢复、切歌与热拔出仍需在报告设备上验收。
+
+## USB 独占真独占与手机内置 DAC 识别修正（v5）
+
+1. **禁止已连接 DAC 时的静默 AudioTrack 伪独占回退**：`MusicService.recoverOutput()` 仅在未连接任何独占 DAC（`[USB_MISSING]`）时回退标准路径；权限未授、格式协商失败、USB 断开或传输错误时直接停止并报告真实错误。`NeteaseUsbPermissionReceiver` 在授权成功后主动触发 `audioOutputRetry`，且稳定设备键不再依赖易变的 `/dev/bus/usb/xxx/yyy`。
+2. **修复 UAC claim 期间误触 `ACTION_AUDIO_BECOMING_NOISY` 自动暂停**：`NETEASE_USB` 模式下禁用 ExoPlayer 的 noisy 自动暂停，避免 `libusb_detach_kernel_driver()` 接管设备时系统内核驱动解绑误中断播放。
+3. **UAC 硬件音量、禁用淡入、3 字节 24-bit 与 384 kHz**：
+   - 在 `Start()` 前调用 `AudioDeviceImpl::IsSupportVolumeControl()` 与 `AudioDeviceImpl::SetCurrentVolume(float)`，避免原引擎在未设置音量时默认注入 `0.5f` 的 50% 衰减；支持硬件音量且处于自动音量模式时，直接通过 UAC Feature Unit 调节音量，应用层保持零拷贝 / 零软件 PCM 缩放。
+   - 调用 `AudioDeviceImpl::startFadeIn(0)` 禁用启动 100 ms 软件淡入。
+   - 放宽格式选择至 8–384 kHz 及 2/3/4 字节子槽，支持 16-bit 音源在仅提供 24/32-bit 的 DAC 上无损左对齐扩展，并在同 容器/满幅时零拷贝透传；媒体解码器输出无损加宽（如 24-bit 解码为 int32/float32）不再被误判为精度下降。
+   - 新增 `UsbVolumeMode`（自动优先 DAC 硬件音量 / 固定满幅严格逐位直出）。
+4. **手机内置 3.5mm / 4.4mm DAC 识别与直连**：
+   - `BitPerfectSession`、`BitPerfectStream` 与 `BuiltinDacStream` 共同识别 `TYPE_WIRED_HEADPHONES`、`TYPE_WIRED_HEADSET`、`TYPE_LINE_ANALOG` 与 `TYPE_AUX_LINE`（以及未暴露于 `UsbManager` 的内置 USB DAC 桥接）。
+   - Android 14+ 若系统对内置 DAC 开放 `MIXER_BEHAVIOR_BIT_PERFECT` 则直接走逐位路径；Android 8–13（如水月雨 MIAD01 等）或未开放 MixerAttributes 的设备通过 `PERFORMANCE_MODE_NONE` Direct/Hi-Res `AudioTrack` + `setPreferredDevice` 直连内置 DAC，绕过应用音效与重采样（是否绕过系统底层 SRC 仍取决于设备 ROM/HAL 实现，物理 DAC 时钟不作未实测宣称）。

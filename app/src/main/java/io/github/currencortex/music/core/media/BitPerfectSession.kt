@@ -1,12 +1,32 @@
 package io.github.currencortex.music.core.media
 
 /** Android PCM encodings remain distinct: packed 24 (21), integer 32 (22), float (4). */
-internal data class BitPerfectPcm(val rate: Int, val encoding: Int, val channels: Int,
-    val positionMask: Int, val indexMask: Int = 0) {
+internal data class BitPerfectPcm(
+    val rate: Int,
+    val encoding: Int,
+    val channels: Int,
+    val positionMask: Int,
+    val indexMask: Int = 0,
+) {
     fun describe() = "$rate Hz / ${bitPerfectEncodingLabel(encoding)}($encoding) / $channels ch / position=0x${positionMask.toString(16)} index=0x${indexMask.toString(16)}"
 
-    fun accepts(actual: BitPerfectPcm): Boolean {
-        if (rate != actual.rate || encoding != actual.encoding || channels != actual.channels || channels <= 0) return false
+    fun accepts(actual: BitPerfectPcm): Boolean =
+        encoding == actual.encoding && sameRateAndLayout(actual)
+
+    fun acceptsLossless(actual: BitPerfectPcm): Boolean {
+        if (!sameRateAndLayout(actual)) return false
+        return when (encoding) {
+            actual.encoding -> true
+            2 -> actual.encoding in setOf(21, 22, 4)
+            21 -> actual.encoding in setOf(22, 4)
+            4 -> actual.encoding in setOf(21, 22, 4)
+            22 -> actual.encoding == 22
+            else -> false
+        }
+    }
+
+    private fun sameRateAndLayout(actual: BitPerfectPcm): Boolean {
+        if (rate != actual.rate || channels != actual.channels || channels <= 0) return false
         if (positionMask == actual.positionMask && indexMask == actual.indexMask) return true
         // Only canonical mono/stereo layouts have an unambiguous identity interleave here.
         // Do not guess multichannel ordering or accept non-contiguous physical USB channels.
@@ -28,17 +48,28 @@ internal data class BitPerfectMixer(val token: Int, val format: BitPerfectPcm, v
     fun sameConfiguration(other: BitPerfectMixer?) = other != null && behavior == other.behavior && format.accepts(other.format)
     fun describe() = "${format.describe()} behavior=$behavior${if (behavior == 1) " (BIT_PERFECT)" else " (not BIT_PERFECT)"}"
 }
-internal data class BitPerfectDevice(val id: Int, val key: String, val label: String, val type: Int,
-    val rates: List<Int>, val encodings: List<Int>, val positionMasks: List<Int>, val indexMasks: List<Int>) {
+
+internal data class BitPerfectDevice(
+    val id: Int,
+    val key: String,
+    val label: String,
+    val type: Int,
+    val rates: List<Int>,
+    val encodings: List<Int>,
+    val positionMasks: List<Int>,
+    val indexMasks: List<Int>,
+) {
     fun describe() = "id=$id name=${label.replace(Regex("[\\r\\n\\t]"), " ").take(120)} type=$type " +
         "deviceRates=$rates deviceEncodings=$encodings devicePositionMasks=$positionMasks deviceIndexMasks=$indexMasks; hardware capability not established"
 }
+
 internal enum class BitPerfectFailureCode {
     ANDROID_VERSION, USB_MISSING, USB_AMBIGUOUS, USAGE, MIXER_QUERY, NO_BIT_PERFECT_MIXER,
     MIXER_RATE, MIXER_ENCODING, MIXER_CHANNELS, REQUEST_REJECTED, PREFERENCE_NOT_RETAINED,
     TRACK_INITIALIZATION, TRACK_FORMAT, DEVICE_PREFERENCE, ROUTE_MISMATCH, ROUTE_UNCONFIRMED,
     DISCONNECTED, MIXER_REVOKED, PLATFORM_ERROR, WRITE_FAILED,
 }
+
 internal class BitPerfectFailure(val code: BitPerfectFailureCode, detail: String, cause: Throwable? = null) :
     IllegalStateException("[${code.name}] $detail", cause)
 
@@ -53,6 +84,7 @@ internal interface BitPerfectPlatform {
     fun clearPreferred(device: BitPerfectDevice): Boolean
     fun createTrack(mixer: BitPerfectMixer): BitPerfectTrack
 }
+
 internal interface BitPerfectTrack {
     val initialized: Boolean
     val format: BitPerfectPcm
@@ -63,11 +95,17 @@ internal interface BitPerfectTrack {
     fun release()
 }
 
-/** One requested HAL configuration, one track, and fail-closed cleanup. No conversion or mixed fallback. */
-internal class BitPerfectSession private constructor(private val platform: BitPerfectPlatform,
-    val device: BitPerfectDevice, val mixer: BitPerfectMixer, val track: BitPerfectTrack,
-    private val nowMs: () -> Long, private val log: (String) -> Unit, private val report: (String) -> Unit,
-    private val confirmedOutput: (BitPerfectPcm) -> Unit = {}) : AutoCloseable {
+/** One requested HAL configuration, one track, and fail-closed cleanup. No mixed fallback. */
+internal class BitPerfectSession private constructor(
+    private val platform: BitPerfectPlatform,
+    val device: BitPerfectDevice,
+    val mixer: BitPerfectMixer,
+    val track: BitPerfectTrack,
+    private val nowMs: () -> Long,
+    private val log: (String) -> Unit,
+    private val report: (String) -> Unit,
+    private val confirmedOutput: (BitPerfectPcm) -> Unit = {},
+) : AutoCloseable {
     private var closed = false
     private var failure: BitPerfectFailure? = null
     private var confirmed = false
@@ -88,14 +126,14 @@ internal class BitPerfectSession private constructor(private val platform: BitPe
         try {
             val route = track.routedDeviceId
             if (route != null && route != device.id) {
-                invalidate(BitPerfectFailureCode.ROUTE_MISMATCH, "实际音频路由 id=$route 与所选 USB id=${device.id} 不一致")
+                invalidate(BitPerfectFailureCode.ROUTE_MISMATCH, "实际音频路由 id=$route 与所选 DAC id=${device.id} 不一致")
                 throw failure!!
             }
             val now = nowMs()
             if (forcePolicyCheck || lastPolicyCheck == Long.MIN_VALUE || now - lastPolicyCheck >= 500) {
                 lastPolicyCheck = now
                 if (platform.devices().none { it.id == device.id }) {
-                    invalidate(BitPerfectFailureCode.DISCONNECTED, "USB 输出设备已断开")
+                    invalidate(BitPerfectFailureCode.DISCONNECTED, "DAC 输出设备已断开")
                     throw failure!!
                 }
                 val preferred = platform.getPreferred(device)
@@ -109,7 +147,7 @@ internal class BitPerfectSession private constructor(private val platform: BitPe
             if (route == null) {
                 val since = waitingSince ?: now.also { waitingSince = it; log("playState=PLAYING routedDevice=unknown; awaiting route") }
                 if (now - since >= 2000) {
-                    invalidate(BitPerfectFailureCode.ROUTE_UNCONFIRMED, "播放已启动，但 Android 未能确认实际 USB 音频路由")
+                    invalidate(BitPerfectFailureCode.ROUTE_UNCONFIRMED, "播放已启动，但 Android 未能确认实际 DAC 音频路由")
                     throw failure!!
                 }
                 return
@@ -125,7 +163,7 @@ internal class BitPerfectSession private constructor(private val platform: BitPe
                 confirmed = true
                 confirmedOutput(track.format)
                 log("finalState=CONFIRMED_ANDROID_API routedDevice=$route actualTrack=${track.format.describe()}; physical DAC bit transparency not measured")
-                report("Bit-perfect · Android 已确认 USB 路由及逐位配置 · ${mixer.format.describe()}")
+                report("Bit-perfect · Android 已确认 DAC 路由及逐位配置 · ${mixer.format.describe()}")
             }
         } catch (e: BitPerfectFailure) { throw e }
         catch (e: Exception) {
@@ -142,9 +180,18 @@ internal class BitPerfectSession private constructor(private val platform: BitPe
     }
 
     companion object {
-        fun open(platform: BitPerfectPlatform, decoded: BitPerfectPcm, deviceKey: String,
-            nowMs: () -> Long, diagnosticLog: (String) -> Unit, diagnosticReport: (String) -> Unit,
-            diagnosticOutput: (BitPerfectPcm) -> Unit = {}): BitPerfectSession {
+        private val EXCLUSIVE_DEVICE_TYPES = setOf(3, 4, 5, 11, 19, 22)
+        private val USB_DEVICE_TYPES = setOf(11, 22)
+
+        fun open(
+            platform: BitPerfectPlatform,
+            decoded: BitPerfectPcm,
+            deviceKey: String,
+            nowMs: () -> Long,
+            diagnosticLog: (String) -> Unit,
+            diagnosticReport: (String) -> Unit,
+            diagnosticOutput: (BitPerfectPcm) -> Unit = {},
+        ): BitPerfectSession {
             // These are observers, not platform operations. Their failure must neither
             // invalidate a verified route nor skip release/clearing mixer ownership.
             val log = safeObserver(diagnosticLog)
@@ -159,18 +206,40 @@ internal class BitPerfectSession private constructor(private val platform: BitPe
             try {
                 if (platform.sdk < 34) throw BitPerfectFailure(BitPerfectFailureCode.ANDROID_VERSION, "Android 低于 API 34，未提供此逐位输出接口")
                 if (platform.usage != 1) throw BitPerfectFailure(BitPerfectFailureCode.USAGE, "逐位输出需要 USAGE_MEDIA")
-                val devices = platform.devices().filter { it.type == 11 || it.type == 22 }
+                val devices = platform.devices().filter { it.type in EXCLUSIVE_DEVICE_TYPES }
                 devices.forEach { log("device ${it.describe()}") }
-                if (deviceKey.isEmpty() && devices.size > 1) throw BitPerfectFailure(BitPerfectFailureCode.USB_AMBIGUOUS, "存在多个 USB 输出，请选择目标 DAC")
-                device = if (deviceKey.isEmpty()) devices.singleOrNull() else devices.firstOrNull { it.key == deviceKey }
-                val selected = device ?: throw BitPerfectFailure(BitPerfectFailureCode.USB_MISSING, "未找到选定的 USB DAC；未创建音频输出")
-                val mixers = try { platform.mixers(selected) } catch (e: Exception) {
-                    throw BitPerfectFailure(BitPerfectFailureCode.MIXER_QUERY, "Android 查询 USB MixerAttributes 失败（${e.javaClass.simpleName}）；DAC 硬件能力未知", e)
+                val cachedMixers = mutableMapOf<Int, List<BitPerfectMixer>>()
+                val selected = if (deviceKey.isEmpty()) {
+                    when {
+                        devices.isEmpty() -> throw BitPerfectFailure(BitPerfectFailureCode.USB_MISSING, "未找到已连接的 USB 或内置 DAC；未创建音频输出")
+                        devices.size == 1 -> devices.single()
+                        else -> {
+                            devices.forEach { d ->
+                                runCatching { platform.mixers(d) }.getOrNull()?.let { cachedMixers[d.id] = it }
+                            }
+                            val capable = devices.filter { d -> cachedMixers[d.id]?.any { it.behavior == 1 } == true }
+                            when {
+                                capable.size == 1 -> capable.single()
+                                capable.size > 1 -> throw BitPerfectFailure(BitPerfectFailureCode.USB_AMBIGUOUS, "存在多个支持逐位输出的 DAC，请在音频输出设置中选择目标设备")
+                                devices.count { it.type in USB_DEVICE_TYPES } > 1 ->
+                                    throw BitPerfectFailure(BitPerfectFailureCode.USB_AMBIGUOUS, "存在多个 USB 输出，请选择目标 DAC")
+                                else -> throw BitPerfectFailure(BitPerfectFailureCode.NO_BIT_PERFECT_MIXER, "当前连接的 USB 或内置 DAC 未报告支持 Bit-perfect 输出")
+                            }
+                        }
+                    }
+                } else {
+                    devices.firstOrNull { it.key == deviceKey }
+                        ?: throw BitPerfectFailure(BitPerfectFailureCode.USB_MISSING, "未找到选定的 USB 或内置 DAC；未创建音频输出")
+                }
+                device = selected
+                val mixers = cachedMixers[selected.id] ?: try { platform.mixers(selected) } catch (e: Exception) {
+                    throw BitPerfectFailure(BitPerfectFailureCode.MIXER_QUERY, "Android 查询 DAC MixerAttributes 失败（${e.javaClass.simpleName}）；DAC 硬件能力未知", e)
                 }
                 log("supportedMixerAttributes.count=${mixers.size}")
                 mixers.forEachIndexed { i, value -> log("supportedMixer[$i]=${value.describe()}") }
                 val bitPerfect = mixers.filter { it.behavior == 1 }
                 requested = bitPerfect.firstOrNull { decoded.accepts(it.format) }
+                    ?: bitPerfect.firstOrNull { decoded.acceptsLossless(it.format) }
                 val mixer = requested ?: throw missingConfiguration(decoded, bitPerfect)
                 log("requestedMixer=${mixer.describe()}")
                 accepted = platform.setPreferred(selected, mixer)
@@ -185,11 +254,11 @@ internal class BitPerfectSession private constructor(private val platform: BitPe
                 if (!mixer.format.accepts(track.format)) throw BitPerfectFailure(BitPerfectFailureCode.TRACK_FORMAT, "AudioTrack 实际 PCM 格式与请求的 MixerAttributes 不一致")
                 val preferred = track.prefer(selected)
                 log("audioTrack.setPreferredDevice=$preferred targetId=${selected.id} initialRoute=${track.routedDeviceId ?: "unknown"}")
-                if (!preferred) throw BitPerfectFailure(BitPerfectFailureCode.DEVICE_PREFERENCE, "AudioTrack 拒绝所选 USB 输出设备")
+                if (!preferred) throw BitPerfectFailure(BitPerfectFailureCode.DEVICE_PREFERENCE, "AudioTrack 拒绝所选 DAC 输出设备")
                 val result = BitPerfectSession(platform, selected, mixer, track, nowMs, log, report, confirmedOutput)
                 session = result
                 result.verify(forcePolicyCheck = true)
-                report("Bit-perfect · Android 已接受逐位配置，等待实际 USB 播放路由")
+                report("Bit-perfect · Android 已接受逐位配置，等待实际 DAC 播放路由")
                 return result
             } catch (e: Exception) {
                 if (session != null) session.close() else cleanup(platform, device, if (accepted) requested else null, track, log)
@@ -209,14 +278,19 @@ internal class BitPerfectSession private constructor(private val platform: BitPe
             val code = when {
                 supported.isEmpty() -> BitPerfectFailureCode.NO_BIT_PERFECT_MIXER
                 supported.none { it.format.rate == decoded.rate } -> BitPerfectFailureCode.MIXER_RATE
-                supported.none { it.format.rate == decoded.rate && it.format.encoding == decoded.encoding } -> BitPerfectFailureCode.MIXER_ENCODING
+                supported.none { it.format.rate == decoded.rate && decoded.acceptsLossless(it.format) } -> BitPerfectFailureCode.MIXER_ENCODING
                 else -> BitPerfectFailureCode.MIXER_CHANNELS
             }
             return BitPerfectFailure(code, "当前 Android 音频系统未报告支持此解码 PCM 格式的 Bit-perfect 输出：${decoded.describe()}。DAC 硬件能力未知；支持配置见音频诊断")
         }
 
-        private fun cleanup(platform: BitPerfectPlatform, device: BitPerfectDevice?, mixer: BitPerfectMixer?,
-            track: BitPerfectTrack?, log: (String) -> Unit) {
+        private fun cleanup(
+            platform: BitPerfectPlatform,
+            device: BitPerfectDevice?,
+            mixer: BitPerfectMixer?,
+            track: BitPerfectTrack?,
+            log: (String) -> Unit,
+        ) {
             // Each cleanup step is independent: a release exception must not leak the mixer request.
             runCatching { track?.pauseAndFlush() }.onFailure { log("cleanup.pause=${it.javaClass.simpleName}") }
             runCatching { track?.release() }.onFailure { log("cleanup.release=${it.javaClass.simpleName}") }
