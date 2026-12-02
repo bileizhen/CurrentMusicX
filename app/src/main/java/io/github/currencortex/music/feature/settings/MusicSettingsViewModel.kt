@@ -299,6 +299,7 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     fun autoplayOnLaunch(value: Boolean) = viewModelScope.launch { container.musicSettings.setAutoplayOnLaunch(value) }
     fun autoSkipShortOrFailed(value: Boolean) = viewModelScope.launch { container.musicSettings.setAutoSkipShortOrFailed(value) }
     fun concurrentPlayback(value: Boolean) = viewModelScope.launch { container.musicSettings.setConcurrentPlayback(value) }
+    fun playerKeepScreenOn(value: Boolean) = viewModelScope.launch { container.musicSettings.setPlayerKeepScreenOn(value) }
     fun transition(value: io.github.currencortex.music.data.settings.MusicTransitionMode) = viewModelScope.launch { container.musicSettings.setTransitionMode(value) }
     fun crossfadeSeconds(value: Int) = viewModelScope.launch { container.musicSettings.setCrossfadeSeconds(value) }
 }

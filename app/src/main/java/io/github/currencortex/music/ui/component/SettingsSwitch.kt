@@ -29,7 +29,11 @@ fun SettingsSwitch(
     BasicComponent(
         modifier = modifier.semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off },
         title = title,
-        insideMargin = if (LocalMusicDialogContent.current) PaddingValues(vertical = 8.dp) else BasicComponentDefaults.InsideMargin,
+        insideMargin = when {
+            !LocalMusicDialogContent.current -> BasicComponentDefaults.InsideMargin
+            LocalMusicDialogEdgeToEdge.current -> PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+            else -> PaddingValues(vertical = 8.dp)
+        },
         startAction = startAction,
         summary = summary,
         enabled = enabled,

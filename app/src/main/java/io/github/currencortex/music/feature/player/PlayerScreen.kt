@@ -334,6 +334,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         val dynamicCoverActive = dynamicCoverUrl != null && pageActive && dynamicCoverAtRest
         val hideStatusBar = appearance.playerHideStatusBar
         PlayerSystemBars(immersive = pageActive && (widePlayer || (hideStatusBar && sheetProgress() > .05f)))
+        PlayerKeepScreenOn(settings.playerKeepScreenOn && state.showPause && expanded && pageActive)
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
         // Hiding the status bar must not resize the cover midway through its flight.
@@ -773,6 +774,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 MusicDestinationRow("播放模式", summary = playbackMode.label, onClick = { overlay = PlayerOverlay.MODE }, enabled = state.mode == PlayerMode.LOCAL || (together.active && !together.busy))
                 MusicDestinationRow("定时关闭", summary = sleepSummary(sleepState), modifier = Modifier.testTag("open_sleep_timer"),
                     onClick = { overlay = PlayerOverlay.SLEEP })
+                SettingsSwitch("屏幕常亮", settings.playerKeepScreenOn, vm::playerKeepScreenOn,
+                    Modifier.testTag("player_keep_screen_on"), summary = "播放时保持屏幕常亮")
                 MusicDestinationRow("歌词显示", summary = "${settings.lyricsDisplay.style.label} · ${settings.lyricsFont.label} · 字号 ${settings.lyricsFontSize.toInt()}",
                     modifier = Modifier.testTag("open_lyrics_display"), onClick = { overlay = PlayerOverlay.LYRICS })
                 if (queue.current != null && queue.current?.video != true)
