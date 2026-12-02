@@ -280,7 +280,15 @@ class PlayerController(private val context: Context, override val queue: Playbac
         state.value = state.value.copy(positionMs = target, anchorRealtimeMs = SystemClock.elapsedRealtime(), timelineRevision = state.value.timelineRevision + 1)
         controller?.seekTo(target)
     }
-    fun add(song: Song, next: Boolean = false) { if (state.value.mode == PlayerMode.ROOM) { external?.enqueue(song, next); return }; queue.add(song, next) }
+    /** Reports a local queue change or a dispatched room request. */
+    fun add(song: Song, next: Boolean = false): Boolean {
+        if (state.value.mode == PlayerMode.ROOM) {
+            val room = external ?: return false
+            room.enqueue(song, next)
+            return true
+        }
+        return queue.add(song, next)
+    }
     fun move(from: Int, to: Int, expectedSongs: List<Song>) { if (localOnly()) queue.move(from, to, expectedSongs) }
     fun remove(index: Int) { if (!localOnly()) return; if (queue.remove(index)) { if (queue.state.value.current == null) clear() else load(state.value.playing) } }
     fun clear() { if (!localOnly()) return; ++transportGeneration; commandIntent = null; beforeVideo = null; queue.clear(); controller?.stop(); controller?.clearMediaItems(); state.value = PlayerState() }
