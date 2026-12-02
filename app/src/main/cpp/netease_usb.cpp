@@ -306,15 +306,18 @@ Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_open(JNIEnv* env, 
         if (a.select(next->device.get(), index, format) != 0)
             throw std::runtime_error("[USB_NEGOTIATION] USB interface claim or sample-rate negotiation failed");
         a.floatInput(next->device.get(), false);
-        const bool hwVol = a.isSupportVolume(next->device.get());
-        const float targetVol = hwVol
+        const bool volSupported = a.isSupportVolume(next->device.get());
+        const float targetVol = volSupported
             ? (std::isfinite(initialVolume) ? std::clamp(float(initialVolume), 0.0f, 1.0f) : 1.0f)
             : 1.0f;
         // SetCurrentVolume before Start prevents Start() from defaulting volume to 0.5f.
-        // When hardware volume is absent, setting 1.0f keeps streamingThreadFunc bit-exact.
+        // When hardware volume is absent or fails to apply, keep 1.0f in the native engine
+        // (for non-hwVolume fallback) and only expose hwVol=true when both supported & applied.
         const bool volApplied = a.setCurrentVolume(next->device.get(), targetVol);
-        record("usbHost.hardwareVolume supported=" + std::to_string(hwVol) +
-            " applied=" + std::to_string(volApplied) + " initial=" + std::to_string(targetVol));
+        const bool hwVol = volSupported && volApplied;
+        record("usbHost.hardwareVolume supported=" + std::to_string(volSupported) +
+            " applied=" + std::to_string(volApplied) + " active=" + std::to_string(hwVol) +
+            " initial=" + std::to_string(targetVol));
         // Start clears the ring. Do it before accepting any PCM, then pause. Later
         // play uses Resume, so audio queued while paused is preserved.
         const int started = a.start(next->device.get());
@@ -355,6 +358,9 @@ Java_io_github_currencortex_music_core_media_NeteaseUsbBridge_setVolume(JNIEnv* 
         if (ok) {
             s.lastVolume = clamped;
             record("usbHost.hardwareVolume.set=" + std::to_string(clamped));
+        } else {
+            s.hwVolume = false;
+            record("usbHost.hardwareVolume.failed target=" + std::to_string(clamped) + " fallback=software");
         }
         return ok ? JNI_TRUE : JNI_FALSE;
     } catch (const std::exception& error) { fail(env, error); return JNI_FALSE; }

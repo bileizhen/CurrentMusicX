@@ -171,7 +171,8 @@ private class AndroidBitPerfectPlatform(
 ) : BitPerfectPlatform {
     private val attributes = media.audioAttributesV21.audioAttributes
     private val nativeDevices = mutableMapOf<Int, AudioDeviceInfo>()
-    private var supported = emptyList<AudioMixerAttributes>()
+    private val supportedByDevice = mutableMapOf<Int, List<AudioMixerAttributes>>()
+    private var selectedMixer: AudioMixerAttributes? = null
     var createdTrack: AndroidBitPerfectTrack? = null
         private set
 
@@ -186,12 +187,19 @@ private class AndroidBitPerfectPlatform(
     private fun nativeDevice(value: BitPerfectDevice) = requireNotNull(nativeDevices[value.id])
 
     override fun mixers(device: BitPerfectDevice): List<BitPerfectMixer> {
-        supported = manager.getSupportedMixerAttributes(nativeDevice(device))
-        return supported.mapIndexed { index, mixer -> mixer.snapshot(index) }
+        val list = manager.getSupportedMixerAttributes(nativeDevice(device))
+        supportedByDevice[device.id] = list
+        return list.mapIndexed { index, mixer -> mixer.snapshot(index) }
     }
 
-    override fun setPreferred(device: BitPerfectDevice, mixer: BitPerfectMixer) =
-        manager.setPreferredMixerAttributes(attributes, nativeDevice(device), supported[mixer.token])
+    override fun setPreferred(device: BitPerfectDevice, mixer: BitPerfectMixer): Boolean {
+        val nativeMixer = requireNotNull(supportedByDevice[device.id]?.getOrNull(mixer.token)) {
+            "Mixer token ${mixer.token} unavailable for device ${device.id}"
+        }
+        val accepted = manager.setPreferredMixerAttributes(attributes, nativeDevice(device), nativeMixer)
+        if (accepted) selectedMixer = nativeMixer
+        return accepted
+    }
 
     override fun getPreferred(device: BitPerfectDevice) =
         manager.getPreferredMixerAttributes(attributes, nativeDevice(device))?.snapshot(-1)
@@ -201,7 +209,9 @@ private class AndroidBitPerfectPlatform(
 
     override fun createTrack(mixer: BitPerfectMixer): BitPerfectTrack {
         // Keep the exact HAL-returned AudioFormat, including its positional/index masks.
-        val actualFormat = supported[mixer.token].format
+        val actualFormat = requireNotNull(selectedMixer) {
+            "Preferred mixer attributes not selected before track creation"
+        }.format
         val frameSize = Util.getPcmFrameSize(actualFormat.encoding, actualFormat.channelCount)
         val trackingMask = if (decoded.channelMask != Format.NO_VALUE) decoded.channelMask else Util.getAudioTrackChannelConfig(decoded.channelCount)
         // This legacy sizing API accepts positional masks only. This does NOT select the track format.

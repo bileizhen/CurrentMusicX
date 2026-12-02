@@ -42,12 +42,13 @@ internal class UsbDiagnosticStream(
     private val diagnostics: AudioDiagnostics,
     private val primary: () -> Boolean,
 ) : BitPerfectStream {
-    private var published = false
+    private var lastPublishedHardwareVolume: Boolean? = null
     private fun publish() {
-        if (published || !primary()) return
+        val hwVol = delegate.hardwareVolumeActive
+        if (lastPublishedHardwareVolume == hwVol || !primary()) return
         val value = delegate.snapshot()
         diagnostics.update { usbDiagnostics(it, value) }
-        published = true
+        lastPublishedHardwareVolume = hwVol
     }
 
     override val supportsPlayerVolume: Boolean get() = delegate.supportsPlayerVolume

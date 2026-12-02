@@ -115,9 +115,11 @@ internal class NeteaseUsbStream private constructor(
     private val outputImpl = OriginalUsbOutput(session, UsbMediaVolume(context), volumeMode, report, ::close)
     override val supportsPlayerVolume: Boolean get() = true
     override val output: AudioOutput get() = outputImpl
+    val hardwareVolumeActive: Boolean get() = session.hardwareVolumeActive
 
     fun snapshot(): io.github.currencortex.music.core.media.engine.UsbOutputSnapshot {
         val wire = session.wire
+        val hwVol = session.hardwareVolumeActive
         val capability = if (!declared.valid) "系统未提供有效 USB 描述符；DAC 能力未验证" else {
             val entries = declared.formats.take(8).joinToString("；") { value ->
                 val rates = when {
@@ -131,10 +133,11 @@ internal class NeteaseUsbStream private constructor(
         }
         val volumeSummary = when {
             volumeMode == UsbVolumeMode.FIXED_FULL_SCALE -> "固定满幅逐位直出"
-            wire.hardwareVolume -> "DAC 硬件音量"
+            hwVol -> "DAC 硬件音量"
+            session.hardwareVolumeFallback -> "系统软件音量（硬件音量回退）"
             else -> "系统软件音量"
         }
-        val bitExactPcm = volumeMode == UsbVolumeMode.FIXED_FULL_SCALE || wire.hardwareVolume
+        val bitExactPcm = volumeMode == UsbVolumeMode.FIXED_FULL_SCALE || hwVol
         return io.github.currencortex.music.core.media.engine.UsbOutputSnapshot(
             deviceLabel = deviceLabel,
             requestedWireFormat = io.github.currencortex.music.core.media.engine.AudioPcmFormat(wire.rate, wire.encoding, wire.channels),
@@ -142,7 +145,7 @@ internal class NeteaseUsbStream private constructor(
             softwareBufferFrames = outputImpl.bufferSizeInFrames,
             validBits = wire.validBits,
             subslotBytes = wire.subslotBytes,
-            hardwareVolume = wire.hardwareVolume,
+            hardwareVolume = hwVol,
             bitExactPcm = bitExactPcm,
             volumeSummary = volumeSummary,
         )
@@ -251,6 +254,7 @@ private class OriginalUsbOutput(
     private var announced = false
     private var released = false
     private var playerVolume = 1f
+    private var hardwareFallbackReported = false
     private var lastPosition = 0L
     private var lastAdvance = SystemClock.elapsedRealtime()
 
@@ -266,17 +270,23 @@ private class OriginalUsbOutput(
 
     override fun write(buffer: ByteBuffer, encodedAccessUnitCount: Int, presentationTimeUs: Long): Boolean {
         verify()
-        val softwareGain = when {
-            volumeMode == UsbVolumeMode.FIXED_FULL_SCALE -> {
-                if (session.wire.hardwareVolume) session.setHardwareVolume(if (playerVolume == 0f) 0f else 1f)
-                if (playerVolume == 0f) 0f else 1f
-            }
-            session.wire.hardwareVolume -> {
-                session.setHardwareVolume(mediaVolume.fraction() * playerVolume)
-                1f
-            }
-            else -> mediaVolume.gain() * playerVolume
-        }
+        val softwareGain = resolveUsbSoftwareGain(
+            volumeMode = volumeMode,
+            mediaVolumeFraction = mediaVolume.fraction(),
+            mediaVolumeGain = mediaVolume.gain(),
+            playerVolume = playerVolume,
+            hardwareVolumeActive = session.hardwareVolumeActive,
+            applyHardwareVolume = { target ->
+                val ok = session.setHardwareVolume(target)
+                if (!ok && !hardwareFallbackReported) {
+                    hardwareFallbackReported = true
+                    CurrentMusicAudioDiagnostics.record("usbHost.hardwareVolume.fallback=software target=$target")
+                    val wire = session.wire
+                    report("USB 独占 · ${wire.rate} Hz / ${wire.validBits}-bit(${wire.subslotBytes}B) · 硬件音量失败，已切换软件音量")
+                }
+                ok
+            },
+        )
         bytes += session.write(buffer, softwareGain)
         return !buffer.hasRemaining()
     }
@@ -288,10 +298,16 @@ private class OriginalUsbOutput(
             lastPosition = position; lastAdvance = SystemClock.elapsedRealtime()
             if (!announced) {
                 announced = true
-                val bitExact = volumeMode == UsbVolumeMode.FIXED_FULL_SCALE || session.wire.hardwareVolume
+                val hwVol = session.hardwareVolumeActive
+                val bitExact = volumeMode == UsbVolumeMode.FIXED_FULL_SCALE || hwVol
                 CurrentMusicAudioDiagnostics.record("usbHost.finalState=ADVANCING bitExactPcm=$bitExact")
                 val wire = session.wire
-                report("USB 独占 · ${wire.rate} Hz / ${wire.validBits}-bit(${wire.subslotBytes}B) · ${if (wire.hardwareVolume) "硬件音量" else "软件音量"} · 输出运行中")
+                val volNote = when {
+                    volumeMode == UsbVolumeMode.FIXED_FULL_SCALE -> "固定满幅直出"
+                    hwVol -> "硬件音量"
+                    else -> "软件音量"
+                }
+                report("USB 独占 · ${wire.rate} Hz / ${wire.validBits}-bit(${wire.subslotBytes}B) · $volNote · 输出运行中")
                 listeners.toList().forEach { it.onPositionAdvancing(System.currentTimeMillis()) }
             }
         }
@@ -332,4 +348,32 @@ private class OriginalUsbOutput(
     override fun setPreferredDevice(preferredDevice: AudioDeviceInfo?) = Unit // Actual route is the authorized USB FD.
     override fun canReuseAudioOutput(currentConfig: AudioOutputProvider.OutputConfig,
         newFormat: AudioOutputProvider.FormatConfig, newConfig: AudioOutputProvider.OutputConfig) = false
+}
+
+internal fun resolveUsbSoftwareGain(
+    volumeMode: UsbVolumeMode,
+    mediaVolumeFraction: Float,
+    mediaVolumeGain: Float,
+    playerVolume: Float,
+    hardwareVolumeActive: Boolean,
+    applyHardwareVolume: (Float) -> Boolean,
+): Float {
+    val player = usbVolumeGain(playerVolume)
+    if (player == 0f) {
+        if (hardwareVolumeActive) applyHardwareVolume(0f)
+        return 0f
+    }
+    if (volumeMode == UsbVolumeMode.FIXED_FULL_SCALE) {
+        if (hardwareVolumeActive) applyHardwareVolume(1f)
+        return 1f
+    }
+    val mediaFraction = usbVolumeGain(mediaVolumeFraction)
+    if (mediaFraction == 0f) {
+        if (hardwareVolumeActive) applyHardwareVolume(0f)
+        return 0f
+    }
+    if (hardwareVolumeActive && applyHardwareVolume(mediaFraction * player)) {
+        return 1f
+    }
+    return usbVolumeGain(mediaVolumeGain) * player
 }

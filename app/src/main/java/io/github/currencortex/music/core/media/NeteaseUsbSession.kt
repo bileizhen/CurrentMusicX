@@ -175,6 +175,10 @@ internal class NeteaseUsbSession private constructor(
     val wire: NeteaseUsbWireFormat,
 ) : AutoCloseable {
     private var closed = false
+    @Volatile var hardwareVolumeActive: Boolean = wire.hardwareVolume
+        private set
+    @Volatile var hardwareVolumeFallback: Boolean = false
+        private set
     private val scratch by lazy { ByteBuffer.allocateDirect(8192).order(ByteOrder.LITTLE_ENDIAN) }
 
     @Synchronized fun verify() {
@@ -189,8 +193,13 @@ internal class NeteaseUsbSession private constructor(
     }
 
     @Synchronized fun setHardwareVolume(volume: Float): Boolean = guarded {
-        if (!wire.hardwareVolume) return@guarded false
-        driver.setVolume(handle, usbVolumeGain(volume))
+        if (!hardwareVolumeActive) return@guarded false
+        val ok = driver.setVolume(handle, usbVolumeGain(volume))
+        if (!ok) {
+            hardwareVolumeActive = false
+            hardwareVolumeFallback = true
+        }
+        ok
     }
 
     @Synchronized fun write(buffer: ByteBuffer, softwareGain: Float = 1f): Int = guarded {

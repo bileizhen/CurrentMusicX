@@ -19,7 +19,7 @@ internal data class BitPerfectPcm(
             actual.encoding -> true
             2 -> actual.encoding in setOf(21, 22, 4)
             21 -> actual.encoding in setOf(22, 4)
-            4 -> actual.encoding in setOf(21, 22, 4)
+            4 -> actual.encoding == 4
             22 -> actual.encoding == 22
             else -> false
         }
@@ -208,16 +208,14 @@ internal class BitPerfectSession private constructor(
                 if (platform.usage != 1) throw BitPerfectFailure(BitPerfectFailureCode.USAGE, "逐位输出需要 USAGE_MEDIA")
                 val devices = platform.devices().filter { it.type in EXCLUSIVE_DEVICE_TYPES }
                 devices.forEach { log("device ${it.describe()}") }
-                val cachedMixers = mutableMapOf<Int, List<BitPerfectMixer>>()
                 val selected = if (deviceKey.isEmpty()) {
                     when {
                         devices.isEmpty() -> throw BitPerfectFailure(BitPerfectFailureCode.USB_MISSING, "未找到已连接的 USB 或内置 DAC；未创建音频输出")
                         devices.size == 1 -> devices.single()
                         else -> {
-                            devices.forEach { d ->
-                                runCatching { platform.mixers(d) }.getOrNull()?.let { cachedMixers[d.id] = it }
+                            val capable = devices.filter { d ->
+                                runCatching { platform.mixers(d) }.getOrNull()?.any { it.behavior == 1 } == true
                             }
-                            val capable = devices.filter { d -> cachedMixers[d.id]?.any { it.behavior == 1 } == true }
                             when {
                                 capable.size == 1 -> capable.single()
                                 capable.size > 1 -> throw BitPerfectFailure(BitPerfectFailureCode.USB_AMBIGUOUS, "存在多个支持逐位输出的 DAC，请在音频输出设置中选择目标设备")
@@ -232,7 +230,7 @@ internal class BitPerfectSession private constructor(
                         ?: throw BitPerfectFailure(BitPerfectFailureCode.USB_MISSING, "未找到选定的 USB 或内置 DAC；未创建音频输出")
                 }
                 device = selected
-                val mixers = cachedMixers[selected.id] ?: try { platform.mixers(selected) } catch (e: Exception) {
+                val mixers = try { platform.mixers(selected) } catch (e: Exception) {
                     throw BitPerfectFailure(BitPerfectFailureCode.MIXER_QUERY, "Android 查询 DAC MixerAttributes 失败（${e.javaClass.simpleName}）；DAC 硬件能力未知", e)
                 }
                 log("supportedMixerAttributes.count=${mixers.size}")
