@@ -36,3 +36,14 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
         }
     }
 }
+
+/** Keeps the display awake while enabled; leaving the player or disabling restores the prior state. */
+@Composable internal fun PlayerKeepScreenOn(enabled: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, enabled) {
+        if (!enabled) return@DisposableEffect onDispose {}
+        val previous = view.keepScreenOn
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = previous }
+    }
+}

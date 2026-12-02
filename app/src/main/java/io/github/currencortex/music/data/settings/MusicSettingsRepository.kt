@@ -54,7 +54,8 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          /** Step over tracks that are 30 seconds or shorter, or that fail to play. */
                          val autoSkipShortOrFailed: Boolean = false,
                          val notificationFavoriteMode: NotificationFavoriteMode = NotificationFavoriteMode.SYNC_PLATFORM,
-                         val notificationPlayerStyle: NotificationPlayerStyle = NotificationPlayerStyle.defaultFor()) {
+                         val notificationPlayerStyle: NotificationPlayerStyle = NotificationPlayerStyle.defaultFor(),
+                         val playerKeepScreenOn: Boolean = false) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
@@ -245,6 +246,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val volumeNormalizationAlbumGain = booleanPreferencesKey("playback.volumeNormalizationAlbumGain")
     private val notificationFavoriteMode = stringPreferencesKey("notification.favoriteMode")
     private val notificationPlayerStyle = stringPreferencesKey("notification.playerStyle")
+    private val playerKeepScreenOn = booleanPreferencesKey("music.playerKeepScreenOn")
     init {
         scope.launch {
             try {
@@ -315,7 +317,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             autoplayOnLaunch = p[autoplayOnLaunch] ?: false,
             autoSkipShortOrFailed = p[autoSkipShortOrFailed] ?: false,
             notificationFavoriteMode = NotificationFavoriteMode.from(p[notificationFavoriteMode]),
-            notificationPlayerStyle = NotificationPlayerStyle.from(p[notificationPlayerStyle]))
+            notificationPlayerStyle = NotificationPlayerStyle.from(p[notificationPlayerStyle]),
+            playerKeepScreenOn = p[playerKeepScreenOn] ?: false)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
     val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
@@ -377,6 +380,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setAutoplayOnLaunch(value: Boolean) { store.edit { it[autoplayOnLaunch] = value } }
     suspend fun setAutoSkipShortOrFailed(value: Boolean) { store.edit { it[autoSkipShortOrFailed] = value } }
     suspend fun setConcurrentPlayback(value: Boolean) { store.edit { it[concurrentPlayback] = value } }
+    suspend fun setPlayerKeepScreenOn(value: Boolean) { store.edit { it[playerKeepScreenOn] = value } }
     suspend fun setTransitionMode(value: MusicTransitionMode) { store.edit { it[transition] = value.name } }
     suspend fun setCrossfadeSeconds(value: Int) { store.edit { it[crossfadeSeconds] = value.coerceIn(1, 12) } }
     suspend fun setPreload(value: Boolean) { store.edit { it[preload] = value } }
