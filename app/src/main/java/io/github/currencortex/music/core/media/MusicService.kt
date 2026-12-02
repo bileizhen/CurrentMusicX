@@ -97,6 +97,8 @@ class MusicService : MediaSessionService() {
         var startedPlayback: Boolean = false)
     private val playerSlots = mutableMapOf<ExoPlayer, PlayerSlot>()
     private val outputManager by lazy { getSystemService(android.media.AudioManager::class.java) }
+    private val usbHostManager by lazy { getSystemService(android.hardware.usb.UsbManager::class.java) }
+    private var usbAttachReceiver: android.content.BroadcastReceiver? = null
     private val playbackAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
     private data class StagedSpatialFailure(val offer: TransitionOffer, val dolby: Boolean, val vivid: Boolean)
     private val dolbyPlayback by lazy { DolbyPlaybackSupport(this, playbackAttributes) }
@@ -110,6 +112,19 @@ class MusicService : MediaSessionService() {
             if (outputRouter.fallback(reason)) reconfigureOutput()
             else if (requested.mode == io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK)
                 container.audioDiagnostics.update { it.copy(fallbackReason = reason) }
+        } else if (requested.mode.rawPcm && outputRouter.fallbackReason() != null) {
+            val usbList = NeteaseUsbDevices.devices(this)
+            val hasAuthorizedUsb = usbList.any { runCatching { usbHostManager.hasPermission(it) }.getOrDefault(false) }
+            val hasBuiltInDac = outputManager.builtInDacOutputs(usbList.size).isNotEmpty()
+            val hasCandidate = if (requested.mode == io.github.currencortex.music.data.settings.AudioOutputMode.NETEASE_USB) {
+                hasAuthorizedUsb || hasBuiltInDac
+            } else {
+                outputManager.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS).any { it.isExclusiveDacCandidate() }
+            }
+            if (hasCandidate) {
+                outputRouter.retry()
+                reconfigureOutput()
+            }
         }
         checkDolbyRoute()
     }
@@ -147,13 +162,23 @@ class MusicService : MediaSessionService() {
     private fun recoverOutput(error: PlaybackException): Boolean {
         val requested = container.audioOutput.state.value.mode
         if (requested == io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) return false
+        val causes = generateSequence<Throwable>(error) { it.cause }.take(12).toList()
         val outputFailure = error.errorCode in setOf(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
             PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED, PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED) ||
-            generateSequence<Throwable>(error) { it.cause }.take(12).any { it is BitPerfectFailure ||
-                it is androidx.media3.exoplayer.audio.AudioSink.ConfigurationException }
+            causes.any { it is BitPerfectFailure || it is androidx.media3.exoplayer.audio.AudioSink.ConfigurationException }
+        // In raw/exclusive modes, never silently fall back to Android's AudioTrack mixer when
+        // a DAC IS connected and failed (e.g. missing USB permission, format/write/disconnect error).
+        // Only fall back when no exclusive DAC hardware is attached.
+        if (requested.rawPcm) {
+            val missingDevice = causes.any {
+                (it is BitPerfectFailure && it.code == BitPerfectFailureCode.USB_MISSING) ||
+                    it.message.orEmpty().let { msg -> msg.startsWith("[USB_MISSING]") || msg.startsWith("[DAC_MISSING]") }
+            }
+            if (!missingDevice) return false
+        }
         // Only expose our bounded hardware errors, never arbitrary decoder/network messages or URLs.
-        val hardwareReason = generateSequence<Throwable>(error) { it.cause }.take(12).firstOrNull {
-            it is BitPerfectFailure || it.message.orEmpty().startsWith("[USB_")
+        val hardwareReason = causes.firstOrNull {
+            it is BitPerfectFailure || it.message.orEmpty().startsWith("[USB_") || it.message.orEmpty().startsWith("[DAC_")
         }?.message?.lineSequence()?.firstOrNull()?.take(220)
         if (!outputFailure || !outputRouter.fallback("${requested.label} 不可用：${hardwareReason ?: "输出错误 ${error.errorCode}"}")) return false
         val item = player.currentMediaItem ?: return false
@@ -292,7 +317,27 @@ class MusicService : MediaSessionService() {
         audioFocus = PlaybackAudioFocus(player, container.musicSettings.concurrentPlaybackEnabled, scope)
         audioFocusReady = audioFocus.ready
         scope.launch { container.audioDevices.devices.collect { applyOutputDevice() } }
-        scope.launch { container.audioOutputRetry.collect { outputRouter.retry(); reconfigureOutput() } }
+        usbAttachReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: Intent) {
+                NeteaseUsbDevices.refresh()
+                if (intent.action == android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED &&
+                    container.audioOutput.state.value.mode == io.github.currencortex.music.data.settings.AudioOutputMode.NETEASE_USB) {
+                    container.audioOutputRetry.tryEmit(Unit)
+                }
+            }
+        }.also { receiver ->
+            val filter = android.content.IntentFilter(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_ATTACHED).apply {
+                addAction(android.hardware.usb.UsbManager.ACTION_USB_DEVICE_DETACHED)
+            }
+            androidx.core.content.ContextCompat.registerReceiver(this, receiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        }
+        scope.launch {
+            container.audioOutputRetry.collect {
+                container.playerController.state.value = container.playerController.state.value.copy(error = null)
+                outputRouter.retry()
+                reconfigureOutput()
+            }
+        }
         scope.launch { container.equalizer.state.collect { updateEffectDiagnostics() } }
         scope.launch { container.adaptiveAudioRuntime.collect { updateEffectDiagnostics() } }
         scope.launch { container.adaptiveAudio.state.collect { updateEffectDiagnostics() } }
@@ -348,6 +393,9 @@ class MusicService : MediaSessionService() {
         scope.launch {
             var previous: io.github.currencortex.music.data.settings.AudioOutputSettings? = null
             container.audioOutput.state.collect { output ->
+                playerSlots.keys.toList().forEach {
+                    it.setHandleAudioBecomingNoisy(output.mode != io.github.currencortex.music.data.settings.AudioOutputMode.NETEASE_USB)
+                }
                 engine.configureOutput(output, restart = previous != null)
                 applyOutputDevice()
                 updateEffectDiagnostics()
@@ -593,7 +641,7 @@ class MusicService : MediaSessionService() {
             .setLoadControl(outputBuffers.createLoadControl())
             .setMediaSourceFactory(DefaultMediaSourceFactory(container.audioCache.dataSourceFactory)).build().apply {
                 setAudioAttributes(playbackAttributes, false)
-                setHandleAudioBecomingNoisy(true)
+                setHandleAudioBecomingNoisy(container.audioOutput.state.value.mode != io.github.currencortex.music.data.settings.AudioOutputMode.NETEASE_USB)
                 setWakeMode(C.WAKE_MODE_LOCAL)
                 setPreferredAudioDevice(outputManager.preferredOutput(container.audioOutput.state.value.deviceKey))
             }
@@ -1435,6 +1483,8 @@ class MusicService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        usbAttachReceiver?.let { runCatching { unregisterReceiver(it) } }
+        usbAttachReceiver = null
         playerSlots.values.forEach { it.loudnessJob?.cancel() }
         musicHaptics.close()
         container.adaptiveAudioRuntime.value = AdaptiveAudioRuntime()

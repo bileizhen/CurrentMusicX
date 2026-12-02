@@ -28,6 +28,7 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
     private val volumeNormalizationTrack: () -> TrackLoudnessSpec = { TrackLoudnessSpec() },
     private val volumeNormalizationMeasured: (String, Float, Float, Int) -> Unit = { _, _, _, _ -> },
     private val volumeNormalizationReport: (VolumeNormalizationRuntime) -> Unit = {}) : DefaultRenderersFactory(context) {
+    private val latestSourceBits = java.util.concurrent.atomic.AtomicInteger(16)
     override fun buildAudioRenderers(context: Context, extensionRendererMode: Int,
         mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
         audioSink: AudioSink, eventHandler: android.os.Handler,
@@ -50,13 +51,26 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                 val result = super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
                 if (outputSettings().mode.rawPcm) {
                     CurrentMusicAudioDiagnostics.format("source.declared", format)
-                    result.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING,
-                        format.pcmEncoding.takeIf { it in BitPerfectAudioSink.PCM_ENCODINGS } ?: androidx.media3.common.C.ENCODING_PCM_16BIT)
+                    val requestedEncoding = when {
+                        format.pcmEncoding !in BitPerfectAudioSink.PCM_ENCODINGS -> androidx.media3.common.C.ENCODING_PCM_16BIT
+                        android.os.Build.VERSION.SDK_INT < 31 &&
+                            (format.pcmEncoding == androidx.media3.common.C.ENCODING_PCM_24BIT ||
+                                format.pcmEncoding == androidx.media3.common.C.ENCODING_PCM_32BIT) ->
+                            androidx.media3.common.C.ENCODING_PCM_FLOAT
+                        else -> format.pcmEncoding
+                    }
+                    result.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, requestedEncoding)
                     CurrentMusicAudioDiagnostics.record("decoder.requestedPcmEncoding=${result.getInteger(android.media.MediaFormat.KEY_PCM_ENCODING)}; source metadata is not decoded PCM")
                 }
                 return result
             }
             override fun onOutputFormatChanged(format: androidx.media3.common.Format, mediaFormat: android.media.MediaFormat?) {
+                val declaredBits = when (format.pcmEncoding) {
+                    androidx.media3.common.C.ENCODING_PCM_24BIT -> 24
+                    androidx.media3.common.C.ENCODING_PCM_32BIT -> 32
+                    else -> 16
+                }
+                latestSourceBits.set(declaredBits)
                 runCatching {
                     formatState.source(io.github.currencortex.music.core.media.engine.AudioPcmFormat(
                         format.sampleRate.takeIf { it > 0 }, format.pcmEncoding.takeIf { it > 0 }, format.channelCount.takeIf { it > 0 }))
@@ -73,12 +87,16 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                     format.pcmEncoding in BitPerfectAudioSink.PCM_ENCODINGS) {
                     val actual = if (mediaFormat.containsKey(android.media.MediaFormat.KEY_PCM_ENCODING))
                         mediaFormat.getInteger(android.media.MediaFormat.KEY_PCM_ENCODING) else androidx.media3.common.C.ENCODING_PCM_16BIT
-                    if (actual != format.pcmEncoding) {
-                        val reason = "${outputSettings().mode.label} 已停止：[DECODER_PCM_MISMATCH] 解码器输出 ${pcmLabel(actual)}($actual)，与源声明 ${pcmLabel(format.pcmEncoding)}(${format.pcmEncoding}) 不一致"
-                        CurrentMusicAudioDiagnostics.record(reason)
-                        outputStatus(reason)
-                        throw createRendererException(IllegalStateException(reason), format,
-                            androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
+                    if (!decoderPreservesPrecision(format.pcmEncoding, actual)) {
+                        if (outputSettings().mode == io.github.currencortex.music.data.settings.AudioOutputMode.BIT_PERFECT) {
+                            val reason = "${outputSettings().mode.label} 已停止：[DECODER_PCM_MISMATCH] 解码器输出 ${pcmLabel(actual)}($actual)，与源声明 ${pcmLabel(format.pcmEncoding)}(${format.pcmEncoding}) 不一致"
+                            CurrentMusicAudioDiagnostics.record(reason)
+                            outputStatus(reason)
+                            throw createRendererException(IllegalStateException(reason), format,
+                                androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
+                        } else {
+                            CurrentMusicAudioDiagnostics.record("decoder.precisionReduced declared=${format.pcmEncoding} actual=$actual")
+                        }
                     }
                 }
                 super.onOutputFormatChanged(format, mediaFormat)
@@ -102,7 +120,25 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                 if (processingSettings().mode.bypassProcessing) settings.copy(enabled = false) else settings
             }, hapticTimeline, adaptiveReport), DockAudioProcessor(meter, probe), OutputSampleRateProcessor(requestedRate = {
                 if (processingSettings().mode.bypassProcessing) 0 else outputSampleRate()
-            }))).build(), outputSettings, outputStatus, diagnostics, primary)
+            }))).build(), outputSettings, outputStatus, diagnostics, primary) { latestSourceBits.get() }
         return diagnostics?.let { io.github.currencortex.music.core.media.engine.DiagnosticAudioSink(sink, it, primary, formatState) } ?: sink
+    }
+}
+
+internal fun decoderPreservesPrecision(declared: Int, actual: Int): Boolean {
+    if (actual == declared) return true
+    return when (declared) {
+        androidx.media3.common.C.ENCODING_PCM_16BIT ->
+            actual in setOf(
+                androidx.media3.common.C.ENCODING_PCM_24BIT,
+                androidx.media3.common.C.ENCODING_PCM_32BIT,
+                androidx.media3.common.C.ENCODING_PCM_FLOAT,
+            )
+        androidx.media3.common.C.ENCODING_PCM_24BIT ->
+            actual in setOf(
+                androidx.media3.common.C.ENCODING_PCM_32BIT,
+                androidx.media3.common.C.ENCODING_PCM_FLOAT,
+            )
+        else -> false
     }
 }

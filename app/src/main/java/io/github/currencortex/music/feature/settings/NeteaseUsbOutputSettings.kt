@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.usb.UsbManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.*
@@ -18,17 +20,42 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.NeteaseUsbDevices
+import io.github.currencortex.music.core.media.builtInDacKey
+import io.github.currencortex.music.core.media.inspectBuiltInDac
+import io.github.currencortex.music.core.media.isUsbAudioOutput
+import io.github.currencortex.music.core.media.isWiredBuiltInDac
+import io.github.currencortex.music.core.media.outputLabel
 import io.github.currencortex.music.data.settings.AudioOutputSettings
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-@Composable internal fun NeteaseUsbOutputSettings(settings: AudioOutputSettings, select: (String) -> Unit) {
+@Composable
+internal fun NeteaseUsbOutputSettings(
+    settings: AudioOutputSettings,
+    audioDevices: List<AudioDeviceInfo>,
+    select: (String) -> Unit,
+    onRetry: () -> Unit = {},
+) {
     val context = LocalContext.current
     val revision by NeteaseUsbDevices.revision.collectAsStateWithLifecycle()
-    val devices = remember(revision) { NeteaseUsbDevices.devices(context) }
+    val usbDevices = remember(revision) { NeteaseUsbDevices.devices(context) }
+    val builtInDacs = remember(audioDevices, usbDevices) {
+        audioDevices.filter { it.isWiredBuiltInDac() || (usbDevices.isEmpty() && it.isUsbAudioOutput()) }
+    }
+    val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
+    var builtInSummaries by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(audioManager, builtInDacs) {
+        builtInSummaries = withContext(Dispatchers.IO) {
+            if (audioManager == null) emptyMap()
+            else builtInDacs.associate { it.builtInDacKey() to inspectBuiltInDac(audioManager, it).summary }
+        }
+    }
+
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(context, lifecycle) {
         val receiver = object : BroadcastReceiver() {
@@ -40,38 +67,87 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); context.unregisterReceiver(receiver) }
     }
+
     val manager = remember(context) { context.getSystemService(UsbManager::class.java) }
     var message by remember { mutableStateOf<String?>(null) }
     val hint = COUITheme.colorScheme.labelSecondaryVariant
-    Card { Column(Modifier.padding(vertical = 8.dp).testTag("netease_usb_settings")) {
-        Text("USB Host 独占输出", Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-            style = COUITheme.textStyles.headlineXS)
-        Text("内置网易云 9.6.15 arm64 USB 驱动，直接访问授权设备。支持 8–192 kHz、单声道或立体声的 PCM 16/24/32-bit 整数；24-bit packed 扩展至 32-bit。音量跟随系统媒体音量，可用手机音量键调节；应用会对 PCM 做音量衰减，原驱动仍包含淡入处理，此模式不标为 Bit-perfect。",
-            Modifier.padding(horizontal = 20.dp, vertical = 8.dp), style = COUITheme.textStyles.bodyS, color = hint)
-        if (devices.isEmpty()) Text("未连接 USB Audio 设备；连接后在此授权。", Modifier.padding(20.dp),
-            style = COUITheme.textStyles.bodyM)
-        else devices.forEach { device ->
-            val selected = settings.usbDeviceKey == NeteaseUsbDevices.key(device) || (settings.usbDeviceKey.isEmpty() && devices.size == 1)
+    Card {
+        Column(Modifier.padding(vertical = 8.dp).testTag("netease_usb_settings")) {
+            Text(
+                "USB / 内置 DAC 独占输出",
+                Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                style = COUITheme.textStyles.headlineXS,
+            )
+            Text(
+                "USB Host 直接接管已授权的 USB DAC（支持 8–384 kHz、16/24/32-bit，优先使用 DAC 硬件音量并禁用淡入）；" +
+                    "连接 3.5mm / 4.4mm 有线耳机时可识别并直连手机内置 DAC，不回退系统混音。",
+                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                style = COUITheme.textStyles.bodyS,
+                color = hint,
+            )
+
             RadioButtonPreference(
-                title = NeteaseUsbDevices.label(device),
-                selected = selected,
+                title = "自动选择（USB 优先，其次内置 DAC）",
+                selected = settings.usbDeviceKey.isEmpty(),
                 onClick = {
-                    select(NeteaseUsbDevices.key(device))
-                    if (!manager.hasPermission(device)) try { NeteaseUsbDevices.requestPermission(context, device) }
-                    catch (_: Exception) { message = "USB 授权请求失败，请重新连接设备" }
+                    select("")
+                    onRetry()
                 },
-                summary = if (manager.hasPermission(device)) "已获得 USB 访问授权" else "点按选择并授权 USB 访问",
+                summary = "优先使用已连接的 USB DAC，未接 USB 时自动使用手机内置 DAC",
             )
-            if (selected && !manager.hasPermission(device)) ArrowPreference(
-                title = "授权访问 USB DAC",
-                modifier = Modifier.testTag("request_usb_audio_permission"),
-                summary = "系统授权成功后，再手动开始播放",
-                onClick = {
-                    try { NeteaseUsbDevices.requestPermission(context, device) }
-                    catch (_: Exception) { message = "USB 授权请求失败，请重新连接设备" }
-                },
-            )
+
+            if (usbDevices.isEmpty() && builtInDacs.isEmpty()) {
+                Text(
+                    "未连接 USB Audio 或 3.5mm / 4.4mm 有线 DAC 设备；连接后在此选择或授权。",
+                    Modifier.padding(20.dp),
+                    style = COUITheme.textStyles.bodyM,
+                )
+            } else {
+                usbDevices.forEach { device ->
+                    val selected = NeteaseUsbDevices.matches(device, settings.usbDeviceKey, usbDevices)
+                    val stableKey = NeteaseUsbDevices.key(device)
+                    RadioButtonPreference(
+                        title = NeteaseUsbDevices.label(device),
+                        selected = selected,
+                        onClick = {
+                            select(stableKey)
+                            if (!manager.hasPermission(device)) {
+                                try { NeteaseUsbDevices.requestPermission(context, device) }
+                                catch (_: Exception) { message = "USB 授权请求失败，请重新连接设备" }
+                            } else {
+                                onRetry()
+                            }
+                        },
+                        summary = if (manager.hasPermission(device)) "USB Host · 已获得访问授权" else "USB Host · 点按选择并授权访问",
+                    )
+                    if (selected && !manager.hasPermission(device)) {
+                        ArrowPreference(
+                            title = "授权访问 USB DAC",
+                            modifier = Modifier.testTag("request_usb_audio_permission"),
+                            summary = "授权成功后自动重试独占输出",
+                            onClick = {
+                                try { NeteaseUsbDevices.requestPermission(context, device) }
+                                catch (_: Exception) { message = "USB 授权请求失败，请重新连接设备" }
+                            },
+                        )
+                    }
+                }
+
+                builtInDacs.forEach { device ->
+                    val dacKey = device.builtInDacKey()
+                    val selected = settings.usbDeviceKey == dacKey
+                    RadioButtonPreference(
+                        title = device.outputLabel(),
+                        selected = selected,
+                        onClick = {
+                            select(dacKey)
+                            onRetry()
+                        },
+                        summary = builtInSummaries[dacKey] ?: "正在检测内置 DAC 能力…",
+                    )
+                }
+            }
+            message?.let { Text(it, Modifier.padding(20.dp), style = COUITheme.textStyles.bodyS, color = hint) }
         }
-        message?.let { Text(it, Modifier.padding(20.dp), style = COUITheme.textStyles.bodyS, color = hint) }
-    } }
+    }
 }

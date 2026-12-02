@@ -6,6 +6,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import io.github.currencortex.music.core.media.isExclusiveDacCandidate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.*
@@ -25,5 +26,5 @@ class AudioDeviceMonitor(context: Context, scope: CoroutineScope) {
     }.stateIn(scope, SharingStarted.WhileSubscribed(5000), manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList())
     fun capabilities() = devices.value.map { device -> device.productName.toString() to AudioDeviceCapabilities(
         device.sampleRates.toSet(), device.encodings.toSet(), device.channelCounts.toSet(),
-        device.type == AudioDeviceInfo.TYPE_USB_DEVICE || device.type == AudioDeviceInfo.TYPE_USB_HEADSET) }
+        device.isExclusiveDacCandidate()) }
 }
