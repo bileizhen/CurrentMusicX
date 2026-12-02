@@ -41,7 +41,7 @@ jobs:
           ref: ${{ github.sha }}
           sparse-checkout: .github/scripts
           persist-credentials: false
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         id: scope
         with:
           script: |
@@ -87,7 +87,7 @@ jobs:
           run-id: ${{ fromJSON(needs.gate.outputs.run).id }}
           github-token: ${{ github.token }}
       - name: Verify upstream artifact metadata
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const {validateMetadata} = require('./.github/scripts/ci-release.cjs');
@@ -118,7 +118,7 @@ jobs:
           test "${#apk[@]}" -eq 1
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keyfile" --ks-key-alias "$SIGNING_KEY_ALIAS" --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD "${apk[0]}"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --min-sdk-version 26 "${apk[0]}"
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         with:
           script: |
             const {releaseDecision} = require('./.github/scripts/ci-batch.cjs');
@@ -133,7 +133,7 @@ jobs:
       actions: write
     steps:
       # Explicit dispatch also keeps retention working after bot-triggered runs.
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         with:
           script: |
             await github.rest.actions.createWorkflowDispatch({

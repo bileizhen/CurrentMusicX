@@ -108,14 +108,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     internal val localLoudnessTags = LocalLoudnessTagReader(context.applicationContext)
     val volumeNormalizationRuntime = kotlinx.coroutines.flow.MutableStateFlow(VolumeNormalizationRuntime())
     val musicHapticsSupported by lazy {
-        @Suppress("DEPRECATION")
-        val vibrator = context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        vibrator?.hasVibrator() == true
+        io.github.currencortex.music.core.media.systemMusicVibrator(context)?.hasVibrator() == true
     }
     val musicHapticsAmplitudeControl by lazy {
-        @Suppress("DEPRECATION")
-        val vibrator = context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        vibrator?.hasAmplitudeControl() == true
+        io.github.currencortex.music.core.media.systemMusicVibrator(context)?.hasAmplitudeControl() == true
     }
     val originalEffectsSettings = io.github.currencortex.music.data.settings.OriginalSoundEffectsSettingsRepository(settingsStore, appScope)
     val originalSmartSettings = io.github.currencortex.music.data.settings.OriginalSmartSettingsRepository(settingsStore, appScope)

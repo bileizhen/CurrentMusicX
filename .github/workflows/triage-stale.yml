@@ -24,7 +24,7 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           sparse-checkout: .github/scripts
           persist-credentials: false
-      - uses: actions/github-script@v8
+      - uses: actions/github-script@v9
         env:
           # Start with previews; enable live separately after reviewing the log.
           TRIAGE_MODE: ${{ vars.STALE_MODE || 'dry-run' }}

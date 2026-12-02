@@ -22,7 +22,7 @@ jobs:
       - name: Determine PR Android check scope
         id: android-scope
         if: github.event.pull_request.draft != true
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             let required = true;
