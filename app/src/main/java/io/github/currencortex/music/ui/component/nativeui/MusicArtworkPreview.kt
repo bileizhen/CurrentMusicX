@@ -194,7 +194,11 @@ import kotlin.math.abs
         val bottom = height - WindowInsets.safeDrawing.getBottom(density) - margin
         val available = (bottom - top).coerceAtLeast(1f)
         val coverSize = with(density) { 144.dp.toPx() }.coerceAtMost(available * .38f).coerceAtMost(width - 2 * margin)
-        val panelWidth = with(density) { 192.dp.toPx() }.coerceAtMost(width - 2 * margin)
+        // Quick actions split the panel equally, so every slot needs room for its whole label.
+        val actionLabelSize = 11.sp
+        val panelWidth = maxOf(with(density) { 192.dp.toPx() },
+            (actions.maxOfOrNull { it.label.length } ?: 0) * actions.size * with(density) { actionLabelSize.toPx() } +
+                with(density) { 12.dp.toPx() }).coerceAtMost(width - 2 * margin)
         val gap = with(density) { 8.dp.toPx() }
         val maxPanelHeight = (available - coverSize - gap).coerceAtLeast(1f)
         val menuHeight = panelHeight.toFloat().coerceAtMost(maxPanelHeight)
@@ -294,7 +298,7 @@ import kotlin.math.abs
                         .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         action.icon?.let { Icon(it, null, Modifier.size(20.dp), tint = colors.labelPrimary) }
-                        Text(action.label, fontSize = 11.sp, maxLines = 1,
+                        Text(action.label, fontSize = actionLabelSize, maxLines = 1,
                             color = colors.labelPrimary.copy(alpha = if (enabled && action.enabled) 1f else .38f))
                     }
                 }

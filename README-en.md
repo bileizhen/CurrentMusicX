@@ -62,9 +62,9 @@ Track, quality, member effects, and recommendation availability depend on the se
 ### Playback
 
 - **Player controls.** Background playback, notification, lock screen, and Bluetooth controls. Use a queue, repeat, shuffle, Heartbeat mode, a sleep timer, and music videos. Long-press the mini player to scroll the open playlist to the current track.
-- **Lyrics and effects.** Automatic matching across six sources, word-by-word highlighting, translations, and romanization. Choose Monet animation, flowing smoke, stardust, or perspective effects. Apply per-track offsets, import several formats, and export FIA or LRC.
+- **Lyrics and effects.** Automatic matching across six sources, word-by-word highlighting, translations, and romanization. Choose Monet animation, flowing smoke, stardust, or perspective effects. Apply per-track offsets, import several formats, and export FIA or LRC. An optional Bluetooth lyrics switch mirrors the current line to the notification, lock screen, and Bluetooth car display; Lyricon status-bar lyrics publish word-timed lines to the Lyricon (词幕) module.
 - **流声音频系统 and transitions.** Use **Settings → Sound Effects → 流声音频系统** for the 10-band EQ, dynamic EQ, virtual bass, and haptic drive. Original standard and smart effects, AI Mood Tuner, AI Tuning Master, and speaker presets are also available, with smart transitions or fades.
-- **Downloads and sharing.** Select quality and destination, track background progress, cancel, or retry. Downloads can include tags, artwork, and lyrics. Generate posters, playback links, and QR codes.
+- **Downloads and sharing.** Select quality and destination, track background progress, cancel, or retry. Downloads include tags, artwork, and lyrics, with optional companion LRC and artwork files. Generate posters, playback links, and QR codes.
 - **Quality tiers.** Hi-Res (`hires`), HD Premium (`jyeffect`), and Premium Spatial (`vivid`) have separate labels. Higher Quality and Dolby Atmos are also selectable. The tier is a request to the source. Actual files and device output depend on the source, track, and account entitlements.
 
 ### Your library and shared listening
@@ -96,6 +96,7 @@ Choose light, dark, or pure black themes with Monet colors. Use circular or imme
 
 - Tapping a track in search inserts and plays that track while preserving the queue. Playlists and albums support full-list playback.
 - Choose either smart transitions or fades for automatic track changes. Both start off. Fades range from 1 to 12 seconds. Playback alongside other apps has its own setting.
+- **Skip short or failed tracks** is off by default. Turn it on to automatically skip tracks that are 30 seconds or shorter or that fail to play.
 - Use **Player menu → Playback background** to choose a system image and preview 0–100% blur. The image stays on the device across restarts. You can restore the artwork-derived background.
 - Enable **Me → NetEase account → NetEase tasks** to add a task shortcut. A local NetEase session is required. Automatic daily and Yunbei check-ins have a separate switch and run in the foreground. NetEase confirms progress and rewards based on actual listening records.
 - The lyrics view prefers genuine word timings and filters server estimates. Set karaoke compatibility to **Always** to generate approximate highlighting for line-by-line lyrics on the device. **Auto-hide the lyrics control panel** is off by default; when enabled, the lyrics page hides its controls after 3 seconds of inactivity and a bottom button brings them back.
@@ -141,6 +142,7 @@ Connect Emby under **Settings → Sources & Network → Self-hosted libraries �
 - **Automatic (default).** Search QQ Music, NetEase, AMLL, Kugou, Qishui, then CurrentMusic. Candidates must match track metadata at 75% or higher. Use the first genuine word-timed result, or retain the first usable line-timed result.
 - **Specific source.** Choose CurrentMusic with server-side LDDC data, direct NetEase YRC / LRC, or embedded lyrics.
 - **Per track.** Search, preview, save, or import from **Player → Manage lyrics**. Manually saved or imported lyrics and embedded lyrics take priority over automatic matching.
+- **Status bar.** **Settings → Playback → Lyricon status-bar lyrics** is on by default. With the [Lyricon](https://github.com/tomakino/lyricon) module installed and enabled, word-timed lyrics, translations, and this app's offsets appear in the system status bar.
 
 **To use direct NetEase for both audio and lyrics, keep Platform direct selected on the NetEase platform, then choose NetEase lyrics.** The local NetEase library and two-person listening also connect to NetEase directly.
 
@@ -208,7 +210,7 @@ Some vendor native libraries still fall short of the 16 KiB page-size requiremen
 <details>
 <summary>Where are downloaded tracks, artwork, and lyrics stored?</summary>
 
-Choose a directory and grant the app access when downloading. The app writes tags, artwork, and lyrics into the audio file and saves companion LRC and artwork files. Supported formats include MP3, FLAC, M4A, Vorbis OGG, and WAV. Raw AAC is wrapped in M4A without re-encoding. Embedded lyrics and word-by-word rendering depend on the other player's format support.
+Choose a directory and grant the app access when downloading. The app writes tags, artwork, and lyrics into the audio file and saves companion LRC and artwork files by default; turn either off under **Settings → Playback → Download files**, or per download in its dialog, to avoid duplicate files. Supported formats include MP3, FLAC, M4A, Vorbis OGG, and WAV. Raw AAC is wrapped in M4A without re-encoding. Embedded lyrics and word-by-word rendering depend on the other player's format support.
 
 </details>
 

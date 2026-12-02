@@ -77,8 +77,8 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
 }
 
 @Composable internal fun SearchResultSongRow(song: Song, query: String, active: Boolean, onPlay: () -> Unit,
-    onNext: () -> Unit, onQueue: () -> Unit, lyric: SearchLyricContext? = null,
-    quickActions: (@Composable () -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null,
+    onNext: (Rect) -> Unit, onQueue: () -> Unit, lyric: SearchLyricContext? = null,
+    quickActions: (@Composable (playNext: () -> Unit) -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null,
     compactActions: Boolean = false, retryLyric: () -> Unit = {}) {
     val colors = COUITheme.colorScheme
     val request = LocalRoomSongRequest.current
@@ -88,8 +88,10 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     var coverBounds by remember(song.id) { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
     var localMenu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
+    val playNext = { onNext(coverBounds) }
     val openMenu = {
-        val menu = SongMenu(song, primary, onNext, onQueue, request != null, extraActions, previewAnchor = coverBounds)
+        val menu = SongMenu(song, primary, playNext, onQueue, request != null, extraActions, previewAnchor = coverBounds,
+            queueAsNext = true)
         if (host == null) localMenu = menu else host(menu)
     }
     ElasticPress(Modifier.fillMaxWidth().testTag("search_result_row_${song.id}")
@@ -109,7 +111,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
             val subtitle = if (pending) "正在提交点歌…" else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
             val subtitleBlock = @Composable {
                 if (subtitle.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (song.mv > 0) Text("MV", fontSize = 9.sp, color = colors.primary,
+                    if (song.hasMv) Text("MV", fontSize = 9.sp, color = colors.primary,
                         modifier = Modifier.background(colors.primary.copy(alpha = .08f)).padding(horizontal = 3.dp, vertical = 1.dp))
                     Text(searchMatchText(subtitle, query, colors.primary.copy(alpha = .8f)), fontSize = 12.sp,
                         color = colors.labelPrimary.copy(alpha = .5f), maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -150,7 +152,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                         subtitleBlock()
                     }
                     quickActions?.let { actions ->
-                        GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions() }
+                        GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions(playNext) }
                     }
                 }
                 lyricBlock()
@@ -162,7 +164,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         }
         if (!compactActions) {
             quickActions?.let { actions ->
-                GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions() }
+                GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions(playNext) }
             }
         }
     }
@@ -184,17 +186,21 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("search_result_original_${song.id}"))
 }
 
-/** Reuses the selected heart destination and the existing playlist picker. */
-@Composable internal fun SearchResultLibraryActions(vm: LibraryViewModel, song: Song, showLike: Boolean = true) {
+/** Reuses the selected heart destination; the list button queues the song to play next. */
+@Composable internal fun SearchResultLibraryActions(vm: LibraryViewModel, song: Song, showLike: Boolean = true,
+    onPlayNext: () -> Unit) {
     val statuses by vm.statuses.collectAsStateWithLifecycle()
     val nativeLikes by vm.container.neteaseSongActions.likedState.collectAsStateWithLifecycle()
     val qqLikes by vm.container.qqMusic.likedState.collectAsStateWithLifecycle()
     val qqKnownLikes by vm.container.qqMusic.knownLikeState.collectAsStateWithLifecycle()
     val qqAccount by vm.container.qqMusic.state.collectAsStateWithLifecycle()
+    val kugouLikes by vm.container.kugou.likedState.collectAsStateWithLifecycle()
+    val kugouKnownLikes by vm.container.kugou.knownLikeState.collectAsStateWithLifecycle()
+    val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
     val liking by vm.primaryLikeBusy.collectAsStateWithLifecycle()
-    val busy by vm.busy.collectAsStateWithLifecycle()
     val liked = when {
         song.musicSource == MusicSource.QQ_MUSIC -> song.id in qqLikes
+        song.musicSource == MusicSource.KUGOU -> song.id in kugouLikes
         song.musicSource == MusicSource.NETEASE ->
             io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in nativeLikes
         else -> statuses[song.id]?.liked == true
@@ -202,17 +208,19 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     if (showLike) {
         val qqStateUnknown = song.musicSource == MusicSource.QQ_MUSIC && qqAccount.loggedIn &&
             song.id !in qqKnownLikes
-        val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.NETEASE) &&
+        val kugouStateUnknown = song.musicSource == MusicSource.KUGOU && kugouAccount.loggedIn &&
+            song.id !in kugouKnownLikes
+        val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.NETEASE) &&
             statuses[song.id]?.pending == true
         SearchResultIconAction(if (liked) Icons.Default.Favorite else MusicIcons.Heart,
             if (liked) "取消喜欢：${song.name}" else "喜欢：${song.name}",
             Modifier.testTag("search_like_${song.id}").semantics { stateDescription = if (liked) "已喜欢" else "未喜欢" },
             enabled = !liking && !pending, accent = liked, grouped = true) {
-                vm.togglePrimaryLike(song, desiredLiked = true.takeIf { qqStateUnknown })
+                vm.togglePrimaryLike(song, desiredLiked = true.takeIf { qqStateUnknown || kugouStateUnknown })
             }
     }
-    SearchResultIconAction(playlistAddIcon, "加入歌单：${song.name}", Modifier.testTag("search_playlist_${song.id}"),
-        enabled = !busy, grouped = true) { vm.choosePlaylist(song) }
+    SearchResultIconAction(playlistAddIcon, "下一首播放：${song.name}", Modifier.testTag("search_play_next_${song.id}"),
+        grouped = true, onClick = onPlayNext)
 }
 
 @Composable internal fun SearchResultsToolbar(count: Int, total: Int, onPlayAll: () -> Unit, onQueueAll: () -> Unit) {

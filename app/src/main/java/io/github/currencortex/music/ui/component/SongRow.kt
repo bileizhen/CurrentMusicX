@@ -46,12 +46,16 @@ fun coverRequestUrl(url: String, pixels: Int): String {
         modifier = Modifier.matchParentSize())
     }
 }
+/**
+ * [leading] reserves a fixed slot before the cover, used by ranked chart lists. It stays
+ * before [extraActions] so existing trailing-lambda call sites keep binding to extraActions.
+ */
 @Composable fun SongRow(row: SongRowUi, onPlay: () -> Unit, onNext: () -> Unit, onQueue: () -> Unit,
-    extraActions: (@Composable () -> Unit)? = null) {
+    leading: (@Composable () -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null) {
     var menu by remember { mutableStateOf<SongMenu?>(null) }
     var coverBounds by remember { mutableStateOf(Rect.Zero) }
     val host = LocalSongMenu.current
-    val request = LocalRoomSongRequest.current.takeUnless { row.song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NAVIDROME, io.github.currencortex.music.data.song.MusicSource.EMBY, io.github.currencortex.music.data.song.MusicSource.LOCAL, io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) }
+    val request = LocalRoomSongRequest.current.takeUnless { row.song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NAVIDROME, io.github.currencortex.music.data.song.MusicSource.EMBY, io.github.currencortex.music.data.song.MusicSource.LOCAL, io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC, io.github.currencortex.music.data.song.MusicSource.KUGOU) }
     val primary = { if (request != null) request.request(row.song) else onPlay() }
     fun openMenu(previewAnchor: Rect?) {
         val value = SongMenu(row.song, primary, onNext, onQueue, request != null, extraActions, previewAnchor = previewAnchor)
@@ -61,6 +65,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
     Row(Modifier.fillMaxWidth().testTag("song_row_${row.song.id}").combinedClickable(enabled = !pending, onClick = primary,
         onLongClickLabel = "预览歌曲与操作", onLongClick = { if (!coverBounds.isEmpty) openMenu(coverBounds) }).padding(vertical = 8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            leading?.invoke()
             MusicCover(row.song.cover, Modifier.size(52.dp).onGloballyPositioned { coordinates ->
                 coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                     coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
@@ -69,7 +74,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                 Text(row.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (pending) "正在提交点歌…" else row.subtitle,
                     fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (row.song.mv != 0L) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
+                if (row.song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
             }
             MusicTextAction("⋯", onClick = { openMenu(null) }, modifier = Modifier.testTag("song_menu_${row.song.id}"), enabled = !pending)
     }

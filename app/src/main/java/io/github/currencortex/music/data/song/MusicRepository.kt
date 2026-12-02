@@ -17,6 +17,7 @@ class MusicRepository(private val api: ApiClient,
     private val lx: io.github.currencortex.music.data.lx.LxSourceStore? = null,
     private val emby: io.github.currencortex.music.data.emby.EmbyRepository? = null,
     private val qqMusic: io.github.currencortex.music.data.qqmusic.QqMusicRepository? = null,
+    private val kugou: io.github.currencortex.music.data.kugou.KugouMusicRepository? = null,
     private val serverAudioSources: ServerAudioSources = ServerAudioSources(api)) {
     val insights = SongInsightsRepository(api)
     suspend fun previewClip(song: Song): SongPreviewClip {
@@ -31,29 +32,38 @@ class MusicRepository(private val api: ApiClient,
     }
     suspend fun detail(song: Song): Song = when (song.musicSource) {
         MusicSource.QQ_MUSIC -> requireNotNull(qqMusic).detail(song)
+        MusicSource.KUGOU -> requireNotNull(kugou).detail(song)
         MusicSource.EMBY -> requireNotNull(emby).detail(song)
         MusicSource.LOCAL -> song
         MusicSource.NAVIDROME -> requireNotNull(navidrome).detail(song)
         else -> if (song.neteaseCloud) song else detail(song.id)
     }
-    suspend fun lyricsDocument(song: Song) = if (song.musicSource == MusicSource.QQ_MUSIC) appResult {
+    suspend fun lyricsDocument(song: Song) = if (song.musicSource == MusicSource.KUGOU) appResult {
+        requireNotNull(kugou).lyrics(song)
+    } else if (song.musicSource == MusicSource.QQ_MUSIC) appResult {
         requireNotNull(qqMusic).lyrics(song)
     } else if (song.musicSource == MusicSource.EMBY) appResult {
         io.github.currencortex.music.feature.lyrics.model.LyricsDocument(metadata = io.github.currencortex.music.feature.lyrics.model.LyricsMetadata(source = "Emby"))
     } else if (song.musicSource == MusicSource.NAVIDROME) appResult { requireNotNull(navidrome).lyrics(song) } else lyricsDocument(song.id)
     suspend fun source(song: Song, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
-        supportsDolby: Boolean = false): AudioSource {
+        supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioSource {
         if (song.musicSource == MusicSource.QQ_MUSIC) {
             val access = audioAccess()
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
                 else requireNotNull(qqMusic).source(song, quality)
         }
+        if (song.musicSource == MusicSource.KUGOU) {
+            val access = audioAccess()
+            return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
+                else requireNotNull(kugou).source(song, quality)
+        }
         if (song.musicSource == MusicSource.NAVIDROME) return requireNotNull(navidrome).source(song, quality)
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
-        if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby, nativeCloud = true)
+        if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,
+            nativeCloud = true, supportsVivid = supportsVivid)
         val access = audioAccess()
         return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
-        else source(song.id, quality, session, refresh, supportsDolby)
+        else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid)
     }
     private suspend fun lxSource(song: Song, quality: AudioQuality, access: AudioSourceAccess): AudioSource {
         val result = try { requireNotNull(lx) { "落雪音源尚未初始化" }.source(song, quality, access.lxSourceId, access.lxSmartSwitch) }
@@ -215,7 +225,7 @@ class MusicRepository(private val api: ApiClient,
         else read("ncm/lyric")
     }
     suspend fun source(id: Long, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
-        supportsDolby: Boolean = false, nativeCloud: Boolean = false): AudioSource {
+        supportsDolby: Boolean = false, nativeCloud: Boolean = false, supportsVivid: Boolean = false): AudioSource {
         val access = audioAccess()
         if (!nativeCloud && access.provider == AudioProvider.LX) return lxSource(Song(id, ""), quality, access)
         if (!nativeCloud && access.provider == AudioProvider.LEIZ) {
@@ -226,6 +236,7 @@ class MusicRepository(private val api: ApiClient,
         val query = buildMap {
             put("id", "$id"); put("level", quality.value)
             if (quality == AudioQuality.AUTO && supportsDolby) put("supportsDolby", "1")
+            if (quality == AudioQuality.AUTO && supportsVivid) put("supportsVivid", "1")
         }
         fun SongUrlDto.isDolby() = level == AudioQuality.DOLBY.value
         fun SongUrlDto.isUsableDolby() = url?.toHttpUrlOrNull() != null &&
@@ -254,7 +265,8 @@ class MusicRepository(private val api: ApiClient,
         return AudioSource(url.toString(), dto.level, maxOf(dto.sr, dto.sampleRate), maxOf(dto.ch, dto.channelCount), dto.type, dto.md5,
             validForSeconds = dto.expi.takeIf { it > 0 } ?: if (dto.level == "matched" || dto.source == "netease-match") 120 else 300,
             source = dto.source, requestedLevel = dto.requestedLevel, matchSource = dto.matchSource,
-            bitrate = dto.br, bits = dto.bits, size = dto.size, durationMs = dto.durationMs, expectedDurationMs = dto.expectedDurationMs)
+            bitrate = dto.br, bits = dto.bits, size = dto.size, durationMs = dto.durationMs, expectedDurationMs = dto.expectedDurationMs,
+            gainDb = dto.gain, peak = dto.peak)
     }
 }
 

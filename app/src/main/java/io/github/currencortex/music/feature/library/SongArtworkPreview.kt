@@ -16,11 +16,13 @@ import io.github.currencortex.music.ui.component.nativeui.*
 @Composable internal fun SongArtworkPreview(vm: LibraryViewModel, song: Song, anchor: Rect,
     play: () -> Unit, queue: () -> Unit, roomRequest: Boolean, playEnabled: Boolean = true,
     playVersion: (Song) -> Unit, navigate: (String) -> Unit, share: (Song) -> Unit,
-    download: ((Song) -> Unit)?, onDismiss: () -> Unit, onMultiSelect: (() -> Unit)? = null) {
+    download: ((Song) -> Unit)?, onDismiss: () -> Unit, onMultiSelect: (() -> Unit)? = null,
+    next: (() -> Unit)? = null) {
     val libraryActions = librarySongMenuItems(vm, song, navigate)
     val like = libraryActions.firstOrNull { it.id == "song_like_${song.id}" }
     val nativeLikes by vm.container.neteaseSongActions.likedState.collectAsStateWithLifecycle()
     val qqLikes by vm.container.qqMusic.likedState.collectAsStateWithLifecycle()
+    val kugouLikes by vm.container.kugou.likedState.collectAsStateWithLifecycle()
     val likesUseNetease by vm.container.primaryLibrary.likesUseNetease.collectAsStateWithLifecycle()
     val statuses by vm.statuses.collectAsStateWithLifecycle()
     val embyLikes by vm.container.emby.likes.collectAsStateWithLifecycle()
@@ -29,10 +31,12 @@ import io.github.currencortex.music.ui.component.nativeui.*
     LaunchedEffect(song.id, song.musicSource, likesUseNetease) {
         if (song.musicSource == MusicSource.EMBY) appResult { vm.container.emby.detail(song) }
         else if (song.musicSource == MusicSource.QQ_MUSIC) appResult { vm.container.qqMusic.refreshLiked(song) }
+        else if (song.musicSource == MusicSource.KUGOU) appResult { vm.container.kugou.refreshLiked(song) }
         else vm.refreshSearchLikes(listOf(song))
     }
     val liked = when (song.musicSource) {
         MusicSource.QQ_MUSIC -> song.id in qqLikes
+        MusicSource.KUGOU -> song.id in kugouLikes
         MusicSource.EMBY -> embyLikes[song.id] == true
         MusicSource.NAVIDROME -> navidromeLikes[song.id] == true
         else -> if (song.musicSource == MusicSource.NETEASE)
@@ -55,7 +59,9 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 like?.let { add(it.copy(id = "like", label = if (liked) "已喜欢" else "喜欢",
                     icon = if (liked) Icons.Default.Favorite else MusicIcons.Heart,
                     enabled = it.enabled && !likeBusy, keepOpen = true)) }
-                add(GlassMenuItem("queue", "加入队列", MusicIcons.List, onClick = queue))
+                // A searched song is usually wanted right away, so search offers play next in the queue slot.
+                if (next != null) add(GlassMenuItem("next", "下一首播放", MusicIcons.List, onClick = next))
+                else add(GlassMenuItem("queue", "加入队列", MusicIcons.List, onClick = queue))
             }
         }, destinations = buildList {
             onMultiSelect?.let { add(GlassMenuItem("playlist_multi_select", "多选", onClick = it)) }
@@ -65,6 +71,13 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 }
                 song.qqMusic?.albumMid?.takeIf { it.isNotBlank() }?.let { mid ->
                     add(GlassMenuItem("album", "查看专辑", onClick = { navigate("qq/album/$mid") }))
+                }
+            } else if (song.musicSource == MusicSource.KUGOU) {
+                song.artistIds.firstOrNull()?.let { id ->
+                    add(GlassMenuItem("artist", "查看歌手", onClick = { navigate("kugou/artist/$id") }))
+                }
+                song.kugou?.albumId?.takeIf { it.isNotBlank() && it != "0" }?.let { albumId ->
+                    add(GlassMenuItem("album", "查看专辑", onClick = { navigate("kugou/album/$albumId") }))
                 }
             } else {
             if (song.artists.isNotBlank()) add(GlassMenuItem("artist", "查看歌手",

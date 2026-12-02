@@ -60,6 +60,8 @@ data class QqArtistUiState(
     val songsError: String? = null,
     val albumsLoading: Boolean = false,
     val albumsError: String? = null,
+    val mvsLoading: Boolean = false,
+    val mvsError: String? = null,
 )
 
 class QqArtistViewModel(val container: AppContainer, val mid: String) : ViewModel() {
@@ -67,6 +69,7 @@ class QqArtistViewModel(val container: AppContainer, val mid: String) : ViewMode
     private var mainJob: Job? = null
     private var songsJob: Job? = null
     private var albumsJob: Job? = null
+    private var mvsJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -84,6 +87,7 @@ class QqArtistViewModel(val container: AppContainer, val mid: String) : ViewMode
         mainJob?.cancel()
         songsJob?.cancel()
         albumsJob?.cancel()
+        mvsJob?.cancel()
         state.value = QqArtistUiState()
         mainJob = viewModelScope.launch {
             when (val result = appResult { container.qqMusic.artistDetail(mid) }) {
@@ -93,6 +97,7 @@ class QqArtistViewModel(val container: AppContainer, val mid: String) : ViewMode
                         detail = result.value,
                         error = null,
                         albumsError = if (result.value.albumsFailed) "专辑列表暂时加载失败" else null,
+                        mvsError = if (result.value.mvsFailed) "MV 列表暂时加载失败" else null,
                     )
                 }
                 is AppResult.Failure -> state.update {
@@ -158,10 +163,41 @@ class QqArtistViewModel(val container: AppContainer, val mid: String) : ViewMode
         }
     }
 
+    fun loadMoreMvs() {
+        val detail = state.value.detail ?: return
+        if (state.value.mvsLoading || (!detail.hasMoreMvs && !detail.mvsFailed)) return
+        state.update { it.copy(mvsLoading = true, mvsError = null) }
+        mvsJob = viewModelScope.launch {
+            when (val result = appResult {
+                container.qqMusic.artistMvs(mid, detail.mvs.size, artistName = detail.name)
+            }) {
+                is AppResult.Success -> state.update { current ->
+                    val active = current.detail ?: return@update current
+                    val merged = (active.mvs + result.value.mvs)
+                        .distinctBy(io.github.currencortex.music.data.library.MvDto::videoKey)
+                    current.copy(
+                        detail = active.copy(
+                            mvs = merged,
+                            totalMv = maxOf(active.totalMv, result.value.total),
+                            hasMoreMvs = result.value.hasMore && merged.size > active.mvs.size,
+                            mvsFailed = false,
+                        ),
+                        mvsLoading = false,
+                        mvsError = null,
+                    )
+                }
+                is AppResult.Failure -> state.update {
+                    it.copy(mvsLoading = false, mvsError = result.message)
+                }
+            }
+        }
+    }
+
     override fun onCleared() {
         mainJob?.cancel()
         songsJob?.cancel()
         albumsJob?.cancel()
+        mvsJob?.cancel()
     }
 }
 
@@ -185,10 +221,12 @@ fun QqArtistScreen(
     val homeScroll = rememberLazyListState()
     val songsScroll = rememberLazyListState()
     val albumsScroll = rememberLazyListState()
+    val mvsScroll = rememberLazyListState()
     val menuScope = rememberCoroutineScope()
     val scroll = when (tab) {
         "songs" -> songsScroll
         "albums" -> albumsScroll
+        "mvs" -> mvsScroll
         else -> homeScroll
     }
     val playingSongs = if (tab == "home") detail?.songs?.take(5).orEmpty() else detail?.songs.orEmpty()
@@ -196,8 +234,11 @@ fun QqArtistScreen(
         detail?.songs?.takeIf { it.isNotEmpty() }?.let(library::refreshSearchLikes)
     }
     val covers = remember(tab, detail) {
-        if (tab == "albums") detail?.albums.orEmpty().take(10).map(QqCatalogEntry::cover)
-        else detail?.songs.orEmpty().take(12).map(Song::cover)
+        when (tab) {
+            "albums" -> detail?.albums.orEmpty().take(10).map(QqCatalogEntry::cover)
+            "mvs" -> detail?.mvs.orEmpty().take(10).map(io.github.currencortex.music.data.library.MvDto::cover)
+            else -> detail?.songs.orEmpty().take(12).map(Song::cover)
+        }
     }
     PreloadMusicCovers(covers)
     MusicSubpage(detail?.name?.ifBlank { "QQ 歌手" } ?: "QQ 歌手", "qq_artist_page", onBack,
@@ -214,7 +255,7 @@ fun QqArtistScreen(
                 }
                 stickyHeader("tabs") {
                     MusicCategoryTabs(
-                        listOf("home" to "音乐", "songs" to "歌曲", "albums" to "专辑"),
+                        listOf("home" to "音乐", "songs" to "歌曲", "albums" to "专辑", "mvs" to "MV"),
                         tab,
                         { tab = it },
                         "qq_artist_tab",
@@ -308,6 +349,25 @@ fun QqArtistScreen(
                                 QqArtistSectionError(message, "重试专辑", vm::loadMoreAlbums, state.albumsLoading)
                             }
                         }
+                        item("mvs_preview") {
+                            QqArtistSectionTitle("MV", "查看全部") { tab = "mvs" }
+                            when {
+                                state.mvsLoading && detail.mvs.isEmpty() -> LoadingTextList(2)
+                                detail.mvs.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    items(detail.mvs.take(6), key = { it.videoKey() }) { mv ->
+                                        io.github.currencortex.music.feature.artist.ArtistMvCard(
+                                            mv,
+                                            Modifier.width(256.dp),
+                                            navigate,
+                                        )
+                                    }
+                                }
+                                state.mvsError == null -> QqArtistEmpty("暂无 MV")
+                            }
+                            state.mvsError?.let { message ->
+                                QqArtistSectionError(message, "重试 MV", vm::loadMoreMvs, state.mvsLoading)
+                            }
+                        }
                         item("biography") {
                             QqArtistBiography(detail) { briefOpen = true }
                         }
@@ -338,6 +398,38 @@ fun QqArtistScreen(
                             vm::loadMoreAlbums,
                             Modifier.fillMaxWidth().testTag("qq_artist_more_albums"),
                             enabled = !state.albumsLoading,
+                        )
+                    }
+                }
+                if (detail != null && tab == "mvs") {
+                    item("mv_summary") {
+                        QqArtistHint(
+                            if (detail.totalMv > 0) "共 ${detail.totalMv} 个 MV"
+                            else "共 ${detail.mvs.size} 个 MV",
+                        )
+                    }
+                    items(detail.mvs, key = { "mv_${it.videoKey()}" }) { mv ->
+                        io.github.currencortex.music.feature.artist.ArtistMvCard(
+                            mv,
+                            Modifier.fillMaxWidth(),
+                            navigate,
+                        )
+                    }
+                    if (state.mvsLoading) item("mvs_loading") { LoadingTextList(3) }
+                    state.mvsError?.let { message ->
+                        item("mvs_error") {
+                            QqArtistSectionError(message, "重试 MV", vm::loadMoreMvs, state.mvsLoading)
+                        }
+                    }
+                    if (!state.mvsLoading && detail.mvs.isEmpty() && state.mvsError == null) {
+                        item("mvs_empty") { QqArtistEmpty("暂无 MV") }
+                    }
+                    if (detail.hasMoreMvs && state.mvsError == null) item("mvs_more") {
+                        MusicTextAction(
+                            "加载更多 MV",
+                            vm::loadMoreMvs,
+                            Modifier.fillMaxWidth().testTag("qq_artist_more_mvs"),
+                            enabled = !state.mvsLoading,
                         )
                     }
                 }

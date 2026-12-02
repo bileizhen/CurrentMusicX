@@ -23,7 +23,11 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
     private val formatState: io.github.currencortex.music.core.media.engine.AudioFormatState = io.github.currencortex.music.core.media.engine.AudioFormatState(),
     private val adaptiveSettings: () -> io.github.currencortex.music.data.settings.AdaptiveAudioSettings = { io.github.currencortex.music.data.settings.AdaptiveAudioSettings() },
     private val hapticTimeline: MusicHapticTimeline = MusicHapticTimeline(),
-    private val adaptiveReport: (AdaptiveAudioRuntime) -> Unit = {}) : DefaultRenderersFactory(context) {
+    private val adaptiveReport: (AdaptiveAudioRuntime) -> Unit = {},
+    private val volumeNormalizationSettings: () -> VolumeNormalizationSettings = { VolumeNormalizationSettings() },
+    private val volumeNormalizationTrack: () -> TrackLoudnessSpec = { TrackLoudnessSpec() },
+    private val volumeNormalizationMeasured: (String, Float, Float, Int) -> Unit = { _, _, _, _ -> },
+    private val volumeNormalizationReport: (VolumeNormalizationRuntime) -> Unit = {}) : DefaultRenderersFactory(context) {
     private val latestSourceBits = java.util.concurrent.atomic.AtomicInteger(16)
     override fun buildAudioRenderers(context: Context, extensionRendererMode: Int,
         mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
@@ -34,6 +38,14 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
         // precision instead of Media3's automatic float preference in bit-perfect mode.
         out.add(object : androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(context, codecAdapterFactory,
             mediaCodecSelector, enableDecoderFallback, eventHandler, eventListener, audioSink) {
+            override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long,
+                isOnBufferAvailableListenerRegistered: Boolean): Long {
+                val normalUs = super.getDurationToProgressUs(positionUs, elapsedRealtimeUs, isOnBufferAvailableListenerRegistered)
+                // With a full AudioTrack, Media3 can sleep for half its buffer. currentPosition then
+                // advances in large steps, folding distinct onsets into one service poll.
+                return if (state == androidx.media3.exoplayer.Renderer.STATE_STARTED)
+                    hapticTimeline.rendererWakeupIntervalUs(normalUs) else normalUs
+            }
             override fun getMediaFormat(format: androidx.media3.common.Format, codecMimeType: String,
                 codecMaxInputSize: Int, codecOperatingRate: Float): android.media.MediaFormat {
                 val result = super.getMediaFormat(format, codecMimeType, codecMaxInputSize, codecOperatingRate)
@@ -98,7 +110,10 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                 diagnostics = diagnostics, primary = primary, router = router))
             // Keep the optional stage present before an engine import, so an existing
             // playback session can begin using it without recreating the player.
-            .setAudioProcessors(arrayOf(NeteaseOriginalAudioProcessor({
+            .setAudioProcessors(arrayOf(LoudnessNormalizationProcessor({
+                val settings = volumeNormalizationSettings()
+                if (processingSettings().mode.bypassProcessing) settings.copy(enabled = false) else settings
+            }, volumeNormalizationTrack, volumeNormalizationMeasured, volumeNormalizationReport), NeteaseOriginalAudioProcessor({
                 if (processingSettings().mode.bypassProcessing) null else originalPreset()
             }, originalFailure, originalProcessing), AdaptiveAudioProcessor({
                 val settings = adaptiveSettings()

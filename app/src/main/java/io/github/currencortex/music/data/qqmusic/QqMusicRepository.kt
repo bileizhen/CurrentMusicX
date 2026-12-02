@@ -26,7 +26,11 @@ import java.security.MessageDigest
  * retained only for focused repository tests and older injected fakes.
  */
 class QqMusicRepository(private val api: ApiClient, private val owner: () -> RequestSession,
-    private val tokenStore: TokenStore? = null, private val direct: QqDirectMusicClient? = null) {
+    private val tokenStore: TokenStore? = null, private val direct: QqDirectMusicClient? = null,
+    private val clockMillis: () -> Long = System::currentTimeMillis) {
+    private companion object {
+        const val PROACTIVE_REFRESH_COOLDOWN_MS = 5 * 60 * 1_000L
+    }
     private data class AudioSnapshot(val identity: String, val generation: Long)
     private val mutableState = MutableStateFlow(QqAccountState())
     val state: StateFlow<QqAccountState> = mutableState
@@ -44,12 +48,14 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
     private val playlistSubscriptions = mutableMapOf<String, Boolean?>()
     private val qrOwners = mutableMapOf<String, RequestSession>()
     private val writeMutex = Mutex()
+    private val refreshMutex = Mutex()
     private val likesRefreshMutex = Mutex()
     private val likedReads = SessionReadCache(::session, { state.value.revision })
     private var radioPoolId: String = ""
     private var radioSceneId: String = ""
     private val persistenceMutex = Mutex()
     private var homeSnapshot = QqHomeSnapshot()
+    @Volatile private var lastProactiveRefreshAttemptMs = Long.MIN_VALUE / 2
 
     fun cachedHome(): QqHomeSnapshot = synchronized(this) { homeSnapshot }
     fun cacheHome(snapshot: QqHomeSnapshot) = synchronized(this) { homeSnapshot = snapshot }
@@ -62,8 +68,9 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
 
     private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
+    private fun legacyDirectOwnerKey(value: RequestSession) = digest("qq-direct\n" + value.server.trimEnd('/'))
     private fun ownerKey(value: RequestSession) = digest(
-        if (direct != null) "qq-direct\n" + value.server.trimEnd('/')
+        if (direct != null) "qq-direct"
         else value.server.trimEnd('/') + "\n" + value.token.orEmpty(),
     )
     private fun resetKnownLikes() {
@@ -71,7 +78,13 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         knownLikes.clear()
         mutableKnownLikeState.value = emptySet()
     }
-    private fun identityLocked() = "qqmusic:" + ownerKey(owner()) + ":" + digest(credential.orEmpty())
+    private fun accountKeyLocked(): String {
+        val current = credential ?: return "guest"
+        return state.value.uin.takeIf(String::isNotBlank)
+            ?: direct?.credentialUin(current).orEmpty().takeIf(String::isNotBlank)
+            ?: digest(current)
+    }
+    private fun identityLocked() = "qqmusic:" + ownerKey(owner()) + ":" + accountKeyLocked()
     private fun currentSnapshotLocked(): AudioSnapshot {
         selectOwner()
         return AudioSnapshot(identityLocked(), generation)
@@ -108,13 +121,28 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         likes.value = if (liked) likes.value + song.id else likes.value - song.id
         mutableKnownLikeState.value = knownLikes.toSet()
     }
+    private fun removeLegacyDirectEntriesLocked(activeKey: String, ownerSession: RequestSession?) {
+        val directClient = direct ?: return
+        val legacyKey = ownerSession?.let(::legacyDirectOwnerKey)
+        persisted.entries.removeAll { (entryKey, entryValue) ->
+            entryKey != activeKey && (entryKey == legacyKey || directClient.isCredential(entryValue.text("session")))
+        }
+    }
     @Synchronized fun selectOwner() {
         val next = owner()
         if (selectedOwner == next) return
         selectedOwner = next; generation++; qrOwners.clear(); playlistMetadata.clear(); playlistSubscriptions.clear()
         homeSnapshot = QqHomeSnapshot()
         resetKnownLikes(); likes.value = emptySet()
-        val saved = persisted[ownerKey(next)]
+        val key = ownerKey(next)
+        val saved = persisted[key] ?: if (direct != null) {
+            val migrated = persisted[legacyDirectOwnerKey(next)]?.takeIf { direct.isCredential(it.text("session")) }
+                ?: persisted.entries.firstOrNull { (entryKey, entryValue) ->
+                    entryKey != key && direct.isCredential(entryValue.text("session"))
+                }?.value
+            migrated?.also { persisted[key] = it }
+        } else null
+        removeLegacyDirectEntriesLocked(key, next)
         val stored = saved?.text("session")?.takeIf(String::isNotBlank)
         credential = stored?.takeIf { direct == null || direct.isCredential(it) }
         val activeProfile = saved?.takeIf { credential != null }
@@ -128,10 +156,12 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
 
     private suspend fun persist() = persistenceMutex.withLock {
         val snapshot = synchronized(this) {
-            val key = selectedOwner?.let(::ownerKey) ?: return@withLock
+            val ownerSession = selectedOwner ?: return@withLock
+            val key = ownerKey(ownerSession)
             if (credential == null) persisted.remove(key) else persisted[key] = buildJsonObject {
                 put("session", credential); put("nickname", state.value.nickname); put("avatar", state.value.avatar); put("uin", state.value.uin)
             }
+            removeLegacyDirectEntriesLocked(key, ownerSession)
             while (persisted.size > 8) persisted.remove(persisted.keys.first())
             JsonObject(persisted.toMap()).toString()
         }
@@ -162,6 +192,76 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         if (changed) persist()
     }
 
+    private suspend fun tryRefreshSession(
+        expected: RequestSession,
+        revision: Long,
+        failedCredential: String,
+        clearOnUnauthorized: Boolean,
+    ): Boolean = refreshMutex.withLock {
+        val current = synchronized(this) {
+            selectOwner()
+            if (owner() != expected || generation != revision) return@withLock false
+            credential
+        }
+        if (current.isNullOrBlank()) return@withLock false
+        if (current != failedCredential) return@withLock true
+        val directClient = direct ?: return@withLock false
+        if (!directClient.canRefresh(current)) {
+            if (clearOnUnauthorized) clearLocalQqSession(expected, revision)
+            return@withLock false
+        }
+        lastProactiveRefreshAttemptMs = clockMillis()
+        val refreshed = try {
+            val raw = directClient.call(
+                path = "login/refresh",
+                query = mapOf("credential" to current),
+                body = buildJsonObject {},
+                method = "POST",
+                requiresSession = true,
+                login = false,
+                qr = false,
+            )
+            ensureOwner(expected, revision)
+            val data = payload(raw)
+            data.text("token", "session").takeIf { it.isNotBlank() && directClient.isCredential(it) }
+                ?: throw ApiException(ErrorKind.Unauthorized, 401, "QQ 音乐登录态续期失败，请重新登录")
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: ApiException) {
+            if (failure.kind == ErrorKind.Unauthorized && clearOnUnauthorized) {
+                clearLocalQqSession(expected, revision)
+            }
+            return@withLock false
+        }
+        withContext(NonCancellable) {
+            val updated = synchronized(this@QqMusicRepository) {
+                if (owner() != expected || generation != revision) return@synchronized false
+                credential = refreshed
+                val uin = state.value.uin.ifBlank { directClient.credentialUin(refreshed) }
+                if (uin != state.value.uin) {
+                    mutableState.value = state.value.copy(uin = uin)
+                }
+                true
+            }
+            if (updated) persist()
+            updated
+        }
+    }
+
+    suspend fun ensureFreshSession() {
+        val directClient = direct ?: return
+        val snapshot = synchronized(this) {
+            selectOwner()
+            Triple(owner(), generation, credential)
+        }
+        val expected = snapshot.first
+        val revision = snapshot.second
+        val qq = snapshot.third ?: return
+        if (!directClient.needsProactiveRefresh(qq)) return
+        if (clockMillis() - lastProactiveRefreshAttemptMs < PROACTIVE_REFRESH_COOLDOWN_MS) return
+        tryRefreshSession(expected, revision, qq, clearOnUnauthorized = false)
+    }
+
     private suspend fun call(path: String, query: Map<String, String> = emptyMap(), requiresSession: Boolean = false,
         method: String = "GET", body: JsonObject? = null, login: Boolean = false, qr: Boolean = false,
         retryTransientRead: Boolean = false, timeoutMillis: Long? = null,
@@ -174,24 +274,52 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         }
         val expected = requestOwner.first; val revision = requestOwner.second; val qq = requestOwner.third
         if (requiresSession && qq.isNullOrBlank())
-            throw ApiException(ErrorKind.Forbidden, userMessage = "请先扫码登录 QQ 音乐")
+            throw ApiException(ErrorKind.Forbidden, userMessage = "请先登录 QQ 音乐")
         if (direct != null) {
-            val raw = try {
-                val directQuery = if (!qq.isNullOrBlank()) query + ("credential" to qq) else query
-                direct.call(path, directQuery, body, method, requiresSession, login, qr).also {
-                    ensureOwner(expected, revision)
+            val isLoginOrRefresh = login || path == "login/refresh" || path == "logout"
+            var activeCredential = qq
+            if (requiresSession && !isLoginOrRefresh && !activeCredential.isNullOrBlank() &&
+                direct.needsProactiveRefresh(activeCredential) &&
+                clockMillis() - lastProactiveRefreshAttemptMs >= PROACTIVE_REFRESH_COOLDOWN_MS
+            ) {
+                if (tryRefreshSession(expected, revision, activeCredential, clearOnUnauthorized = false)) {
+                    activeCredential = synchronized(this) {
+                        ensureOwner(expected, revision)
+                        credential
+                    }
                 }
+            }
+            suspend fun invokeDirect(cred: String?): JsonObject {
+                val directQuery = if (!cred.isNullOrBlank()) query + ("credential" to cred) else query
+                val raw = direct.call(path, directQuery, body, method, requiresSession, login, qr)
+                ensureOwner(expected, revision)
+                val code = (raw["code"] as? JsonPrimitive)?.intOrNull
+                if (code == 401 && requiresSession) {
+                    throw ApiException(ErrorKind.Unauthorized, 401, "QQ 音乐登录已失效，请重新登录")
+                }
+                return raw
+            }
+            return try {
+                invokeDirect(activeCredential)
             } catch (failure: ApiException) {
-                if (failure.kind == ErrorKind.Unauthorized && !qq.isNullOrBlank() && !login)
-                    clearLocalQqSession(expected, revision)
-                throw failure
+                if (failure.kind != ErrorKind.Unauthorized || !requiresSession || isLoginOrRefresh || activeCredential.isNullOrBlank()) {
+                    throw failure
+                }
+                val refreshed = tryRefreshSession(expected, revision, activeCredential, clearOnUnauthorized = true)
+                if (!refreshed) throw failure
+                val nextCredential = synchronized(this) {
+                    ensureOwner(expected, revision)
+                    credential
+                }
+                try {
+                    invokeDirect(nextCredential)
+                } catch (retryFailure: ApiException) {
+                    if (retryFailure.kind == ErrorKind.Unauthorized && !nextCredential.isNullOrBlank()) {
+                        clearLocalQqSession(expected, revision)
+                    }
+                    throw retryFailure
+                }
             }
-            val code = (raw["code"] as? JsonPrimitive)?.intOrNull
-            if (code == 401 && requiresSession) {
-                clearLocalQqSession(expected, revision)
-                throw ApiException(ErrorKind.Unauthorized, 401, "QQ 音乐登录已失效，请重新扫码")
-            }
-            return raw
         }
         if ((requiresSession || login) && expected.token.isNullOrBlank())
             throw ApiException(ErrorKind.Forbidden, userMessage = "请先登录 CurrentMusic 账号，再连接 QQ 音乐")
@@ -283,6 +411,72 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         return payload(call("login/qr/create", method = "POST", body = buildJsonObject { put("key", key) }, login = true)).text("qrimg")
             .takeIf { it.startsWith("data:image/") } ?: throw ApiException(ErrorKind.Parse)
     }
+    suspend fun sendPhoneCode(phone: String, areaCode: String = "86"): QqPhoneCodeResult {
+        val data = payload(call(
+            "login/phone/code",
+            method = "POST",
+            body = buildJsonObject {
+                put("phone", phone)
+                put("areaCode", areaCode)
+            },
+            login = true,
+        ))
+        return QqPhoneCodeResult(
+            sent = data.flag("sent"),
+            securityUrl = data.text("securityUrl", "security_url"),
+            message = data.text("message", "errMsg"),
+        )
+    }
+
+    suspend fun loginWithPhone(phone: String, code: String, areaCode: String = "86"): QqAccountState {
+        val expected = synchronized(this) { currentSnapshotLocked() }
+        val raw = call(
+            "login/phone/verify",
+            method = "POST",
+            body = buildJsonObject {
+                put("phone", phone)
+                put("code", code)
+                put("areaCode", areaCode)
+            },
+            login = true,
+            expectedAudio = expected,
+        )
+        val data = payload(raw)
+        val token = data.text("session", "token").takeIf(String::isNotBlank)
+            ?: throw ApiException(ErrorKind.Parse)
+        if (direct != null && !direct.isCredential(token)) throw ApiException(ErrorKind.Parse)
+        commitLoginSession(expected, token, data)
+        val current = state.value
+        if (current.nickname.isBlank() || current.avatar.isBlank()) {
+            runCatching { profile() }
+        }
+        return state.value
+    }
+
+    private suspend fun commitLoginSession(
+        expected: AudioSnapshot,
+        token: String,
+        data: JsonObject,
+        beforeCommit: () -> Unit = {},
+    ) {
+        currentCoroutineContext().ensureActive()
+        withContext(NonCancellable) {
+            synchronized(this@QqMusicRepository) {
+                requireCurrentLocked(expected)
+                beforeCommit()
+                credential = token
+                generation++
+                homeSnapshot = QqHomeSnapshot()
+                resetKnownLikes()
+                likes.value = emptySet()
+                playlistMetadata.clear()
+                playlistSubscriptions.clear()
+                mutableState.value = profileState(data, true).copy(revision = generation)
+            }
+            persist()
+        }
+    }
+
     suspend fun qrCheck(key: String): Int {
         val expected = synchronized(this) {
             checkQr(key)
@@ -295,22 +489,9 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         if (code == 803) {
             val token = data.text("session", "token").takeIf(String::isNotBlank) ?: throw ApiException(ErrorKind.Parse)
             if (direct != null && !direct.isCredential(token)) throw ApiException(ErrorKind.Parse)
-            currentCoroutineContext().ensureActive()
-            withContext(NonCancellable) {
-                synchronized(this@QqMusicRepository) {
-                    requireCurrentLocked(expected)
-                    checkQr(key)
-                    qrOwners.remove(key)
-                    credential = token
-                    generation++
-                    homeSnapshot = QqHomeSnapshot()
-                    resetKnownLikes()
-                    likes.value = emptySet()
-                    playlistMetadata.clear()
-                    playlistSubscriptions.clear()
-                    mutableState.value = profileState(data, true).copy(revision = generation)
-                }
-                persist()
+            commitLoginSession(expected, token, data) {
+                checkQr(key)
+                qrOwners.remove(key)
             }
         }
         return code
@@ -347,7 +528,7 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         val profile = data["profile"] as? JsonObject
         if (profile == null) {
             clearLocalQqSession()
-            throw ApiException(ErrorKind.Forbidden, userMessage = "QQ 音乐登录已失效，请重新扫码")
+            throw ApiException(ErrorKind.Forbidden, userMessage = "QQ 音乐登录已失效，请重新登录")
         }
         val resolved = if (profileAvatar(data).isBlank() && profileAvatar(profile).isBlank())
             appResult { native("user/detail", requiresSession = true) }.let { detail ->
@@ -365,11 +546,25 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         return state.value
     }
     suspend fun refresh() {
-        val previousCredential = credential
+        val requestOwner = synchronized(this) {
+            selectOwner()
+            Triple(owner(), generation, credential)
+        }
+        val expected = requestOwner.first
+        val revision = requestOwner.second
+        val qq = requestOwner.third
+        if (qq.isNullOrBlank()) throw ApiException(ErrorKind.Forbidden, userMessage = "请先登录 QQ 音乐")
         val data = payload(call("login/refresh", requiresSession = true, method = "POST", body = buildJsonObject {}))
-        data.text("token", "session").takeIf(String::isNotBlank)?.let { credential = it; generation++ }
-        if (credential != previousCredential) homeSnapshot = QqHomeSnapshot()
-        mutableState.value = state.value.copy(revision = generation); persist()
+        val nextToken = data.text("token", "session").takeIf {
+            it.isNotBlank() && (direct == null || direct.isCredential(it))
+        } ?: throw ApiException(ErrorKind.Unauthorized, 401, "QQ 音乐登录态续期失败，请重新登录")
+        withContext(NonCancellable) {
+            synchronized(this@QqMusicRepository) {
+                ensureOwner(expected, revision)
+                credential = nextToken
+            }
+            persist()
+        }
     }
     suspend fun logout() {
         try { call("logout", requiresSession = true, method = "POST", body = buildJsonObject { put("confirm", 1) }) }
@@ -477,27 +672,28 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             hasMore = raw.flag("more", "hasMore"),
         )
     }
-    suspend fun charts(): List<QqCatalogEntry> = native("recommend/toplists").array("groups").flatMap {
-        (it as? JsonObject)?.array("toplists").orEmpty().mapNotNull { value -> QqMusicParsing.entry(value, "chart") }
-    }
-    suspend fun chart(id: String): Playlist {
-        val songs = mutableListOf<Song>()
-        var base: Playlist? = null
+    suspend fun chartGroups(): List<QqChartGroup> =
+        QqMusicParsing.chartGroups(native("recommend/toplists"))
+    suspend fun chartDetail(id: String): QqChartDetail {
+        val rid = remoteId(id)
+        val collected = LinkedHashMap<Long, QqChartEntry>()
+        var base: QqChart? = null
         var total = 0
         var offset = 0
         var pages = 0
-        while (pages++ < 100) {
-            val raw = native("recommend/toplist", mapOf("id" to remoteId(id), "offset" to "$offset", "limit" to "100"))
-            val info = raw["toplist"] as? JsonObject ?: buildJsonObject { put("id", id); put("title", "排行榜") }
-            if (base == null) base = QqMusicParsing.playlist(info)
-            val batch = QqMusicParsing.songs(raw)
-            total = raw.number("total").toInt().takeIf { it > 0 } ?: total
-            songs += batch
-            val pageSize = raw.array("songs", "songlist", "songList", "tracks", "list").size
-            if (!raw.flag("more") || batch.isEmpty() || pageSize <= 0) break
-            offset += pageSize
+        while (pages++ < 20) {
+            val raw = native("recommend/toplist", mapOf("id" to rid, "offset" to "$offset", "limit" to "100"))
+            val page = QqMusicParsing.chartDetail(raw)
+            if (base == null) base = page.chart
+            if (page.total > total) total = page.total
+            page.entries.forEach { collected.putIfAbsent(it.song.id, it) }
+            val batch = raw.array("songs", "songlist", "songList", "list").size
+            if (!raw.flag("more") || batch <= 0) break
+            offset += batch
         }
-        return requireNotNull(base).copy(songs = songs.distinctBy { it.id }, count = total.takeIf { it > 0 } ?: songs.size)
+        val chart = base ?: throw ApiException(ErrorKind.Parse, userMessage = "QQ 音乐榜单数据无效")
+        return QqChartDetail(chart.copy(total = maxOf(chart.total, total)),
+            collected.values.sortedBy { it.rank }, maxOf(total, collected.size))
     }
     suspend fun radioScenes(): List<QqRadioScene> {
         val raw = native("user/radio-scenes", requiresSession = true)
@@ -912,16 +1108,111 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         return raw.flag("liked")
     }
     suspend fun songMvs(song: Song): List<QqCatalogEntry> {
-        val id = numericSong(song).qqMusic?.songId?.takeIf { it > 0 } ?: throw ApiException(ErrorKind.Parse)
-        return native("song/mvs", mapOf("id" to "$id")).array("mvs", "videos").mapNotNull { QqMusicParsing.entry(it, "mv") }
+        val hintVid = song.qqMusic?.mvVid?.trim().orEmpty()
+        val id = song.qqMusic?.songId?.takeIf { it > 0 }
+            ?: runCatching { numericSong(song).qqMusic?.songId ?: 0L }.getOrDefault(0L)
+        val songMid = runCatching { mid(song) }.getOrDefault("")
+        if (hintVid.isBlank() && id <= 0L && songMid.isBlank()) throw ApiException(ErrorKind.Parse)
+        val raw = native("song/mvs", buildMap {
+            if (id > 0L) put("id", "$id")
+            if (songMid.isNotBlank()) put("mid", songMid)
+            if (hintVid.isNotBlank()) put("vid", hintVid)
+        })
+        return raw.array("mvs", "videos", "list").mapNotNull { QqMusicParsing.entry(it, "mv") }
     }
-    suspend fun mvUrl(id: String): String {
-        val raw = native("mv/url", mapOf("vid" to remoteId(id)), requiresSession = true)
-        return raw.array("files").mapNotNull { it as? JsonObject }.flatMap { it.array("urls") }
-            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            .firstOrNull { it.startsWith("https://") || it.startsWith("http://") }
-            ?: throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供 MV 播放地址")
+    suspend fun mvDetail(id: String): QqMvDetail {
+        val clean = remoteId(id).removePrefix("vid_")
+        if (clean.isBlank()) throw ApiException(ErrorKind.Parse)
+        val raw = native("mv/detail", mapOf("vid" to clean))
+        return QqMusicParsing.mvDetail(raw) ?: QqMvDetail(vid = clean, name = "QQ 音乐 MV")
     }
+    private fun isHlsPlaylistUrl(url: String): Boolean {
+        val cleanPath = url.substringBefore('?').substringBefore('#')
+        return cleanPath.endsWith(".m3u8", ignoreCase = true) ||
+            url.contains(".m3u8", ignoreCase = true)
+    }
+    private fun requireVideoTarget(song: Song): String =
+        song.qqMusic?.mvVid?.takeIf(String::isNotBlank)
+            ?: song.externalIds.qqMusicId?.takeIf(String::isNotBlank)
+            ?: song.mv.takeIf { it > 0L }?.toString()
+            ?: throw ApiException(ErrorKind.NotFound, userMessage = "找不到可播放的 QQ 音乐 MV")
+    suspend fun mvSources(id: String, resolution: Int = 1080, mp4Only: Boolean = false): List<String> {
+        val clean = remoteId(id).removePrefix("vid_")
+        if (clean.isBlank()) throw ApiException(ErrorKind.Parse)
+        val raw = native("mv/url", buildMap {
+            put("vid", clean)
+            put("quality", "$resolution")
+            if (mp4Only) put("mp4Only", "1")
+        })
+        val files = raw.array("files").mapNotNull { it as? JsonObject }
+        val urls = if (mp4Only) {
+            buildList {
+                raw.array("mp4Urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+                files.filter { file ->
+                    val kind = file.text("streamType", "format").lowercase()
+                    kind == "mp4" || (kind.isBlank() && file.array("urls").none {
+                        isHlsPlaylistUrl((it as? JsonPrimitive)?.contentOrNull.orEmpty())
+                    })
+                }.flatMap { it.array("urls") }
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                    .filterNot(::isHlsPlaylistUrl)
+                    .forEach(::add)
+                if (files.isEmpty()) {
+                    raw.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+                        .filterNot(::isHlsPlaylistUrl).forEach(::add)
+                    raw.text("url").takeIf { it.isNotBlank() && !isHlsPlaylistUrl(it) }?.let(::add)
+                }
+            }
+        } else {
+            buildList {
+                raw.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+                files.flatMap { it.array("urls") }
+                    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }.forEach(::add)
+                raw.text("url").takeIf(String::isNotBlank)?.let(::add)
+            }
+        }.filter { it.startsWith("https://") || it.startsWith("http://") }.distinct()
+        return urls.ifEmpty {
+            throw ApiException(
+                ErrorKind.NotFound,
+                userMessage = if (mp4Only) "该 MV 暂不提供可下载的 MP4 视频格式" else "QQ 音乐未提供 MV 播放地址",
+            )
+        }
+    }
+    suspend fun mvUrl(id: String, resolution: Int = 1080): String = mvSources(id, resolution).first()
+    suspend fun mvSourceForSong(song: Song, resolution: Int = 1080): List<String> {
+        val directVid = song.qqMusic?.mvVid?.takeIf(String::isNotBlank)
+        if (directVid != null) return mvSources(directVid, resolution)
+        val resolvedVid = runCatching { songMvs(song).firstOrNull()?.id?.takeIf(String::isNotBlank) }.getOrNull()
+            ?: runCatching { detail(song).qqMusic?.mvVid?.takeIf(String::isNotBlank) }.getOrNull()
+            ?: throw ApiException(ErrorKind.NotFound, userMessage = "这首歌暂时没有 MV")
+        return mvSources(resolvedVid, resolution)
+    }
+    suspend fun mvSourceForVideo(song: Song, resolution: Int = 1080): String =
+        mvSources(requireVideoTarget(song), resolution, mp4Only = false).first()
+    suspend fun mvDownloadSource(song: Song, resolution: Int = 1080): String =
+        mvSources(requireVideoTarget(song), resolution, mp4Only = true).first()
+    suspend fun artistMvs(mid: String, offset: Int = 0, limit: Int = 20, artistName: String = ""): QqMvPage {
+        val raw = native("artist/mvs", buildMap {
+            put("id", remoteId(mid))
+            put("offset", "$offset")
+            put("limit", "$limit")
+            if (artistName.isNotBlank()) put("artistName", artistName)
+        })
+        return QqMusicParsing.artistMvPage(raw)
+    }
+    /** Resolve a track's animated album cover video URLs (square + tall) when available, or null when absent. */
+    suspend fun dynamicCoverUrls(song: Song): QqDynamicCoverUrls? {
+        val songMid = song.qqMusic?.mid?.takeIf(String::isNotBlank) ?: runCatching { mid(song) }.getOrNull().orEmpty()
+        val albumMid = song.qqMusic?.albumMid.orEmpty()
+        if (songMid.isBlank() && albumMid.isBlank()) return null
+        val raw = payload(call("song/dynamic/cover", buildMap {
+            if (songMid.isNotBlank()) put("songMid", songMid)
+            if (albumMid.isNotBlank()) put("albumMid", albumMid)
+        }))
+        return QqMusicParsing.dynamicCoverUrls(raw)
+    }
+    /** Resolve a track's animated album cover video URL when available, or null when absent. */
+    suspend fun dynamicCover(song: Song): String? = dynamicCoverUrls(song)?.videoUrl
     suspend fun favoriteAlbums(offset: Int = 0): QqCatalogPage {
         require(offset in 0..10_000) { "QQ 音乐收藏专辑偏移量无效" }
         val raw = native("user/albums", mapOf("offset" to "$offset", "limit" to "30"), requiresSession = true)

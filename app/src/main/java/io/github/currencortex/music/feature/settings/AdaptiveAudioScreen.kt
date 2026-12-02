@@ -2,11 +2,8 @@ package io.github.currencortex.music.feature.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
-import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -25,11 +22,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.MusicIcons
-import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
 
@@ -92,9 +91,10 @@ import kotlin.math.roundToInt
                                 Text(if (liveEq) "实时增益 · 含动态 EQ · ±9 dB" else "手动调节 · ±6 dB",
                                     Modifier.testTag("adaptive_band_mode"), fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
                             }
-                            GlassIconButton({ vm.editAdaptive { it.copy(gains = List(10) { 0f }) } }, "重置十段均衡器",
-                                Modifier.testTag("adaptive_reset"), enabled = enabled && settings.gains.any { it != 0f }, surface = false) {
-                                Icon(MusicIcons.Reset, null)
+                            IconButton(onClick = { vm.editAdaptive { it.copy(gains = List(10) { 0f }) } },
+                                modifier = Modifier.testTag("adaptive_reset"),
+                                enabled = enabled && settings.gains.any { it != 0f }) {
+                                Icon(MusicIcons.Reset, "重置十段均衡器")
                             }
                         }
                         AdaptiveEqBands(settings.gains, selectedBand, enabled, onSelect = { selectedBand = it },
@@ -166,21 +166,62 @@ import kotlin.math.roundToInt
                             Modifier.testTag("adaptive_haptics"), if (vm.hapticsSupported) "随音乐震动，暂停即停止" else "此设备没有可用马达",
                             enabled = enabled && vm.hapticsSupported)
                         if (settings.haptics && vm.hapticsSupported) {
+                            val bpmText = when {
+                                !live -> "等待音乐播放 · 自动分析 BPM 节拍"
+                                runtime.hapticBpm != null && runtime.hapticConfidence >= 0.30f ->
+                                    "${runtime.hapticBpm!!.roundToInt()} BPM · 节拍已同步"
+                                runtime.hapticBpm != null ->
+                                    "约 ${runtime.hapticBpm!!.roundToInt()} BPM · 持续校准中"
+                                else -> "正在分析音乐节奏…"
+                            }
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .squircleSurface(
+                                        color = COUITheme.colorScheme.primary.copy(alpha = if (live && runtime.hapticBpm != null) .10f else .04f),
+                                        cornerRadius = 12.dp,
+                                        weight = SquircleDefaults.Weight,
+                                    ).padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(
+                                    if (live && runtime.hapticBpm != null) COUITheme.colorScheme.primary
+                                    else COUITheme.colorScheme.labelSecondaryVariant))
+                                Text(bpmText, Modifier.weight(1f).testTag("adaptive_haptic_status"),
+                                    fontSize = 12.sp, lineHeight = 17.sp,
+                                    color = if (live && runtime.hapticBpm != null) COUITheme.colorScheme.primary
+                                    else COUITheme.colorScheme.labelSecondaryVariant)
+                            }
+                            AudioSectionLabel("震动模式")
                             BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { selectableGroup() }) {
-                                val columns = if (maxWidth < 220.dp * LocalDensity.current.fontScale) 1 else 2
+                                val columns = if (maxWidth < 240.dp * LocalDensity.current.fontScale) 1 else 2
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    MusicHapticMode.entries.chunked(columns).forEach { modes ->
+                                    if (columns == 2) {
+                                        val featured = MusicHapticMode.BEAT
+                                        AudioModeCard(featured.label, featured.summary, settings.hapticMode == featured, enabled,
+                                            Modifier.fillMaxWidth().testTag("adaptive_haptic_mode_${featured.name}")) {
+                                            vm.editAdaptive { it.copy(hapticMode = featured) }
+                                        }
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            modes.forEach { mode ->
-                                                AudioChoice(mode.label, settings.hapticMode == mode, enabled,
+                                            listOf(MusicHapticMode.BASS, MusicHapticMode.FULL).forEach { mode ->
+                                                AudioModeCard(mode.label, mode.summary, settings.hapticMode == mode, enabled,
                                                     Modifier.weight(1f).testTag("adaptive_haptic_mode_${mode.name}")) {
                                                     vm.editAdaptive { it.copy(hapticMode = mode) }
                                                 }
                                             }
                                         }
+                                    } else {
+                                        MusicHapticMode.entries.forEach { mode ->
+                                            AudioModeCard(mode.label, mode.summary, settings.hapticMode == mode, enabled,
+                                                Modifier.fillMaxWidth().testTag("adaptive_haptic_mode_${mode.name}")) {
+                                                vm.editAdaptive { it.copy(hapticMode = mode) }
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(12.dp))
+                            SettingsDivider()
                             AudioAdjustment("震动力度", settings.hapticStrength.toFloat(), 0f..100f, { "${it.roundToInt()}%" },
                                 enabled, "adaptive_haptic_strength", onPreview = { value -> vm.previewAdaptive { it.copy(hapticStrength = value.roundToInt()) } },
                                 onSave = { value -> vm.commitAdaptive { it.copy(hapticStrength = value.roundToInt()) } })
@@ -198,13 +239,18 @@ import kotlin.math.roundToInt
 
 @Composable private fun AudioCurveChoice(curve: DynamicEqCurve, selected: Boolean, enabled: Boolean,
     modifier: Modifier, onClick: () -> Unit) {
-    val colors = COUITheme.colorScheme
     val summary = when (curve) {
         DynamicEqCurve.WARM -> "柔和、厚实"
         DynamicEqCurve.V_SHAPE -> "低音与高音更突出"
         DynamicEqCurve.VOCAL -> "突出人声层次"
         DynamicEqCurve.BRIGHT -> "清晰、明亮"
     }
+    AudioModeCard(curve.label, summary, selected, enabled, modifier, onClick)
+}
+
+@Composable private fun AudioModeCard(title: String, summary: String, selected: Boolean, enabled: Boolean,
+    modifier: Modifier, onClick: () -> Unit) {
+    val colors = COUITheme.colorScheme
     ElasticPress(modifier.selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick), enabled) {
         Column(Modifier.fillMaxWidth().squircleSurface(
             color = if (selected) colors.primary.copy(alpha = .12f) else colors.labelPrimary.copy(alpha = .035f),
@@ -213,7 +259,7 @@ import kotlin.math.roundToInt
         )
             .padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(curve.label, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
+                Text(title, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
                     color = (if (selected) colors.primary else colors.labelPrimary).copy(alpha = if (enabled) 1f else .38f))
                 if (selected) Icon(MusicIcons.Check, null, Modifier.size(16.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .38f))
             }
@@ -221,10 +267,6 @@ import kotlin.math.roundToInt
                 color = colors.labelSecondaryVariant.copy(alpha = if (enabled) 1f else .45f))
         }
     }
-}
-
-@Composable private fun AudioChoice(label: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    GlassActionButton(label, onClick, modifier.semantics { this.selected = selected; role = Role.RadioButton }, primary = selected, enabled = enabled)
 }
 
 @Composable private fun AudioAdjustment(title: String, value: Float, range: ClosedFloatingPointRange<Float>,

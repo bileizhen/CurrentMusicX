@@ -23,7 +23,7 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val lyricsOffsetMs: Long = 0,
                          val lyricsDisplay: LyricsDisplayOptions = LyricsDisplayOptions(),
                          val neteaseMainLibrary: Boolean = true,
-                         val allowConcurrentPlayback: Boolean = false,
+                         val allowConcurrentPlayback: Boolean = true,
                          val transitionMode: MusicTransitionMode = MusicTransitionMode.OFF,
                          val crossfadeSeconds: Int = 5,
                          val lyricsSource: LyricsSource = LyricsSource.AUTO,
@@ -34,24 +34,72 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val musicPlatform: MusicPlatform = MusicPlatform.NETEASE,
                          val qqMobileQuality: AudioQuality = AudioQuality.AUTO,
                          val qqWirelessQuality: AudioQuality = AudioQuality.AUTO,
-                         val qqDownloadQuality: AudioQuality = AudioQuality.AUTO) {
-    fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality =
-        if (source == MusicSource.QQ_MUSIC) {
-            if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
-        } else if (network == PlaybackNetworkKind.WIRELESS) wirelessQuality else mobileQuality
+                         val qqDownloadQuality: AudioQuality = AudioQuality.AUTO,
+                         val kugouMobileQuality: AudioQuality = AudioQuality.AUTO,
+                         val kugouWirelessQuality: AudioQuality = AudioQuality.AUTO,
+                         val kugouDownloadQuality: AudioQuality = AudioQuality.AUTO,
+                         /** Mirror the current lyric line into the system media card, lockscreen and Bluetooth AVRCP title. */
+                         val bluetoothLyrics: Boolean = false,
+                         /** Publish timed lyrics to Lyricon (词幕) for its status-bar display. */
+                         val lyriconStatusBar: Boolean = true,
+                         /** Save a companion LRC beside the downloaded audio; lyrics are always embedded. */
+                         val downloadLyricsFile: Boolean = true,
+                         /** Save companion artwork beside the downloaded audio; artwork is always embedded. */
+                         val downloadCoverFile: Boolean = true,
+                         val volumeNormalizationEnabled: Boolean = false,
+                         val volumeNormalizationTarget: VolumeNormalizationTarget = VolumeNormalizationTarget.STANDARD,
+                         val volumeNormalizationAdaptive: Boolean = true,
+                         val volumeNormalizationAlbumGain: Boolean = false,
+                         val autoplayOnLaunch: Boolean = false,
+                         /** Step over tracks that are 30 seconds or shorter, or that fail to play. */
+                         val autoSkipShortOrFailed: Boolean = false,
+                         val notificationFavoriteMode: NotificationFavoriteMode = NotificationFavoriteMode.SYNC_PLATFORM,
+                         val notificationPlayerStyle: NotificationPlayerStyle = NotificationPlayerStyle.defaultFor(),
+                         val playerKeepScreenOn: Boolean = false) {
+    fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
+        MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
+        MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
+        else -> if (network == PlaybackNetworkKind.WIRELESS) wirelessQuality else mobileQuality
+    }
 
-    fun downloadQualityFor(source: MusicSource?): AudioQuality =
-        if (source == MusicSource.QQ_MUSIC) qqDownloadQuality else downloadQuality
+    fun downloadQualityFor(source: MusicSource?): AudioQuality = when (source) {
+        MusicSource.QQ_MUSIC -> qqDownloadQuality
+        MusicSource.KUGOU -> kugouDownloadQuality
+        else -> downloadQuality
+    }
 }
 
 enum class MusicPlatform(val label: String) {
-    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐");
+    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐"), KUGOU("酷狗音乐");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: NETEASE }
 }
 
 enum class ListeningSource(val label: String) {
     LOCAL("CurrentMusicX"), NETEASE("网易云");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: LOCAL }
+}
+
+enum class NotificationFavoriteMode(val label: String) {
+    SYNC_PLATFORM("同步到对应音乐平台"),
+    APP_ONLY("仅收藏在软件内");
+    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: SYNC_PLATFORM }
+}
+
+enum class NotificationPlayerStyle(val label: String) {
+    SYSTEM("系统原生样式"),
+    CUSTOM("自定义经典样式");
+    companion object {
+        fun defaultFor(manufacturer: String? = android.os.Build.MANUFACTURER): NotificationPlayerStyle {
+            val vendor = manufacturer.orEmpty().trim()
+            return if (vendor.equals("vivo", ignoreCase = true) || vendor.equals("iqoo", ignoreCase = true)) {
+                CUSTOM
+            } else {
+                SYSTEM
+            }
+        }
+        fun from(value: String?, manufacturer: String? = android.os.Build.MANUFACTURER) =
+            entries.firstOrNull { it.name == value } ?: defaultFor(manufacturer)
+    }
 }
 
 enum class LyricsFont(val label: String) {
@@ -68,6 +116,14 @@ enum class MusicTransitionMode { OFF, SMART, CROSSFADE;
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: OFF }
 }
 
+enum class VolumeNormalizationTarget(val targetLufs: Float, val label: String, val summary: String) {
+    QUIET(-18f, "柔和 (-18 LUFS)", "ReplayGain 标准，保留更大动态范围"),
+    GENTLE(-16f, "均衡 (-16 LUFS)", "接近 Apple 音量平衡，兼顾动态与响度"),
+    STANDARD(-14f, "标准 (-14 LUFS)", "主流流媒体响度基准，日常聆听推荐"),
+    LOUD(-11f, "响亮 (-11 LUFS)", "适合嘈杂环境或外放，内置防削波限幅");
+    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: STANDARD }
+}
+
 enum class KaraokeScope(val label: String) {
     CURRENT("仅当前行"), ALL("拓展全部行"), ALWAYS("总是");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: ALL }
@@ -76,6 +132,13 @@ enum class KaraokeScope(val label: String) {
 enum class LyricsStyle(val label: String) {
     CLASSIC("经典"), APPLE_MUSIC("Apple Music");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: CLASSIC }
+}
+
+
+/** How much of the lyric stage is drawn; AUTO resolves against the device before the first frame. */
+enum class LyricsRenderQuality(val label: String) {
+    AUTO("自动"), FULL("高清"), BALANCED("均衡"), POWER_SAVER("省电");
+    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: AUTO }
 }
 
 data class LyricsDisplayOptions(
@@ -89,6 +152,7 @@ data class LyricsDisplayOptions(
     val particles: Boolean = false,
     val style: LyricsStyle = LyricsStyle.CLASSIC,
     val appleMusic: AppleMusicLyricsOptions = AppleMusicLyricsOptions(),
+    val renderQuality: LyricsRenderQuality = LyricsRenderQuality.AUTO,
 ) {
     /** Classic stages own their layout; their saved options must not constrain Apple Music. */
     fun normalized(): LyricsDisplayOptions {
@@ -129,7 +193,12 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val qqMobileQuality = stringPreferencesKey("music.qqQuality.mobile")
     private val qqWirelessQuality = stringPreferencesKey("music.qqQuality.wireless")
     private val qqDownloadQuality = stringPreferencesKey("music.qqQuality.download")
+    private val kugouMobileQuality = stringPreferencesKey("music.kugouQuality.mobile")
+    private val kugouWirelessQuality = stringPreferencesKey("music.kugouQuality.wireless")
+    private val kugouDownloadQuality = stringPreferencesKey("music.kugouQuality.download")
     private val restore = booleanPreferencesKey("music.restore")
+    private val autoplayOnLaunch = booleanPreferencesKey("music.autoplayOnLaunch")
+    private val autoSkipShortOrFailed = booleanPreferencesKey("music.autoSkipShortOrFailed")
     private val nickname = stringPreferencesKey("account.nickname")
     private val account = longPreferencesKey("account.id")
     private val preload = booleanPreferencesKey("music.preload")
@@ -140,7 +209,12 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val lyricsWeight = stringPreferencesKey("lyrics.weight")
     private val lyricsOffset = longPreferencesKey("lyrics.offsetMs")
     private val lyricsSource = stringPreferencesKey("lyrics.source")
+    private val lyricsRenderQuality = stringPreferencesKey("lyrics.renderQuality")
     private val lyricsSourceMigration = intPreferencesKey("lyrics.source.automaticMigrationVersion")
+    private val bluetoothLyrics = booleanPreferencesKey("lyrics.bluetooth")
+    private val lyriconStatusBar = booleanPreferencesKey("lyrics.lyricon")
+    private val downloadLyricsFile = booleanPreferencesKey("download.lyricsFile")
+    private val downloadCoverFile = booleanPreferencesKey("download.coverFile")
     private val centered = booleanPreferencesKey("lyrics.centered")
     private val fontWeight = intPreferencesKey("lyrics.fontWeight")
     private val blur = booleanPreferencesKey("lyrics.blur")
@@ -166,6 +240,13 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val concurrentPlayback = booleanPreferencesKey("music.allowConcurrentPlayback")
     private val transition = stringPreferencesKey("music.transitionMode")
     private val crossfadeSeconds = intPreferencesKey("music.crossfadeSeconds")
+    private val volumeNormalizationEnabled = booleanPreferencesKey("playback.volumeNormalization")
+    private val volumeNormalizationTarget = stringPreferencesKey("playback.volumeNormalizationTarget")
+    private val volumeNormalizationAdaptive = booleanPreferencesKey("playback.volumeNormalizationAdaptive")
+    private val volumeNormalizationAlbumGain = booleanPreferencesKey("playback.volumeNormalizationAlbumGain")
+    private val notificationFavoriteMode = stringPreferencesKey("notification.favoriteMode")
+    private val notificationPlayerStyle = stringPreferencesKey("notification.playerStyle")
+    private val playerKeepScreenOn = booleanPreferencesKey("music.playerKeepScreenOn")
     init {
         scope.launch {
             try {
@@ -211,8 +292,9 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             p[blur] ?: true, p[stagger] ?: true, KaraokeScope.from(p[karaokeScope]), p[hideControls] ?: false,
             p[translation] ?: true, p[romanization] ?: false, p[wordAnimation] ?: true,
             p[perspective] ?: false, p[glow] ?: true, p[wordLift] ?: true, p[smoke] ?: false, p[particles] ?: false,
-            LyricsStyle.from(p[lyricsStyle]), decodeAppleMusic(p)).normalized(), p[neteaseMain] ?: true,
-        p[concurrentPlayback] ?: false, MusicTransitionMode.from(p[transition]), (p[crossfadeSeconds] ?: 5).coerceIn(1, 12), decodeLyricsSource(p),
+            LyricsStyle.from(p[lyricsStyle]), decodeAppleMusic(p),
+            p[lyricsRenderQuality]?.let(LyricsRenderQuality::from) ?: LyricsRenderQuality.AUTO).normalized(), p[neteaseMain] ?: true,
+        p[concurrentPlayback] ?: true, MusicTransitionMode.from(p[transition]), (p[crossfadeSeconds] ?: 5).coerceIn(1, 12), decodeLyricsSource(p),
         LyricsFont.from(p[lyricsFont]), p[lyricsFontFile].orEmpty(),
         CurrentMusicServer.from(p[serverMode], p[server]),
             p[customServer] ?: p[server]?.takeIf { CurrentMusicServer.infer(it) == CurrentMusicServer.CUSTOM }.orEmpty(),
@@ -220,10 +302,26 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             MusicPlatform.from(p[platform]),
             p[qqMobileQuality]?.let(AudioQuality::from) ?: legacyQqQuality,
             p[qqWirelessQuality]?.let(AudioQuality::from) ?: legacyQqQuality,
-            p[qqDownloadQuality]?.let(AudioQuality::from) ?: legacyQuality)
+            p[qqDownloadQuality]?.let(AudioQuality::from) ?: legacyQuality,
+            p[kugouMobileQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
+            p[kugouWirelessQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
+            p[kugouDownloadQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
+            p[bluetoothLyrics] ?: false,
+            p[lyriconStatusBar] ?: true,
+            p[downloadLyricsFile] ?: true,
+            p[downloadCoverFile] ?: true,
+            p[volumeNormalizationEnabled] ?: false,
+            VolumeNormalizationTarget.from(p[volumeNormalizationTarget]),
+            p[volumeNormalizationAdaptive] ?: true,
+            p[volumeNormalizationAlbumGain] ?: false,
+            autoplayOnLaunch = p[autoplayOnLaunch] ?: false,
+            autoSkipShortOrFailed = p[autoSkipShortOrFailed] ?: false,
+            notificationFavoriteMode = NotificationFavoriteMode.from(p[notificationFavoriteMode]),
+            notificationPlayerStyle = NotificationPlayerStyle.from(p[notificationPlayerStyle]),
+            playerKeepScreenOn = p[playerKeepScreenOn] ?: false)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
-    val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: false }.distinctUntilChanged()
+    val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
     val state = store.data.map(::decode)
         .stateIn(scope, SharingStarted.Eagerly, MusicSettings())
     val serverSelection = store.data.map {
@@ -251,17 +349,38 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             if (mode == CurrentMusicServer.CUSTOM) it[customServer] = normalized
         }
     }
-    suspend fun setMobileQuality(value: AudioQuality, qq: Boolean = false) {
-        store.edit { if (qq) it[qqMobileQuality] = value.value else it[mobileQuality] = value.value }
+    suspend fun setMobileQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false) {
+        store.edit {
+            when {
+                kugou -> it[kugouMobileQuality] = value.value
+                qq -> it[qqMobileQuality] = value.value
+                else -> it[mobileQuality] = value.value
+            }
+        }
     }
-    suspend fun setWirelessQuality(value: AudioQuality, qq: Boolean = false) {
-        store.edit { if (qq) it[qqWirelessQuality] = value.value else it[wirelessQuality] = value.value }
+    suspend fun setWirelessQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false) {
+        store.edit {
+            when {
+                kugou -> it[kugouWirelessQuality] = value.value
+                qq -> it[qqWirelessQuality] = value.value
+                else -> it[wirelessQuality] = value.value
+            }
+        }
     }
-    suspend fun setDownloadQuality(value: AudioQuality, qq: Boolean = false) {
-        store.edit { if (qq) it[qqDownloadQuality] = value.value else it[downloadQuality] = value.value }
+    suspend fun setDownloadQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false) {
+        store.edit {
+            when {
+                kugou -> it[kugouDownloadQuality] = value.value
+                qq -> it[qqDownloadQuality] = value.value
+                else -> it[downloadQuality] = value.value
+            }
+        }
     }
     suspend fun setRestore(value: Boolean) { store.edit { it[restore] = value } }
+    suspend fun setAutoplayOnLaunch(value: Boolean) { store.edit { it[autoplayOnLaunch] = value } }
+    suspend fun setAutoSkipShortOrFailed(value: Boolean) { store.edit { it[autoSkipShortOrFailed] = value } }
     suspend fun setConcurrentPlayback(value: Boolean) { store.edit { it[concurrentPlayback] = value } }
+    suspend fun setPlayerKeepScreenOn(value: Boolean) { store.edit { it[playerKeepScreenOn] = value } }
     suspend fun setTransitionMode(value: MusicTransitionMode) { store.edit { it[transition] = value.name } }
     suspend fun setCrossfadeSeconds(value: Int) { store.edit { it[crossfadeSeconds] = value.coerceIn(1, 12) } }
     suspend fun setPreload(value: Boolean) { store.edit { it[preload] = value } }
@@ -271,6 +390,14 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setLyricsFontFile(value: String) { store.edit { it[lyricsFontFile] = value; it[lyricsFont] = LyricsFont.IMPORTED.name } }
     suspend fun setLyricsWeight(value: LyricsWeight) { store.edit { it[lyricsWeight] = value.name } }
     suspend fun setLyricsOffset(value: Long) { store.edit { it[lyricsOffset] = value.coerceIn(-60000, 60000) } }
+    suspend fun setBluetoothLyrics(value: Boolean) { store.edit { it[bluetoothLyrics] = value } }
+    suspend fun setLyriconStatusBar(value: Boolean) { store.edit { it[lyriconStatusBar] = value } }
+    suspend fun setDownloadLyricsFile(value: Boolean) { store.edit { it[downloadLyricsFile] = value } }
+    suspend fun setDownloadCoverFile(value: Boolean) { store.edit { it[downloadCoverFile] = value } }
+    suspend fun setVolumeNormalizationEnabled(value: Boolean) { store.edit { it[volumeNormalizationEnabled] = value } }
+    suspend fun setVolumeNormalizationTarget(value: VolumeNormalizationTarget) { store.edit { it[volumeNormalizationTarget] = value.name } }
+    suspend fun setVolumeNormalizationAdaptive(value: Boolean) { store.edit { it[volumeNormalizationAdaptive] = value } }
+    suspend fun setVolumeNormalizationAlbumGain(value: Boolean) { store.edit { it[volumeNormalizationAlbumGain] = value } }
     suspend fun setLyricsSource(value: LyricsSource) {
         store.edit {
             it[lyricsSource] = value.name
@@ -287,6 +414,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             p[romanization] = value.romanization; p[wordAnimation] = value.wordAnimation
             p[perspective] = value.perspective
             p[glow] = value.glow; p[wordLift] = value.wordLift
+            p[lyricsRenderQuality] = value.renderQuality.name
             p[smoke] = value.smoke
             p[particles] = value.particles
             p[lyricsStyle] = value.style.name
@@ -301,6 +429,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setNeteaseMainLibrary(value: Boolean) { store.edit { it[neteaseMain] = value } }
     suspend fun setMusicPlatform(value: MusicPlatform) { store.edit { it[platform] = value.name } }
     suspend fun setListeningSource(value: ListeningSource) { store.edit { it[listeningSource] = value.name } }
+    suspend fun setNotificationFavoriteMode(value: NotificationFavoriteMode) { store.edit { it[notificationFavoriteMode] = value.name } }
+    suspend fun setNotificationPlayerStyle(value: NotificationPlayerStyle) { store.edit { it[notificationPlayerStyle] = value.name } }
 }
 
 private const val LYRICS_SOURCE_AUTOMATIC_VERSION = 1

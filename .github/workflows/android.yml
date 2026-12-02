@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
       - name: Determine Android build scope
         id: scope
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const {releaseDecision} = require('./.github/scripts/ci-batch.cjs');
@@ -72,7 +72,7 @@ jobs:
           else
             echo "Required Android SDK packages are already installed."
           fi
-      - uses: gradle/actions/setup-gradle@v5
+      - uses: gradle/actions/setup-gradle@v6
       # Cache compiler outputs rather than copying AGP's timestamp-sensitive .cxx tree.
       # The NDK's Android toolchain uses ANDROID_CCACHE as a compiler launcher.
       - name: Prepare native compiler cache
@@ -106,7 +106,7 @@ jobs:
       - name: Bundle installed CI release notes
         env:
           CI_BUILD_NUMBER: ${{ github.run_number }}
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             await require('./.github/scripts/bundled-release-notes.cjs').bundle({github, context});
@@ -156,7 +156,7 @@ jobs:
       # GITHUB_TOKEN dispatches do not reliably propagate workflow_run events.
       # This job has no checkout or signing secrets; the publisher revalidates it.
       - name: Request CI publication
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             await github.rest.actions.createWorkflowDispatch({

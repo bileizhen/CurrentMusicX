@@ -112,13 +112,26 @@ class NeteaseGateway(val transport: NeteaseTransport) {
     }
     private fun profile(raw: JsonObject): BoundProfile? {
         val info = (raw["profile"] ?: raw.obj("data")["profile"]) as? JsonObject ?: return null
-        return BoundProfile(info.long("userId"), info.text("nickname"), info.text("avatarUrl")).takeIf { it.uid > 0 }
+        val background = info.text("backgroundUrl").let {
+            if (it.startsWith("http://")) "https://${it.removePrefix("http://")}" else it
+        }
+        return BoundProfile(info.long("userId"), info.text("nickname"), info.text("avatarUrl"),
+            background).takeIf { it.uid > 0 }
     }
     private suspend fun acceptLogin(response: NeteaseResponse, expected: NeteaseSession, loginGuard: () -> Unit): BoundProfile {
         loginGuard()
         if (response.cookies["MUSIC_U"].isNullOrBlank()) throw ApiException(ErrorKind.Parse)
-        val user = profile(response.body) ?: profile(transport.request("/api/w/nuser/account/get", encoding = NeteaseEncoding.WEB,
-            session = expected, cookieOverride = response.cookies, saveCookies = false).body) ?: throw ApiException(ErrorKind.Parse)
+        val parsed = profile(response.body)
+        val user = when {
+            parsed == null -> profile(transport.request("/api/w/nuser/account/get", encoding = NeteaseEncoding.WEB,
+                session = expected, cookieOverride = response.cookies, saveCookies = false).body)
+                ?: throw ApiException(ErrorKind.Parse)
+            parsed.backgroundUrl.isNotBlank() -> parsed
+            else -> (appResult {
+                profile(transport.request("/api/w/nuser/account/get", encoding = NeteaseEncoding.WEB,
+                    session = expected, cookieOverride = response.cookies, saveCookies = false).body)
+            } as? AppResult.Success)?.value ?: parsed
+        }
         currentCoroutineContext().ensureActive()
         sessions.login(response.cookies, user, expected, beforeCommit = loginGuard)
         return user
@@ -233,23 +246,50 @@ class NeteaseGateway(val transport: NeteaseTransport) {
                 require(id.toLongOrNull()?.let { it > 0 } == true)
                 return official("/api/song/chorus", data("ids" to "[$id]"), expected = expected)
             }
+            "song/dynamic/cover" -> {
+                require(id.toLongOrNull()?.let { it > 0 } == true)
+                if (expected.credential.cookies["MUSIC_U"].isNullOrBlank() || expected.credential.stale)
+                    throw ApiException(ErrorKind.NeteaseBindingRequired)
+                // Keep authenticated = false so a rejected optional cover endpoint never marks MUSIC_U stale.
+                val raw = official("/api/songplay/dynamic-cover", data("songId" to id),
+                    expected = expected, authenticated = false,
+                    clientProfile = NeteaseClientProfile.ANDROID, saveCookies = false)
+                val url = raw.obj("data").text("videoPlayUrl").replace("http:", "https:")
+                    .takeIf { it.toHttpUrlOrNull()?.scheme in setOf("http", "https") }
+                    .orEmpty()
+                return buildJsonObject {
+                    put("code", 200)
+                    put("videoUrl", url)
+                }
+            }
             "song/url", "song/url/v1" -> {
                 suspend fun trackAt(level: String): JsonObject? {
+                    val vivid = level == "vivid"
                     val raw = official("/api/song/enhance/player/url/v1", buildJsonObject {
-                        put("ids", "[$id]"); put("level", level); put("encodeType", "flac")
+                        put("ids", "[$id]"); put("level", level)
+                        put("encodeType", if (vivid) "mp3" else "flac")
                         if (level == "sky") put("immerseType", "c51")
-                    }, expected = expected)
+                    }, expected = expected,
+                        clientProfile = if (vivid) NeteaseClientProfile.ANDROID_VIVID else NeteaseClientProfile.DESKTOP)
                     return raw.array("data").filterIsInstance<JsonObject>().firstOrNull { it.long("id").toString() == id }
                 }
                 val level = arg("level", "auto")
-                if (level == "auto" && arg("supportsDolby") == "1") {
-                    val dolby = try { trackAt("dolby") } catch (e: ApiException) {
-                        if (e.kind !in setOf(ErrorKind.Forbidden, ErrorKind.NotFound, ErrorKind.Server, ErrorKind.Parse, ErrorKind.Unknown)) throw e
-                        null
-                    } catch (_: java.io.IOException) { null }
-                    if (dolby != null && dolby.text("level") == "dolby" && dolby.text("url").toHttpUrlOrNull() != null &&
-                        (dolby["code"] == null || dolby.long("code") == 200L) &&
-                        (dolby["freeTrialInfo"] == null || dolby["freeTrialInfo"] == JsonNull)) return dolby
+                if (level == "auto") {
+                    val spatialLevels = buildList {
+                        if (arg("supportsDolby") == "1") add("dolby")
+                        if (arg("supportsVivid") == "1") add("vivid")
+                    }
+                    for (spatialLevel in spatialLevels) {
+                        val track = try { withTimeoutOrNull(4_000) { trackAt(spatialLevel) } } catch (e: ApiException) {
+                            if (e.kind !in setOf(ErrorKind.Forbidden, ErrorKind.NotFound, ErrorKind.Server,
+                                    ErrorKind.Parse, ErrorKind.Unknown)) throw e
+                            null
+                        } catch (_: IOException) { null }
+                        if (track != null && track.text("level") == spatialLevel &&
+                            track.text("url").toHttpUrlOrNull()?.let { it.username.isEmpty() && it.password.isEmpty() } == true &&
+                            (track["code"] == null || track.long("code") == 200L) &&
+                            (track["freeTrialInfo"] == null || track["freeTrialInfo"] == JsonNull)) return track
+                    }
                 }
                 val track = trackAt(if (level == "auto") "jymaster" else level) ?: throw ApiException(ErrorKind.Parse)
                 if (track.text("url").isBlank()) throw ApiException(ErrorKind.NeteaseAudioUnavailable)

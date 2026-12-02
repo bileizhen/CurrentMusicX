@@ -77,6 +77,22 @@ fun SpringLazyColumn(
     overscrollEffect: OverscrollEffect? = rememberOverscrollEffect(),
     content: LazyListScope.() -> Unit,
 ) {
+    // COUI's springChain consumes downward onPreScroll at the top edge and blocks parent PullToRefresh.onPostScroll.
+    if (LocalMusicPullToRefreshActive.current) {
+        LazyColumn(
+            modifier = modifier,
+            state = state,
+            contentPadding = contentPadding,
+            reverseLayout = reverseLayout,
+            verticalArrangement = verticalArrangement,
+            horizontalAlignment = horizontalAlignment,
+            flingBehavior = flingBehavior,
+            userScrollEnabled = userScrollEnabled,
+            overscrollEffect = overscrollEffect,
+            content = content,
+        )
+        return
+    }
     val chain = rememberSpringChainState(state)
     LazyColumn(
         modifier = modifier.springChain(chain),

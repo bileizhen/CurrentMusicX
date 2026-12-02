@@ -11,16 +11,26 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -52,7 +62,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
 private enum class PlayerContent { COVER, LYRICS }
-private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, SHARE, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT }
+private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, SHARE, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT, IMMERSION }
 internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePosition")
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -97,6 +107,82 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var sideDialog by remember { mutableStateOf(false) }
     LaunchedEffect(pager.settledPage) { content = PlayerContent.entries[pager.settledPage] }
     var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.NONE) }
+    // MV: 在本页把 MV 当静音背景播放；音频仍归 MusicService，歌词时钟不变。
+    var mvBackground by rememberSaveable { mutableStateOf(false) }
+    var mvSource by remember { mutableStateOf<PlayerMvSource?>(null) }
+    var mvLoading by remember { mutableStateOf(false) }
+    val mvSong = state.song?.takeIf { it.hasMv }
+    val mvSongKey = mvSong?.let {
+        when (it.musicSource) {
+            io.github.currencortex.music.data.song.MusicSource.KUGOU ->
+                "kugou:${it.kugou?.mvHash.orEmpty()}:${it.mv}"
+            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ->
+                "qq:${it.qqMusic?.mvVid.orEmpty()}:${it.qqMusic?.songId ?: 0L}:${it.mv}"
+            else -> "ncm:${it.mv}"
+        }
+    }
+    LaunchedEffect(mvBackground, mvSongKey) {
+        // 切歌先清空，避免上一首的 MV 继续显示到新地址返回
+        mvSource = null
+        if (!mvBackground || mvSong == null) { mvLoading = false; return@LaunchedEffect }
+        mvLoading = true
+        val preferred = mvSong.videoQuality
+        // 服务端对不存在的档位返回 url = null（NotFound），按高→低回退
+        val ladder = listOf(preferred, 1080, 720, 480, 240).distinct()
+        var resolved: PlayerMvSource? = null
+        try {
+            when (mvSong.musicSource) {
+                io.github.currencortex.music.data.song.MusicSource.KUGOU -> {
+                    for (quality in ladder) {
+                        val urls = try { vm.container.kugou.mvSourceForSong(mvSong, quality) }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { emptyList() }
+                        if (urls.isNotEmpty()) {
+                            resolved = PlayerMvSource(
+                                urls = urls,
+                                referer = io.github.currencortex.music.data.kugou.KugouProtocol.KUGOU_REFERER,
+                                userAgent = io.github.currencortex.music.data.kugou.KugouProtocol.USER_AGENT,
+                            )
+                            break
+                        }
+                    }
+                }
+                io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> {
+                    for (quality in ladder) {
+                        val urls = try { vm.container.qqMusic.mvSourceForSong(mvSong, quality) }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { emptyList() }
+                        if (urls.isNotEmpty()) {
+                            resolved = PlayerMvSource(
+                                urls = urls,
+                                referer = "https://y.qq.com/",
+                            )
+                            break
+                        }
+                    }
+                }
+                else -> {
+                    for (quality in ladder) {
+                        val url = try { vm.container.libraryRepository.mvSource(mvSong.mv, quality) }
+                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+                        catch (_: Exception) { null }
+                        if (url != null) {
+                            resolved = PlayerMvSource(url, "https://music.163.com/")
+                            break
+                        }
+                    }
+                }
+            }
+        } finally {
+            mvLoading = false
+        }
+        mvSource = resolved
+        if (resolved == null) {
+            mvBackground = false
+            vm.container.errorNotices.show("这个 MV 暂时拿不到可播放的地址")
+        }
+    }
+    LaunchedEffect(mvSongKey) { if (mvSongKey == null) { mvBackground = false; mvSource = null } }
     LaunchedEffect(roamingRequest) {
         if (roamingRequest > 0) { overlay = PlayerOverlay.ROAMING; onRoamingRequestConsumed() }
     }
@@ -108,14 +194,19 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var controlsAutoHidden by rememberSaveable { mutableStateOf(false) }
     var controlsInteraction by remember { mutableIntStateOf(0) }
     var controlsTouching by remember { mutableStateOf(false) }
-    LaunchedEffect(settings.lyricsDisplay.hideControls) {
+    LaunchedEffect(appearance.playerCoverHideControls, settings.lyricsDisplay.hideControls) {
         controlsRevealed = false
-        controlsHidden = false
-        controlsAutoHidden = false
+        if (!appearance.playerCoverHideControls && !settings.lyricsDisplay.hideControls) controlsAutoHidden = false
+        if (!settings.lyricsDisplay.hideControls) controlsHidden = false
     }
-    LaunchedEffect(pager.settledPage, queue.current?.id) {
+    LaunchedEffect(pager.settledPage) {
         controlsRevealed = false
-        controlsAutoHidden = false
+        val pageAutoHide = if (pager.settledPage == PlayerContent.COVER.ordinal) {
+            appearance.playerCoverHideControls
+        } else {
+            settings.lyricsDisplay.hideControls
+        }
+        if (!pageAutoHide) controlsAutoHidden = false
     }
     val menuHost = LocalSongMenu.current
     val songNavigation = rememberPlayerSongNavigation(queue.current, vm.container.musicRepository, settings.server) {
@@ -195,10 +286,11 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 listOfNotNull(lyricsCoordinates, previewCoordinates)
             } else Modifier)) {
         val widePlayer = maxWidth > maxHeight
+        val puzzleCover = roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD"
         val immersiveCover = appearance.playerCoverStyle == io.github.currencortex.music.data.settings.PlayerCoverStyle.IMMERSIVE &&
-            !(roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD")
+            !puzzleCover
         val coverMotion = rememberPlayerCoverMotion(queue.current, enabled = expanded && !immersiveCover &&
-            !(roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD") &&
+            !puzzleCover &&
             (widePlayer || pager.currentPage == 0) && !pager.isScrollInProgress &&
             queueMotion.progress == 0f && overlay == PlayerOverlay.NONE && !sidePage.active)
         val squareCover = appearance.playerCoverStyle == io.github.currencortex.music.data.settings.PlayerCoverStyle.SQUARE
@@ -209,7 +301,40 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             pagerArtwork.immersive = immersiveCover && !widePlayer
             pagerArtwork.updateBounds()
         }
-        PlayerSystemBars(immersive = widePlayer)
+        val pageActive = LocalMusicPageActive.current
+        val currentSong = queue.current
+        val dynamicCoverState by produceState<Pair<io.github.currencortex.music.data.song.Song?, io.github.currencortex.music.data.song.DynamicCoverMedia?>>(
+            null to null, currentSong, appearance.playerDynamicCover, puzzleCover) {
+            val song = currentSong
+            value = song to if (appearance.playerDynamicCover && song != null && !puzzleCover) {
+                vm.container.dynamicCovers.resolve(song)
+            } else null
+        }
+        val dynamicCoverUrl = dynamicCoverState.takeIf { it.first == currentSong }?.second?.urlFor(immersiveCover)
+        val dynamicCoverMotionAtRest by remember(widePlayer, pager, queueMotion, sidePage, sheetProgress, sheetDrag, artworkTransition) {
+            derivedStateOf {
+                sheetProgress() >= .995f && artworkTransition?.moving != true &&
+                    (widePlayer || (pager.currentPage == 0 && !pager.isScrollInProgress)) &&
+                    queueMotion.progress <= .0001f && !sidePage.active && sheetDrag?.state?.dragging != true
+            }
+        }
+        val dynamicCoverAtRest = dynamicCoverMotionAtRest && !queueGesture && !sideDialog &&
+            !songNavigation.dialogActive && overlay == PlayerOverlay.NONE
+        var tossSettled by remember { mutableStateOf(true) }
+        val songMotionKey = currentSong?.coverMotionKey()
+        LaunchedEffect(songMotionKey, coverMotion.active, immersiveCover, widePlayer) {
+            if (!immersiveCover && !widePlayer && coverMotion.active && songMotionKey != null) {
+                tossSettled = false
+                delay(COVER_ARC_DURATION.toLong())
+                tossSettled = true
+            } else {
+                tossSettled = true
+            }
+        }
+        val dynamicCoverActive = dynamicCoverUrl != null && pageActive && dynamicCoverAtRest
+        val hideStatusBar = appearance.playerHideStatusBar
+        PlayerSystemBars(immersive = pageActive && (widePlayer || (hideStatusBar && sheetProgress() > .05f)))
+        PlayerKeepScreenOn(settings.playerKeepScreenOn && state.showPause && expanded && pageActive)
         val density = LocalDensity.current
         val layoutDirection = LocalLayoutDirection.current
         // Hiding the status bar must not resize the cover midway through its flight.
@@ -218,31 +343,38 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         val wideSafeInset = with(density) { maxOf(wideInsets.getLeft(density, layoutDirection),
             wideInsets.getRight(density, layoutDirection)).toDp() }
         val wideVerticalInset = with(density) { maxOf(wideInsets.getTop(density), wideInsets.getBottom(density)).toDp() }
+        val portraitTopInset = with(density) { maxOf(WindowInsets.displayCutout.getTop(density).toDp(), 8.dp) }
         LaunchedEffect(widePlayer) {
             if (widePlayer) {
                 sidePage.close()
                 pager.scrollToPage(PlayerContent.LYRICS.ordinal)
             }
         }
-        val hideControls = animateFloatAsState(
-            if ((controlsHidden || (settings.lyricsDisplay.hideControls && controlsAutoHidden)) && !controlsRevealed) 1f else 0f,
+        val coverAutoHide = appearance.playerCoverHideControls
+        val lyricsAutoHide = settings.lyricsDisplay.hideControls
+        val coverHideAmount = animateFloatAsState(
+            if (coverAutoHide && controlsAutoHidden && !controlsRevealed) 1f else 0f,
+            tween(260, easing = LinearOutSlowInEasing), label = "coverControls")
+        val lyricsHideAmount = animateFloatAsState(
+            if ((controlsHidden || (lyricsAutoHide && controlsAutoHidden)) && !controlsRevealed) 1f else 0f,
             tween(260, easing = LinearOutSlowInEasing), label = "lyricsControls")
         // The neighbour page used to mount its complete Apple rail on the first drag frame.
         // Prepare it after the opening flight and other player transitions have settled,
         // while preserving the cheaper classic-page deferral and the immediate-swipe fallback.
-        val idleForLyrics by remember(pager, queueMotion, sidePage, sheetProgress, sheetDrag, hideControls) {
+        val idleForLyrics by remember(pager, queueMotion, sidePage, sheetProgress, sheetDrag, coverHideAmount, lyricsHideAmount) {
             derivedStateOf {
                 sheetProgress() >= 1f && !pager.isScrollInProgress && !queueGesture &&
                     queueMotion.progress <= .0001f && !sidePage.active && !sideDialog &&
                     overlay == PlayerOverlay.NONE && sheetDrag?.state?.dragging != true &&
-                    (hideControls.value <= .0001f || hideControls.value >= .9999f)
+                    (coverHideAmount.value <= .0001f || coverHideAmount.value >= .9999f) &&
+                    (lyricsHideAmount.value <= .0001f || lyricsHideAmount.value >= .9999f)
             }
         }
-        LaunchedEffect(settings.lyricsDisplay.hideControls, pager.settledPage, pager.isScrollInProgress, expanded,
+        LaunchedEffect(coverAutoHide, lyricsAutoHide, pager.settledPage, pager.isScrollInProgress, expanded,
             idleForLyrics, controlsRevealed, controlsHidden, controlsAutoHidden, controlsInteraction, controlsTouching,
-            overlay, queue.current?.id, widePlayer) {
-            if (!settings.lyricsDisplay.hideControls || pager.settledPage != PlayerContent.LYRICS.ordinal ||
-                pager.isScrollInProgress || !expanded || !idleForLyrics || controlsHidden || controlsAutoHidden ||
+            overlay, widePlayer) {
+            val pageAutoHide = if (pager.settledPage == PlayerContent.COVER.ordinal) coverAutoHide else lyricsAutoHide
+            if (!pageAutoHide || pager.isScrollInProgress || !expanded || !idleForLyrics || controlsHidden || controlsAutoHidden ||
                 controlsTouching || overlay != PlayerOverlay.NONE || widePlayer) return@LaunchedEffect
             delay(3_000)
             controlsAutoHidden = true
@@ -257,8 +389,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 lyricsPrepared = true
             }
         }
+        val pageFraction = { (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f) }
         val controlsVisibility = {
-            1f - hideControls.value * (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+            val p = pageFraction()
+            1f - (coverHideAmount.value * (1f - p) + lyricsHideAmount.value * p)
+        }
+        val headerVisibility = {
+            val p = pageFraction()
+            1f - coverHideAmount.value * (1f - p)
         }
         val openQueue: () -> Unit = { scope.launch { queueMotion.animation.snapTo(0f); overlay = PlayerOverlay.QUEUE } }
         val functions: @Composable () -> Unit = {
@@ -269,18 +407,32 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 onOptions = if (widePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }))
         }
         val header: @Composable () -> Unit = {
-            Row(Modifier.fillMaxWidth().height(if (widePlayer) 48.dp else 52.dp), verticalAlignment = Alignment.CenterVertically) {
-                PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack, Modifier.testTag("navigate_back"))
+            val headerAlpha = headerVisibility().coerceIn(0f, 1f)
+            val headerEnabled = headerAlpha > .5f
+            Row(Modifier.fillMaxWidth().height(if (widePlayer) 48.dp else 52.dp)
+                .then(if (headerEnabled) Modifier else Modifier.clearAndSetSemantics {})
+                .graphicsLayer { alpha = headerAlpha },
+                verticalAlignment = Alignment.CenterVertically) {
+                PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack, Modifier.testTag("navigate_back"),
+                    enabled = headerEnabled)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (roaming.active) Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC)
+                    if (roaming.active) Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
                         "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
                         Modifier.testTag("open_roaming_modes")
-                            .clickable(role = Role.Button) { overlay = PlayerOverlay.ROAMING }
+                            .clickable(enabled = headerEnabled, role = Role.Button) { overlay = PlayerOverlay.ROAMING }
                             .padding(horizontal = 8.dp, vertical = 14.dp), color = Color.White.copy(alpha = .65f),
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
+                if (mvSongKey != null && !widePlayer) {
+                    PlayerIconButton(PlayerIcon.VIDEO,
+                        if (mvBackground) "关闭 MV 背景" else "把 MV 当背景播放",
+                        { mvBackground = !mvBackground },
+                        Modifier.testTag("player_mv_background"),
+                        selected = mvBackground, enabled = headerEnabled && !mvLoading)
+                }
                 PlayerIconButton(PlayerIcon.SHARE, "分享歌曲", { overlay = PlayerOverlay.SHARE }, Modifier.testTag("player_share"),
-                    enabled = queue.current != null)
+                    enabled = headerEnabled && queue.current != null)
             }
         }
         PlayerSidePageLayout(sidePage,
@@ -291,7 +443,11 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             excludedArea = { controlsCoordinates }, side = {
                 COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkColors = colors) }) {
                     if (sidePage.direction > 0f) PlayerListeningPage(vm.container, onPlay = sidePage::close,
-                        onBinding = { sidePage.close(); onAiNavigate(if (vm.container.activePersonalRoamingIsQq) "qq/account" else "user/binding") },
+                        onBinding = { sidePage.close(); onAiNavigate(when {
+                            vm.container.activePersonalRoamingIsKugou -> "kugou/account"
+                            vm.container.activePersonalRoamingIsQq -> "qq/account"
+                            else -> "user/binding"
+                        }) },
                         onListening = { sidePage.close(); onAiNavigate("user/listening") },
                         onDialogActive = { sideDialog = it })
                     else PlayerSidePageContent(queue.current, songNavigation,
@@ -306,20 +462,69 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
             active = expanded && !sidePage.active, dynamicBackground = appearance.playerDynamicBackground,
             motionSpeed = { backgroundSpeed.value })
+        val mvFrame = mvSource
+        if (mvBackground && mvFrame != null && !widePlayer) {
+            PlayerMvBackdrop(
+                mvFrame,
+                playing = state.playing,
+                active = expanded && overlay == PlayerOverlay.NONE && !sidePage.active && !songNavigation.dialogActive,
+                positionMs = state.positionMs, timelineRevision = state.timelineRevision,
+                playbackSpeed = state.playbackSpeed,
+                onError = { message -> mvBackground = false; vm.container.errorNotices.show(message) },
+                modifier = Modifier.matchParentSize(),
+            )
+        }
         // The artwork viewport uses light ink; dialogs below inherit the app appearance.
         COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkColors = colors) }) {
         CompositionLocalProvider(LocalIndication provides indication) {
         CompositionLocalProvider(LocalPlayerPagerArtwork provides pagerArtwork, LocalPlayerCoverMotion provides coverMotion) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { pagerArtwork.root = it; pagerArtwork.updateBounds() }) {
         if (immersiveCover && !widePlayer) PlayerPagerArtwork(pagerArtwork, queue.current, drawText = false)
+        if (immersiveCover && !widePlayer && dynamicCoverUrl != null) {
+            val rootWidthPx = with(density) { this@BoxWithConstraints.maxWidth.toPx() }
+            val rootHeightPx = with(density) { this@BoxWithConstraints.maxHeight.toPx() }
+            val imageHeightPx = minOf(rootHeightPx, rootWidthPx * 1.55f)
+            val boundary = pagerArtwork.coverFadeEndFraction(with(density) { 12.dp.toPx() }) ?: .52f
+            ImmersiveDynamicCoverLayer(
+                videoUrl = dynamicCoverUrl,
+                active = dynamicCoverActive,
+                instantHide = !dynamicCoverAtRest,
+                httpClient = vm.container.dynamicCovers.mediaHttpClient,
+                alpha = { playerSheetContentAlpha(sheetProgress()) },
+                fadeEndPx = minOf(imageHeightPx, rootHeightPx * boundary),
+                wideViewport = false,
+                onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                modifier = Modifier.fillMaxWidth().height(with(density) { imageHeightPx.toDp() }),
+            )
+        }
         Box(Modifier.fillMaxSize().graphicsLayer { translationY = -size.height * queueMotion.progress }
             .onGloballyPositioned { pagerArtwork.mainPage = it; pagerArtwork.updateBounds() }) {
-        if (widePlayer && immersiveCover) PlayerImmersiveCover(queue.current?.cover.orEmpty(),
-            Modifier.fillMaxSize().testTag("player_wide_immersive_cover"), bounds = { null }, radius = { 0f },
-            immersion = { 1f }, alpha = { playerSheetContentAlpha(sheetProgress()) }, wideViewport = true)
+        if (widePlayer && immersiveCover) {
+            PlayerImmersiveCover(queue.current?.cover.orEmpty(),
+                Modifier.fillMaxSize().testTag("player_wide_immersive_cover"), bounds = { null }, radius = { 0f },
+                immersion = { 1f }, alpha = { playerSheetContentAlpha(sheetProgress()) }, wideViewport = true)
+            if (dynamicCoverUrl != null) {
+                val rootWidthPx = with(density) { this@BoxWithConstraints.maxWidth.toPx() }
+                val rootHeightPx = with(density) { this@BoxWithConstraints.maxHeight.toPx() }
+                val imageWidthPx = minOf(rootWidthPx * .7f, rootHeightPx * 1.4f)
+                ImmersiveDynamicCoverLayer(
+                    videoUrl = dynamicCoverUrl,
+                    active = dynamicCoverActive,
+                    instantHide = !dynamicCoverAtRest,
+                    httpClient = vm.container.dynamicCovers.mediaHttpClient,
+                    alpha = { playerSheetContentAlpha(sheetProgress()) },
+                    fadeEndPx = minOf(imageWidthPx, rootWidthPx * .5f),
+                    wideViewport = true,
+                    onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                    modifier = Modifier.width(with(density) { imageWidthPx.toDp() }).fillMaxHeight(),
+                )
+            }
+        }
         Column(Modifier.fillMaxSize()
             .then(if (overlay == PlayerOverlay.QUEUE || queueGesture) Modifier.semantics { hideFromAccessibility() } else Modifier)
             .then(if (widePlayer) Modifier.padding(horizontal = wideSafeInset, vertical = wideVerticalInset)
+                else if (hideStatusBar) Modifier.padding(top = portraitTopInset).navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal))
                 else Modifier.statusBarsPadding().navigationBarsPadding()
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
             .padding(horizontal = 24.dp).testTag("player_safe_content")
@@ -332,7 +537,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     Box(Modifier.fillMaxSize().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
                         Row(Modifier.size(stageWidth, stageHeight).testTag("player_wide_stage"),
                             horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.CenterVertically) {
-                            WideCoverContent(vm, Modifier.weight(1f).fillMaxHeight(), immersiveCover)
+                            WideCoverContent(
+                                vm = vm,
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                                immersive = immersiveCover,
+                                squareCover = squareCover,
+                                dynamicCoverUrl = dynamicCoverUrl,
+                                dynamicCoverActive = dynamicCoverActive,
+                                dynamicCoverAtRest = dynamicCoverAtRest,
+                            )
                             HorizontalPager(pager, Modifier.weight(1f).fillMaxHeight().testTag("player_wide_pager")
                                 .semantics { this[PlayerPagePosition] = pager.currentPage + pager.currentPageOffsetFraction },
                                 beyondViewportPageCount = 1,
@@ -354,8 +567,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     }
                     PlayerIconButton(PlayerIcon.MORE, "播放与歌词设置", { overlay = PlayerOverlay.OPTIONS },
                         Modifier.align(Alignment.TopEnd).testTag("lyrics_options"))
-                } else Column(Modifier.fillMaxSize().pointerInput(settings.lyricsDisplay.hideControls) {
-                    if (settings.lyricsDisplay.hideControls) {
+                } else Column(Modifier.fillMaxSize().pointerInput(coverAutoHide || lyricsAutoHide) {
+                    if (coverAutoHide || lyricsAutoHide) {
                         try {
                             awaitPointerEventScope {
                                 while (true) {
@@ -401,13 +614,18 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             LyricsPanel(vm, Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { lyricsCoordinates = it },
                                 active = pager.currentPage == 1 || pager.isScrollInProgress,
                                 expandLyricsWindow = controlsHidden ||
-                                    (settings.lyricsDisplay.hideControls && controlsAutoHidden && !controlsRevealed),
+                                    (lyricsAutoHide && controlsAutoHidden && !controlsRevealed),
                                 prepare = appleLyrics && lyricsPrepared)
                         } else CoverContent(vm, Modifier.fillMaxSize(), transitionTarget = pager.currentPage == 0,
                             active = pager.currentPage == 0 || pager.isScrollInProgress,
                             pagerRole = PlayerPagerArtworkRole.COVER,
                             immersive = immersiveCover, artistLink = artistLink, albumLink = albumLink,
-                            onPreviewCoordinates = { previewCoordinates = it })
+                            onPreviewCoordinates = { previewCoordinates = it },
+                            onStageTap = if (coverAutoHide) ({
+                                val hidden = controlsAutoHidden && !controlsRevealed
+                                controlsAutoHidden = !hidden
+                                controlsRevealed = hidden
+                            }) else null)
                         }
                     }
                     }
@@ -442,8 +660,32 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
         if (queueGesture || overlay == PlayerOverlay.QUEUE)
             PlaybackQueuePage(vm, queueMotion, false, "player_queue_sheet", dismiss, actions)
-        if (!widePlayer && (!roaming.active || roaming.choice.code != "PUZZLE_MODE_RCMD"))
-            if (immersiveCover) PlayerPagerSongText(pagerArtwork) else PlayerPagerArtwork(pagerArtwork, queue.current)
+        if (!widePlayer && !puzzleCover) {
+            if (immersiveCover) {
+                PlayerPagerSongText(pagerArtwork)
+            } else {
+                PlayerPagerArtwork(pagerArtwork, queue.current)
+                val settledBounds = pagerArtwork.settledCoverBounds()
+                if (dynamicCoverUrl != null && settledBounds != null && !settledBounds.isEmpty) {
+                    val cornerPx = settledBounds.size.minDimension * if (squareCover) .05f else .5f
+                    DynamicCoverVideo(
+                        videoUrl = dynamicCoverUrl,
+                        active = dynamicCoverActive,
+                        visible = dynamicCoverActive && tossSettled,
+                        instantHide = !dynamicCoverAtRest,
+                        httpClient = vm.container.dynamicCovers.mediaHttpClient,
+                        onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                        modifier = Modifier
+                            .offset { IntOffset(settledBounds.left.roundToInt(), settledBounds.top.roundToInt()) }
+                            .size(
+                                width = with(density) { settledBounds.width.toDp() },
+                                height = with(density) { settledBounds.height.toDp() },
+                            )
+                            .clip(RoundedCornerShape(with(density) { cornerPx.toDp() })),
+                    )
+                }
+            }
+        }
         }
         }
         }
@@ -458,13 +700,23 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             PlayerOverlay.COMMENTS -> PlayerCommentsDialog(comments, dismiss, { vm.loadComments() }, { vm.loadComments(more = true) },
                 commentComposer, vm::onCommentEdited, vm::replyTo, vm::sendComment,
                 vm::selectCommentSort, vm::loadCommentReplies, vm::likeComment, vm::deleteComment,
-                title = if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC)
-                    "QQ 音乐评论" else "网易云评论",
-                fallbackUser = if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC)
-                    "QQ 音乐用户" else "网易云用户")
+                title = when (queue.current?.musicSource) {
+                    io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐评论"
+                    io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗评论"
+                    else -> "网易云评论"
+                },
+                fallbackUser = when (queue.current?.musicSource) {
+                    io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐用户"
+                    io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗用户"
+                    else -> "网易云用户"
+                })
             PlayerOverlay.QUEUE -> Unit
             PlayerOverlay.ROAMING -> io.github.currencortex.music.feature.roaming.PersonalRoamingDialog(vm.container, dismiss) {
-                onAiNavigate(if (vm.container.activePersonalRoamingIsQq) "qq/account" else "user/binding")
+                onAiNavigate(when {
+                    vm.container.activePersonalRoamingIsKugou -> "kugou/account"
+                    vm.container.activePersonalRoamingIsQq -> "qq/account"
+                    else -> "user/binding"
+                })
             }
             PlayerOverlay.MODE -> MusicChoiceDialog("播放模式", dismiss) {
                 PlaybackMode.entries.filter { !together.active || it != PlaybackMode.HEART }.forEach { mode -> MusicDialogChoiceRow(mode.label, mode == playbackMode,
@@ -492,7 +744,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         scope.launch { pager.animateScrollToPage(if (pager.targetPage == 0) 1 else 0,
                             animationSpec = tween(260, easing = LinearOutSlowInEasing)) }
                     })
-                if (controlsRevealed && settings.lyricsDisplay.hideControls && content == PlayerContent.LYRICS)
+                if (controlsRevealed && (if (content == PlayerContent.COVER) coverAutoHide else lyricsAutoHide) && !widePlayer)
                     MusicDestinationRow("隐藏控制面板", modifier = Modifier.testTag("lyrics_conceal_controls"),
                         onClick = { controlsAutoHidden = true; controlsRevealed = false; dismiss() })
                 if (actions != null && queue.current != null) MusicDestinationRow("歌曲操作", onClick = {
@@ -505,7 +757,16 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     else if (appearance.playerDynamicBackground) "流动背景 · 跟随歌曲封面"
                     else "封面毛玻璃 · 模糊 ${appearance.playerBackgroundBlur.toInt()}%",
                     modifier = Modifier.testTag("open_player_background"), onClick = { overlay = PlayerOverlay.BACKGROUND })
-                MusicDestinationRow(if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) "猜你喜欢" else "私人漫游",
+                if (!widePlayer) MusicDestinationRow("沉浸显示",
+                    summary = listOfNotNull(
+                        if (appearance.playerHideStatusBar) "隐藏状态栏" else null,
+                        if (coverAutoHide) "封面自动隐藏" else null,
+                        if (lyricsAutoHide) "歌词自动隐藏" else null
+                    ).ifEmpty { listOf("关闭") }.joinToString(" · "),
+                    modifier = Modifier.testTag("open_player_immersion"),
+                    onClick = { overlay = PlayerOverlay.IMMERSION })
+                MusicDestinationRow(if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                    queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) "猜你喜欢" else "私人漫游",
                     summary = if (roaming.active) roaming.choice.title else "推荐歌曲",
                     modifier = Modifier.testTag("open_player_roaming"), onClick = { overlay = PlayerOverlay.ROAMING })
                 if (onEqualizer != null) MusicDestinationRow("音效", onClick = { dismiss(); onEqualizer() },
@@ -513,12 +774,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 MusicDestinationRow("播放模式", summary = playbackMode.label, onClick = { overlay = PlayerOverlay.MODE }, enabled = state.mode == PlayerMode.LOCAL || (together.active && !together.busy))
                 MusicDestinationRow("定时关闭", summary = sleepSummary(sleepState), modifier = Modifier.testTag("open_sleep_timer"),
                     onClick = { overlay = PlayerOverlay.SLEEP })
+                SettingsSwitch("屏幕常亮", settings.playerKeepScreenOn, vm::playerKeepScreenOn,
+                    Modifier.testTag("player_keep_screen_on"), summary = "播放时保持屏幕常亮")
                 MusicDestinationRow("歌词显示", summary = "${settings.lyricsDisplay.style.label} · ${settings.lyricsFont.label} · 字号 ${settings.lyricsFontSize.toInt()}",
                     modifier = Modifier.testTag("open_lyrics_display"), onClick = { overlay = PlayerOverlay.LYRICS })
                 if (queue.current != null && queue.current?.video != true)
                     MusicDestinationRow("歌词管理", summary = "来源 · 在线匹配 · 单曲偏移 · 导入导出",
                         modifier = Modifier.testTag("open_lyrics_management"), onClick = { overlay = PlayerOverlay.LYRICS_MANAGEMENT })
-                if (onRoom != null && state.song?.privateLibrary != true && state.song?.musicSource != io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) MusicDestinationRow(if (state.mode == PlayerMode.ROOM) "房间控制" else "一起听", onClick = { dismiss(); onRoom() })
+                if (onRoom != null && state.song?.privateLibrary != true &&
+                    state.song?.musicSource !in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC, io.github.currencortex.music.data.song.MusicSource.KUGOU)) MusicDestinationRow(if (state.mode == PlayerMode.ROOM) "房间控制" else "一起听", onClick = { dismiss(); onRoom() })
                 }
             }
             PlayerOverlay.AI -> PlayerAiDialog(vm.ai, dismiss) { card ->
@@ -556,6 +820,32 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         settings.lyricsFont, settings.lyricsFontFile, vm::lyricsFont, vm::lyricsFontFile, currentLyric)
                 }
             }
+            PlayerOverlay.IMMERSION -> MusicDialog("沉浸显示", dismiss) {
+                Column(Modifier.fillMaxWidth()) {
+                    SettingsSwitch("动态封面", appearance.playerDynamicCover,
+                        onCheckedChange = { checked ->
+                            scope.launch { vm.container.settings.edit { it.copy(playerDynamicCover = checked) } }
+                        },
+                        modifier = Modifier.testTag("player_immersion_dynamic_cover"),
+                        summary = "支持时展示动态封面视频，无动态封面时自动显示静态封面")
+                    SettingsSwitch("隐藏状态栏", appearance.playerHideStatusBar,
+                        onCheckedChange = { checked ->
+                            scope.launch { vm.container.settings.edit { it.copy(playerHideStatusBar = checked) } }
+                        },
+                        modifier = Modifier.testTag("player_immersion_status_bar"),
+                        summary = "在全屏播放界面隐藏顶部状态栏，下拉屏幕顶部可临时查看")
+                    SettingsSwitch("封面页自动隐藏控制栏", appearance.playerCoverHideControls,
+                        onCheckedChange = { checked ->
+                            scope.launch { vm.container.settings.edit { it.copy(playerCoverHideControls = checked) } }
+                        },
+                        modifier = Modifier.testTag("player_immersion_cover_controls"),
+                        summary = "3 秒无操作自动收起顶部栏与底部控制栏，轻触封面或底部提示可呼出")
+                    SettingsSwitch("歌词页自动隐藏控制栏", settings.lyricsDisplay.hideControls,
+                        onCheckedChange = { checked -> vm.lyricsDisplay { it.copy(hideControls = checked) } },
+                        modifier = Modifier.testTag("player_immersion_lyrics_controls"),
+                        summary = "在歌词页播放时自动隐藏底部控制栏，上拉或点按可显示")
+                }
+            }
         }
     }
 }
@@ -563,11 +853,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
 @Composable private fun CoverContent(vm: PlayerViewModel, modifier: Modifier, transitionTarget: Boolean = true,
     active: Boolean = true, pagerRole: PlayerPagerArtworkRole? = null, showPreview: Boolean = true,
     immersive: Boolean = false, artistLink: Modifier = Modifier, albumLink: Modifier = Modifier,
-    onPreviewCoordinates: (LayoutCoordinates) -> Unit = {}) {
+    onPreviewCoordinates: (LayoutCoordinates) -> Unit = {}, onStageTap: (() -> Unit)? = null) {
     val queue by vm.queue.collectAsStateWithLifecycle()
     val song = queue.current
     val roaming by vm.container.activePersonalRoaming.state.collectAsStateWithLifecycle()
-    BoxWithConstraints(modifier.fillMaxWidth()) {
+    BoxWithConstraints(modifier.fillMaxWidth()
+        .then(if (onStageTap != null) Modifier.pointerInput(onStageTap) {
+            detectTapGestures(onTap = { onStageTap() })
+        } else Modifier)) {
         val coverSize = minOf(maxWidth * .92f, (maxHeight - if (showPreview) 200.dp else 128.dp).coerceAtLeast(72.dp), 360.dp)
         Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.verticalScroll(rememberScrollState())).padding(vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
@@ -584,8 +877,11 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             } else PlayerArtwork(song?.cover.orEmpty(), Modifier.size(coverSize).testTag("player_cover"),
                 transitionTarget = transitionTarget, pagerRole = pagerRole)
             Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                PlayerSongText(song?.name ?: "还没有选择歌曲", albumLink, role = pagerRole, color = Color.White, fontSize = 25.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                PlayerSongText(song?.artists.orEmpty(), artistLink, role = pagerRole, subtitle = true, fontSize = 18.sp, color = Color.White.copy(alpha = .55f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                // A long title scrolls instead of wrapping, so the cover block keeps its height.
+                PlayerMarqueeText(song?.name ?: "还没有选择歌曲", albumLink, role = pagerRole, color = Color.White,
+                    fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                PlayerMarqueeText(song?.artists.orEmpty(), artistLink, role = pagerRole, subtitle = true,
+                    fontSize = 18.sp, color = Color.White.copy(alpha = .55f))
             }
             if (showPreview) CoverLyricPreview(vm, Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                 .onGloballyPositioned(onPreviewCoordinates), active)
@@ -594,7 +890,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
 }
 
 /** Artwork stays at the center of its pane while controls and lyrics slide beside it. */
-@Composable private fun WideCoverContent(vm: PlayerViewModel, modifier: Modifier, immersive: Boolean) {
+@Composable private fun WideCoverContent(
+    vm: PlayerViewModel,
+    modifier: Modifier,
+    immersive: Boolean,
+    squareCover: Boolean,
+    dynamicCoverUrl: String?,
+    dynamicCoverActive: Boolean,
+    dynamicCoverAtRest: Boolean,
+) {
     val queue by vm.queue.collectAsStateWithLifecycle()
     val roaming by vm.container.activePersonalRoaming.state.collectAsStateWithLifecycle()
     BoxWithConstraints(modifier.fillMaxWidth().testTag("player_wide_cover_content")) {
@@ -605,9 +909,76 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 PlayerArtwork(queue.current?.cover.orEmpty(), Modifier.fillMaxSize().testTag("player_cover")
                     .graphicsLayer { alpha = 0f })
                 io.github.currencortex.music.feature.roaming.RoamingCoverPuzzle(queue.current?.cover.orEmpty(), queue.current?.id, showCaption = false)
-            } else if (!immersive) PlayerArtwork(queue.current?.cover.orEmpty(), Modifier.size(coverSize).testTag("player_cover"))
+            } else if (!immersive) Box(Modifier.size(coverSize)) {
+                PlayerArtwork(queue.current?.cover.orEmpty(), Modifier.matchParentSize().testTag("player_cover"))
+                if (dynamicCoverUrl != null) {
+                    DynamicCoverVideo(
+                        videoUrl = dynamicCoverUrl,
+                        active = dynamicCoverActive,
+                        visible = dynamicCoverActive,
+                        instantHide = !dynamicCoverAtRest,
+                        httpClient = vm.container.dynamicCovers.mediaHttpClient,
+                        onPlaybackError = { vm.container.dynamicCovers.invalidate(queue.current) },
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(if (squareCover) RoundedCornerShape(5) else CircleShape),
+                    )
+                }
+            }
         }
     }
+}
+
+@Composable private fun ImmersiveDynamicCoverLayer(
+    videoUrl: String,
+    active: Boolean,
+    instantHide: Boolean,
+    httpClient: okhttp3.OkHttpClient,
+    alpha: () -> Float,
+    fadeEndPx: Float,
+    wideViewport: Boolean,
+    onPlaybackError: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DynamicCoverVideo(
+        videoUrl = videoUrl,
+        active = active,
+        instantHide = instantHide,
+        httpClient = httpClient,
+        onPlaybackError = onPlaybackError,
+        modifier = modifier
+            .graphicsLayer {
+                this.alpha = alpha()
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = .18f), Color.Transparent),
+                        0f,
+                        size.height * .4f,
+                    ),
+                    size = size,
+                )
+                if (fadeEndPx > 0f) {
+                    val brush = if (wideViewport) {
+                        Brush.horizontalGradient(
+                            *ImmersiveCoverFadeStops,
+                            startX = fadeEndPx * .4f,
+                            endX = fadeEndPx,
+                        )
+                    } else {
+                        Brush.verticalGradient(
+                            *ImmersiveCoverFadeStops,
+                            startY = fadeEndPx * .48f,
+                            endY = fadeEndPx,
+                        )
+                    }
+                    drawRect(brush = brush, blendMode = BlendMode.DstIn)
+                }
+            },
+    )
 }
 
 @Composable private fun WideControlsContent(vm: PlayerViewModel, onToggle: () -> Unit,
@@ -618,9 +989,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 24.dp, Alignment.CenterVertically)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                Text(queue.current?.name ?: "还没有选择歌曲", albumLink,
-                    color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                PlayerMarqueeText(queue.current?.name ?: "还没有选择歌曲", albumLink,
+                    color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(queue.current?.artists.orEmpty(), Modifier.padding(top = 6.dp).then(artistLink),
                     color = Color.White.copy(alpha = .55f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -647,13 +1017,22 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val position = rememberLyricsPosition(if (active) player else player.copy(playing = false))
     if (lyrics.matches(player.song) && lyrics.document.lines.isNotEmpty()) key(lyrics.songKey, lyrics.document) {
         val settings by vm.settings.collectAsStateWithLifecycle()
+        // Power saver turns glow off, and the Apple Music / smoke stages never consume the
+        // envelope, so the meter must not be held for an effect that cannot render.
+        val effectiveGlow = rememberEffectiveLyricsGlow(settings.lyricsDisplay)
+        val stageUsesGlow = settings.lyricsDisplay.style !=
+            io.github.currencortex.music.data.settings.LyricsStyle.APPLE_MUSIC &&
+            !settings.lyricsDisplay.smoke && !settings.lyricsDisplay.particles
+        val rhythmGlow = rememberLyricsRhythmGlow(vm.container.dockAudioLevel,
+            active && effectiveGlow && stageUsesGlow, active && player.playing && !player.loading)
         LyricsScreen(lyrics.document, position, vm.player::seek, modifier, player.canControlPlayback,
             settings.lyricsDisplay.translation, settings.lyricsDisplay.romanization, settings.lyricsDisplay.wordAnimation,
             settings.lyricsDisplay.blur, if (minimal) settings.lyricsFontSize * .75f else settings.lyricsFontSize,
             settings.lyricsWeight, settings.lyricsOffsetMs - lyrics.songOffsetMs,
             settings.lyricsDisplay.copy(hideControls = expandLyricsWindow),
             minimal = minimal, perspective = settings.lyricsDisplay.perspective, cover = player.song?.cover.orEmpty(),
-            mediaDurationMs = player.durationMs, playbackRunning = active && player.playing && !player.loading)
+            mediaDurationMs = player.durationMs, playbackRunning = active && player.playing && !player.loading,
+            rhythmGlow = rhythmGlow)
     } else Box(modifier.testTag("lyrics_panel"), contentAlignment = Alignment.Center) {
         if (lyrics.loading) Column(Modifier.fillMaxWidth().padding(28.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             MusicPlaceholder(Modifier.fillMaxWidth(.8f).height(30.dp))

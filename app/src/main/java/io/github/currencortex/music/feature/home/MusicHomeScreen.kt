@@ -89,6 +89,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                 decorationUrl = decorationUrl, decorationScale = scales[decoration] ?: 1.0)
         }
     }) { topInset ->
+        MusicPullToRefresh(
+            loading = home.loading,
+            onRefresh = vm::refresh,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = topInset),
+        ) {
         SpringLazyColumn(Modifier.fillMaxSize().testTag("music_home"), state = listState,
             contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -123,7 +129,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                     onConnect = { navigate("user/binding") }, dateLabel = "${today.monthValue}月${today.dayOfMonth}日", room = request)
             }
             item(key = "personal-roaming") {
-                HomePersonalRoamingEntry({ navigate(if (qqPlatform) "qq/roaming" else "lib/roaming") }, qqMusic = qqPlatform)
+                HomePersonalRoamingEntry({ navigate(if (qqPlatform) "qq/roaming" else "lib/roaming") }, guessYouLike = qqPlatform)
             }
             item(key = "shortcuts") { HomeLibraryShortcuts(navigate, request != null) }
             if (!direct && !account.loading && account.account == null) item(key = "login") {
@@ -192,9 +198,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             } }
             if ((!account.loading || direct) && "我的歌单" !in home.pendingSections && home.playlists.isEmpty() && home.errors["我的歌单"] == null)
                 item { Text("把喜欢的音乐，收进自己的歌单", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f)) }
-            item(key = "refresh") { MusicTextAction(if (home.loading) "正在更新音乐库…" else "刷新音乐库", vm::refresh,
-                Modifier.fillMaxWidth().testTag("refresh_home"), !home.loading) }
             account.error?.let { item { Text(it, fontSize = 13.sp) } }
+        }
         }
     }
     }
@@ -229,12 +234,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
     }
 }
 
-@Composable internal fun HomePersonalRoamingEntry(onOpen: () -> Unit, qqMusic: Boolean = false) {
+@Composable internal fun HomePersonalRoamingEntry(onOpen: () -> Unit, guessYouLike: Boolean = false) {
     SettingsGroup {
-        SettingsPreference(if (qqMusic) "猜你喜欢" else "私人漫游",
-            if (qqMusic) "推荐歌曲" else "按你的喜好，连续听点好音乐",
+        SettingsPreference(if (guessYouLike) "猜你喜欢" else "私人漫游",
+            if (guessYouLike) "推荐歌曲" else "按你的喜好，连续听点好音乐",
             Modifier.testTag("open_personal_roaming"), onClick = onOpen,
             leading = { Icon(MusicIcons.Headphones, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary) },
-            trailing = { MusicTransportButton(if (qqMusic) "播放推荐歌曲" else "打开私人漫游", onOpen) })
+            trailing = { MusicTransportButton(if (guessYouLike) "播放推荐歌曲" else "打开私人漫游", onOpen) })
     }
 }

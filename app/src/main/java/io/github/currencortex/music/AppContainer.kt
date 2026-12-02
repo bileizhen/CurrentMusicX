@@ -34,6 +34,7 @@ import io.github.currencortex.music.data.settings.AudioSourceAccess
 import androidx.room.Room
 import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -58,6 +59,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     }
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val playerScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    internal val postDraftStore = io.github.currencortex.music.data.profile.PostDraftStore(context.applicationContext, storageSuffix, appScope)
     internal val feedbackStore = io.github.currencortex.music.data.feedback.FeedbackSubmissionStore(context, storageSuffix)
     internal val feedbackMediaStore = io.github.currencortex.music.data.feedback.FeedbackMediaStore(context, storageSuffix)
     private val settingsStore = PreferenceDataStoreFactory.create(
@@ -103,15 +105,14 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val soundEffectsSettings = io.github.currencortex.music.data.settings.SoundEffectsSettingsRepository(settingsStore, appScope)
     val adaptiveAudio = io.github.currencortex.music.data.settings.AdaptiveAudioSettingsRepository(settingsStore, appScope)
     val adaptiveAudioRuntime = kotlinx.coroutines.flow.MutableStateFlow(io.github.currencortex.music.core.media.AdaptiveAudioRuntime())
+    internal val trackLoudnessStore = TrackLoudnessStore(context.applicationContext, storageSuffix)
+    internal val localLoudnessTags = LocalLoudnessTagReader(context.applicationContext)
+    val volumeNormalizationRuntime = kotlinx.coroutines.flow.MutableStateFlow(VolumeNormalizationRuntime())
     val musicHapticsSupported by lazy {
-        @Suppress("DEPRECATION")
-        val vibrator = context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        vibrator?.hasVibrator() == true
+        io.github.currencortex.music.core.media.systemMusicVibrator(context)?.hasVibrator() == true
     }
     val musicHapticsAmplitudeControl by lazy {
-        @Suppress("DEPRECATION")
-        val vibrator = context.getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
-        vibrator?.hasAmplitudeControl() == true
+        io.github.currencortex.music.core.media.systemMusicVibrator(context)?.hasAmplitudeControl() == true
     }
     val originalEffectsSettings = io.github.currencortex.music.data.settings.OriginalSoundEffectsSettingsRepository(settingsStore, appScope)
     val originalSmartSettings = io.github.currencortex.music.data.settings.OriginalSmartSettingsRepository(settingsStore, appScope)
@@ -268,22 +269,44 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         io.github.currencortex.music.data.qqmusic.QqDirectMusicClient(
             apiHttpClient ?: ApiClient.defaultHttpClient(),
             log = { logger.info("Network", it) },
+            deviceGuid = io.github.currencortex.music.data.qqmusic.qqPlaybackGuid(context),
+        ))
+    val kugou = io.github.currencortex.music.data.kugou.KugouMusicRepository(SecureTokenStore(context, ".kugou$storageSuffix"),
+        io.github.currencortex.music.data.kugou.KugouClient(
+            apiHttpClient ?: ApiClient.defaultHttpClient(),
+            log = { logger.info("Network", it) },
         ))
     val serverAudioSources = ServerAudioSources(apiClient)
     val musicRepository = MusicRepository(apiClient, audioSettings::access, navidrome = navidrome,
-        lx = lxSources, emby = emby, qqMusic = qqMusic, serverAudioSources = serverAudioSources)
+        lx = lxSources, emby = emby, qqMusic = qqMusic, kugou = kugou, serverAudioSources = serverAudioSources)
+    val dynamicCovers = io.github.currencortex.music.data.song.DynamicCoverRepository(
+        api = apiClient,
+        qqMusic = qqMusic,
+        kugou = kugou,
+        httpClient = apiHttpClient ?: ApiClient.defaultHttpClient(),
+        allowExternalLookup = storageNamespace.isEmpty(),
+    )
     internal fun qqAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
         qqAudioIdentity(qqMusic.audioIdentity, access)
 
     private fun qqAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
-    fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality, supportsDolby: Boolean = false): AudioRequest {
+    internal fun kugouAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
+        kugouAudioIdentity(kugou.audioIdentity, access)
+
+    private fun kugouAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
+        if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
+
+    fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
+        supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                 qqMusic.session(), qqAudioIdentity(), song)
         }
+        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
+            return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(), song)
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
             return AudioRequest(song.id, quality, 0L, navidrome.session(), "navidrome:" + navidrome.state.value.identity, song)
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY)
@@ -292,7 +315,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             val owner = neteaseSessions.state.value
             return AudioRequest(song.id, quality, owner.profile?.uid ?: 0L,
                 RequestSession("https://music.163.com/", null, owner.revision), "netease-cloud", song,
-                supportsDolby = supportsDolby && quality == AudioQuality.AUTO)
+                supportsDolby = supportsDolby && quality == AudioQuality.AUTO,
+                supportsVivid = supportsVivid && quality == AudioQuality.AUTO)
         }
         val access = audioSettings.access()
         val directNetease = access.provider == AudioProvider.NETEASE
@@ -304,7 +328,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             val owner = neteaseSessions.state.value
             return AudioRequest(song.id, quality, owner.profile?.uid ?: 0L,
                 RequestSession("https://music.163.com/", null, owner.revision),
-                AudioSourceAccess(AudioProvider.NETEASE).identity, song, supportsDolby = preferDolby)
+                AudioSourceAccess(AudioProvider.NETEASE).identity, song, supportsDolby = preferDolby,
+                supportsVivid = supportsVivid && quality == AudioQuality.AUTO)
         }
         return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L, audioSession(), access.identity, song,
             supportsDolby = preferDolby)
@@ -336,13 +361,17 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 neteaseSongActions.setLiked(id, true, expected, song, expectedUid = uid)
             })
     }
+    private val appContext = context.applicationContext
+    val bannerVideoCache = BannerVideoCache(appContext, java.io.File(appContext.cacheDir, "banner_video$storageSuffix"))
     val audioCache = AudioCache(context.applicationContext, java.io.File(context.cacheDir, "audio$storageSuffix"), navidromeMedia,
         initialMaxBytes = AudioCache.UNLIMITED_BYTES, initialCapacityReady = false)
     // The lyrics cache is mostly rows in the music database, so the storage page measures and
     // clears them through it rather than only counting cache/lyrics files.
     val storage = io.github.currencortex.music.core.storage.StorageStore(context.applicationContext, audioCache,
         databaseLyricsBytes = { database.music().lyricsBytes() },
-        clearDatabaseLyrics = { database.music().clearLyrics() })
+        clearDatabaseLyrics = { database.music().clearLyrics() },
+        isManagedOtherCache = { name -> name == "banner_video$storageSuffix" },
+        clearManagedOtherCaches = { bannerVideoCache.clear() })
     val audioSources = AudioSourceResolver(audioCache,
         { audioSession() },
         currentProvider = { audioSettings.access().identity },
@@ -359,6 +388,17 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                     true
                 }
             }
+        } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU }?.let {
+            if (!kugou.accepts(it) || request.session != kugou.session()) false
+            else {
+                val accountIdentity = kugou.audioIdentity
+                if (request.providerIdentity.substringBefore(":lx:") != accountIdentity) false
+                else {
+                    if (request.providerIdentity != kugouAudioIdentity(accountIdentity, audioSettings.access()))
+                        throw ApiException(ErrorKind.AudioSourceChanged)
+                    true
+                }
+            }
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME }?.let {
             navidrome.accepts(it) && request.session == navidrome.session() && request.providerIdentity == "navidrome:" + navidrome.state.value.identity
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY }?.let {
@@ -370,8 +410,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 request.providerIdentity == "netease-cloud"
         } },
         loadTrack = { request -> request.song?.let {
-            musicRepository.source(it, request.quality, request.session, request.refresh, request.supportsDolby)
-        } ?: musicRepository.source(request.songId, request.quality, request.session, request.refresh, request.supportsDolby) },
+            musicRepository.source(it, request.quality, request.session, request.refresh, request.supportsDolby,
+                supportsVivid = request.supportsVivid)
+        } ?: musicRepository.source(request.songId, request.quality, request.session, request.refresh, request.supportsDolby,
+            supportsVivid = request.supportsVivid) },
         load = { id, quality, session -> musicRepository.source(id, quality, session) })
     val libraryRepository = io.github.currencortex.music.data.library.LibraryRepository(apiClient,
         { accountRepository.state.value.account?.id ?: 0L }, { musicSession() })
@@ -403,18 +445,33 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     }
     val profileRepository = io.github.currencortex.music.data.profile.ProfileRepository(apiClient,
         AvatarImageCache(context, storageSuffix)) { RequestSession(accountRepository.server, accountRepository.token) }
+    internal val mediaHttpClient: okhttp3.OkHttpClient by lazy { apiHttpClient ?: ApiClient.defaultHttpClient() }
+    internal val postsRepository = io.github.currencortex.music.data.profile.PostsRepository(apiClient, ::projectSession)
     val bindingRepository: io.github.currencortex.music.data.binding.BindingRepository = io.github.currencortex.music.data.binding.BindingRepository(apiClient,
         { musicSession() }) { libraryRepository.invalidate(); neteaseLibrary.invalidate() }
+    private val remoteProfileImage by lazy { io.github.currencortex.music.data.profile.RemoteAvatarImage() }
     private val neteaseAvatarImporter by lazy {
-        val image = io.github.currencortex.music.data.profile.RemoteAvatarImage()
         io.github.currencortex.music.data.profile.NeteaseAvatarImporter(accountRepository, authRepository,
-            profileRepository, bindingRepository, { musicSession() }, image::download)
+            profileRepository, bindingRepository, { musicSession() }, remoteProfileImage::download)
+    }
+    private val neteaseBannerImporter by lazy {
+        io.github.currencortex.music.data.profile.NeteaseBannerImporter(accountRepository,
+            profileRepository, bindingRepository, { musicSession() }, remoteProfileImage::downloadBanner)
     }
     fun importNeteaseAvatarAfterLogin(expected: RequestSession) {
+        importNeteaseProfileAfterLogin(expected)
+    }
+    fun importNeteaseProfileAfterLogin(expected: RequestSession) {
         appScope.launch {
             when (val result = appResult { neteaseAvatarImporter.importAfterLogin(expected) }) {
                 is AppResult.Success -> Unit
                 is AppResult.Failure -> logger.warn("Profile", "NetEase avatar import failed: ${result.kind}")
+            }
+        }
+        appScope.launch {
+            when (val result = appResult { neteaseBannerImporter.importAfterLogin(expected) }) {
+                is AppResult.Success -> Unit
+                is AppResult.Failure -> logger.warn("Profile", "NetEase banner import failed: ${result.kind}")
             }
         }
     }
@@ -500,7 +557,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         localLyrics = io.github.currencortex.music.feature.lyrics.data.LocalLyricsProvider(context)::load)
     val playbackQueue = PlaybackQueue()
     val dockAudioLevel = DockAudioLevel()
-    val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope)
+    val autoSkip = AutoSkipPolicy { musicSettings.state.value.autoSkipShortOrFailed }
+    val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope, autoSkip)
     val personalRoaming = io.github.currencortex.music.feature.roaming.PersonalRoamingController(
         io.github.currencortex.music.feature.roaming.PersonalRoamingRepositoryAdapter(
             io.github.currencortex.music.data.roaming.PersonalRoamingRepository(neteaseTransport)),
@@ -514,17 +572,32 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         io.github.currencortex.music.data.roaming.RoamingPreferences(settingsStore), playerScope,
         musicSettings.state.map { it.musicPlatform.name }.distinctUntilChanged()
             .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name))
+    val kugouPersonalRoaming = io.github.currencortex.music.feature.roaming.PersonalRoamingController(
+        io.github.currencortex.music.data.roaming.KugouRoamingRepository(kugou),
+        io.github.currencortex.music.feature.roaming.KugouRoamingSessionStore(kugou.state), playerController,
+        io.github.currencortex.music.data.roaming.RoamingPreferences(settingsStore), playerScope,
+        musicSettings.state.map { it.musicPlatform.name }.distinctUntilChanged()
+            .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name))
     val activePersonalRoaming
-        get() = if (playerController.state.value.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
-            musicSettings.state.value.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC)
-            qqMusicPersonalRoaming else personalRoaming
+        get() = when {
+            playerController.state.value.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
+                (playerController.state.value.song?.musicSource != io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC &&
+                    musicSettings.state.value.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.KUGOU) ->
+                kugouPersonalRoaming
+            playerController.state.value.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                musicSettings.state.value.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC ->
+                qqMusicPersonalRoaming
+            else -> personalRoaming
+        }
     /** True when the station the roaming UI is bound to is QQ Music. */
     val activePersonalRoamingIsQq: Boolean get() = activePersonalRoaming === qqMusicPersonalRoaming
+    /** True when the station the roaming UI is bound to is KuGou Music. */
+    val activePersonalRoamingIsKugou: Boolean get() = activePersonalRoaming === kugouPersonalRoaming
     init {
-        // One shared dispatcher: both stations publish boundaries on the same player.
+        // One shared dispatcher: all stations publish boundaries on the same player.
         playerController.onRadioBoundary = {
             val session = playbackQueue.state.value.radioSession
-            val owner = listOf(personalRoaming, qqMusicPersonalRoaming).firstOrNull { it.ownsRadio(session) }
+            val owner = listOf(personalRoaming, qqMusicPersonalRoaming, kugouPersonalRoaming).firstOrNull { it.ownsRadio(session) }
             owner?.awaitNext()
         }
     }
@@ -609,6 +682,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             musicSettings.state.map { it.server to it.lyricsSource }.distinctUntilChanged()) { song, account, netease, navidrome, lyricsSettings ->
             io.github.currencortex.music.feature.lyrics.data.LyricsRequest(song, listOf(account, netease, navidrome, lyricsSettings))
         }, songLyrics.state), lyricsRepository::load, playerScope, songLyrics.state)
+    private val lyriconBridge = io.github.currencortex.music.feature.lyrics.data.LyriconBridge(
+        context.applicationContext, musicSettings.state, playerController.state, playbackLyrics.state, playerScope)
     val sleepTimer = io.github.currencortex.music.core.media.SleepTimer(playerController, playerScope)
     val roomRepository = io.github.currencortex.music.data.room.RoomRepository(apiClient) { RequestSession(accountRepository.server, accountRepository.token) }
     val roomSession = io.github.currencortex.music.core.room.RoomSession(roomRepository,
@@ -626,6 +701,22 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         trace = { if (BuildConfig.DEBUG) android.util.Log.d("ListenTogetherSync", it) })
     val ready = CompletableDeferred<Unit>()
     val sessionRestored = CompletableDeferred<Unit>()
+    // Set before ready completes. Only a foreground launcher Activity can consume it, on Main.
+    private var launchAutoplayQueue: QueueSnapshot? = null
+
+    @androidx.annotation.MainThread
+    internal suspend fun autoplayRestoredQueueOnLaunch() {
+        ready.await()
+        val restored = launchAutoplayQueue ?: return
+        launchAutoplayQueue = null
+        sessionRestored.await()
+        val options = try { musicSettings.snapshot() } catch (error: java.io.IOException) {
+            logger.warn("Player", "Cannot read launch autoplay setting", error)
+            return
+        }
+        if (options.restoreQueue && options.autoplayOnLaunch) playerController.playRestoredQueueOnLaunch(restored)
+    }
+
     init {
         if (storageNamespace.isEmpty() && externalPlayer == null) playerScope.launch {
             ready.await()
@@ -652,6 +743,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         }
         playerScope.launch {
+            navidrome.ready.await()
             var previous = navidrome.state.value.revision
             navidrome.state.collect { account ->
                 if (previous != account.revision) {
@@ -662,6 +754,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         }
         playerScope.launch {
+            emby.ready.await()
             var previous = emby.state.value.revision
             emby.state.collect { account ->
                 if (previous != account.revision) {
@@ -761,6 +854,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 }
                 if (initial.restoreQueue) database.music().queue()?.let {
                     playbackQueue.restore(ApiJson.decodeFromString<QueueSnapshot>(it.payload))
+                    if (initial.autoplayOnLaunch) launchAutoplayQueue = playbackQueue.state.value
                 }
                 ready.complete(Unit)
                 if (nativeNetease != null) {
@@ -775,11 +869,38 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 accountRepository.state.value = AccountState(error = "CurrentMusic 本地会话恢复失败，请重新登录")
             } finally {
                 sessionRestored.complete(Unit)
+                appScope.launch { appResult { qqMusic.ensureFreshSession() } }
+            }
+        }
+        appScope.launch {
+            sessionRestored.await()
+            appForeground.filter { it }.collect {
+                if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
             }
         }
     }
     val settings = SettingsRepository(settingsStore, appScope)
     val playerBackgrounds = io.github.currencortex.music.data.settings.PlayerBackgroundStore(context, settings, storageSuffix)
+    val rootBackgrounds = io.github.currencortex.music.data.settings.CustomBackgroundStore(
+        context = context,
+        settings = settings,
+        directoryName = "root-background",
+        readName = io.github.currencortex.music.data.settings.AppearanceSettings::rootBackground,
+        writeName = { s, name -> s.copy(rootBackground = name) },
+        suffix = storageSuffix,
+    )
+
+    suspend fun evictBannerCache(url: String?) {
+        val target = url?.takeIf { it.isNotBlank() } ?: return
+        bannerVideoCache.evict(target)
+        runCatching {
+            val loader = coil3.SingletonImageLoader.get(appContext)
+            loader.memoryCache?.let { memory ->
+                memory.keys.filter { it.key == target }.forEach(memory::remove)
+            }
+            loader.diskCache?.remove(target)
+        }
+    }
     val updateSettings = UpdateSettingsRepository(settingsStore, appScope)
     val updates = UpdateService(
         checker = releaseChecker ?: GitHubUpdateChecker(
@@ -788,6 +909,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             installedVersion = BuildConfig.VERSION_NAME,
             userAgent = "${AppMetadata.APP_NAME}/${BuildConfig.VERSION_NAME}",
             nativeAssetsOnly = true,
+            ciMetadataUrl = {
+                io.github.currencortex.music.core.update.UpdateProxy.releaseMetadataUrl(
+                    serverRouter.resolve(musicSettings.state.value.server))
+            },
+            onMetadataFailure = {
+                logger.warn("Update", "Mirror release metadata unavailable; falling back to GitHub", it)
+            },
         ),
         settings = updateSettings,
         logger = logger,
@@ -808,11 +936,14 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         originalSoundEffects.close()
         smartTuning.close()
         equalizer.close()
+        lyriconBridge.close()
         roomSession.disconnect()
         listenTogether.disconnect()
         appScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         playerScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
         database.close()
         audioCache.close()
+        bannerVideoCache.close()
+        trackLoudnessStore.close()
     }
 }

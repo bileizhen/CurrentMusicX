@@ -22,6 +22,8 @@ internal data class ServerAudioCatalogState(val server: String, val busy: Boolea
 
 class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() {
     val settings = container.musicSettings.state
+    val audioOutput = container.audioOutput.state
+    val volumeNormalizationRuntime = container.volumeNormalizationRuntime
     val state = MutableStateFlow(NetworkSettingsState())
     val cacheBytes = container.audioCache.bytes
     val cacheState = MutableStateFlow(AudioCacheSettingsState())
@@ -162,6 +164,56 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { container.errorNotices.show("听歌足迹数据来源保存失败，请重试") }
     }
+    fun bluetoothLyrics(value: Boolean) = viewModelScope.launch {
+        try { container.musicSettings.setBluetoothLyrics(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("蓝牙歌词设置保存失败，请重试") }
+    }
+    fun lyriconStatusBar(value: Boolean) = viewModelScope.launch {
+        try { container.musicSettings.setLyriconStatusBar(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("词幕歌词设置保存失败，请重试") }
+    }
+    fun downloadLyricsFile(value: Boolean) = viewModelScope.launch {
+        try { container.musicSettings.setDownloadLyricsFile(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("下载文件设置保存失败，请重试") }
+    }
+    fun downloadCoverFile(value: Boolean) = viewModelScope.launch {
+        try { container.musicSettings.setDownloadCoverFile(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("下载文件设置保存失败，请重试") }
+    }
+    fun volumeNormalizationEnabled(value: Boolean) = viewModelScope.launch {
+        try { container.musicSettings.setVolumeNormalizationEnabled(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("音量均衡设置保存失败，请重试") }
+    }
+    fun volumeNormalizationTarget(value: io.github.currencortex.music.data.settings.VolumeNormalizationTarget) = viewModelScope.launch {
+        try { container.musicSettings.setVolumeNormalizationTarget(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("音量均衡目标响度保存失败，请重试") }
+    }
+    fun volumeNormalizationAdaptive(value: Boolean) = viewModelScope.launch {
+        try { container.musicSettings.setVolumeNormalizationAdaptive(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("自适应响度设置保存失败，请重试") }
+    }
+    fun volumeNormalizationAlbumGain(value: Boolean) = viewModelScope.launch {
+        try { container.musicSettings.setVolumeNormalizationAlbumGain(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("专辑响度设置保存失败，请重试") }
+    }
+    fun notificationFavoriteMode(value: io.github.currencortex.music.data.settings.NotificationFavoriteMode) = viewModelScope.launch {
+        try { container.musicSettings.setNotificationFavoriteMode(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("通知栏收藏设置保存失败，请重试") }
+    }
+    fun notificationPlayerStyle(value: io.github.currencortex.music.data.settings.NotificationPlayerStyle) = viewModelScope.launch {
+        try { container.musicSettings.setNotificationPlayerStyle(value) }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { container.errorNotices.show("通知栏样式设置保存失败，请重试") }
+    }
     fun lyricsSource(value: io.github.currencortex.music.data.settings.LyricsSource) = viewModelScope.launch {
         try { container.musicSettings.setLyricsSource(value) }
         catch (e: CancellationException) { throw e }
@@ -232,19 +284,22 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         })
     }
     fun mobileQuality(value: AudioQuality) = viewModelScope.launch {
-        val qq = settings.value.musicPlatform == MusicPlatform.QQ_MUSIC
-        container.musicSettings.setMobileQuality(value, qq = qq)
+        val platform = settings.value.musicPlatform
+        container.musicSettings.setMobileQuality(value, qq = platform == MusicPlatform.QQ_MUSIC, kugou = platform == MusicPlatform.KUGOU)
     }
     fun wirelessQuality(value: AudioQuality) = viewModelScope.launch {
-        val qq = settings.value.musicPlatform == MusicPlatform.QQ_MUSIC
-        container.musicSettings.setWirelessQuality(value, qq = qq)
+        val platform = settings.value.musicPlatform
+        container.musicSettings.setWirelessQuality(value, qq = platform == MusicPlatform.QQ_MUSIC, kugou = platform == MusicPlatform.KUGOU)
     }
     fun downloadQuality(value: AudioQuality) = viewModelScope.launch {
-        val qq = settings.value.musicPlatform == MusicPlatform.QQ_MUSIC
-        container.musicSettings.setDownloadQuality(value, qq = qq)
+        val platform = settings.value.musicPlatform
+        container.musicSettings.setDownloadQuality(value, qq = platform == MusicPlatform.QQ_MUSIC, kugou = platform == MusicPlatform.KUGOU)
     }
     fun restore(value: Boolean) = viewModelScope.launch { container.musicSettings.setRestore(value) }
+    fun autoplayOnLaunch(value: Boolean) = viewModelScope.launch { container.musicSettings.setAutoplayOnLaunch(value) }
+    fun autoSkipShortOrFailed(value: Boolean) = viewModelScope.launch { container.musicSettings.setAutoSkipShortOrFailed(value) }
     fun concurrentPlayback(value: Boolean) = viewModelScope.launch { container.musicSettings.setConcurrentPlayback(value) }
+    fun playerKeepScreenOn(value: Boolean) = viewModelScope.launch { container.musicSettings.setPlayerKeepScreenOn(value) }
     fun transition(value: io.github.currencortex.music.data.settings.MusicTransitionMode) = viewModelScope.launch { container.musicSettings.setTransitionMode(value) }
     fun crossfadeSeconds(value: Int) = viewModelScope.launch { container.musicSettings.setCrossfadeSeconds(value) }
 }
