@@ -81,6 +81,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val nativeAccount by vm.container.neteaseSessions.state.collectAsStateWithLifecycle()
     val qqAccount by vm.container.qqMusic.state.collectAsStateWithLifecycle()
     val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
+    val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val sourcePlaylists = qqPlaylists ?: home.playlists
     val loading = if (qqPlaylists == null) home.loading || account.loading else qqLoading
     val sourceErrors = if (qqPlaylists == null) home.errors
@@ -96,6 +97,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (playlist.nativeLiked) navigate("kugou/likes")
                 else navigate("kugou/user-playlist/${playlist.remoteId.ifBlank { playlist.id.toString() }}")
             }
+            "qishui" -> {
+                if (playlist.nativeLiked) navigate("qishui/likes")
+                else navigate("qishui/playlist/${java.net.URLEncoder.encode(playlist.remoteId, "UTF-8")}")
+            }
             else -> navigate("lib/${if (playlist.source == "netease") "ncmplaylist" else "playlist"}/${playlist.id}")
         }
     }
@@ -110,6 +115,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     MusicSubpage("我的歌单", "playlist_index_page", onBack, actions = {
         if (externalPlatform == "kugou") {
             if (kugouAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+        } else if (externalPlatform == "qishui") {
+            Unit
         } else if (qqPlaylists != null) {
             if (qqAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
         } else if (account.account != null || (nativeAccount.loggedIn && !nativeAccount.stale))
@@ -161,13 +168,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 Icon(MusicIcons.List, null, Modifier.size(40.dp), tint = COUITheme.colorScheme.primary.copy(alpha = .6f))
                                 Text(when {
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn -> "登录酷狗音乐后查看你的歌单"
-                                    qqPlaylists != null && externalPlatform != "kugou" && !qqAccount.loggedIn -> "登录 QQ 音乐后查看你的歌单"
+                                    externalPlatform == "qishui" && !qishuiAccount.loggedIn -> "登录汽水音乐后查看你的歌单"
+                                    qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "登录 QQ 音乐后查看你的歌单"
                                     qqPlaylists == null && account.account == null -> "登录后查看你的歌单"
                                     else -> "为喜欢的音乐建一个歌单"
                                 }, Modifier.padding(top = 16.dp), fontSize = 17.sp)
                                 Text(when {
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn -> "同步酷狗音乐的自建与收藏歌单"
-                                    qqPlaylists != null && externalPlatform != "kugou" && !qqAccount.loggedIn -> "同步 QQ 音乐的自建与收藏歌单"
+                                    externalPlatform == "qishui" && !qishuiAccount.loggedIn -> "抖音扫码登录后同步汽水自建与收藏歌单"
+                                    qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "同步 QQ 音乐的自建与收藏歌单"
                                     qqPlaylists == null && account.account == null -> "绑定网易云账号后也可同步收藏"
                                     else -> "点右上角 + 开始收藏"
                                 }, Modifier.padding(top = 8.dp),
@@ -198,7 +207,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 }, 480, cornerRadius = 18.dp)
                             Text(playlist.name, Modifier.padding(top = 10.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${playlist.count.takeIf { it > 0 } ?: playlist.songs.size} 首 · ${when (playlist.source) { "ncm", "netease" -> "网易云音乐"; "qqmusic" -> "QQ 音乐"; "kugou" -> "酷狗音乐"; else -> "CurrentMusic" }}",
+                            Text("${playlist.count.takeIf { it > 0 } ?: playlist.songs.size} 首 · ${when (playlist.source) { "ncm", "netease" -> "网易云音乐"; "qqmusic" -> "QQ 音乐"; "kugou" -> "酷狗音乐"; "qishui" -> "汽水音乐"; else -> "CurrentMusic" }}",
                                 Modifier.padding(top = 4.dp), fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                         }
                     }
@@ -240,6 +249,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val qqAccount by vm.container.qqMusic.state.collectAsStateWithLifecycle()
     val kugouLikes by vm.container.kugou.likedState.collectAsStateWithLifecycle()
     val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
+    val qishuiLikes by vm.container.qishui.likedState.collectAsStateWithLifecycle()
+    val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val navidromeLikes by vm.container.navidrome.likes.collectAsStateWithLifecycle()
     val embyLikes by vm.container.emby.likes.collectAsStateWithLifecycle()
     val likeBusy by library.primaryLikeBusy.collectAsStateWithLifecycle()
@@ -269,6 +280,11 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val room = LocalRoomSongRequest.current
     val editable = vm.editable(state.playlist, account.account?.id ?: 0)
     val removable = vm.removable(state.playlist, account.account?.id ?: 0)
+    val qishuiPlaylist = state.playlist?.source == "qishui"
+    val canRemoveSongs = if (qishuiPlaylist) {
+        qishuiAccount.loggedIn && state.playlist?.nativeOwned == true && state.playlist?.nativeLiked != true
+    } else editable
+    val canRename = editable && !qishuiPlaylist
     val subscribable = vm.subscribable(state.playlist)
     val subscribed = state.playlist?.nativeSubscribed == true
     val qqUnknownSubscription = state.playlist?.source == "qqmusic" && !state.playlist.nativeSubscriptionKnown
@@ -349,6 +365,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 song.emby != null -> embyLikes[song.id] == true
                 song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
                 song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes
+                song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI -> song.id in qishuiLikes
                 song.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE ->
                     io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in neteaseLikes
                 else -> statuses[song.id]?.liked == true
@@ -396,6 +413,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         state.playlist?.source == "kugou" -> "酷狗音乐"
         state.playlist?.source == "qqmusic-liked" -> "QQ 音乐 · 我喜欢"
         state.playlist?.source == "qqmusic" -> "QQ 音乐"
+        state.playlist?.source == "qishui" && state.playlist.nativeLiked -> "汽水音乐 · 我喜欢"
+        state.playlist?.source == "qishui" -> "汽水音乐"
         state.playlist?.source == "ncm" -> "网易云音乐 · 同步歌单只读"
         state.playlist?.source == "netease" -> "网易云音乐"
         editable -> account.account?.nickname.orEmpty().ifBlank { "我的歌单" }
@@ -409,12 +428,19 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         vm.route == "kugou/daily" -> "酷狗音乐 · 每日推荐"
         vm.route == "kugou/new" -> "酷狗音乐 · 新歌速递"
         vm.route.startsWith("kugou/rank/") -> "酷狗音乐 · 热门榜单"
+        vm.route == "qishui/explore" -> "汽水音乐 · 探索推荐"
+        vm.route == "qishui/foryou" -> "汽水音乐 · 猜你喜欢"
+        vm.route == "qishui/recent" -> "汽水音乐 · 最近播放"
+        vm.route.startsWith("qishui/scene/") -> "汽水音乐 · 场景电台"
+        vm.route.startsWith("qishui/artist/") -> "汽水音乐 · 音乐人"
+        vm.route.startsWith("qishui/search/") -> "汽水音乐 · 音乐人搜索"
         else -> "CurrentMusic 歌单"
     }
     val heroOrigin = when (state.playlist?.source) {
         "ncm" -> "网易云音乐"
         "qqmusic", "qqmusic-liked" -> "QQ 音乐"
         "kugou" -> "酷狗音乐"
+        "qishui" -> "汽水音乐"
         else -> origin
     }
     val heroDescription = (if (albumPage) state.description.substringAfter('\n', "") else state.description).trim().takeUnless {
@@ -562,6 +588,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     else if (vm.route.startsWith("kugou/") && !kugouAccount.loggedIn &&
                         (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
                         TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
+                    else if (vm.route == "qishui/likes" && !qishuiAccount.loggedIn)
+                        TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
                     else TextButton("重试", onClick = ::refresh)
                 } } }
                 if (room != null && localMusic == null) item { Text("点击歌曲，为当前房间点歌", Modifier.playlistPullSurface(pullMotion).padding(horizontal = 20.dp, vertical = 8.dp), fontSize = 13.sp) }
@@ -570,6 +598,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         else if (vm.route == "lib/cloud") "云盘里还没有歌曲，请先在网易云音乐上传音乐。"
                         else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
                         else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
+                        else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
                         else "这里还没有歌曲，可在搜索结果中加入歌单",
                         Modifier.fillMaxWidth().playlistPullSurface(pullMotion).padding(24.dp), fontSize = 14.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
                 }
@@ -581,6 +610,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 liked = localMusic == null && when (song.musicSource) {
                                     io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
                                     io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes
+                                    io.github.currencortex.music.data.song.MusicSource.QISHUI -> song.id in qishuiLikes
                                     io.github.currencortex.music.data.song.MusicSource.NETEASE ->
                                         io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in neteaseLikes
                                     io.github.currencortex.music.data.song.MusicSource.NAVIDROME -> navidromeLikes[song.id] == true
@@ -600,7 +630,18 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 }) {
                                 LibrarySongActions(library, song, navigate)
                                 val dismiss = LocalDismissSongMenu.current
-                                if (editable) MusicDestinationRow("移出歌单", {
+                                if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI &&
+                                    (vm.route in setOf("qishui/explore", "qishui/foryou") ||
+                                        vm.route.startsWith("qishui/scene/"))) {
+                                    MusicDestinationRow("不感兴趣", {
+                                        dismiss()
+                                        library.action("已减少此类推荐") {
+                                            vm.container.qishui.dislike(song)
+                                            vm.hideRecommendation(song)
+                                        }
+                                    }, modifier = Modifier.testTag("qishui_dislike_${song.id}"), chevron = false)
+                                }
+                                if (canRemoveSongs) MusicDestinationRow("移出歌单", {
                                     dismiss(); library.action("已移出歌单") { vm.remove(song) }
                                 }, enabled = !busy, chevron = false)
                             }
@@ -634,7 +675,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }, modifier = Modifier.testTag("playlist_depth_ribbon_toggle"), chevron = false)
         MusicDestinationRow("${collectionKind}信息", { menuOpen = false; infoOpen = true }, modifier = Modifier.testTag("playlist_menu_info"), chevron = false)
         MusicDestinationRow(if (localMusic != null) "重新扫描本地音乐" else "刷新歌单", { menuOpen = false; refresh() }, chevron = false)
-        if (state.playlist?.editable(account.account?.id ?: 0) == true && state.playlist?.source !in setOf("qqmusic", "kugou")) {
+        if (state.playlist?.editable(account.account?.id ?: 0) == true && state.playlist?.source !in setOf("qqmusic", "kugou", "qishui")) {
             MusicDestinationRow(if (importState.running) "查看网易云导入进度" else "一键导入网易云我喜欢", {
                 menuOpen = false
                 if (!importState.running) vm.container.playlistLikeImporter.start(vm.id, state.title)
@@ -656,7 +697,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             menuOpen = false; onDelete()
         }, enabled = !busy && !state.loading && !state.refreshing,
             modifier = Modifier.testTag("playlist_menu_unsubscribe_qq_known"), chevron = false)
-        if (editable) {
+        if (canRename) {
             MusicDestinationRow("重命名", { menuOpen = false; onRename() }, enabled = !busy, modifier = Modifier.testTag("rename_playlist"), chevron = false)
         }
         if (removable) {
@@ -692,7 +733,9 @@ internal fun playlistDurationLabel(songs: List<Song>): String {
     var menu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
     val room = LocalRoomSongRequest.current.takeUnless {
         song.privateLibrary || song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.LOCAL,
-            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC)
+            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
+            io.github.currencortex.music.data.song.MusicSource.KUGOU,
+            io.github.currencortex.music.data.song.MusicSource.QISHUI)
     }
     val pending = room?.pending?.invoke(song.id) == true
     val primary = { if (selectionMode) onSelect() else if (room != null) room.request(song) else play() }

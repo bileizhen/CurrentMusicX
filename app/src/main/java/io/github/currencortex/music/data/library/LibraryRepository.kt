@@ -121,7 +121,7 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
     suspend fun recordPlay(song: Song, expected: RequestSession = session()) {
         // CurrentMusic statistics must also be updated when the music library uses native Netease.
         if (accountId() != 0L && !song.video && !song.privateLibrary &&
-            song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU)) {
+            song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI)) {
             val body = JsonObject(metadata(song) + ("platform" to JsonPrimitive("x")))
             api.request("POST", "plays/${song.id}", body = body, authenticated = true, expectedSession = expected)
             revision.update { it + 1 }
@@ -129,7 +129,7 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
     }
     suspend fun listen(song: Song, milliseconds: Long, expected: RequestSession = session()) {
         if (accountId() != 0L && !song.video && !song.privateLibrary &&
-            song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU) && milliseconds > 0) api.request("POST", "plays/${song.id}",
+            song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI) && milliseconds > 0) api.request("POST", "plays/${song.id}",
             body = buildJsonObject { put("ms", milliseconds); put("platform", "x") },
             authenticated = true, expectedSession = expected)
     }

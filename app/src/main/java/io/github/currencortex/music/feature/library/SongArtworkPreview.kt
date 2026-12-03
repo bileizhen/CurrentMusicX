@@ -23,6 +23,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
     val nativeLikes by vm.container.neteaseSongActions.likedState.collectAsStateWithLifecycle()
     val qqLikes by vm.container.qqMusic.likedState.collectAsStateWithLifecycle()
     val kugouLikes by vm.container.kugou.likedState.collectAsStateWithLifecycle()
+    val qishuiLikes by vm.container.qishui.likedState.collectAsStateWithLifecycle()
     val likesUseNetease by vm.container.primaryLibrary.likesUseNetease.collectAsStateWithLifecycle()
     val statuses by vm.statuses.collectAsStateWithLifecycle()
     val embyLikes by vm.container.emby.likes.collectAsStateWithLifecycle()
@@ -32,11 +33,13 @@ import io.github.currencortex.music.ui.component.nativeui.*
         if (song.musicSource == MusicSource.EMBY) appResult { vm.container.emby.detail(song) }
         else if (song.musicSource == MusicSource.QQ_MUSIC) appResult { vm.container.qqMusic.refreshLiked(song) }
         else if (song.musicSource == MusicSource.KUGOU) appResult { vm.container.kugou.refreshLiked(song) }
+        else if (song.musicSource == MusicSource.QISHUI) appResult { vm.container.qishui.refreshLiked(song) }
         else vm.refreshSearchLikes(listOf(song))
     }
     val liked = when (song.musicSource) {
         MusicSource.QQ_MUSIC -> song.id in qqLikes
         MusicSource.KUGOU -> song.id in kugouLikes
+        MusicSource.QISHUI -> song.id in qishuiLikes
         MusicSource.EMBY -> embyLikes[song.id] == true
         MusicSource.NAVIDROME -> navidromeLikes[song.id] == true
         else -> if (song.musicSource == MusicSource.NETEASE)
@@ -79,6 +82,15 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 song.kugou?.albumId?.takeIf { it.isNotBlank() && it != "0" }?.let { albumId ->
                     add(GlassMenuItem("album", "查看专辑", onClick = { navigate("kugou/album/$albumId") }))
                 }
+            } else if (song.musicSource == MusicSource.QISHUI) {
+                val ids = song.qishui?.artistIds.orEmpty()
+                ids.forEachIndexed { index, id ->
+                    val name = song.artists.split(",", "、", " / ").getOrNull(index).orEmpty()
+                    add(GlassMenuItem("artist_$id", "歌手 · $name",
+                        onClick = { navigate("qishui/artist/${java.net.URLEncoder.encode(id, "UTF-8")}") }))
+                }
+                if (ids.isEmpty() && song.artists.isNotBlank()) add(GlassMenuItem("artist_search", "搜索歌手",
+                    onClick = { navigate("qishui/search/artist/${java.net.URLEncoder.encode(song.artists, "UTF-8")}") }))
             } else {
             if (song.artists.isNotBlank()) add(GlassMenuItem("artist", "查看歌手",
                 onClick = { navigate(song.artistIds.singleOrNull()?.let { "lib/artist/$it" } ?: catalogRoute(false, song.artists)) }))

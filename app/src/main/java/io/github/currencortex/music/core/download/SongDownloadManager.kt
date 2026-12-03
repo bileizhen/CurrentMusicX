@@ -26,7 +26,8 @@ class SongDownloadManager(context: Context, namespace: String = "") {
     }
     fun ownerKey(song: Song, accountId: Long, server: String, provider: String, revision: String = ""): String {
         if (song.musicSource !in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
-                io.github.currencortex.music.data.song.MusicSource.KUGOU)) return ""
+                io.github.currencortex.music.data.song.MusicSource.KUGOU,
+                io.github.currencortex.music.data.song.MusicSource.QISHUI)) return ""
         // Keep showing the account's current download when the selected LX plugin changes.
         val accountIdentity = provider.substringBefore(":lx:")
         val raw = "$accountId\n${server.trimEnd('/')}\n$accountIdentity\n$revision"

@@ -28,6 +28,7 @@ internal enum class NotificationFavoriteTarget {
     NETEASE,
     QQ_MUSIC,
     KUGOU,
+    QISHUI,
     NAVIDROME,
     EMBY,
 }
@@ -53,7 +54,7 @@ internal fun resolveNotificationFavoriteTarget(
     return when (mode) {
         NotificationFavoriteMode.APP_ONLY -> when (song.musicSource) {
             MusicSource.NETEASE -> NotificationFavoriteTarget.CURRENT_MUSIC
-            MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.NAVIDROME, MusicSource.EMBY -> NotificationFavoriteTarget.UNSUPPORTED
+            MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI, MusicSource.NAVIDROME, MusicSource.EMBY -> NotificationFavoriteTarget.UNSUPPORTED
             else -> if (hasCurrentMusicAccount) NotificationFavoriteTarget.CURRENT_MUSIC else NotificationFavoriteTarget.UNSUPPORTED
         }
         NotificationFavoriteMode.SYNC_PLATFORM -> when (song.musicSource) {
@@ -64,6 +65,7 @@ internal fun resolveNotificationFavoriteTarget(
             }
             MusicSource.QQ_MUSIC -> NotificationFavoriteTarget.QQ_MUSIC
             MusicSource.KUGOU -> NotificationFavoriteTarget.KUGOU
+            MusicSource.QISHUI -> NotificationFavoriteTarget.QISHUI
             MusicSource.NAVIDROME -> NotificationFavoriteTarget.NAVIDROME
             MusicSource.EMBY -> NotificationFavoriteTarget.EMBY
             else -> if (hasCurrentMusicAccount) NotificationFavoriteTarget.CURRENT_MUSIC else NotificationFavoriteTarget.UNSUPPORTED
@@ -82,6 +84,7 @@ internal fun notificationFavoriteRefreshKey(
     neteaseRevision: Long,
     qqAudioIdentity: String,
     kugouAudioIdentity: String,
+    qishuiAudioIdentity: String,
     embyRevision: String,
 ): String? {
     if (songKey == null || target == NotificationFavoriteTarget.UNSUPPORTED || target == NotificationFavoriteTarget.NAVIDROME) {
@@ -94,6 +97,7 @@ internal fun notificationFavoriteRefreshKey(
         append('|').append(neteaseRevision)
         append('|').append(qqAudioIdentity)
         append('|').append(kugouAudioIdentity)
+        append('|').append(qishuiAudioIdentity)
         append('|').append(embyRevision)
     }
 }
@@ -142,6 +146,8 @@ internal class NotificationFavoriteController(
                 container.qqMusic.state,
                 container.kugou.likedState,
                 container.kugou.state,
+                container.qishui.likedState,
+                container.qishui.state,
                 container.navidrome.likes,
                 container.navidrome.state.map { it.revision }.distinctUntilChanged(),
                 container.emby.likes,
@@ -191,6 +197,7 @@ internal class NotificationFavoriteController(
                 NeteaseSongActionsRepository.songId(song)?.let { it in container.neteaseSongActions.likedState.value } == true
             NotificationFavoriteTarget.QQ_MUSIC -> song.id in container.qqMusic.likedState.value
             NotificationFavoriteTarget.KUGOU -> song.id in container.kugou.likedState.value
+            NotificationFavoriteTarget.QISHUI -> song.id in container.qishui.likedState.value
             NotificationFavoriteTarget.NAVIDROME -> container.navidrome.likes.value[song.id] == true
             NotificationFavoriteTarget.EMBY -> container.emby.likes.value[song.id] == true
         }
@@ -211,6 +218,7 @@ internal class NotificationFavoriteController(
             neteaseRevision = container.neteaseSessions.state.value.revision,
             qqAudioIdentity = container.qqMusic.audioIdentity,
             kugouAudioIdentity = container.kugou.audioIdentity,
+            qishuiAudioIdentity = container.qishui.audioIdentity,
             embyRevision = container.emby.state.value.revision,
         )
 
@@ -246,6 +254,9 @@ internal class NotificationFavoriteController(
                     }
                     NotificationFavoriteTarget.KUGOU -> {
                         appResult { container.kugou.refreshLiked(song) }
+                    }
+                    NotificationFavoriteTarget.QISHUI -> {
+                        appResult { container.qishui.refreshLiked(song) }
                     }
                     NotificationFavoriteTarget.EMBY -> {
                         if (song.id !in container.emby.likes.value) {
@@ -290,6 +301,7 @@ internal class NotificationFavoriteController(
         val expectedSession = container.musicSession()
         val expectedQq = container.qqMusic.audioIdentity
         val expectedKugou = container.kugou.audioIdentity
+        val expectedQishui = container.qishui.audioIdentity
         val expectedNav = container.navidrome.session()
         val expectedEmby = container.emby.session()
 
@@ -317,6 +329,10 @@ internal class NotificationFavoriteController(
                     NotificationFavoriteTarget.KUGOU -> {
                         if (expectedKugou != container.kugou.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
                         container.kugou.setLiked(song, desired)
+                    }
+                    NotificationFavoriteTarget.QISHUI -> {
+                        if (expectedQishui != container.qishui.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
+                        container.qishui.setLiked(song, desired)
                     }
                     NotificationFavoriteTarget.NAVIDROME -> {
                         if (expectedNav != container.navidrome.session()) throw ApiException(ErrorKind.Unauthorized)

@@ -197,6 +197,7 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
     val embyAccount by vm.container.emby.state.collectAsStateWithLifecycle()
     val qqAccount by vm.container.qqMusic.state.collectAsStateWithLifecycle()
     val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
+    val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val bannerDraft by vm.bannerDraft.collectAsStateWithLifecycle()
     val bannerStatus by vm.bannerStatus.collectAsStateWithLifecycle()
@@ -334,6 +335,7 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                         onLikes = if (privateOwnProfile) ({ navigate(when (platform) {
                             MusicPlatform.QQ_MUSIC -> "qq/likes"
                             MusicPlatform.KUGOU -> "kugou/likes"
+                            MusicPlatform.QISHUI -> "qishui/likes"
                             MusicPlatform.NETEASE -> "lib/likes"
                         }) }) else null,
                         onListening = if (privateOwnProfile) ({ navigate("user/listening") }) else null)
@@ -358,7 +360,8 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                 item("library") { ProfileLibrarySection(navigate, platform, showLikes = !privateOwnProfile) }
                 item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
                     navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
-                    platform = platform, qqBound = qqAccount.loggedIn, kugouBound = kugouAccount.loggedIn) }
+                    platform = platform, qqBound = qqAccount.loggedIn, kugouBound = kugouAccount.loggedIn,
+                    qishuiBound = qishuiAccount.loggedIn) }
                 item("account") { ProfileAccountSection(navigate) }
             }
             if (platform == MusicPlatform.NETEASE || !privateOwnProfile) {

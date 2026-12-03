@@ -285,15 +285,18 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     }
     fun mobileQuality(value: AudioQuality) = viewModelScope.launch {
         val platform = settings.value.musicPlatform
-        container.musicSettings.setMobileQuality(value, qq = platform == MusicPlatform.QQ_MUSIC, kugou = platform == MusicPlatform.KUGOU)
+        container.musicSettings.setMobileQuality(value, qq = platform == MusicPlatform.QQ_MUSIC,
+            kugou = platform == MusicPlatform.KUGOU, qishui = platform == MusicPlatform.QISHUI)
     }
     fun wirelessQuality(value: AudioQuality) = viewModelScope.launch {
         val platform = settings.value.musicPlatform
-        container.musicSettings.setWirelessQuality(value, qq = platform == MusicPlatform.QQ_MUSIC, kugou = platform == MusicPlatform.KUGOU)
+        container.musicSettings.setWirelessQuality(value, qq = platform == MusicPlatform.QQ_MUSIC,
+            kugou = platform == MusicPlatform.KUGOU, qishui = platform == MusicPlatform.QISHUI)
     }
     fun downloadQuality(value: AudioQuality) = viewModelScope.launch {
         val platform = settings.value.musicPlatform
-        container.musicSettings.setDownloadQuality(value, qq = platform == MusicPlatform.QQ_MUSIC, kugou = platform == MusicPlatform.KUGOU)
+        container.musicSettings.setDownloadQuality(value, qq = platform == MusicPlatform.QQ_MUSIC,
+            kugou = platform == MusicPlatform.KUGOU, qishui = platform == MusicPlatform.QISHUI)
     }
     fun restore(value: Boolean) = viewModelScope.launch { container.musicSettings.setRestore(value) }
     fun autoplayOnLaunch(value: Boolean) = viewModelScope.launch { container.musicSettings.setAutoplayOnLaunch(value) }

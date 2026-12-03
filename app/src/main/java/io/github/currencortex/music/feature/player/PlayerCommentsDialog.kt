@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.drop
     composer: PlayerCommentComposer = PlayerCommentComposer(), edit: () -> Unit = {}, reply: (NeteaseComment?) -> Unit = {}, send: () -> Unit = {},
     sort: (CommentSort) -> Unit = {}, replies: (NeteaseComment, Boolean) -> Unit = { _, _ -> },
     like: (NeteaseComment) -> Unit = {}, delete: (NeteaseComment) -> Unit = {},
-    title: String = "网易云评论", fallbackUser: String = "网易云用户") {
+    title: String = "网易云评论", fallbackUser: String = "网易云用户", readOnly: Boolean = false) {
     val colors = io.github.currencortex.music.ui.component.musicDialogColors()
     val indication = LocalIndication.current
     val density = LocalDensity.current
@@ -120,7 +120,8 @@ import kotlinx.coroutines.flow.drop
                         CommentContent(comment, enabled = !composer.sending, fallbackUser = fallbackUser,
                             enhanced = state.enhanced == true, busy = !actionsEnabled || comment.id in state.busy,
                             own = state.meUid != 0L && state.meUid == comment.userId,
-                            like = { like(comment) }, delete = { deleting = comment }) { reply(comment); focusReply++ }
+                            like = { like(comment) }, delete = { deleting = comment }, showReply = !readOnly,
+                            interactive = !readOnly) { reply(comment); focusReply++ }
                         if (state.enhanced == true && comment.replyCount > 0) {
                             CommentAction(if (expandedReplies) "收起回复" else "查看 ${comment.replyCount} 条回复", "replies_${comment.id}") {
                                 expandedReplies = !expandedReplies
@@ -131,6 +132,8 @@ import kotlinx.coroutines.flow.drop
                                 if (floor == null) CommentAction("加载回复", "load_replies_${comment.id}", !state.loading && state.busy.isEmpty()) { replies(comment, false) }
                                 floor?.comments?.forEach { child -> key(child.id) {
                                     CommentContent(child, !composer.sending, enhanced = true, fallbackUser = fallbackUser,
+                                        interactive = !readOnly,
+                                        showReply = !readOnly,
                                         busy = !actionsEnabled || child.id in state.busy,
                                         own = state.meUid != 0L && state.meUid == child.userId,
                                         like = { like(child) }, delete = { deleting = child }) { reply(child); focusReply++ }
@@ -168,9 +171,9 @@ import kotlinx.coroutines.flow.drop
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = colors.labelSecondaryVariant)
                 }
             }
-            HorizontalDivider(color = colors.labelPrimary.copy(alpha = .08f))
+            if (!readOnly) HorizontalDivider(color = colors.labelPrimary.copy(alpha = .08f))
             state.actionError?.let { Text(it, fontSize = 12.sp, modifier = Modifier.testTag("comment_action_error")) }
-            composer.replyTo?.let { comment ->
+            if (!readOnly) composer.replyTo?.let { comment ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(start = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -180,7 +183,7 @@ import kotlinx.coroutines.flow.drop
                     CommentAction("取消", "cancel_comment_reply", !composer.sending) { reply(null) }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
+            if (!readOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.Bottom) {
                 TextField(state = composer.input, modifier = Modifier.fillMaxWidth().then(Modifier.weight(1f).focusRequester(focus).testTag("player_comment_draft")),
                     label = if (composer.replyTo == null) "写下你的评论" else "写下你的回复", useLabelAsPlaceholder = true,
                     insideMargin = DpSize(14.dp, 12.dp), cornerRadius = 16.dp, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
@@ -189,7 +192,7 @@ import kotlinx.coroutines.flow.drop
                     enabled = !composer.sending && !state.loading && state.busy.isEmpty() && composer.draft.isNotBlank() && composer.draft.length <= 1000, fillWidth = false)
             }
             val feedback = if (composer.draft.length > 1000) "评论最多 1000 字，请删减后发送" else composer.error ?: composer.message
-            if (feedback != null || composer.draft.isNotEmpty()) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            if (!readOnly && (feedback != null || composer.draft.isNotEmpty())) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Text(feedback ?: "", Modifier.weight(1f).testTag(if (composer.error != null || composer.draft.length > 1000) "player_comment_error" else "player_comment_result")
                     .semantics { liveRegion = LiveRegionMode.Polite }, fontSize = 12.sp, color = colors.labelSecondaryVariant)
                 if (composer.draft.isNotEmpty()) Text("${composer.draft.length}/1000", Modifier.padding(start = 8.dp), fontSize = 11.sp,
@@ -226,8 +229,9 @@ import kotlinx.coroutines.flow.drop
 }
 
 @Composable private fun CommentContent(comment: NeteaseComment, enabled: Boolean, enhanced: Boolean = false,
+    interactive: Boolean = true,
     busy: Boolean = false, own: Boolean = false, fallbackUser: String = "网易云用户",
-    like: () -> Unit = {}, delete: () -> Unit = {}, reply: () -> Unit) {
+    like: () -> Unit = {}, delete: () -> Unit = {}, showReply: Boolean = true, reply: () -> Unit) {
     val colors = io.github.currencortex.music.ui.component.musicDialogColors()
     var expanded by rememberSaveable(comment.id) { mutableStateOf(false) }
     var overflow by remember(comment.content) { mutableStateOf(false) }
@@ -240,7 +244,7 @@ import kotlinx.coroutines.flow.drop
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(comment.user.nickname.ifBlank { fallbackUser }, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (enhanced) CommentAction("${if (comment.likedByMe) "已赞" else "赞"} ${comment.likedCount}",
+                if (enhanced && interactive) CommentAction("${if (comment.likedByMe) "已赞" else "赞"} ${comment.likedCount}",
                     "like_comment_${comment.id}", !busy, like)
                 else if (comment.likedCount > 0) Text("${comment.likedCount} 赞", Modifier.padding(start = 8.dp), fontSize = 11.sp, color = colors.labelSecondaryVariant)
             }
@@ -256,8 +260,8 @@ import kotlinx.coroutines.flow.drop
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(time, Modifier.weight(1f), fontSize = 11.sp, color = colors.labelSecondaryVariant)
-                if (enhanced && own) CommentAction("删除", "delete_comment_${comment.id}", !busy, delete)
-                CommentAction("回复", "reply_comment_${comment.id}", enabled, reply)
+                if (enhanced && own && interactive) CommentAction("删除", "delete_comment_${comment.id}", !busy, delete)
+                if (showReply) CommentAction("回复", "reply_comment_${comment.id}", enabled, reply)
             }
         }
     }

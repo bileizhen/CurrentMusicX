@@ -16,12 +16,27 @@ import io.github.currencortex.music.ui.component.MusicChoiceDialog
 import io.github.currencortex.music.ui.component.MusicDestinationRow
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal data class PlayerArtistLink(val name: String, val id: Long, val kugou: Boolean = false) {
-    fun route(biography: Boolean) = (if (kugou) "kugou/artist/$id" else "lib/artist/$id") + if (biography) "/bio" else ""
+internal data class PlayerArtistLink(val name: String, val id: Long, val kugou: Boolean = false,
+    val qishui: Boolean = false, val remoteId: String = "") {
+    fun route(biography: Boolean) = when {
+        qishui -> "qishui/artist/${java.net.URLEncoder.encode(remoteId, "UTF-8")}"
+        kugou -> "kugou/artist/$id"
+        else -> "lib/artist/$id"
+    } + if (biography && !qishui) "/bio" else ""
 }
 
 internal fun playerArtistLinks(song: Song?): List<PlayerArtistLink> {
-    if (song == null || song.musicSource !in setOf(MusicSource.NETEASE, MusicSource.KUGOU)) return emptyList()
+    if (song == null || song.musicSource !in setOf(MusicSource.NETEASE, MusicSource.KUGOU, MusicSource.QISHUI)) return emptyList()
+    if (song.musicSource == MusicSource.QISHUI) {
+        val names = song.artists.split(",", "、", " / ").map(String::trim)
+        return song.qishui?.artistIds.orEmpty().mapIndexedNotNull { index, remoteId ->
+            if (!remoteId.matches(Regex("[0-9]{1,30}"))) null else PlayerArtistLink(
+                names.getOrNull(index)?.ifBlank { "歌手 ${index + 1}" } ?: "歌手 ${index + 1}",
+                io.github.currencortex.music.data.qishui.QishuiParsing.localId(remoteId),
+                qishui = true, remoteId = remoteId,
+            )
+        }.distinctBy { it.remoteId }
+    }
     val isKugou = song.musicSource == MusicSource.KUGOU
     val names = if (isKugou) song.artists.split("、", " / ") else song.artists.split(" / ")
     return song.artistIds.mapIndexedNotNull { index, id ->
@@ -53,9 +68,9 @@ internal class PlayerSongNavigation(val artistsEnabled: Boolean, val albumEnable
     var chooseBiography by remember(song, server) { mutableStateOf<Boolean?>(null) }
     var albumLoading by remember(song, server) { mutableStateOf(false) }
     val artistsEnabled = artists.isNotEmpty() || !song?.artists.isNullOrBlank()
-    val albumEnabled = !song?.album.isNullOrBlank() ||
+    val albumEnabled = song?.musicSource != MusicSource.QISHUI && (!song?.album.isNullOrBlank() ||
         song?.let { (it.musicSource == MusicSource.NETEASE && it.albumId > 0) ||
-            (it.musicSource == MusicSource.KUGOU && !it.kugou?.albumId.isNullOrBlank() && it.kugou?.albumId != "0") } == true
+            (it.musicSource == MusicSource.KUGOU && !it.kugou?.albumId.isNullOrBlank() && it.kugou?.albumId != "0") } == true)
     LaunchedEffect(song, server, albumLoading) {
         if (!albumLoading || song == null) return@LaunchedEffect
         val id = NeteaseSongActionsRepository.songId(song)
@@ -82,6 +97,11 @@ internal class PlayerSongNavigation(val artistsEnabled: Boolean, val albumEnable
                 song?.musicSource == MusicSource.QQ_MUSIC -> currentNavigate(
                     song.qqMusic?.singerMids?.firstOrNull()?.let { "qq/artist/$it" }
                         ?: "qq/search/artist/${java.net.URLEncoder.encode(song.artists, "UTF-8")}")
+                song?.musicSource == MusicSource.QISHUI && artists.size == 1 ->
+                    currentNavigate(artists.single().route(false))
+                song?.musicSource == MusicSource.QISHUI && artists.size > 1 -> chooseBiography = biography
+                song?.musicSource == MusicSource.QISHUI -> currentNavigate(
+                    "qishui/search/artist/${java.net.URLEncoder.encode(song.artists, "UTF-8")}")
                 artists.size == 1 -> currentNavigate(artists.single().route(biography))
                 artists.size > 1 -> chooseBiography = biography
                 song != null && artistsEnabled -> currentNavigate(catalogRoute(false, song.artists))

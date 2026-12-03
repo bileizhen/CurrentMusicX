@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Entity normalization adapted from Folia Major qishuiNormalize.ts, AGPL-3.0.
+package io.github.currencortex.music.data.qishui
+
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
+import io.github.currencortex.music.data.library.Playlist
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.QishuiTrackRef
+import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.song.SongExternalIds
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+object QishuiParsing {
+    fun obj(value: JsonElement?): JsonObject = value as? JsonObject ?: JsonObject(emptyMap())
+    fun array(value: JsonElement?): JsonArray = value as? JsonArray ?: JsonArray(emptyList())
+    fun JsonObject.text(vararg keys: String): String = keys.firstNotNullOfOrNull { key ->
+        (get(key) as? JsonPrimitive)?.contentOrNull
+    }.orEmpty()
+    fun JsonObject.long(vararg keys: String): Long? = keys.firstNotNullOfOrNull { key ->
+        (get(key) as? JsonPrimitive)?.longOrNull
+    }
+    fun JsonObject.int(vararg keys: String): Int? = keys.firstNotNullOfOrNull { key ->
+        (get(key) as? JsonPrimitive)?.intOrNull
+    }
+    fun JsonObject.bool(vararg keys: String): Boolean? = keys.firstNotNullOfOrNull { key ->
+        (get(key) as? JsonPrimitive)?.booleanOrNull
+    }
+
+    fun image(raw: JsonElement?): String {
+        (raw as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("https://") }?.let { return it }
+        val value = obj(raw)
+        val url = array(value["urls"]).mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            .firstOrNull { it.startsWith("https://") } ?: return ""
+        val uri = value.text("uri")
+        if (uri.isNotBlank() && url.endsWith('/')) {
+            val prefix = value.text("template_prefix")
+            return url + uri + if (prefix.isNotBlank()) "~$prefix-image.image" else ""
+        }
+        return url
+    }
+
+    fun localId(value: String): Long {
+        var hash = 0x811c9dc5L
+        value.forEach { char ->
+            hash = hash xor char.code.toLong()
+            hash *= 0x100000001b3L
+        }
+        val positive = hash and Long.MAX_VALUE
+        return positive.takeIf { it > 0 } ?: 1L
+    }
+
+    fun trackEntity(raw: JsonElement?): JsonObject {
+        val entity = obj(raw)
+        return when {
+            entity["track_entity"] is JsonObject -> obj(entity["track_entity"])
+            obj(entity["entity"])["media"] is JsonObject ->
+                obj(obj(obj(entity["entity"])["media"])["track_entity"])
+            obj(entity["entity"])["track"] is JsonObject -> obj(obj(entity["entity"])["track"])
+            entity["track"] is JsonObject -> obj(entity["track"])
+            else -> entity
+        }
+    }
+
+    fun playerInfo(raw: JsonElement?): JsonObject {
+        val entity = obj(raw)
+        val media = obj(entity["entity"])["media"].let(::obj)
+        val candidates = sequenceOf(
+            obj(trackEntity(entity)["player_info"]),
+            obj(media["player_info"]),
+            obj(trackEntity(media)["player_info"]),
+            obj(entity["player_info"]),
+            obj(obj(entity["media_state"])["player_info"]),
+        )
+        return candidates.firstOrNull(JsonObject::isNotEmpty) ?: JsonObject(emptyMap())
+    }
+
+    /** The CDN playlist is wrapped by Result.Data in current responses and by data in legacy ones. */
+    fun playbackEntries(root: JsonObject): JsonArray? {
+        val outer = obj(root["Result"])
+        val data = obj(root["data"])
+        return (obj(outer["Data"])["PlayInfoList"]
+            ?: obj(obj(data["Result"])["Data"])["PlayInfoList"]
+            ?: obj(data["data"])["PlayInfoList"]
+            ?: root["PlayInfoList"]) as? JsonArray
+    }
+
+    fun track(raw: JsonElement?): Song? {
+        val track = trackEntity(raw)
+        val base = obj(track["base_info"]).takeIf { it.isNotEmpty() } ?: track
+        val id = base.text("id")
+        if (!QishuiProtocol.MEDIA_ID.matches(id)) return null
+        val related = obj(track["related_info"])
+        val album = obj(related["album_link"])
+        val artistRows = array(related["artist_links"]).takeIf { it.isNotEmpty() }
+            ?: array(obj(base["song_maker_team"])["composers"])
+        val artistEntities = artistRows.map(::obj).filter { it.text("name").isNotBlank() }
+        val artists = artistEntities.joinToString(", ") { it.text("name") }
+        val artistIds = artistEntities.map { it.text("id") }.filter { QishuiProtocol.MEDIA_ID.matches(it) }.distinct()
+        val title = base.text("name").takeIf(String::isNotBlank) ?: "汽水音乐"
+        return Song(
+            id = localId(id), name = title, artists = artists.ifBlank { "汽水音乐" },
+            album = album.text("name"), cover = image(obj(track["display_info"])["cover_url"]),
+            durationMs = (base.long("duration_ms") ?: base.long("duration") ?: 0L).coerceAtLeast(0L),
+            musicSource = MusicSource.QISHUI,
+            artistIds = artistIds.map(::localId),
+            externalIds = SongExternalIds(qishuiId = id), qishui = QishuiTrackRef(id, artistIds = artistIds),
+        )
+    }
+
+    fun requiredTrack(raw: JsonElement?): Song = track(raw) ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水返回了无效歌曲")
+
+    fun collection(raw: JsonElement?, type: String = "playlist"): QishuiCatalogEntry? {
+        val item = obj(raw)
+        val playlist = obj(item["playlist"].takeIf { it is JsonObject } ?: item)
+        val base = obj(playlist["base_info"]).takeIf { it.isNotEmpty() } ?: playlist
+        val id = base.text("id")
+        if (id.isBlank()) return null
+        val owner = obj(playlist["relation_info"])["owner"].let(::obj)
+        val count = playlist.long("resource_cnt")?.toInt()
+            ?: obj(playlist["resource_cnt"]).int("track_cnt")
+            ?: base.int("track_count") ?: 0
+        return QishuiCatalogEntry(
+            id = id, name = base.text("title", "name").ifBlank { if (type == "artist") "汽水音乐人" else "汽水歌单" },
+            cover = image(if (type == "artist") base["url_avatar"] else obj(playlist["display_info"])["url_cover"]),
+            subtitle = base.text("desc", "intro"), type = type, count = count,
+            ownerId = base.text("owner_id").ifBlank { owner.text("id") },
+            isOwned = item.bool("isOwned") ?: false,
+            isLiked = type == "playlist" && base.int("type") == 1,
+        )
+    }
+
+    fun playlist(entry: QishuiCatalogEntry, songs: List<Song> = emptyList()) = Playlist(
+        id = localId(entry.id), name = entry.name, description = entry.subtitle, cover = entry.cover,
+        source = "qishui", ownerId = localId(entry.ownerId.ifBlank { "guest" }), count = maxOf(entry.count, songs.size),
+        songs = songs, remoteId = entry.id,
+    )
+
+    fun scene(raw: JsonElement?): QishuiScene? {
+        val mode = obj(raw)
+        val id = obj(mode["scene_mode"]).text("scene_mode_id").ifBlank { mode.text("scene_mode_id") }
+        if (!id.matches(Regex("[0-9]+"))) return null
+        return QishuiScene(id, mode.text("text", "name"), cover = image(mode["cover_url"] ?: mode["url_info"]))
+    }
+}

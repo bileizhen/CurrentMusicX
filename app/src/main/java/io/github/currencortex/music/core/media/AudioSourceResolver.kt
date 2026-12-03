@@ -192,6 +192,7 @@ class AudioSourceResolver(private val cache: AudioCache, private val currentSess
 
 /** Keep alternate recordings and automatic Vivid bytes separate from the regular request. */
 internal fun sourceCacheKey(requestKey: String, source: AudioSource, autoVivid: Boolean = false): String = when {
+    source.preview -> "$requestKey:preview:${source.clipStartMs}"
     autoVivid -> "$requestKey:match:vivid:${source.md5.takeIf { it.matches(Regex("[a-fA-F0-9]{32}")) }.orEmpty()}"
     source.matched || source.source.startsWith("lx:") -> "$requestKey:match:${source.cacheIdentity}"
     else -> requestKey

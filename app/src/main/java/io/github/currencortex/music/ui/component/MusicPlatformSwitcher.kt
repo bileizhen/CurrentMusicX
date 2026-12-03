@@ -84,7 +84,6 @@ fun MusicPlatformSwitcher(
         MusicPlatform.entries.filter { it != platform }.map {
             PlatformOption(it.label, platformIcon(it), it.name, it)
         } + listOf(
-            PlatformOption("汽水音乐", R.drawable.ic_platform_qishui, "QISHUI"),
             PlatformOption("波点音乐", R.drawable.ic_platform_bodian, "BODIAN"),
             PlatformOption("Spotify", R.drawable.ic_platform_spotify, "SPOTIFY"),
             PlatformOption("YouTube Music", R.drawable.ic_platform_youtube_music, "YOUTUBE_MUSIC"),
@@ -198,4 +197,5 @@ private fun platformIcon(platform: MusicPlatform): Int = when (platform) {
     MusicPlatform.NETEASE -> R.drawable.ic_platform_netease
     MusicPlatform.QQ_MUSIC -> R.drawable.ic_platform_qq_music
     MusicPlatform.KUGOU -> R.drawable.ic_platform_kugou
+    MusicPlatform.QISHUI -> R.drawable.ic_platform_qishui
 }

@@ -338,7 +338,7 @@ same source-availability and license-combination provisions above. The full AGPL
 available offline in `legal/AGPL-3.0.txt`. Lyric content is fetched on user request; no reference
 song lyrics or audio are bundled with this port.
 
-## QQ Music and Qishui public lyric matching
+## QQ Music and Qishui integrations
 
 `QqLyricsMatchSource.kt` uses QQ Music's public web catalogue, QRC and LRC endpoints.
 QRC is the source of real word timing; public LRC remains a fallback when QRC is absent
@@ -348,12 +348,15 @@ copyright (c) 2023 WXRIW, MIT. The original MIT notice is provided offline in
 `legal/QQMUSICDECODER-MIT.txt`. Its integration follows the Folia source registry
 credited above, with the public web endpoint adaptation implemented in Kotlin.
 
-`QishuiLyricsMatchSource.kt` adapts the anonymous client-token, public search and
-lyric-metadata portions of [qishui-music-api 0.2.2](https://github.com/GSQZ/qishui-music-api/tree/924add376cadf8a2268f11999051eb976e3b8e0d),
-copyright (c) 2026 sayqz, MIT. No Node.js runtime, account session or audio decryption
-component is bundled. The original MIT notice and source archive checksum are
-provided offline in `legal/QISHUI-MIT.txt`. Folia's Qishui lyric normalization remains
-covered by the AGPL attribution above.
+`QishuiLyricsMatchSource.kt` and the `data/qishui` car-protocol client adapt the
+anonymous client-token, QR authorization, ticket-guard, public search, lyrics, feed,
+library and plaintext-playback selection portions of
+[qishui-music-api 0.2.2](https://github.com/GSQZ/qishui-music-api/tree/924add376cadf8a2268f11999051eb976e3b8e0d),
+copyright (c) 2026 sayqz, MIT. The implementation runs in-process in Kotlin with no
+Node.js runtime. It does not decrypt protected audio or bundle official-client native
+modules. The original MIT notice and source archive checksum are provided offline in
+`legal/QISHUI-MIT.txt`. Folia's Qishui entity and lyric normalization remains covered
+by the AGPL attribution above.
 
 Automatic lyric selection and metadata scoring now adapt Folia Major commit
 `f96c65b27f7ca351e8db781301cedfa0a52252e2`, specifically
