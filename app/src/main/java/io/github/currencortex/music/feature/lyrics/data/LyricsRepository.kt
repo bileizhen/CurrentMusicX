@@ -98,7 +98,9 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         // QQ still gets the direct provider fallback below when auto matching finds nothing.
         // Qishui returns exact lyrics with the track. Try that first so the player does
         // not wait for every cross-platform matcher before showing its native lyrics.
+        var automaticMatchAttempted = false
         if (selected?.automatic == true && !qishui) {
+            automaticMatchAttempted = true
             matchAutomatically()?.let { return@withLock it }
             // Matching compares providers afresh every load; only when it fails is the last
             // winner used, so an offline session still shows lyrics.
@@ -146,7 +148,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         }
         // A failed default lookup may still have a reliable match on another platform.
         // Cache that document as a lookup result, separately from durable manual choices.
-        matchAutomatically() ?: unavailable()
+        (if (automaticMatchAttempted) null else matchAutomatically()) ?: unavailable()
     }.let { result -> result.copy(document = result.document.withInlineTranslationBlocks(),
         sourceDocument = result.sourceDocument?.withInlineTranslationBlocks()) } }
 }
