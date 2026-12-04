@@ -50,8 +50,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
             if (qishui) {
                 val account = container.qishui.state.value
                 check(account.loggedIn && container.qishui.accepts(song) &&
-                    inputData.getString("provider") == container.qishui.audioIdentity &&
-                    inputData.getString("navidrome_revision") == account.revision.toString()) {
+                    inputData.getString("provider") == container.qishui.audioIdentity) {
                     "汽水音乐账号或音源已变化，请重新开始下载"
                 }
                 return
