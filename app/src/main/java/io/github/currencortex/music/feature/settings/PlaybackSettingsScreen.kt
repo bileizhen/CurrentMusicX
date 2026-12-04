@@ -276,11 +276,14 @@ import kotlin.math.roundToInt
         else -> null
     }
     if (mobileQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource), vm::mobileQuality,
-        { mobileQualityOpen = false }, title = "移动网络播放音质", isQq = isQq, isKugou = isKugou, available = available)
+        { mobileQualityOpen = false }, title = "移动网络播放音质", isQq = isQq, isKugou = isKugou,
+        isQishui = isQishui, available = available)
     if (wirelessQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource, PlaybackNetworkKind.WIRELESS),
-        vm::wirelessQuality, { wirelessQualityOpen = false }, title = "无线网络播放音质", isQq = isQq, isKugou = isKugou, available = available)
+        vm::wirelessQuality, { wirelessQualityOpen = false }, title = "无线网络播放音质", isQq = isQq,
+        isKugou = isKugou, isQishui = isQishui, available = available)
     if (downloadQualityOpen) AudioQualitySheet(settings.downloadQualityFor(qualitySource), vm::downloadQuality,
-        { downloadQualityOpen = false }, title = "下载音质", isQq = isQq, isKugou = isKugou, available = available)
+        { downloadQualityOpen = false }, title = "下载音质", isQq = isQq, isKugou = isKugou,
+        isQishui = isQishui, available = available)
     SettingsDialog(
         show = appleLyricsOpen,
         title = "Apple Music 歌词",
