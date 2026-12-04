@@ -1,5 +1,7 @@
 package io.github.currencortex.music.feature.player
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
@@ -97,7 +99,7 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, playing: Boolean, active: 
             override fun onPlayerError(error: PlaybackException) {
                 val urls = latestUrls
                 val next = latestAttempt + 1
-                android.util.Log.w("MvBackdrop", "candidate ${latestAttempt + 1}/${urls.size} failed: ${error.errorCodeName}", error)
+                DiagnosticEvents.failure("MvBackdrop", "candidate ${latestAttempt + 1}/${urls.size} ${error.errorCodeName}", error)
                 if (next < urls.size) attempt = next
                 else currentError("MV 背景播放失败，已尝试全部线路")
             }

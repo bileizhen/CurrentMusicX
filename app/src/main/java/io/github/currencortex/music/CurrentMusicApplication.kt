@@ -1,10 +1,11 @@
 package io.github.currencortex.music
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.os.Process
-import android.util.Log
 import coil3.ImageLoader
 import okio.Path.Companion.toOkioPath
 import coil3.SingletonImageLoader
@@ -34,7 +35,7 @@ open class CurrentMusicApplication : Application(), SingletonImageLoader.Factory
             val predictiveBack = try {
                 runBlocking(Dispatchers.IO) { container.settings.snapshot().predictiveBack }
             } catch (error: IOException) {
-                Log.w("CurrentMusic", "Cannot restore predictive back setting", error)
+                DiagnosticEvents.failure("Application", "restore predictive back", error)
                 container.settings.state.value.predictiveBack
             }
             PredictiveBackOptIn.apply(applicationInfo, predictiveBack)

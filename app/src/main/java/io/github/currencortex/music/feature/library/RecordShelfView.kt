@@ -1,5 +1,7 @@
 package io.github.currencortex.music.feature.library
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.*
@@ -94,7 +96,7 @@ internal class RecordShelfView(context: Context) : View(context) {
     private val visible = ArrayList<Sleeve>(29)
     private val depthOfField = if (Build.VERSION.SDK_INT >= 31) ShelfDepthOfField() else null
     private val lighting = if (Build.VERSION.SDK_INT >= 33) runCatching { RecordShelfLighting() }
-        .onFailure { android.util.Log.w("RecordShelf", "Material shader unavailable", it) }.getOrNull() else null
+        .onFailure { DiagnosticEvents.failure("RecordShelf", "create shader", it) }.getOrNull() else null
     internal val hasLitMaterial get() = lighting != null
     private val floorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         shader = RadialGradient(0f, 0f, 1f,

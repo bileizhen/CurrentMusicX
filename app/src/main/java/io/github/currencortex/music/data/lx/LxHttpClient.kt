@@ -1,5 +1,7 @@
 package io.github.currencortex.music.data.lx
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -32,6 +34,7 @@ class LxHttpClient(private val allowPrivateForTests: Boolean = false) {
     }
     suspend fun download(value: String): String {
         val response = exchange(Request.Builder().url(url(value)).header("Accept", "text/javascript,text/plain,*/*").build(), LX_MAX_SCRIPT_BYTES)
+        DiagnosticEvents.info("LX", "script download HTTP ${response.code}")
         if (response.code !in 200..299) throw LxSourceException("下载音源失败（HTTP ${response.code}）")
         return response.text.removePrefix("\uFEFF")
     }

@@ -1,5 +1,7 @@
 package io.github.currencortex.music
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.edit
@@ -74,7 +76,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             urlFor = ::updateAssetUrl, cache = io.github.currencortex.music.core.update.UpdateArtifactCache(java.io.File(context.cacheDir, "updates"))),
         io.github.currencortex.music.core.update.AndroidUpdateInstaller(context.applicationContext), playerScope,
         if (storageNamespace.isEmpty()) io.github.currencortex.music.core.update.WorkManagerUpdateBackground(context) else null)
-    val logger = AppLogger(context)
+    val logger = AppLogger(context).also(DiagnosticEvents::install)
     val musicSettings = MusicSettingsRepository(settingsStore, appScope)
     internal val localMusic = io.github.currencortex.music.feature.library.LocalMusicRepository(
         java.io.File(context.filesDir, "local-music$storageSuffix.json"))
@@ -205,7 +207,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val audioSettings = io.github.currencortex.music.data.settings.AudioSourceSettings(settingsStore,
         SecureTokenStore(context, ".leiz$storageSuffix"), appScope, ::serverAudioSourceOwner)
     val lxSources = io.github.currencortex.music.data.lx.LxSourceStore(context,
-        SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope)
+        SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope,
+        onLibraryReadFailure = { kind -> logger.warn("LX", "Source library read failed: $kind") })
     val neteaseSessions = NeteaseSessionStore(SecureTokenStore(context, ".netease$storageSuffix"), appScope)
     private val neteaseTransport = NeteaseTransport(neteaseSessions, neteaseEndpoints,
         log = { logger.info("Network", it) })

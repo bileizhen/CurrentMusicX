@@ -1,8 +1,9 @@
 package io.github.currencortex.music.ui.util
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.content.pm.ApplicationInfo
 import android.os.Build
-import android.util.Log
 import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 internal object PredictiveBackOptIn {
@@ -16,6 +17,6 @@ internal object PredictiveBackOptIn {
                 .getDeclaredMethod("setEnableOnBackInvokedCallback", Boolean::class.javaPrimitiveType)
                 .apply { isAccessible = true }
                 .invoke(applicationInfo, enabled)
-        }.onFailure { Log.w("PredictiveBack", "Cannot update the Android callback policy", it) }
+        }.onFailure { DiagnosticEvents.failure("PredictiveBack", "update callback policy", it) }
     }
 }

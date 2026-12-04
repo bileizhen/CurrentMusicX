@@ -5,6 +5,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.res.stringResource
+import io.github.currencortex.music.R
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -30,6 +32,8 @@ import io.github.suqi8.coui.kmp.basic.TextField
     LaunchedEffect(sources.map { it.id }, provider.lxSourceId, platform, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.checkLxSources(platform) }
     }
+    val needsRecovery by vm.lxNeedsRecovery.collectAsStateWithLifecycle()
+    var confirmRecovery by remember { mutableStateOf(false) }
     var urlOpen by rememberSaveable { mutableStateOf(false) }
     var removal by rememberSaveable { mutableStateOf<String?>(null) }
     val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -64,6 +68,9 @@ import io.github.suqi8.coui.kmp.basic.TextField
                 Modifier.testTag("lx_smart_switch"), summary = "优先使用取链更快的插件，取链或播放失败时自动尝试其他已导入音源。",
                 enabled = !state.busy)
             SettingsDivider()
+        } else if (needsRecovery) {
+            SettingsPreference(stringResource(R.string.lx_recover_title), stringResource(R.string.lx_recover_hint),
+                Modifier.testTag("lx_recover"), enabled = !state.busy, onClick = { confirmRecovery = true })
         } else SettingsHint("尚未导入音源")
         SettingsPreference(if (state.busy) "正在处理音源…" else "从文件导入", "选择落雪自定义音源 .js 文件",
             Modifier.testTag("lx_import_file"), enabled = !state.busy, onClick = { file.launch(arrayOf("*/*")) })
@@ -77,6 +84,14 @@ import io.github.suqi8.coui.kmp.basic.TextField
         }
         state.message?.let { SettingsHint(it) }
     }
+    SettingsDialog(
+        show = needsRecovery && confirmRecovery,
+        title = stringResource(R.string.lx_recover_title), summary = stringResource(R.string.lx_recover_confirm),
+        positiveText = stringResource(R.string.lx_recover_title), destructive = true,
+        onPositive = { confirmRecovery = false; vm.recoverLxLibrary() },
+        onDismissRequest = { confirmRecovery = false }, negativeText = stringResource(android.R.string.cancel),
+        onNegative = { confirmRecovery = false },
+    )
     LxSourceUrlDialog(urlOpen, onDismiss = { urlOpen = false }, onImport = vm::importLxUrl)
     SettingsDialog(
         show = removal != null,
