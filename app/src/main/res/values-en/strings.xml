@@ -1,4 +1,7 @@
 <resources>
+    <string name="lx_recover_title">Recover source library</string>
+    <string name="lx_recover_hint">The local LX source library could not be read</string>
+    <string name="lx_recover_confirm">The app will try reading the library again. If it is still unreadable, it will keep an encrypted copy before creating an empty library. You will need to import your LX sources again. Other settings are not affected.</string>
     <!-- The app is called CurrentMusic in English; the Chinese name stays 流声音乐. -->
     <string name="app_name">CurrentMusic</string>
     <string name="playback_autoplay_on_launch">Autoplay on launch</string>

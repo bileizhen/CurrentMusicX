@@ -43,7 +43,12 @@ class SecureTokenStore(context: Context, storageSuffix: String = "") : TokenStor
     } }
     @Synchronized override fun read(): String? {
         val bytes = try { android.util.AtomicFile(file).readFully() }
-        catch (_: java.io.FileNotFoundException) { return null }
+        catch (e: java.io.FileNotFoundException) {
+            // openRead also reports access errors as FileNotFoundException; do not treat an
+            // existing but unreadable vault as an empty one and overwrite it on the next save.
+            if (file.exists()) throw e
+            return null
+        }
         return cipher.decrypt(bytes)
     }
     @Synchronized override fun write(token: String) {
@@ -51,6 +56,14 @@ class SecureTokenStore(context: Context, storageSuffix: String = "") : TokenStor
         val out = atomic.startWrite()
         try { out.write(cipher.encrypt(token)); atomic.finishWrite(out) }
         catch (e: Exception) { atomic.failWrite(out); throw e }
+    }
+    /** Preserve the original ciphertext before the user rebuilds an unreadable library. */
+    @Synchronized internal fun backupCiphertext() {
+        android.util.AtomicFile(file).openRead().use { input ->
+            val backup = File.createTempFile("${file.name}.recovery-", ".aes", file.parentFile)
+            try { backup.outputStream().use { out -> input.copyTo(out); out.fd.sync() } }
+            catch (error: Exception) { backup.delete(); throw error }
+        }
     }
     @Synchronized override fun clear() { android.util.AtomicFile(file).delete() }
     private companion object { val keyLock = Any() }

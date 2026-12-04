@@ -34,6 +34,8 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     private var catalogOwner: ServerAudioSourceOwner? = null
     private var catalogRevision = -1L
     val lxSources = container.lxSources.state
+    internal val lxNeedsRecovery = container.lxSources.needsRecovery
+    internal fun recoverLxLibrary() = audioEdit("音源列表已恢复") { container.lxSources.recoverLibrary() }
     internal val lxHealth = container.lxSources.health
     internal val lxResolveTimes = container.lxSources.resolveTimes
     internal suspend fun checkLxSources(platform: LxPlatform) {

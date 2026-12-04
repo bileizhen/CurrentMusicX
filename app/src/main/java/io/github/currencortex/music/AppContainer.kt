@@ -205,7 +205,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val audioSettings = io.github.currencortex.music.data.settings.AudioSourceSettings(settingsStore,
         SecureTokenStore(context, ".leiz$storageSuffix"), appScope, ::serverAudioSourceOwner)
     val lxSources = io.github.currencortex.music.data.lx.LxSourceStore(context,
-        SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope)
+        SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope,
+        onLibraryReadFailure = { kind -> logger.warn("LX", "Source library read failed: $kind") })
     val neteaseSessions = NeteaseSessionStore(SecureTokenStore(context, ".netease$storageSuffix"), appScope)
     private val neteaseTransport = NeteaseTransport(neteaseSessions, neteaseEndpoints,
         log = { logger.info("Network", it) })
