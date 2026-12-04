@@ -28,6 +28,10 @@ data class SongDownloadResult(val saved: SavedSongDownload, val warning: String,
 /** Lyrics and artwork are always embedded; these flags only control the companion files. */
 data class SongDownloadOptions(val lyricsFile: Boolean = true, val coverFile: Boolean = true)
 
+internal fun requireDownloadableSource(source: AudioSource) {
+    check(!source.preview) { "当前音源仅提供试听片段，暂不支持下载" }
+}
+
 class SongDownloadEngine(
     private val cache: File,
     private val resolve: suspend (Song, AudioQuality) -> AudioSource,
@@ -50,6 +54,7 @@ class SongDownloadEngine(
         try {
             progress(SongDownloadProgress("获取歌曲与音质"))
             val source = resolve(song, quality)
+            requireDownloadableSource(source)
             val info = try { detail(song) } catch (e: CancellationException) { throw e }
                 catch (_: Exception) { warnings += "部分歌曲信息使用列表数据"; song }
             progress(SongDownloadProgress("下载音频"))
