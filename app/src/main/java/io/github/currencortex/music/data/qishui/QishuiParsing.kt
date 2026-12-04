@@ -116,6 +116,9 @@ object QishuiParsing {
         )
     }
 
+    fun tracks(rows: Iterable<JsonElement?>): List<Song> =
+        rows.mapNotNull(::track).distinctBy(Song::id)
+
     fun requiredTrack(raw: JsonElement?): Song = track(raw) ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水返回了无效歌曲")
 
     fun collection(raw: JsonElement?, type: String = "playlist"): QishuiCatalogEntry? {
