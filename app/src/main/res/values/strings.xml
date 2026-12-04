@@ -1,4 +1,7 @@
 <resources>
+    <string name="lx_recover_title">恢复音源列表</string>
+    <string name="lx_recover_hint">本机落雪音源列表无法读取</string>
+    <string name="lx_recover_confirm">将重新读取列表。如果仍无法读取，会先保留原加密文件的副本，再建立空列表。届时需要重新导入落雪音源；其他设置不受影响。</string>
     <string name="app_name">流声音乐</string>
     <string name="playback_autoplay_on_launch">启动应用时自动播放</string>
     <string name="playback_autoplay_on_launch_summary">冷启动时从上次的播放位置继续</string>

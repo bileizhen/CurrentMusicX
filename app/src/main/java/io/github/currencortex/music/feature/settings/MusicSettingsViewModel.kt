@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.settings
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.currencortex.music.AppContainer
@@ -34,6 +35,8 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     private var catalogOwner: ServerAudioSourceOwner? = null
     private var catalogRevision = -1L
     val lxSources = container.lxSources.state
+    internal val lxNeedsRecovery = container.lxSources.needsRecovery
+    internal fun recoverLxLibrary() = audioEdit("recover LX library", "音源列表已恢复") { container.lxSources.recoverLibrary() }
     internal val lxHealth = container.lxSources.health
     internal val lxResolveTimes = container.lxSources.resolveTimes
     internal suspend fun checkLxSources(platform: LxPlatform) {
@@ -52,26 +55,29 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
             container.ready.await()
             container.serverRouter.refresh(container.musicSettings.snapshot().customServer)
         } catch (cancelled: CancellationException) { throw cancelled
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            DiagnosticEvents.failure("Settings", "refreshServers", e)
             state.value = state.value.copy(message = "线路检测失败，请重试")
         } finally { serverProbeBusy.value = false }
     }
-    private fun audioEdit(success: String = "音源设置已保存", change: suspend () -> Unit) = viewModelScope.launch {
+    private fun audioEdit(operation: String, success: String = "音源设置已保存", change: suspend () -> Unit) = viewModelScope.launch {
         if (audioState.value.busy) return@launch
         val previous = container.audioSettings.access().identity
         audioState.value = NetworkSettingsState(busy = true)
         try {
-            change()
-            container.audioSources.invalidate()
-            val selected = container.audioSettings.access()
-            val selectedSourceReady = selected.provider != AudioProvider.LX || container.lxSources.state.value.isNotEmpty()
-            if (previous != selected.identity && selectedSourceReady &&
-                container.playerController.state.value.mode == io.github.currencortex.music.core.media.PlayerMode.LOCAL &&
-                container.playbackQueue.state.value.current?.video == false) {
-                val playback = container.playerController.state.value
-                val queue = container.playbackQueue.state.value
-                container.playerController.load(playback.showPause,
-                    if (playback.song?.id == queue.current?.id) playback.positionMs else queue.positionMs)
+            DiagnosticEvents.track("AudioSettings", operation) {
+                change()
+                container.audioSources.invalidate()
+                val selected = container.audioSettings.access()
+                val selectedSourceReady = selected.provider != AudioProvider.LX || container.lxSources.state.value.isNotEmpty()
+                if (previous != selected.identity && selectedSourceReady &&
+                    container.playerController.state.value.mode == io.github.currencortex.music.core.media.PlayerMode.LOCAL &&
+                    container.playbackQueue.state.value.current?.video == false) {
+                    val playback = container.playerController.state.value
+                    val queue = container.playbackQueue.state.value
+                    container.playerController.load(playback.showPause,
+                        if (playback.song?.id == queue.current?.id) playback.positionMs else queue.positionMs)
+                }
             }
             audioState.value = NetworkSettingsState(message = success)
         } catch (e: CancellationException) { throw e }
@@ -80,15 +86,15 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         catch (e: IllegalArgumentException) { audioState.value = NetworkSettingsState(message = e.message?.take(160) ?: "设置无效，请检查后重试") }
         catch (_: Exception) { audioState.value = NetworkSettingsState(message = "音源设置保存失败，请重试") }
     }
-    fun audioProvider(value: AudioProvider) = audioEdit { container.audioSettings.select(value) }
-    fun audioKey(value: String) = audioEdit { container.audioSettings.saveKey(value) }
-    fun clearAudioKey() = audioEdit { container.audioSettings.clearKey() }
-    fun lxSmartSwitch(enabled: Boolean) = audioEdit { container.audioSettings.setLxSmartSwitch(enabled) }
-    fun selectLxSource(id: String) = audioEdit { container.audioSettings.selectLxSource(id) }
-    fun importLxFile(uri: android.net.Uri) = audioEdit("音源已导入") {
+    fun audioProvider(value: AudioProvider) = audioEdit("audioProvider") { container.audioSettings.select(value) }
+    fun audioKey(value: String) = audioEdit("audioKey") { container.audioSettings.saveKey(value) }
+    fun clearAudioKey() = audioEdit("clearAudioKey") { container.audioSettings.clearKey() }
+    fun lxSmartSwitch(enabled: Boolean) = audioEdit("lxSmartSwitch") { container.audioSettings.setLxSmartSwitch(enabled) }
+    fun selectLxSource(id: String) = audioEdit("selectLxSource") { container.audioSettings.selectLxSource(id) }
+    fun importLxFile(uri: android.net.Uri) = audioEdit("import LX file", "音源已导入") {
         container.audioSettings.selectLxSource(container.lxSources.importFile(uri).id)
     }
-    fun importLxUrl(url: String) = audioEdit("音源已导入") {
+    fun importLxUrl(url: String) = audioEdit("import LX link", "音源已导入") {
         container.audioSettings.selectLxSource(container.lxSources.importUrl(url).id)
     }
     internal fun openServerAudioCatalog() {
@@ -137,7 +143,7 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         val revision = catalogRevision
         if (audioState.value.busy || source !in serverAudioCatalog.value?.sources.orEmpty()) return
         closeServerAudioCatalog()
-        audioEdit("音源已导入并启用") {
+        audioEdit("import server source", "音源已导入并启用") {
             container.audioSettings.importServerSource(owner, source) { isCurrentCatalogOwner(owner, revision) }
         }
     }
@@ -145,9 +151,9 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     private fun isCurrentCatalogOwner(owner: ServerAudioSourceOwner, revision: Long): Boolean =
         owner == container.serverAudioSourceOwner() && revision == container.accountRepository.sessionRevision.value
 
-    internal fun removeServerAudioSource() = audioEdit("音源已移除") { container.audioSettings.removeServerSource() }
+    internal fun removeServerAudioSource() = audioEdit("remove server source", "音源已移除") { container.audioSettings.removeServerSource() }
 
-    fun removeLxSource(id: String) = audioEdit {
+    fun removeLxSource(id: String) = audioEdit("removeLxSource") {
         if (container.audioSettings.access().lxSourceId == id) {
             container.audioSettings.selectLxSource("")
         }
@@ -158,81 +164,59 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
             cacheState.value = AudioCacheSettingsState(message = "歌曲缓存暂不可用")
         }
     }
+    private fun saveSetting(operation: String, failureMessage: String, change: suspend () -> Unit) = viewModelScope.launch {
+        try { change() }
+        catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            DiagnosticEvents.failure("Settings", operation, e)
+            container.errorNotices.show(failureMessage)
+        }
+    }
     fun preload(value: Boolean) = viewModelScope.launch { container.musicSettings.setPreload(value) }
-    fun listeningSource(value: io.github.currencortex.music.data.settings.ListeningSource) = viewModelScope.launch {
-        try { container.musicSettings.setListeningSource(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("听歌足迹数据来源保存失败，请重试") }
+    fun listeningSource(value: io.github.currencortex.music.data.settings.ListeningSource) = saveSetting("listeningSource", "听歌足迹数据来源保存失败，请重试") {
+        container.musicSettings.setListeningSource(value)
     }
-    fun bluetoothLyrics(value: Boolean) = viewModelScope.launch {
-        try { container.musicSettings.setBluetoothLyrics(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("蓝牙歌词设置保存失败，请重试") }
+    fun bluetoothLyrics(value: Boolean) = saveSetting("bluetoothLyrics", "蓝牙歌词设置保存失败，请重试") {
+        container.musicSettings.setBluetoothLyrics(value)
     }
-    fun lyriconStatusBar(value: Boolean) = viewModelScope.launch {
-        try { container.musicSettings.setLyriconStatusBar(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("词幕歌词设置保存失败，请重试") }
+    fun lyriconStatusBar(value: Boolean) = saveSetting("lyriconStatusBar", "词幕歌词设置保存失败，请重试") {
+        container.musicSettings.setLyriconStatusBar(value)
     }
-    fun downloadLyricsFile(value: Boolean) = viewModelScope.launch {
-        try { container.musicSettings.setDownloadLyricsFile(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("下载文件设置保存失败，请重试") }
+    fun downloadLyricsFile(value: Boolean) = saveSetting("downloadLyricsFile", "下载文件设置保存失败，请重试") {
+        container.musicSettings.setDownloadLyricsFile(value)
     }
-    fun downloadCoverFile(value: Boolean) = viewModelScope.launch {
-        try { container.musicSettings.setDownloadCoverFile(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("下载文件设置保存失败，请重试") }
+    fun downloadCoverFile(value: Boolean) = saveSetting("downloadCoverFile", "下载文件设置保存失败，请重试") {
+        container.musicSettings.setDownloadCoverFile(value)
     }
-    fun volumeNormalizationEnabled(value: Boolean) = viewModelScope.launch {
-        try { container.musicSettings.setVolumeNormalizationEnabled(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("音量均衡设置保存失败，请重试") }
+    fun volumeNormalizationEnabled(value: Boolean) = saveSetting("volumeNormalizationEnabled", "音量均衡设置保存失败，请重试") {
+        container.musicSettings.setVolumeNormalizationEnabled(value)
     }
-    fun volumeNormalizationTarget(value: io.github.currencortex.music.data.settings.VolumeNormalizationTarget) = viewModelScope.launch {
-        try { container.musicSettings.setVolumeNormalizationTarget(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("音量均衡目标响度保存失败，请重试") }
+    fun volumeNormalizationTarget(value: io.github.currencortex.music.data.settings.VolumeNormalizationTarget) = saveSetting("volumeNormalizationTarget", "音量均衡目标响度保存失败，请重试") {
+        container.musicSettings.setVolumeNormalizationTarget(value)
     }
-    fun volumeNormalizationAdaptive(value: Boolean) = viewModelScope.launch {
-        try { container.musicSettings.setVolumeNormalizationAdaptive(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("自适应响度设置保存失败，请重试") }
+    fun volumeNormalizationAdaptive(value: Boolean) = saveSetting("volumeNormalizationAdaptive", "自适应响度设置保存失败，请重试") {
+        container.musicSettings.setVolumeNormalizationAdaptive(value)
     }
-    fun volumeNormalizationAlbumGain(value: Boolean) = viewModelScope.launch {
-        try { container.musicSettings.setVolumeNormalizationAlbumGain(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("专辑响度设置保存失败，请重试") }
+    fun volumeNormalizationAlbumGain(value: Boolean) = saveSetting("volumeNormalizationAlbumGain", "专辑响度设置保存失败，请重试") {
+        container.musicSettings.setVolumeNormalizationAlbumGain(value)
     }
-    fun notificationFavoriteMode(value: io.github.currencortex.music.data.settings.NotificationFavoriteMode) = viewModelScope.launch {
-        try { container.musicSettings.setNotificationFavoriteMode(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("通知栏收藏设置保存失败，请重试") }
+    fun notificationFavoriteMode(value: io.github.currencortex.music.data.settings.NotificationFavoriteMode) = saveSetting("notificationFavoriteMode", "通知栏收藏设置保存失败，请重试") {
+        container.musicSettings.setNotificationFavoriteMode(value)
     }
-    fun notificationPlayerStyle(value: io.github.currencortex.music.data.settings.NotificationPlayerStyle) = viewModelScope.launch {
-        try { container.musicSettings.setNotificationPlayerStyle(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("通知栏样式设置保存失败，请重试") }
+    fun notificationPlayerStyle(value: io.github.currencortex.music.data.settings.NotificationPlayerStyle) = saveSetting("notificationPlayerStyle", "通知栏样式设置保存失败，请重试") {
+        container.musicSettings.setNotificationPlayerStyle(value)
     }
-    fun lyricsSource(value: io.github.currencortex.music.data.settings.LyricsSource) = viewModelScope.launch {
-        try { container.musicSettings.setLyricsSource(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("歌词来源保存失败，请重试") }
+    fun lyricsSource(value: io.github.currencortex.music.data.settings.LyricsSource) = saveSetting("lyricsSource", "歌词来源保存失败，请重试") {
+        container.musicSettings.setLyricsSource(value)
     }
-    fun lyricsStyle(value: io.github.currencortex.music.data.settings.LyricsStyle) = viewModelScope.launch {
-        try { container.musicSettings.editLyricsDisplay { it.copy(style = value) } }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("歌词样式保存失败，请重试") }
+    fun lyricsStyle(value: io.github.currencortex.music.data.settings.LyricsStyle) = saveSetting("lyricsStyle", "歌词样式保存失败，请重试") {
+        container.musicSettings.editLyricsDisplay { it.copy(style = value) }
     }
-    fun lyricsDisplay(transform: (io.github.currencortex.music.data.settings.LyricsDisplayOptions) -> io.github.currencortex.music.data.settings.LyricsDisplayOptions) = viewModelScope.launch {
-        try { container.musicSettings.editLyricsDisplay(transform) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("歌词效果保存失败，请重试") }
+    fun lyricsDisplay(transform: (io.github.currencortex.music.data.settings.LyricsDisplayOptions) -> io.github.currencortex.music.data.settings.LyricsDisplayOptions) = saveSetting("lyricsDisplay", "歌词效果保存失败，请重试") {
+        container.musicSettings.editLyricsDisplay(transform)
     }
-    fun lyricsFontSize(value: Float) = viewModelScope.launch {
-        try { container.musicSettings.setLyricsFontSize(value) }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { container.errorNotices.show("歌词字号保存失败，请重试") }
+    fun lyricsFontSize(value: Float) = saveSetting("lyricsFontSize", "歌词字号保存失败，请重试") {
+        container.musicSettings.setLyricsFontSize(value)
     }
     fun preloadMetered(value: Boolean) = viewModelScope.launch { container.musicSettings.setPreloadMetered(value) }
     fun clearCache() = viewModelScope.launch {
@@ -243,7 +227,9 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
             container.audioCache.clear()
             cacheState.value = AudioCacheSettingsState(message = "歌曲缓存已清理")
         } catch (e: CancellationException) { throw e }
-        catch (_: Exception) { cacheState.value = AudioCacheSettingsState(message = "缓存清理失败，请重试") }
+        catch (e: Exception) {
+            DiagnosticEvents.failure("Settings", "clearCache", e)
+            cacheState.value = AudioCacheSettingsState(message = "缓存清理失败，请重试") }
     }
     fun server(value: String) = selectServer(CurrentMusicServer.CUSTOM, value)
     fun selectServer(mode: CurrentMusicServer, custom: String = "") = viewModelScope.launch {
@@ -270,7 +256,8 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         } catch (cancelled: CancellationException) { throw cancelled
         } catch (failure: IllegalArgumentException) {
             state.value = NetworkSettingsState(message = failure.message)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            DiagnosticEvents.failure("Settings", "selectServer", e)
             state.value = NetworkSettingsState(message = "服务器设置保存失败，请重试")
         }
     }

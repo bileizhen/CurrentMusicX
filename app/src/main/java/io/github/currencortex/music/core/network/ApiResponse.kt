@@ -1,5 +1,7 @@
 package io.github.currencortex.music.core.network
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import java.io.IOException
@@ -43,6 +45,8 @@ suspend fun <T> appResult(block: suspend () -> T): AppResult<T> = try {
         is IOException -> ErrorKind.Network
         else -> ErrorKind.Unknown
     }
-    AppResult.Failure(kind, status = (e as? ApiException)?.status ?: 0,
+    val status = (e as? ApiException)?.status ?: 0
+    DiagnosticEvents.failure("AppResult", "request kind=${kind.name} status=$status", e)
+    AppResult.Failure(kind, status = status,
         message = (e as? ApiException)?.userMessage ?: kind.message)
 }

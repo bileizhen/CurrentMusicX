@@ -1,9 +1,12 @@
 package io.github.currencortex.music.data.lx
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.content.Context
 import android.net.Uri
 import io.github.currencortex.music.core.media.AudioQuality
-import io.github.currencortex.music.core.security.TokenStore
+import io.github.currencortex.music.core.security.SecureTokenStore
+import kotlinx.coroutines.flow.asStateFlow
 import io.github.currencortex.music.data.song.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,8 +18,9 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /** Scripts may contain their own keys. Keep the library encrypted and out of Android backups. */
-class LxSourceStore(private val context: Context, private val vault: TokenStore, scope: CoroutineScope,
-    private val runtime: LxRuntime = LxRuntime(context), private val http: LxHttpClient = LxHttpClient()) : java.io.Closeable {
+class LxSourceStore(private val context: Context, private val vault: SecureTokenStore, scope: CoroutineScope,
+    private val runtime: LxRuntime = LxRuntime(context), private val http: LxHttpClient = LxHttpClient(),
+    private val onLibraryReadFailure: (String) -> Unit = {}) : java.io.Closeable {
     val state = MutableStateFlow<List<LxSourceInfo>>(emptyList())
     internal val health = MutableStateFlow<Map<Pair<LxPlatform, String>, LxSourceHealth>>(emptyMap())
     internal val resolveTimes = MutableStateFlow<Map<Pair<LxPlatform, String>, Long>>(emptyMap())
@@ -27,17 +31,46 @@ class LxSourceStore(private val context: Context, private val vault: TokenStore,
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = ListSerializer(LxStoredSource.serializer())
     private var entries: List<LxStoredSource> = emptyList()
+    private val loadFailed = MutableStateFlow(false)
+    internal val needsRecovery = loadFailed.asStateFlow()
     init { scope.launch(Dispatchers.IO) {
         try {
-            entries = vault.read()?.let { json.decodeFromString(serializer, it) }.orEmpty()
-                .filter { it.script.toByteArray().size <= LX_MAX_SCRIPT_BYTES && lxScriptInfo(it.script).id == it.info.id }.take(12)
-                .map { it.copy(info = it.info.copy(capabilities = lxNormalizeCapabilities(it.info.capabilities))) }
-            state.value = entries.map { it.info }
-            publishTimes()
+            loadLibrary()
             ready.complete(Unit)
         } catch (cancelled: CancellationException) { ready.cancel(cancelled); throw cancelled }
-        catch (_: Exception) { ready.completeExceptionally(LxSourceException("落雪音源列表读取失败，请重新导入")) }
+        catch (error: Exception) { ready.completeExceptionally(error) }
     } }
+
+    // A failed initial read must not poison every subsequent import in this process.
+    private fun loadLibrary(): Boolean {
+        val loaded = try {
+            vault.read()?.let { json.decodeFromString(serializer, it) }.orEmpty()
+                .filter { it.script.toByteArray().size <= LX_MAX_SCRIPT_BYTES && lxScriptInfo(it.script).id == it.info.id }.take(12)
+                .map { it.copy(info = it.info.copy(capabilities = lxNormalizeCapabilities(it.info.capabilities))) }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            loadFailed.value = true
+            // Exception messages (especially JSON decoding errors) may include private script text.
+            onLibraryReadFailure(error.javaClass.simpleName)
+            return false
+        }
+        entries = loaded
+        state.value = entries.map { it.info }
+        publishTimes()
+        loadFailed.value = false
+        return true
+    }
+
+    /** Only called after confirmation. Retry first in case the keystore was temporarily unavailable. */
+    internal suspend fun recoverLibrary() = withContext(Dispatchers.IO) {
+        ready.await()
+        lock.withLock {
+            if (!loadFailed.value || loadLibrary()) return@withLock
+            vault.backupCiphertext()
+            save(emptyList())
+            loadFailed.value = false
+        }
+    }
     suspend fun importFile(uri: Uri): LxSourceInfo = withContext(Dispatchers.IO) {
         require(uri.scheme == "content") { "请选择系统文件选择器中的音源脚本" }
         val script = context.contentResolver.openInputStream(uri)?.use { lxReadBounded(it, LX_MAX_SCRIPT_BYTES).toString(Charsets.UTF_8) }
@@ -46,24 +79,29 @@ class LxSourceStore(private val context: Context, private val vault: TokenStore,
     }
     suspend fun importUrl(value: String): LxSourceInfo = withContext(Dispatchers.IO) {
         val url = value.trim()
-        importScript(http.download(url), url)
+        val script = DiagnosticEvents.track("LX", "download script") { http.download(url) }
+        importScript(script, url)
     }
     suspend fun importScript(script: String, origin: String = ""): LxSourceInfo = withContext(Dispatchers.IO) {
         ready.await()
         lock.withLock {
-            val info = lxScriptInfo(script, origin)
+            val info = DiagnosticEvents.track("LX", "validate script") { lxScriptInfo(script, origin) }
+            if (loadFailed.value && !loadLibrary()) throw LxSourceException("落雪音源列表仍无法读取，请先恢复音源列表")
             entries.firstOrNull { it.info.id == info.id }?.let { return@withLock it.info }
             require(entries.size < 12 && entries.sumOf { it.script.toByteArray().size } + script.toByteArray().size <= 8 * LX_MAX_SCRIPT_BYTES) {
                 "音源数量或总大小已达上限，请先移除不使用的音源"
             }
             // The source library can retain a script while its runtime or upstream service is unavailable.
-            save(entries + LxStoredSource(info, script))
+            DiagnosticEvents.track("LX", "save imported script") { save(entries + LxStoredSource(info, script)) }
             info
         }
     }
     suspend fun remove(id: String) {
         ready.await()
-        withContext(Dispatchers.IO) { lock.withLock { save(entries.filterNot { it.info.id == id }) } }
+        withContext(Dispatchers.IO) { lock.withLock {
+            if (loadFailed.value && !loadLibrary()) throw LxSourceException("落雪音源列表仍无法读取，请先恢复音源列表")
+            save(entries.filterNot { it.info.id == id })
+        } }
         runtime.closeSafely()
         health.update { current -> current.filterKeys { it.second != id } }
     }
@@ -78,6 +116,7 @@ class LxSourceStore(private val context: Context, private val vault: TokenStore,
             health.update { it + (key to previous.copy(status = SourceAvailabilityStatus.CHECKING)) }
             try {
                 val result = probe(id, platform)
+                DiagnosticEvents.info("LX", "availability platform=${platform.key} result=${result.status.name}")
                 if (state.value.any { it.id == id }) health.update { it + (key to result) }
             } catch (cancelled: CancellationException) {
                 health.update { if (state.value.any { entry -> entry.id == id }) it + (key to previous) else it - key }

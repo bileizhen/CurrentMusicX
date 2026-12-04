@@ -1,5 +1,7 @@
 package io.github.currencortex.music.feature.lyrics.desktop
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.app.*
 import android.content.*
 import android.graphics.PixelFormat
@@ -218,7 +220,7 @@ class DesktopLyricsHost(private val context: Context, private val lyrics: StateF
         owner = life; view = root; composition = compose; params = p
         root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateWindow() }
         try { window.addView(root, p) }
-        catch (failure: RuntimeException) { android.util.Log.e("DesktopLyrics", "Cannot add overlay", failure); remove(); status.value = DesktopWindowStatus(error = "无法显示悬浮歌词，请检查悬浮窗权限"); scope.launch { preferences.edit { it.copy(enabled = false) } } }
+        catch (failure: RuntimeException) { DiagnosticEvents.failure("DesktopLyrics", "add overlay", failure); remove(); status.value = DesktopWindowStatus(error = "无法显示悬浮歌词，请检查悬浮窗权限"); scope.launch { preferences.edit { it.copy(enabled = false) } } }
     }
     private fun islandSurfaceHeight(safeHeight: Int): Int = desktopIslandSurfaceHeight(
         visual.resources.displayMetrics.density, visual.resources.configuration.fontScale, safeHeight)
@@ -358,7 +360,7 @@ class DesktopLyricsHost(private val context: Context, private val lyrics: StateF
                 window.addView(input, p); islandTouchView = input; islandTouchParams = p
                 status.value = status.value.copy(islandTouchable = true)
             }
-            catch (failure: RuntimeException) { android.util.Log.w("DesktopLyrics", "Cannot add island tap target", failure) }
+            catch (failure: RuntimeException) { DiagnosticEvents.failure("DesktopLyrics", "add island tap target", failure) }
         } else if (!islandTouching && !collapseTransitioning) islandTouchParams?.let { p ->
             if (p.x != x || p.y != y || p.width != width || p.height != height) {
                 p.x = x; p.y = y; p.width = width; p.height = height
