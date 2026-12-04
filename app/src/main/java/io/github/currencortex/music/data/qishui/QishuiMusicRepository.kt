@@ -930,9 +930,10 @@ class QishuiMusicRepository(
         }
         requireRevision(expectedRevision)
         synchronized(this) {
-            likedCache = if (liked) {
-                (likedCache.orEmpty() + song).distinctBy(Song::id)
-            } else likedCache?.filterNot { it.qishui?.id == id }
+            likedCache = likedCache?.let { cache ->
+                if (liked) (cache + song).distinctBy(Song::id)
+                else cache.filterNot { it.qishui?.id == id }
+            }
         }
         mutableKnownLikes.value += song.id
         if (liked) mutableLiked.value += song.id else mutableLiked.value -= song.id
@@ -993,7 +994,8 @@ class QishuiMusicRepository(
         val expectedRevision = revision
         val start = offset.coerceAtLeast(0)
         val requested = limit.coerceIn(1, PAGE_LIMIT)
-        val collected = mutableListOf<JsonObject>()
+        val collected = mutableListOf<Song>()
+        val seenSongs = mutableSetOf<Long>()
         val seenCursors = mutableSetOf<String>()
         var cursor = "0"
         var upstreamMore = false
@@ -1009,7 +1011,8 @@ class QishuiMusicRepository(
             val tracks = data["tracks"] as? JsonArray
                 ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水音乐人歌曲缺失")
             tracks.forEach(::rememberPlayerInfo)
-            collected += tracks.mapNotNull { it as? JsonObject }.distinctBy { it.text("id") }
+            val normalized = QishuiParsing.tracks(tracks)
+            collected += normalized.filter { seenSongs.add(it.id) }
             upstreamMore = data.bool("has_more") == true
             if (collected.size >= start + requested || !upstreamMore) break
             val next = data.text("next_cursor")
@@ -1019,7 +1022,7 @@ class QishuiMusicRepository(
             cursor = next
         }
         requireRevision(expectedRevision)
-        val all = collected.mapNotNull(QishuiParsing::track).distinctBy(Song::id)
+        val all = collected
         val page = all.drop(start).take(requested)
         return QishuiSongPage(page, all.size, start + page.size < all.size || upstreamMore)
     }
