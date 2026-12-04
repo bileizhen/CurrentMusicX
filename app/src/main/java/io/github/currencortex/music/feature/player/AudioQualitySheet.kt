@@ -71,13 +71,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             else -> null
         }
     }
-    val effectiveAvailable = when {
+    val effectiveAvailable = available ?: when {
         isQq -> songQualities ?: available ?: qqAudioQualities(container)
         isKugou -> songQualities ?: available ?: kugouAudioQualities(container)
         isQishui -> setOf(AudioQuality.STANDARD)
         else -> null
     }
-    LaunchedEffect(effectiveAvailable, selected) {
+    LaunchedEffect(effectiveAvailable, selected, isQq, isKugou, isQishui) {
         if ((isQq || isKugou || isQishui) && effectiveAvailable != null && selected != AudioQuality.AUTO && selected !in effectiveAvailable)
             onSelect(if (isQishui) AudioQuality.STANDARD else AudioQuality.AUTO)
     }
