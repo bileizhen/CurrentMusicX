@@ -75,6 +75,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     onBack: (() -> Unit)? = null, onCreate: () -> Unit,
     qqPlaylists: List<Playlist>? = null, qqLoading: Boolean = false,
     qqError: String? = null, onQqRefresh: () -> Unit = {},
+    externalHasMore: Boolean = false, externalLoadingMore: Boolean = false,
+    onExternalLoadMore: () -> Unit = {},
     externalPlatform: String? = if (qqPlaylists != null) "qqmusic" else null) {
     val home by vm.home.collectAsStateWithLifecycle()
     val account by vm.container.accountRepository.state.collectAsStateWithLifecycle()
@@ -209,6 +211,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                             Text("${playlist.count.takeIf { it > 0 } ?: playlist.songs.size} 首 · ${when (playlist.source) { "ncm", "netease" -> "网易云音乐"; "qqmusic" -> "QQ 音乐"; "kugou" -> "酷狗音乐"; "qishui" -> "汽水音乐"; else -> "CurrentMusic" }}",
                                 Modifier.padding(top = 4.dp), fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                        }
+                    }
+                }
+                if (externalHasMore) {
+                    val moreRow = fullSpanRow()
+                    item(key = "external_more", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.springChainItem(chain, moreRow)) {
+                            MusicTextAction(if (externalLoadingMore) "正在加载…" else "加载更多歌单", onExternalLoadMore,
+                                Modifier.fillMaxWidth().testTag("external_playlist_load_more"),
+                                enabled = !externalLoadingMore)
                         }
                     }
                 }

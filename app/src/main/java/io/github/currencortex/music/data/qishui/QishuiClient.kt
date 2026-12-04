@@ -299,12 +299,13 @@ class QishuiClient(
                                 json.parseToJsonElement(payload) as? JsonObject
                             }.getOrNull() ?: throw api(ErrorKind.Parse, "汽水响应格式无效")
                             val nested = root["data"] as? JsonObject
-                            val code = (root["err_no"] as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull
-                                ?: (root["status_code"] as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull
-                                ?: (nested?.get("error_code") as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull
-                                ?: (nested?.get("status_code") as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull
-                                ?: 0L
-                            if (code != 0L) {
+                            val code = listOf(
+                                root["err_no"], root["status_code"],
+                                nested?.get("error_code"), nested?.get("status_code"),
+                            ).mapNotNull {
+                                (it as? kotlinx.serialization.json.JsonPrimitive)?.longOrNull
+                            }.firstOrNull { it != 0L }
+                            if (code != null) {
                                 log("[Qishui] Rejected path=${request.url.encodedPath} code=$code")
                                 throw QishuiRejected(code.toString())
                             }

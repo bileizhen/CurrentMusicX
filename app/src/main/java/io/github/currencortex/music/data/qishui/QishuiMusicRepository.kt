@@ -60,6 +60,10 @@ class QishuiMusicRepository(
         val positions: MutableMap<Int, CursorLineage> = mutableMapOf(),
         var collection: JsonObject? = null,
     )
+    private data class ArtistCursor(
+        val touchedAt: Long,
+        val positions: MutableMap<Int, CursorLineage> = mutableMapOf(0 to CursorLineage("0")),
+    )
     private data class AudioCandidate(val url: String, val quality: String, val bitrate: Long)
     private data class CachedPlayerInfo(val value: JsonObject, val usableUntilMs: Long)
     private data class CachedSocial(val value: QishuiSocialPage, val fetchedAtMs: Long)
@@ -89,6 +93,7 @@ class QishuiMusicRepository(
     }
     private val playlistOwners = mutableMapOf<String, String>()
     private val playlistCursors = linkedMapOf<String, PlaylistCursor>()
+    private val artistCursors = linkedMapOf<String, ArtistCursor>()
     private val socialCache = ConcurrentHashMap<String, CachedSocial>()
     private val pageJson = Json { ignoreUnknownKeys = true }
     private val feedQueues = mutableMapOf<String, FeedState>()
@@ -994,15 +999,24 @@ class QishuiMusicRepository(
         val expectedRevision = revision
         val start = offset.coerceAtLeast(0)
         val requested = limit.coerceIn(1, PAGE_LIMIT)
+        val mark = synchronized(this) { artistCursor(id, expectedRevision) }
+        val consumedAt = mark.positions.keys.filter { it <= start }.maxOrNull() ?: 0
+        var lineage = mark.positions[consumedAt] ?: CursorLineage("0")
+        var consumed = consumedAt
+        var cursor = lineage.cursor
+        val seenCursors = mutableSetOf<String>()
+        var ancestor = lineage.previous
+        while (ancestor != null) {
+            seenCursors += ancestor.cursor
+            ancestor = ancestor.previous
+        }
         val collected = mutableListOf<Song>()
         val seenSongs = mutableSetOf<Long>()
-        val seenCursors = mutableSetOf<String>()
-        var cursor = "0"
         var upstreamMore = false
+        var hasMore = false
         for (pageIndex in 0 until MAX_SEARCH_REQUESTS) {
-            if (!seenCursors.add(cursor)) {
-                throw ApiException(ErrorKind.Parse, userMessage = "汽水音乐人歌曲游标发生循环")
-            }
+            if (collected.size >= requested) break
+            seenCursors += cursor
             val data = client.platform("/artist/tracks/", buildJsonObject {
                 put("artist_id", id)
                 put("count", 50)
@@ -1012,19 +1026,29 @@ class QishuiMusicRepository(
                 ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水音乐人歌曲缺失")
             tracks.forEach(::rememberPlayerInfo)
             val normalized = QishuiParsing.tracks(tracks)
-            collected += normalized.filter { seenSongs.add(it.id) }
+            val skip = (start - consumed).coerceAtLeast(0)
+            normalized.asSequence().drop(skip).take(requested - collected.size)
+                .filter { seenSongs.add(it.id) }.forEach { collected += it }
+            consumed += normalized.size
             upstreamMore = data.bool("has_more") == true
-            if (collected.size >= start + requested || !upstreamMore) break
+            hasMore = consumed > start + collected.size || upstreamMore
             val next = data.text("next_cursor")
-            if (next.isBlank() || next == cursor) {
+            if (upstreamMore && (next.isBlank() || next in seenCursors)) {
+                throw ApiException(ErrorKind.Parse, userMessage = "汽水音乐人歌曲游标没有前进")
+            }
+            if (upstreamMore && normalized.isNotEmpty() && next.isNotBlank()) {
+                val nextLineage = CursorLineage(next, lineage)
+                synchronized(this) { mark.positions[consumed] = nextLineage }
+                lineage = nextLineage
+            }
+            if (!upstreamMore || collected.size >= requested) break
+            if (normalized.isEmpty()) {
                 throw ApiException(ErrorKind.Parse, userMessage = "汽水音乐人歌曲游标没有前进")
             }
             cursor = next
         }
         requireRevision(expectedRevision)
-        val all = collected
-        val page = all.drop(start).take(requested)
-        return QishuiSongPage(page, all.size, start + page.size < all.size || upstreamMore)
+        return QishuiSongPage(collected.distinctBy(Song::id), consumed, hasMore && collected.isNotEmpty())
     }
 
     suspend fun dislike(song: Song, disliked: Boolean = true) {
@@ -1235,6 +1259,20 @@ class QishuiMusicRepository(
         return entry
     }
 
+    private fun artistCursor(key: String, expectedRevision: Long): ArtistCursor {
+        if (revision != expectedRevision) throw ApiException(ErrorKind.AudioSourceChanged,
+            userMessage = "汽水账号已切换，请重试")
+        var entry = artistCursors[key]
+        if (entry != null && System.currentTimeMillis() - entry.touchedAt > PLAYLIST_CURSOR_TTL_MS) {
+            artistCursors.remove(key); entry = null
+        }
+        entry?.let { artistCursors.remove(key); entry = it.copy(touchedAt = System.currentTimeMillis()) }
+        entry = entry ?: ArtistCursor(System.currentTimeMillis())
+        artistCursors[key] = entry
+        while (artistCursors.size > MAX_PLAYLIST_CURSORS) artistCursors.remove(artistCursors.keys.first())
+        return entry
+    }
+
     private fun validateMediaUrl(raw: String): String? {
         val url = runCatching { raw.toHttpUrl() }.getOrNull() ?: return null
         if (url.scheme != "https" || url.username.isNotEmpty() || url.password.isNotEmpty() || url.port != 443) return null
@@ -1328,6 +1366,7 @@ class QishuiMusicRepository(
             homeSnapshot = QishuiHomeSnapshot()
             likedCache = null
             playlistCursors.clear()
+            artistCursors.clear()
             playlistOwners.clear()
             playerInfoCache.clear()
             feedQueues.clear()
@@ -1347,6 +1386,7 @@ class QishuiMusicRepository(
             homeSnapshot = QishuiHomeSnapshot()
             likedCache = null
             playlistCursors.clear()
+            artistCursors.clear()
             playlistOwners.clear()
             playerInfoCache.clear()
             feedQueues.clear()

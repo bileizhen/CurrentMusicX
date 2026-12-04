@@ -332,25 +332,48 @@ private fun QishuiPlaylistIndexScreen(
 ) {
     val account by container.qishui.state.collectAsStateWithLifecycle()
     val playlistRevision by container.qishui.playlistRevision.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
     var playlists by remember(route) { mutableStateOf(emptyList<io.github.currencortex.music.data.library.Playlist>()) }
     var loading by remember(route) { mutableStateOf(true) }
+    var loadingMore by remember(route) { mutableStateOf(false) }
+    var hasMore by remember(route) { mutableStateOf(false) }
+    var offset by remember(route) { mutableIntStateOf(0) }
     var error by remember(route) { mutableStateOf<String?>(null) }
     var reload by remember(route) { mutableIntStateOf(0) }
 
-    LaunchedEffect(account.revision, playlistRevision, reload) {
+    suspend fun loadPage(reset: Boolean) {
         if (!account.loggedIn) {
             playlists = emptyList()
             loading = false
+            loadingMore = false
+            hasMore = false
+            offset = 0
             error = null
-        } else {
-            loading = true
-            error = null
-            when (val result = appResult { container.qishui.playlists() }) {
-                is AppResult.Success -> playlists = result.value.filterNot { it.nativeLiked }
-                is AppResult.Failure -> error = result.message
-            }
-            loading = false
+            return
         }
+        val requestedOffset = if (reset) 0 else offset
+        if (reset) loading = true else loadingMore = true
+        error = null
+        when (val result = appResult { container.qishui.playlists(requestedOffset, QISHUI_PLAYLIST_PAGE) }) {
+            is AppResult.Success -> {
+                val next = result.value.filterNot { it.nativeLiked }
+                playlists = if (reset) next else (playlists + next).distinctBy {
+                    it.source to it.remoteId.ifBlank { it.id.toString() }
+                }
+                offset = requestedOffset + result.value.size
+                hasMore = result.value.size >= QISHUI_PLAYLIST_PAGE
+            }
+            is AppResult.Failure -> {
+                error = result.message
+                if (reset) hasMore = false
+            }
+        }
+        loading = false
+        loadingMore = false
+    }
+
+    LaunchedEffect(account.revision, playlistRevision, reload) {
+        loadPage(reset = true)
     }
 
     PlaylistIndexBody(
@@ -363,9 +386,16 @@ private fun QishuiPlaylistIndexScreen(
         qqLoading = loading && playlists.isEmpty(),
         qqError = error,
         onQqRefresh = { reload++ },
+        externalHasMore = hasMore,
+        externalLoadingMore = loadingMore,
+        onExternalLoadMore = {
+            if (hasMore && !loading && !loadingMore) scope.launch { loadPage(reset = false) }
+        },
         externalPlatform = "qishui",
     )
 }
+
+private const val QISHUI_PLAYLIST_PAGE = 100
 
 @Composable
 private fun QishuiRoamingFallback(onBack: (() -> Unit)?, navigate: (String) -> Unit) {
