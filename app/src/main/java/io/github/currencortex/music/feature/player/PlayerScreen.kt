@@ -230,8 +230,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     }
     LaunchedEffect(overlay) { if (overlay != PlayerOverlay.AI) vm.ai.close() }
     LaunchedEffect(overlay, songActions.songId) {
-        if (overlay == PlayerOverlay.COMMENTS &&
-            vm.queue.value.current?.musicSource != io.github.currencortex.music.data.song.MusicSource.QISHUI) vm.loadComments()
+        if (overlay == PlayerOverlay.COMMENTS) vm.loadComments()
     }
     DisposableEffect(Unit) { onDispose { onDialogActive(false) } }
     val indication = LocalIndication.current
