@@ -1,9 +1,10 @@
 package io.github.currencortex.music.core.media
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
-import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,7 +52,7 @@ internal class ListeningHistoryStore(context: Context, suffix: String, legacyDay
                         is Command.Read -> command.result.completeExceptionally(error)
                         is Command.Add -> {
                             recordingError = error
-                            Log.w("ListeningHistory", "Unable to persist listening history", error)
+                            DiagnosticEvents.failure("ListeningHistory", "persist history", error)
                         }
                     }
                 }

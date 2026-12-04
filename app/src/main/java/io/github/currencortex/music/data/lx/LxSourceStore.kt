@@ -1,5 +1,7 @@
 package io.github.currencortex.music.data.lx
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.content.Context
 import android.net.Uri
 import io.github.currencortex.music.core.media.AudioQuality
@@ -77,19 +79,20 @@ class LxSourceStore(private val context: Context, private val vault: SecureToken
     }
     suspend fun importUrl(value: String): LxSourceInfo = withContext(Dispatchers.IO) {
         val url = value.trim()
-        importScript(http.download(url), url)
+        val script = DiagnosticEvents.track("LX", "download script") { http.download(url) }
+        importScript(script, url)
     }
     suspend fun importScript(script: String, origin: String = ""): LxSourceInfo = withContext(Dispatchers.IO) {
         ready.await()
         lock.withLock {
-            val info = lxScriptInfo(script, origin)
+            val info = DiagnosticEvents.track("LX", "validate script") { lxScriptInfo(script, origin) }
             if (loadFailed.value && !loadLibrary()) throw LxSourceException("落雪音源列表仍无法读取，请先恢复音源列表")
             entries.firstOrNull { it.info.id == info.id }?.let { return@withLock it.info }
             require(entries.size < 12 && entries.sumOf { it.script.toByteArray().size } + script.toByteArray().size <= 8 * LX_MAX_SCRIPT_BYTES) {
                 "音源数量或总大小已达上限，请先移除不使用的音源"
             }
             // The source library can retain a script while its runtime or upstream service is unavailable.
-            save(entries + LxStoredSource(info, script))
+            DiagnosticEvents.track("LX", "save imported script") { save(entries + LxStoredSource(info, script)) }
             info
         }
     }
@@ -113,6 +116,7 @@ class LxSourceStore(private val context: Context, private val vault: SecureToken
             health.update { it + (key to previous.copy(status = SourceAvailabilityStatus.CHECKING)) }
             try {
                 val result = probe(id, platform)
+                DiagnosticEvents.info("LX", "availability platform=${platform.key} result=${result.status.name}")
                 if (state.value.any { it.id == id }) health.update { it + (key to result) }
             } catch (cancelled: CancellationException) {
                 health.update { if (state.value.any { entry -> entry.id == id }) it + (key to previous) else it - key }

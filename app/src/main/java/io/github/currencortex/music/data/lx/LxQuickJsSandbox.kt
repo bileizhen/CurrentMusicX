@@ -1,5 +1,7 @@
 package io.github.currencortex.music.data.lx
 
+import io.github.currencortex.music.core.logging.DiagnosticEvents
+
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
@@ -11,7 +13,6 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
-import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -193,7 +194,7 @@ internal class LxQuickJsSandbox private constructor(private val app: Context) : 
                 try {
                     sandbox.bind()
                 } catch (failure: Exception) {
-                    Log.w("LxQuickJsSandbox", "QuickJS bind failed (${failure.javaClass.simpleName})")
+                    DiagnosticEvents.failure("LX", "bind QuickJS sandbox", failure)
                     val debuggable = sandbox.app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
                     throw unavailable(failure.takeIf { debuggable })
                 }
