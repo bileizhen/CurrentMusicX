@@ -131,9 +131,8 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     }
     fun requestChoice(code: String, scene: Boolean = false) {
         requestedChoice = code to scene
-        state.value.catalog.choices.find { it.code == code && it.scene == scene }?.let { choice ->
-            if (!state.value.active) state.update { it.copy(choice = choice) }
-        }
+        if (!state.value.active) state.value.catalog.choices.find { it.code == code && it.scene == scene }
+            ?.let { choice -> state.update { it.copy(choice = choice) } }
         if (state.value.catalogLoading) return
         loadCatalog()
     }
