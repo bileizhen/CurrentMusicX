@@ -120,7 +120,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                     }
                     if (requestedChoice == pending) requestedChoice = null
                     state.update { old -> old.copy(catalog = result.value,
-                        choice = requested ?: result.value.choices.find { it.key == old.choice.key }?.takeIf { old.active }
+                        choice = if (old.active) result.value.choices.find { it.key == old.choice.key } ?: old.choice else requested
                         ?: result.value.choices.find { it.key == old.settings.selection }
                         ?: result.value.modes.firstOrNull() ?: old.choice) }
                 }
