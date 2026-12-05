@@ -4,15 +4,35 @@
 
 # CurrentMusicX (流声音乐)
 
+**Listen to NetEase Cloud Music, QQ Music, and your own library on Android**
+
 [简体中文](README.md) · **English**
 
-A native Android client for [CurrentMusic](https://github.com/backrooms-yrc/CurrentMusic). Play music from NetEase Cloud Music, QQ Music, or your own Navidrome or Emby library. Follow word-by-word lyrics or invite a friend to listen together.
+[![Latest stable release](https://img.shields.io/github/v/release/bileizhen/CurrentMusicX?label=Release&style=flat-square&color=1677FF)](https://github.com/bileizhen/CurrentMusicX/releases/latest)
+![Android 8.0 or later](https://img.shields.io/badge/Android-8.0%2B-247A54?style=flat-square)
 
-**[Download for Android](https://github.com/bileizhen/CurrentMusicX/releases/latest)** · [Release notes](https://github.com/bileizhen/CurrentMusicX/releases) · [Report an issue](https://github.com/bileizhen/CurrentMusicX/issues)
+**[Download APK](https://github.com/bileizhen/CurrentMusicX/releases/latest)** · [Release notes](https://github.com/bileizhen/CurrentMusicX/releases) · [Report an issue](https://github.com/bileizhen/CurrentMusicX/issues)
 
 </div>
 
-## Getting started
+## Screenshots
+
+<p align="center">
+  <a href=".github/img/home.jpg"><img src=".github/img/home.jpg" width="28%" alt="Home with daily recommendations and the mini player"></a>
+  <a href=".github/img/player.jpg"><img src=".github/img/player.jpg" width="28%" alt="Player with full-screen artwork and playback controls"></a>
+  <a href=".github/img/lyrics.jpg"><img src=".github/img/lyrics.jpg" width="28%" alt="Lyrics with word-by-word highlighting and a Chinese translation"></a>
+</p>
+<p align="center"><sub>Home · Player · Lyrics — captured on version 1.3.1. Select an image to enlarge it.</sub></p>
+
+## Features
+
+| Feature | What you can do |
+| --- | --- |
+| Library | Switch between NetEase and QQ Music, scan local audio, or connect a Navidrome or Emby server. |
+| Lyrics | Find word-timed lyrics and translations automatically. If the match is wrong, choose another result or import a lyric file. |
+| Listen together | Invite a friend through NetEase to share a queue and change tracks in sync. |
+
+## Download and setup
 
 1. Download the APK from the release page and install it on **Android 8.0 or later**. To upgrade in place, both versions must use the same signing key.
 2. Switch between NetEase and QQ Music at the top left of the home screen. For QQ Music, sign in with a phone number or scan a QR code with QQ or QQ Music.
@@ -20,7 +40,7 @@ A native Android client for [CurrentMusic](https://github.com/backrooms-yrc/Curr
 
 ## Build from source
 
-The interface uses Kotlin, Jetpack Compose, and COUI. To build, use JDK 21, Android SDK Platform 37.0, Build Tools 35.0.0, NDK 30.0.16248370, and CMake 4.1.2.
+CurrentMusicX is a native Android client for [CurrentMusic](https://github.com/backrooms-yrc/CurrentMusic), built with Kotlin, Jetpack Compose, and COUI. To build, use JDK 21, Android SDK Platform 37.0, Build Tools 35.0.0, NDK 30.0.16248370, and CMake 4.1.2.
 
 ```bash
 ./gradlew :app:assembleDebug
