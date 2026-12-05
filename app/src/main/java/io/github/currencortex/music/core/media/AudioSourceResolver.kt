@@ -81,11 +81,10 @@ class AudioSourceResolver(private val cache: AudioCache, private val currentSess
         val key = candidate.key
         if (denied[key]?.request == candidate) return null
         val selected = cache.rememberedSourceKey(key)
-        // Match candidates still need the online selection check. Vivid and preview cache
-        // entries already identify the exact audio they belong to.
-        val reusable = selected?.takeIf {
-            it.startsWith("$key:match:vivid:") || it.startsWith("$key:preview:")
-        }
+        // Alternate matches still need the online selection check. Vivid entries identify the
+        // exact audio they belong to. Preview entries must also be checked online because account
+        // entitlement can change while the ticket and cache owner stay the same.
+        val reusable = selected?.takeIf { it.startsWith("$key:match:vivid:") }
         if (selected != null && reusable == null) return null
         if (reusable != null) {
             cache.completeSource(reusable)?.takeIf(accepts)?.takeUnless { it.matched }?.let {

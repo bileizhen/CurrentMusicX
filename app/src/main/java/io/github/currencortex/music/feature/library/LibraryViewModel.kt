@@ -159,7 +159,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                     val owner = container.qishui.audioIdentity
                     val result = appResult {
                         if (!container.qishui.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
-                        container.qishui.playlists().filter { it.nativeOwned && !it.nativeLiked }
+                        container.qishui.ownedPlaylists().filterNot { it.nativeLiked }
                     }
                     if (owner == container.qishui.audioIdentity && selectedSong.value == song) when (result) {
                         is AppResult.Success -> availablePlaylists.value = result.value

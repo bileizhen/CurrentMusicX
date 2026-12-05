@@ -737,9 +737,7 @@ class QishuiMusicRepository(
         return songs
     }
 
-    suspend fun playlists(offset: Int = 0, limit: Int = PAGE_SIZE): List<Playlist> {
-        val creds = requireCredentials()
-        val expectedRevision = revision
+    private suspend fun loadPlaylistEntries(creds: QishuiCredentials): List<QishuiCatalogEntry> {
         val entries = mutableListOf<QishuiCatalogEntry>()
         for ((path, field, owned) in listOf(
             Triple("/me/playlist/", "playlists", true),
@@ -771,10 +769,26 @@ class QishuiMusicRepository(
                 cursor = next
             }
         }
+        return entries.associateBy(QishuiCatalogEntry::id).values.toList()
+    }
+
+    suspend fun playlists(offset: Int = 0, limit: Int = PAGE_SIZE): List<Playlist> {
+        val creds = requireCredentials()
+        val expectedRevision = revision
+        val unique = loadPlaylistEntries(creds)
         requireRevision(expectedRevision)
-        val unique = entries.associateBy(QishuiCatalogEntry::id).values
         return unique.drop(offset.coerceAtLeast(0)).take(limit.coerceIn(1, PAGE_LIMIT)).map { entry ->
             QishuiParsing.playlist(entry).copy(nativeOwned = entry.isOwned, nativeLiked = entry.isLiked)
+        }
+    }
+
+    suspend fun ownedPlaylists(): List<Playlist> {
+        val creds = requireCredentials()
+        val expectedRevision = revision
+        val rows = loadPlaylistEntries(creds).filter { it.isOwned }
+        requireRevision(expectedRevision)
+        return rows.map { entry ->
+            QishuiParsing.playlist(entry).copy(nativeOwned = true, nativeLiked = entry.isLiked)
         }
     }
 
@@ -867,8 +881,8 @@ class QishuiMusicRepository(
         playlistTracks(id, ownerId, 0, limit).playlist ?: QishuiParsing.playlist(
             QishuiCatalogEntry(id = id, name = "汽水歌单"), emptyList())
 
-    suspend fun likedSongs(fresh: Boolean = false): List<Song> = likedLock.withLock {
-        if (!fresh) synchronized(this) { likedCache }?.let { return@withLock it }
+    private suspend fun loadLikedSongs(fresh: Boolean): List<Song> {
+        if (!fresh) synchronized(this) { likedCache }?.let { return it }
         val creds = requireCredentials()
         val expectedRevision = revision
         val liked = findLikedPlaylist(creds)
@@ -905,26 +919,29 @@ class QishuiMusicRepository(
         synchronized(this) { likedCache = songs }
         mutableLiked.value = ids
         mutableKnownLikes.value = ids
-        songs
+        return songs
     }
 
-    suspend fun refreshLiked(song: Song): Boolean {
-        if (!state.value.loggedIn) return false
-        val liked = likedSongs().any { it.qishui?.id == song.qishui?.id }
+    suspend fun likedSongs(fresh: Boolean = false): List<Song> =
+        likedLock.withLock { loadLikedSongs(fresh) }
+
+    suspend fun refreshLiked(song: Song): Boolean = likedLock.withLock {
+        if (!state.value.loggedIn) return@withLock false
+        val liked = loadLikedSongs(false).any { it.qishui?.id == song.qishui?.id }
         mutableKnownLikes.value += song.id
         if (liked) mutableLiked.value += song.id else mutableLiked.value -= song.id
-        return liked
+        liked
     }
 
-    suspend fun refreshLiked(songs: List<Song>) {
-        if (!state.value.loggedIn || songs.isEmpty()) return
-        val liked = likedSongs().mapNotNull { it.qishui?.id }.toSet()
+    suspend fun refreshLiked(songs: List<Song>) = likedLock.withLock {
+        if (!state.value.loggedIn || songs.isEmpty()) return@withLock
+        val liked = loadLikedSongs(false).mapNotNull { it.qishui?.id }.toSet()
         val wanted = songs.map(Song::id).toSet()
         mutableKnownLikes.value += wanted
         mutableLiked.value = (mutableLiked.value - wanted) + songs.filter { it.qishui?.id in liked }.map(Song::id)
     }
 
-    suspend fun setLiked(song: Song, liked: Boolean): Boolean {
+    suspend fun setLiked(song: Song, liked: Boolean): Boolean = likedLock.withLock {
         val creds = requireCredentials()
         val expectedRevision = revision
         val id = mediaId(song)
@@ -949,7 +966,7 @@ class QishuiMusicRepository(
         mutableKnownLikes.value += song.id
         if (liked) mutableLiked.value += song.id else mutableLiked.value -= song.id
         mutablePlaylistRevision.value++
-        return liked
+        liked
     }
 
     suspend fun toggleLiked(song: Song, desiredLiked: Boolean? = null): Boolean {
