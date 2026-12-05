@@ -4,6 +4,12 @@ import io.github.currencortex.music.data.qishui.QishuiMusicRepository
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.roaming.RoamingRepository
 
+internal fun qishuiRoamingPreference(code: String): String? = when (code) {
+    "FAMILIAR" -> "familiar"
+    "EXPLORE" -> "fresh"
+    else -> null
+}
+
 /** Qishui FM keeps the three car-protocol preferences and live scene modes returned by feed_modes. */
 class QishuiRoamingRepository(private val repository: QishuiMusicRepository) : RoamingRepository {
     override suspend fun catalog(): RoamingCatalog {
@@ -19,13 +25,9 @@ class QishuiRoamingRepository(private val repository: QishuiMusicRepository) : R
     }
 
     override suspend fun songs(choice: RoamingChoice, excluded: List<Long>): List<Song> {
-        val preference = when (choice.code) {
-            "FAMILIAR" -> "familiar"
-            else -> null
-        }
         return repository.personalFm(
             scene = choice.code.takeIf { choice.scene && it.matches(Regex("[0-9]{1,18}")) },
-            preference = preference,
+            preference = qishuiRoamingPreference(choice.code),
             queue = if (choice.code == "EXPLORE") "explore" else "fm",
             first = excluded.isEmpty(),
         ).filterNot { it.id in excluded }.distinctBy(Song::id)

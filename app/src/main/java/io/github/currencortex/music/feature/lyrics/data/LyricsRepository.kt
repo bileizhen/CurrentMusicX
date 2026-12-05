@@ -91,6 +91,10 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             issue(LyricsErrorCode.NETWORK_ERROR, "Automatic matching: ${e.javaClass.simpleName}")
             null
         }
+        fun cachedAutomaticMatch(): LyricsResult? = matchedCache?.read(song)?.let {
+            remember(it.timingAlignment?.applyTo(it.document) ?: it.document,
+                it.origin, it.document, it.timingAlignment)
+        }
         fun unavailable() = LyricsResult(error = localFailure ?: if (automaticFailed) "歌词暂时无法读取，请稍后重试" else "暂无歌词",
             issues = issues.toList())
         // Automatic selection is a fresh comparison on every load. A previous
@@ -104,10 +108,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             matchAutomatically()?.let { return@withLock it }
             // Matching compares providers afresh every load; only when it fails is the last
             // winner used, so an offline session still shows lyrics.
-            matchedCache?.read(song)?.let {
-                return@withLock remember(it.timingAlignment?.applyTo(it.document) ?: it.document,
-                    it.origin, it.document, it.timingAlignment)
-            }
+            cachedAutomaticMatch()?.let { return@withLock it }
         }
         memory[memoryKey]?.takeIf { keys.isNotEmpty() }?.let { entry ->
             val at = now()
@@ -148,7 +149,11 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         }
         // A failed default lookup may still have a reliable match on another platform.
         // Cache that document as a lookup result, separately from durable manual choices.
-        (if (automaticMatchAttempted) null else matchAutomatically()) ?: unavailable()
+        if (!automaticMatchAttempted) matchAutomatically()?.let { return@withLock it }
+        // Qishui checks native lyrics before automatic matching, so its offline fallback is
+        // reached here rather than through the early AUTO path above.
+        if (qishui && selected?.automatic == true) cachedAutomaticMatch()?.let { return@withLock it }
+        unavailable()
     }.let { result -> result.copy(document = result.document.withInlineTranslationBlocks(),
         sourceDocument = result.sourceDocument?.withInlineTranslationBlocks()) } }
 }

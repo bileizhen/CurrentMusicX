@@ -850,8 +850,14 @@ class QishuiMusicRepository(
             cursor = next
         }
         requireRevision(expectedRevision)
+        val currentUserId = currentCredentials()?.userId.orEmpty()
         val detail = collection?.let { entry ->
-            QishuiParsing.playlist(entry, songs).copy(nativeOwned = entry.isOwned, nativeLiked = entry.isLiked)
+            val ownerId = entry.ownerId.ifBlank { resolvedOwnerId }
+            val resolvedEntry = entry.copy(ownerId = ownerId)
+            QishuiParsing.playlist(resolvedEntry, songs).copy(
+                nativeOwned = resolvedEntry.isOwnedByAccount(currentUserId),
+                nativeLiked = entry.isLiked,
+            )
         }
         return QishuiPlaylistPage(detail, songs.distinctBy(Song::id), consumed,
             hasMore && songs.isNotEmpty())

@@ -58,6 +58,9 @@ data class QishuiCatalogEntry(
     val isLiked: Boolean = false,
 )
 
+fun QishuiCatalogEntry.isOwnedByAccount(accountId: String): Boolean =
+    isOwned || (accountId.isNotBlank() && ownerId == accountId)
+
 data class QishuiSearchPage(
     val songs: List<Song> = emptyList(),
     val entries: List<QishuiCatalogEntry> = emptyList(),
