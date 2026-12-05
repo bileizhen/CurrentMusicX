@@ -4,15 +4,35 @@
 
 # 流声音乐（CurrentMusicX）
 
+**在 Android 上听网易云、QQ 音乐和自己的曲库**
+
 **简体中文** · [English](README-en.md)
 
-[CurrentMusic](https://github.com/backrooms-yrc/CurrentMusic) 的原生 Android 客户端，支持网易云音乐、QQ 音乐和 Navidrome / Emby 自建曲库。听歌时可查看逐字歌词，也能邀请好友一起听。
+[![最新正式版](https://img.shields.io/github/v/release/bileizhen/CurrentMusicX?label=Release&style=flat-square&color=1677FF)](https://github.com/bileizhen/CurrentMusicX/releases/latest)
+![Android 8.0 及以上](https://img.shields.io/badge/Android-8.0%2B-247A54?style=flat-square)
 
-**[下载 Android 版](https://github.com/bileizhen/CurrentMusicX/releases/latest)** · [更新记录](https://github.com/bileizhen/CurrentMusicX/releases) · [反馈问题](https://github.com/bileizhen/CurrentMusicX/issues)
+**[下载 APK](https://github.com/bileizhen/CurrentMusicX/releases/latest)** · [更新记录](https://github.com/bileizhen/CurrentMusicX/releases) · [反馈问题](https://github.com/bileizhen/CurrentMusicX/issues)
 
 </div>
 
-## 开始使用
+## 界面预览
+
+<p align="center">
+  <a href=".github/img/home.jpg"><img src=".github/img/home.jpg" width="28%" alt="首页：每日推荐与底部迷你播放器"></a>
+  <a href=".github/img/player.jpg"><img src=".github/img/player.jpg" width="28%" alt="播放页：沉浸式封面和播放控件"></a>
+  <a href=".github/img/lyrics.jpg"><img src=".github/img/lyrics.jpg" width="28%" alt="歌词页：逐字高亮与中文翻译"></a>
+</p>
+<p align="center"><sub>首页 · 播放 · 歌词｜截自 1.3.1 版，点图可放大。</sub></p>
+
+## 主要功能
+
+| 功能 | 使用场景 |
+| --- | --- |
+| 音乐库 | 切换网易云和 QQ 音乐，扫描本地音乐，或连接 Navidrome / Emby。 |
+| 歌词 | 自动匹配逐字歌词和翻译；匹配不准时，可手动选词或导入歌词文件。 |
+| 一起听 | 通过网易云邀请好友，共享播放队列，同步切歌。 |
+
+## 下载与使用
 
 1. 从发布页下载 APK，在 **Android 8.0 或更高版本**上安装。覆盖升级需要新旧版本签名一致。
 2. 在首页左上角切换网易云或 QQ 音乐。QQ 音乐支持手机号登录，也可用 QQ 或 QQ 音乐扫码。
@@ -20,7 +40,7 @@
 
 ## 从源码构建
 
-界面使用 Kotlin、Jetpack Compose 和 COUI。构建需要 JDK 21、Android SDK Platform 37.0、Build Tools 35.0.0、NDK 30.0.16248370 和 CMake 4.1.2。
+流声音乐是 [CurrentMusic](https://github.com/backrooms-yrc/CurrentMusic) 的原生 Android 客户端，界面使用 Kotlin、Jetpack Compose 和 COUI。构建需要 JDK 21、Android SDK Platform 37.0、Build Tools 35.0.0、NDK 30.0.16248370 和 CMake 4.1.2。
 
 ```bash
 ./gradlew :app:assembleDebug
