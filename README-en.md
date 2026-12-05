@@ -4,7 +4,7 @@
 
 # CurrentMusicX (流声音乐)
 
-**Listen to NetEase Cloud Music, QQ Music, and your own library on Android**
+**Listen to NetEase Cloud Music, QQ Music, KuGou Music, and your own library on Android**
 
 [简体中文](README.md) · **English**
 
@@ -28,14 +28,14 @@
 
 | Feature | What you can do |
 | --- | --- |
-| Library | Switch between NetEase and QQ Music, scan local audio, or connect a Navidrome or Emby server. |
+| Library | Switch between NetEase Cloud Music, QQ Music, and KuGou Music, scan local audio, or connect a Navidrome or Emby server. |
 | Lyrics | Find word-timed lyrics and translations automatically. If the match is wrong, choose another result or import a lyric file. |
 | Listen together | Invite a friend through NetEase to share a queue and change tracks in sync. |
 
 ## Download and setup
 
 1. Download the APK from the release page and install it on **Android 8.0 or later**. To upgrade in place, both versions must use the same signing key.
-2. Switch between NetEase and QQ Music at the top left of the home screen. For QQ Music, sign in with a phone number or scan a QR code with QQ or QQ Music.
+2. Choose a music platform at the top left of the home screen. On KuGou Music, search for tracks and browse charts without signing in, or sign in to sync liked tracks and cloud playlists. For QQ Music, sign in with a phone number or scan a QR code with QQ or QQ Music.
 3. Choose audio and lyric sources separately under **Settings → Sources & Network**. To connect your own server, open **Self-hosted libraries** on that page and add Navidrome or Emby. Your library then appears under **Me → Music services**.
 
 ## Build from source
