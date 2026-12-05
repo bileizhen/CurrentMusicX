@@ -54,8 +54,15 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         }
         val keys = LyricsMatcher.candidates(song)
         val selected = selection?.invoke()
+        val platformLyricsProvider = song.musicSource in setOf(
+            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
+            io.github.currencortex.music.data.song.MusicSource.QISHUI,
+        )
         val qqMusic = song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC
+        val qishui = song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
         val selectedOrigin = if (qqMusic) LyricsOrigin("QQ 音乐", "qq_music", song.externalIds.qqMusicId.orEmpty())
+            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+                LyricsOrigin("汽水音乐", "qishui", song.externalIds.qishuiId.orEmpty())
             else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY)
             LyricsOrigin("Emby", "emby") else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
             LyricsOrigin("Navidrome", "navidrome") else selected?.origin
@@ -84,20 +91,24 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             issue(LyricsErrorCode.NETWORK_ERROR, "Automatic matching: ${e.javaClass.simpleName}")
             null
         }
+        fun cachedAutomaticMatch(): LyricsResult? = matchedCache?.read(song)?.let {
+            remember(it.timingAlignment?.applyTo(it.document) ?: it.document,
+                it.origin, it.document, it.timingAlignment)
+        }
         fun unavailable() = LyricsResult(error = localFailure ?: if (automaticFailed) "歌词暂时无法读取，请稍后重试" else "暂无歌词",
             issues = issues.toList())
         // Automatic selection is a fresh comparison on every load. A previous
         // provider/cache result must not take precedence over the current winner.
         // QQ still gets the direct provider fallback below when auto matching finds nothing.
-        if (selected?.automatic == true) {
+        // Qishui returns exact lyrics with the track. Try that first so the player does
+        // not wait for every cross-platform matcher before showing its native lyrics.
+        var automaticMatchAttempted = false
+        if (selected?.automatic == true && !qishui) {
+            automaticMatchAttempted = true
             matchAutomatically()?.let { return@withLock it }
             // Matching compares providers afresh every load; only when it fails is the last
             // winner used, so an offline session still shows lyrics.
-            matchedCache?.read(song)?.let {
-                return@withLock remember(it.timingAlignment?.applyTo(it.document) ?: it.document,
-                    it.origin, it.document, it.timingAlignment)
-            }
-            if (!qqMusic) return@withLock unavailable()
+            cachedAutomaticMatch()?.let { return@withLock it }
         }
         memory[memoryKey]?.takeIf { keys.isNotEmpty() }?.let { entry ->
             val at = now()
@@ -119,7 +130,8 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
                 try { cache.remove(key) } catch (e: Exception) { issue(LyricsErrorCode.PARSE_ERROR, "Cache removal: ${e.javaClass.simpleName}") }
             } catch (e: Exception) { issue(LyricsErrorCode.PARSE_ERROR, "Cache read: ${e.javaClass.simpleName}") }
         }
-        for (provider in if (qqMusic) listOf(ttml, fallback) else selected?.let { listOf(it.provider) } ?: listOf(ttml, fallback)) {
+        for (provider in if (platformLyricsProvider) listOf(ttml, fallback)
+            else selected?.let { listOf(it.provider) } ?: listOf(ttml, fallback)) {
             val result = try { provider.findLyrics(song) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { issue(LyricsErrorCode.NETWORK_ERROR, "Provider: ${e.javaClass.simpleName}"); continue }
@@ -137,7 +149,11 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         }
         // A failed default lookup may still have a reliable match on another platform.
         // Cache that document as a lookup result, separately from durable manual choices.
-        matchAutomatically() ?: unavailable()
+        if (!automaticMatchAttempted) matchAutomatically()?.let { return@withLock it }
+        // Qishui checks native lyrics before automatic matching, so its offline fallback is
+        // reached here rather than through the early AUTO path above.
+        if (qishui && selected?.automatic == true) cachedAutomaticMatch()?.let { return@withLock it }
+        unavailable()
     }.let { result -> result.copy(document = result.document.withInlineTranslationBlocks(),
         sourceDocument = result.sourceDocument?.withInlineTranslationBlocks()) } }
 }

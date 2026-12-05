@@ -28,6 +28,7 @@ import io.github.currencortex.music.feature.player.AudioQualitySheet
 import io.github.currencortex.music.feature.player.kugouAudioQualities
 import io.github.currencortex.music.feature.player.qqAudioQualities
 import io.github.currencortex.music.feature.player.qualityLabel
+import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.ui.component.AppleMusicLyricsControls
 import io.github.currencortex.music.ui.component.LyricsSizeSlider
 import io.github.currencortex.music.ui.component.LyricsStyleSelector
@@ -44,9 +45,11 @@ import kotlin.math.roundToInt
     val normalizationRuntime by vm.volumeNormalizationRuntime.collectAsStateWithLifecycle()
     val isQq = settings.musicPlatform == MusicPlatform.QQ_MUSIC
     val isKugou = settings.musicPlatform == MusicPlatform.KUGOU
+    val isQishui = settings.musicPlatform == MusicPlatform.QISHUI
     val qualitySource = when (settings.musicPlatform) {
         MusicPlatform.QQ_MUSIC -> MusicSource.QQ_MUSIC
         MusicPlatform.KUGOU -> MusicSource.KUGOU
+        MusicPlatform.QISHUI -> MusicSource.QISHUI
         MusicPlatform.NETEASE -> null
     }
     var mobileQualityOpen by rememberSaveable { mutableStateOf(false) }
@@ -269,14 +272,18 @@ import kotlin.math.roundToInt
             val sources by vm.lxSources.collectAsStateWithLifecycle()
             kugouAudioQualities(provider, sources)
         }
+        isQishui -> setOf(AudioQuality.STANDARD)
         else -> null
     }
     if (mobileQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource), vm::mobileQuality,
-        { mobileQualityOpen = false }, title = "移动网络播放音质", isQq = isQq, isKugou = isKugou, available = available)
+        { mobileQualityOpen = false }, title = "移动网络播放音质", isQq = isQq, isKugou = isKugou,
+        isQishui = isQishui, available = available)
     if (wirelessQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource, PlaybackNetworkKind.WIRELESS),
-        vm::wirelessQuality, { wirelessQualityOpen = false }, title = "无线网络播放音质", isQq = isQq, isKugou = isKugou, available = available)
+        vm::wirelessQuality, { wirelessQualityOpen = false }, title = "无线网络播放音质", isQq = isQq,
+        isKugou = isKugou, isQishui = isQishui, available = available)
     if (downloadQualityOpen) AudioQualitySheet(settings.downloadQualityFor(qualitySource), vm::downloadQuality,
-        { downloadQualityOpen = false }, title = "下载音质", isQq = isQq, isKugou = isKugou, available = available)
+        { downloadQualityOpen = false }, title = "下载音质", isQq = isQq, isKugou = isKugou,
+        isQishui = isQishui, available = available)
     SettingsDialog(
         show = appleLyricsOpen,
         title = "Apple Music 歌词",

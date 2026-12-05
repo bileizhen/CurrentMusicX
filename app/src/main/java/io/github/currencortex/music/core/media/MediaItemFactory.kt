@@ -28,14 +28,19 @@ object MediaItemFactory {
                 it.source.takeIf { value -> value.startsWith("lx:") }?.removePrefix("lx:")?.let { id -> putString("cm.lx.source", id) }
                 if (autoDolby) putBoolean("cm.audio.autoDolby", true)
                 if (autoVivid) putBoolean("cm.audio.autoVivid", true)
+                if (it.preview) {
+                    putBoolean("cm.audio.preview", true)
+                    putLong("cm.audio.preview.clipStartMs", it.clipStartMs)
+                }
             }
         }).setTitle(song.name).setArtist(song.artists).setAlbumTitle(song.album)
-            .setDurationMs(song.durationMs.takeIf { it > 0 })
+            .setDurationMs(source?.durationMs?.takeIf { it > 0 } ?: song.durationMs.takeIf { it > 0 })
             .setArtworkUri(song.cover.takeIf { it.isNotBlank() }?.let(Uri::parse)).build()).build()
 }
 
 internal val MediaItem.autoDolby: Boolean get() = mediaMetadata.extras?.getBoolean("cm.audio.autoDolby") == true
 internal val MediaItem.autoVivid: Boolean get() = mediaMetadata.extras?.getBoolean("cm.audio.autoVivid") == true
+internal val MediaItem.previewAudio: Boolean get() = mediaMetadata.extras?.getBoolean("cm.audio.preview") == true
 internal val MediaItem.lxSourceId: String? get() = mediaMetadata.extras?.getString("cm.lx.source")
 internal val MediaItem.loudnessSpec: TrackLoudnessSpec?
     get() = mediaMetadata.extras?.getString("cm.loudness.track")?.let {

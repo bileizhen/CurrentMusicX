@@ -35,6 +35,18 @@ class KugouRoamingSessionStore(private val store: StateFlow<io.github.currencort
     override val snapshot get() = store.value.let { RoamingSessionState(loggedIn = true, stale = false, revision = it.revision, ownerId = it.userId) }
 }
 
+class QishuiRoamingSessionStore(private val store: StateFlow<io.github.currencortex.music.data.qishui.QishuiAccountState>) : RoamingSessionStore {
+    override val ready = CompletableDeferred<Unit>().apply { complete(Unit) }
+    override val state = store.map {
+        RoamingSessionState(it.loggedIn, false, it.revision,
+            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.userId.takeIf(String::isNotBlank) ?: "guest"))
+    }
+    override val snapshot get() = store.value.let {
+        RoamingSessionState(it.loggedIn, false, it.revision,
+            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.userId.takeIf(String::isNotBlank) ?: "guest"))
+    }
+}
+
 data class RoamingState(val catalog: RoamingCatalog = RoamingCatalog.fallback, val catalogLoading: Boolean = false,
     val catalogError: String? = null, val choice: RoamingChoice = RoamingCatalog.fallback.modes.first(),
     val settings: RoamingSettings = RoamingSettings(), val active: Boolean = false,
@@ -63,6 +75,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     private var original: QueueSnapshot? = null
     private var waitingRevision: Long? = null
     private var failedChoice: RoamingChoice? = null
+    private var requestedChoice: Pair<String, Boolean>? = null
     private val seen = LinkedHashSet<Long>()
     init {
         scope.launch {
@@ -70,6 +83,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
             combine(sessions.state.map { it.revision }.distinctUntilChanged(), sourceIdentity) { revision, source -> revision to source }
                 .collectLatest {
                     stop(restore = false)
+                    requestedChoice = null
                     state.update { it.copy(ready = false) }
                     val uid = sessions.snapshot.ownerId
                     val saved = preferences.load(uid)
@@ -82,7 +96,8 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 player.state.map { it.mode }.distinctUntilChanged()) { queue, mode -> queue to mode }.collect { (queue, mode) ->
                 val current = station ?: return@collect
                 if (queue.first != current || mode != PlayerMode.LOCAL) { stop(restore = false); return@collect }
-                if (queue.third <= 1 && state.value.settings.preload && !state.value.loading && state.value.error == null) refill()
+                if (queue.third <= PREFETCH_REMAINING && state.value.settings.preload &&
+                    !state.value.loading && state.value.error == null) refill()
             }
         }
     }
@@ -98,14 +113,28 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 state.update { it.copy(catalogLoading = false) }; return@launch
             }
             when (result) {
-                is AppResult.Success -> state.update { old -> old.copy(catalog = result.value,
-                    choice = result.value.choices.find { it.key == old.choice.key }?.takeIf { old.active }
+                is AppResult.Success -> {
+                    val pending = requestedChoice
+                    val requested = pending?.let { (code, scene) ->
+                        result.value.choices.find { it.code == code && it.scene == scene }
+                    }
+                    if (requestedChoice == pending) requestedChoice = null
+                    state.update { old -> old.copy(catalog = result.value,
+                        choice = if (old.active) result.value.choices.find { it.key == old.choice.key } ?: old.choice else requested
                         ?: result.value.choices.find { it.key == old.settings.selection }
                         ?: result.value.modes.firstOrNull() ?: old.choice) }
+                }
                 is AppResult.Failure -> state.update { it.copy(catalogError = result.message) }
             }
             state.update { it.copy(catalogLoading = false) }
         }
+    }
+    fun requestChoice(code: String, scene: Boolean = false) {
+        requestedChoice = code to scene
+        if (!state.value.active) state.value.catalog.choices.find { it.code == code && it.scene == scene }
+            ?.let { choice -> state.update { it.copy(choice = choice) } }
+        if (state.value.catalogLoading) return
+        loadCatalog()
     }
     fun start(choice: RoamingChoice = state.value.choice) {
         if (!state.value.ready) return
@@ -209,5 +238,10 @@ class PersonalRoamingController(private val repository: RoamingRepository,
             } else player.queue.state.value = player.queue.state.value.copy(radioSession = null)
         }
         original = null; seen.clear()
+    }
+
+    private companion object {
+        // Keep enough queued tracks that a six-item recommendation batch does not look like a fixed playlist.
+        const val PREFETCH_REMAINING = 5
     }
 }

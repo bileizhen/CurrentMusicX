@@ -81,15 +81,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable fun MusicStyleCategories(state: StyleCatalogState, retry: () -> Unit, navigate: (String) -> Unit,
     loadCover: (Long) -> Unit, listHeader: Boolean = false,
-    routeFor: (MusicStyle) -> String = { "lib/style/${it.tagId}" }) {
+    routeFor: (MusicStyle) -> String = { "lib/style/${it.tagId}" },
+    title: String = "曲风分类", emptyText: String = "暂无曲风分类") {
     var expanded by rememberSaveable { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().testTag("style_categories"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (listHeader) io.github.currencortex.music.ui.component.nativeui.SettingsListHeader("曲风分类") {
+        if (listHeader) io.github.currencortex.music.ui.component.nativeui.SettingsListHeader(title) {
             if (state.styles.size > 6) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
                 { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
         }
         else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("曲风分类", Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             if (state.styles.size > 6) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
                 { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
         }
@@ -114,7 +115,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Text(it, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
             StyleAction("重试曲风分类", retry, Modifier.testTag("style_catalog_retry"), enabled = !state.loading)
         }
-        if (!state.loading && state.styles.isEmpty() && state.error == null) Text("暂无曲风分类")
+        if (!state.loading && state.styles.isEmpty() && state.error == null) Text(emptyText)
     }
 }
 

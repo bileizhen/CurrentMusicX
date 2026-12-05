@@ -32,29 +32,54 @@ data class ArtistUiState(val loading: Boolean = true, val artist: Artist? = null
 }
 
 /** Public artist data: separate biography and pagination failures never hide playable songs. */
-class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Boolean = false) : ViewModel() {
+class ArtistViewModel(
+    val container: AppContainer,
+    val id: Long,
+    val kugou: Boolean = false,
+    val qishuiId: String? = null,
+) : ViewModel() {
     val state = MutableStateFlow(ArtistUiState())
     private val tasks = mutableMapOf<String, Job>()
     private var generation = 0
     private var resetAlbums = true
     private var resetMvs = true
-    private val artistKey get() = id.toString()
+    val qishui: Boolean get() = !qishuiId.isNullOrBlank()
+    private val artistKey get() = qishuiId ?: id.toString()
 
     init { viewModelScope.launch {
         container.ready.await()
         combine(
             container.musicSettings.state.map { it.server },
             container.kugou.state.map { if (kugou) it.revision else 0L },
-        ) { server, rev -> server to rev }.distinctUntilChanged().collect {
+            container.qishui.state.map { if (qishui) it.revision else 0L },
+        ) { server, kugouRevision, qishuiRevision -> Triple(server, kugouRevision, qishuiRevision) }
+            .distinctUntilChanged().collect {
             state.value = ArtistUiState(); reload()
         }
     } }
 
-    private fun songKey(song: Song): String =
-        if (kugou) song.kugou?.hash?.ifBlank { song.id.toString() } ?: song.id.toString() else song.id.toString()
+    private fun songKey(song: Song): String = when {
+        qishui -> song.externalIds.qishuiId?.ifBlank { song.id.toString() } ?: song.id.toString()
+        kugou -> song.kugou?.hash?.ifBlank { song.id.toString() } ?: song.id.toString()
+        else -> song.id.toString()
+    }
 
     private fun failureMessage(result: AppResult.Failure): String =
-        if (kugou) result.message else result.kind.message
+        if (kugou || qishui) result.message else result.kind.message
+
+    private fun mapQishuiArtist(detail: io.github.currencortex.music.data.qishui.QishuiArtistDetail): Artist = Artist(
+        id = id,
+        name = detail.name,
+        cover = detail.cover,
+        description = detail.intro,
+        songs = detail.songs,
+        more = detail.hasMoreSongs,
+        albums = emptyList(),
+        briefDesc = detail.intro,
+        albumTotal = 0,
+        mvTotal = 0,
+        songTotal = detail.songCount,
+    )
 
     private fun mapKugouArtist(detail: io.github.currencortex.music.data.kugou.KugouArtistDetail): Artist = Artist(
         id = id,
@@ -77,8 +102,11 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
             songsError = null, albumsError = null) }
         tasks["main"] = viewModelScope.launch {
             when (val result = appResult {
-                if (kugou) container.kugou.artist(artistKey).let { it to mapKugouArtist(it) }
-                else null to container.libraryRepository.artist(id)
+                when {
+                    qishui -> null to mapQishuiArtist(container.qishui.artist(artistKey))
+                    kugou -> container.kugou.artist(artistKey).let { it to mapKugouArtist(it) }
+                    else -> null to container.libraryRepository.artist(id)
+                }
             }) {
                 is AppResult.Success -> if (epoch == generation) state.update { old ->
                     val (kugouDetail, artist) = result.value
@@ -94,9 +122,9 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
                 is AppResult.Failure -> if (epoch == generation) state.update { it.copy(loading = false, error = failureMessage(result)) }
             }
         }
-        if (kugou) {
-            loadKugouBioAndProfile()
-        } else {
+        if (qishui) return
+        if (kugou) loadKugouBioAndProfile()
+        else {
             loadBiography(fresh = true)
             loadProfile()
         }
@@ -139,6 +167,10 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
     }
 
     fun loadBiography(fresh: Boolean = true) {
+        if (qishui) {
+            state.update { it.copy(biographyLoading = false, biographyError = null) }
+            return
+        }
         if (kugou) {
             loadKugouBioAndProfile()
             return
@@ -160,8 +192,11 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
         state.update { it.copy(songsLoading = true, songsError = null) }
         tasks["songs"] = viewModelScope.launch {
             when (val result = appResult {
-                if (kugou) mapKugouArtist(container.kugou.artist(artistKey, before.songOffset))
-                else container.libraryRepository.artist(id, before.songOffset)
+                when {
+                    qishui -> mapQishuiArtist(container.qishui.artist(artistKey, before.songOffset))
+                    kugou -> mapKugouArtist(container.kugou.artist(artistKey, before.songOffset))
+                    else -> container.libraryRepository.artist(id, before.songOffset)
+                }
             }) {
                 is AppResult.Success -> if (epoch == generation) state.update {
                     val songs = (before.songs + result.value.songs).distinctBy(::songKey)
@@ -181,6 +216,7 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
         loadAlbums(reset = true)
     }
     private fun loadAlbums(reset: Boolean) {
+        if (qishui) return
         val before = state.value
         if (!reset && (before.albumsLoading || (!before.moreAlbums && before.albumsError == null))) return
         tasks["albums"]?.cancel()
@@ -205,6 +241,7 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
     }
     fun moreMvs() = loadMvs(reset = resetMvs)
     private fun loadMvs(reset: Boolean) {
+        if (qishui) return
         val before = state.value
         if (!reset && (before.mvsLoading || (!before.moreMvs && before.mvsError == null))) return
         tasks["mvs"]?.cancel()
@@ -229,6 +266,7 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
         }
     }
     fun loadSimilar() {
+        if (qishui) return
         tasks["similar"]?.cancel()
         val epoch = generation
         state.update { it.copy(similarLoading = true, similarError = null) }
@@ -253,6 +291,10 @@ class ArtistViewModel(val container: AppContainer, val id: Long, val kugou: Bool
         }
     }
     fun loadProfile() {
+        if (qishui) {
+            state.update { it.copy(profileLoading = false, profileError = null) }
+            return
+        }
         if (kugou) {
             loadKugouBioAndProfile()
             return

@@ -55,6 +55,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     container: AppContainer? = null, onEffects: (() -> Unit)? = null,
     isQq: Boolean = song?.musicSource == MusicSource.QQ_MUSIC,
     isKugou: Boolean = song?.musicSource == MusicSource.KUGOU,
+    isQishui: Boolean = song?.musicSource == MusicSource.QISHUI,
     available: Collection<AudioQuality>? = null) {
     var visible by remember { mutableStateOf(true) }
     var afterDismiss by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -70,14 +71,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             else -> null
         }
     }
-    val effectiveAvailable = when {
+    val effectiveAvailable = available ?: when {
         isQq -> songQualities ?: available ?: qqAudioQualities(container)
         isKugou -> songQualities ?: available ?: kugouAudioQualities(container)
+        isQishui -> setOf(AudioQuality.STANDARD)
         else -> null
     }
-    LaunchedEffect(effectiveAvailable, selected) {
-        if ((isQq || isKugou) && effectiveAvailable != null && selected != AudioQuality.AUTO && selected !in effectiveAvailable)
-            onSelect(AudioQuality.AUTO)
+    LaunchedEffect(effectiveAvailable, selected, isQq, isKugou, isQishui) {
+        if ((isQq || isKugou || isQishui) && effectiveAvailable != null && selected != AudioQuality.AUTO && selected !in effectiveAvailable)
+            onSelect(if (isQishui) AudioQuality.STANDARD else AudioQuality.AUTO)
     }
     MusicBottomSheet(show = visible, title = title,
         modifier = Modifier.testTag("audio_quality_sheet"),

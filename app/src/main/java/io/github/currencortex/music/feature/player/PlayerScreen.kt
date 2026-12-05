@@ -229,7 +229,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         onDialogActive(overlay != PlayerOverlay.NONE || queueGesture || sidePage.active || songNavigation.dialogActive)
     }
     LaunchedEffect(overlay) { if (overlay != PlayerOverlay.AI) vm.ai.close() }
-    LaunchedEffect(overlay, songActions.songId) { if (overlay == PlayerOverlay.COMMENTS) vm.loadComments() }
+    LaunchedEffect(overlay, songActions.songId) {
+        if (overlay == PlayerOverlay.COMMENTS) vm.loadComments()
+    }
     DisposableEffect(Unit) { onDispose { onDialogActive(false) } }
     val indication = LocalIndication.current
     var lyricsCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -446,6 +448,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         onBinding = { sidePage.close(); onAiNavigate(when {
                             vm.container.activePersonalRoamingIsKugou -> "kugou/account"
                             vm.container.activePersonalRoamingIsQq -> "qq/account"
+                            vm.container.activePersonalRoamingIsQishui -> "qishui/account"
                             else -> "user/binding"
                         }) },
                         onListening = { sidePage.close(); onAiNavigate("user/listening") },
@@ -703,18 +706,21 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 title = when (queue.current?.musicSource) {
                     io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐评论"
                     io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗评论"
+                    io.github.currencortex.music.data.song.MusicSource.QISHUI -> "汽水音乐评论"
                     else -> "网易云评论"
                 },
                 fallbackUser = when (queue.current?.musicSource) {
                     io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐用户"
                     io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗用户"
+                    io.github.currencortex.music.data.song.MusicSource.QISHUI -> "汽水音乐用户"
                     else -> "网易云用户"
-                })
+                }, readOnly = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
             PlayerOverlay.QUEUE -> Unit
             PlayerOverlay.ROAMING -> io.github.currencortex.music.feature.roaming.PersonalRoamingDialog(vm.container, dismiss) {
                 onAiNavigate(when {
                     vm.container.activePersonalRoamingIsKugou -> "kugou/account"
                     vm.container.activePersonalRoamingIsQq -> "qq/account"
+                    vm.container.activePersonalRoamingIsQishui -> "qishui/account"
                     else -> "user/binding"
                 })
             }
@@ -765,8 +771,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     ).ifEmpty { listOf("关闭") }.joinToString(" · "),
                     modifier = Modifier.testTag("open_player_immersion"),
                     onClick = { overlay = PlayerOverlay.IMMERSION })
-                MusicDestinationRow(if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
-                    queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) "猜你喜欢" else "私人漫游",
+                MusicDestinationRow(if (queue.current?.musicSource in setOf(
+                        io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
+                        io.github.currencortex.music.data.song.MusicSource.KUGOU,
+                        io.github.currencortex.music.data.song.MusicSource.QISHUI)) "猜你喜欢" else "私人漫游",
                     summary = if (roaming.active) roaming.choice.title else "推荐歌曲",
                     modifier = Modifier.testTag("open_player_roaming"), onClick = { overlay = PlayerOverlay.ROAMING })
                 if (onEqualizer != null) MusicDestinationRow("音效", onClick = { dismiss(); onEqualizer() },
@@ -782,7 +790,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     MusicDestinationRow("歌词管理", summary = "来源 · 在线匹配 · 单曲偏移 · 导入导出",
                         modifier = Modifier.testTag("open_lyrics_management"), onClick = { overlay = PlayerOverlay.LYRICS_MANAGEMENT })
                 if (onRoom != null && state.song?.privateLibrary != true &&
-                    state.song?.musicSource !in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC, io.github.currencortex.music.data.song.MusicSource.KUGOU)) MusicDestinationRow(if (state.mode == PlayerMode.ROOM) "房间控制" else "一起听", onClick = { dismiss(); onRoom() })
+                    state.song?.musicSource !in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
+                        io.github.currencortex.music.data.song.MusicSource.KUGOU,
+                        io.github.currencortex.music.data.song.MusicSource.QISHUI)) MusicDestinationRow(if (state.mode == PlayerMode.ROOM) "房间控制" else "一起听", onClick = { dismiss(); onRoom() })
                 }
             }
             PlayerOverlay.AI -> PlayerAiDialog(vm.ai, dismiss) { card ->

@@ -52,10 +52,13 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                 container.neteaseSessions.state.map { it.revision }.distinctUntilChanged(),
                 container.qqMusic.state.map { it.revision }.distinctUntilChanged(),
                 container.kugou.state.map { it.revision }.distinctUntilChanged(),
-            ) { _, _, _, _, _ -> Unit }.collectLatest { refreshPlatformLikes(clear = true) }
+            ) { _, _, _, _, _ -> Unit }
+                .combine(container.qishui.state.map { it.revision }.distinctUntilChanged()) { _, _ -> Unit }
+                .collectLatest { refreshPlatformLikes(clear = true) }
         }
         if (userId == null) viewModelScope.launch {
-            combine(container.neteaseSongActions.revision, container.qqMusic.likedState, container.kugou.likedState) { _, _, _ -> Unit }
+            combine(container.neteaseSongActions.revision, container.qqMusic.likedState,
+                container.kugou.likedState, container.qishui.likedState) { _, _, _, _ -> Unit }
                 .drop(1).collectLatest { refreshPlatformLikes() }
         }
         viewModelScope.launch {
@@ -110,6 +113,7 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
         val binding = container.bindingRepository.state.value?.let { "${it.bound}:${it.stale}:${it.profile?.uid}" }
         val qqRevision = container.qqMusic.state.value.revision
         val kugouRevision = container.kugou.state.value.revision
+        val qishuiRevision = container.qishui.state.value.revision
         val generation = ++platformLikesGeneration
         if (clear) platformLikedCount.value = null
         val result = appResult {
@@ -123,6 +127,10 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                     if (!container.kugou.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
                     container.kugou.likedSongCount()
                 }
+                MusicPlatform.QISHUI -> {
+                    if (!container.qishui.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
+                    container.qishui.likedSongs(fresh = true).size
+                }
             }
         }
         if (generation == platformLikesGeneration &&
@@ -130,7 +138,8 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
             accountId == container.accountRepository.state.value.account?.id &&
             binding == container.bindingRepository.state.value?.let { "${it.bound}:${it.stale}:${it.profile?.uid}" } &&
             qqRevision == container.qqMusic.state.value.revision &&
-            kugouRevision == container.kugou.state.value.revision) {
+            kugouRevision == container.kugou.state.value.revision &&
+            qishuiRevision == container.qishui.state.value.revision) {
             platformLikedCount.value = (result as? AppResult.Success)?.value
         }
     }

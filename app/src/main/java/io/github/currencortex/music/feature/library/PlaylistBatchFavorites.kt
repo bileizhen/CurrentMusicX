@@ -4,10 +4,10 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 
-internal fun favoriteSelectionKey(song: Song) = "${song.musicSource}:${song.id}:${song.video}"
+internal fun favoriteSelectionKey(song: Song) = "${song.musicSource}:${song.qishui?.id ?: song.id}:${song.video}"
 
 internal fun supportsBatchFavorite(song: Song) = !song.video && !song.privateLibrary &&
-    song.musicSource !in setOf(MusicSource.LOCAL, MusicSource.QQ_MUSIC, MusicSource.KUGOU)
+    song.musicSource !in setOf(MusicSource.LOCAL, MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI)
 
 internal fun playlistSupportsMultiSelect(route: String) = route.startsWith("lib/playlist/") ||
     route.startsWith("lib/ncmplaylist/") || route == "lib/likes"

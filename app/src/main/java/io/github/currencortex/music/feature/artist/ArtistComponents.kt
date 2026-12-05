@@ -52,7 +52,7 @@ private fun albumDate(album: Album): String = if (album.publishTime > 0)
 private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size > 0) "${album.size} 首" else "")
     .filter(String::isNotBlank).joinToString(" · ")
 
-@Composable internal fun ArtistHero(artist: Artist?, fans: ArtistFans?, onAbout: () -> Unit) {
+@Composable internal fun ArtistHero(artist: Artist?, fans: ArtistFans?, onAbout: (() -> Unit)?) {
     Box(Modifier.fillMaxWidth().height(288.dp).clip(RoundedCornerShape(28.dp)).testTag("artist_hero")) {
         if (artist == null) MusicPlaceholder(Modifier.matchParentSize()) else {
             MusicCover(artist.cover, Modifier.matchParentSize(), 900, cornerRadius = 28.dp)
@@ -62,13 +62,19 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
                     color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (artist.description.isNotBlank()) Text(artist.description, fontSize = 13.sp,
                     color = Color.White.copy(alpha = .8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${artist.songTotal} 首歌曲 · ${artist.albumTotal} 张专辑 · ${artist.mvTotal} 支 MV",
+                Text(listOfNotNull(
+                    "${artist.songTotal} 首歌曲",
+                    artist.albumTotal.takeIf { it > 0 }?.let { "$it 张专辑" },
+                    artist.mvTotal.takeIf { it > 0 }?.let { "$it 支 MV" },
+                ).joinToString(" · "),
                     fontSize = 12.sp, color = Color.White.copy(alpha = .85f))
                 fans?.let { Text("${artistCount(it.fans)} 粉丝", fontSize = 13.sp, color = Color.White.copy(alpha = .85f)) }
-                Text("艺人百科 ›", Modifier.clip(RoundedCornerShape(20.dp))
-                    .background(Color.White.copy(alpha = .16f)).clickable(role = Role.Button, onClick = onAbout)
-                    .testTag("artist_open_about").padding(horizontal = 16.dp, vertical = 12.dp),
-                    fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                onAbout?.let { openAbout ->
+                    Text("艺人百科 ›", Modifier.clip(RoundedCornerShape(20.dp))
+                        .background(Color.White.copy(alpha = .16f)).clickable(role = Role.Button, onClick = openAbout)
+                        .testTag("artist_open_about").padding(horizontal = 16.dp, vertical = 12.dp),
+                        fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                }
             }
         }
     }

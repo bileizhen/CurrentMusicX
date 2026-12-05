@@ -80,13 +80,15 @@ class AudioSourceResolver(private val cache: AudioCache, private val currentSess
     private fun completeAudio(candidate: AudioRequest, accepts: (AudioSource) -> Boolean = candidate::accepts): ResolvedAudio? {
         val key = candidate.key
         if (denied[key]?.request == candidate) return null
-        val selected = cache.matchedSourceKey(key)
-        val vivid = selected?.takeIf { it.startsWith("$key:match:vivid:") }
-        // Match candidates still need the online selection check. Vivid belongs to this same recording.
-        if (selected != null && vivid == null) return null
-        if (vivid != null) {
-            cache.completeSource(vivid)?.takeIf(accepts)?.takeUnless { it.matched }?.let {
-                return ResolvedAudio(it, vivid, refreshAfterMs = Long.MAX_VALUE)
+        val selected = cache.rememberedSourceKey(key)
+        // Alternate matches still need the online selection check. Vivid entries identify the
+        // exact audio they belong to. Preview entries must also be checked online because account
+        // entitlement can change while the ticket and cache owner stay the same.
+        val reusable = selected?.takeIf { it.startsWith("$key:match:vivid:") }
+        if (selected != null && reusable == null) return null
+        if (reusable != null) {
+            cache.completeSource(reusable)?.takeIf(accepts)?.takeUnless { it.matched }?.let {
+                return ResolvedAudio(it, reusable, refreshAfterMs = Long.MAX_VALUE)
             }
         }
         val audio = cache.completeSource(key)?.takeIf(accepts)?.takeUnless { it.matched } ?: return null
@@ -162,7 +164,7 @@ class AudioSourceResolver(private val cache: AudioCache, private val currentSess
                 val (cachedRequest, cachedAudio) = request.offlineAudio { candidate ->
                     val candidateKey = if (candidate == request) key else candidate.key
                     if (denied[candidateKey]?.request == candidate) return@offlineAudio null
-                    val matchedKey = cache.matchedSourceKey(candidateKey)
+                    val matchedKey = cache.rememberedSourceKey(candidateKey)
                     val matched = matchedKey?.let { mk ->
                         cache.completeSource(mk)?.takeIf(request::accepts)?.let { ResolvedAudio(it, mk) }
                     }
@@ -192,6 +194,7 @@ class AudioSourceResolver(private val cache: AudioCache, private val currentSess
 
 /** Keep alternate recordings and automatic Vivid bytes separate from the regular request. */
 internal fun sourceCacheKey(requestKey: String, source: AudioSource, autoVivid: Boolean = false): String = when {
+    source.preview -> "$requestKey:preview:${source.clipStartMs}"
     autoVivid -> "$requestKey:match:vivid:${source.md5.takeIf { it.matches(Regex("[a-fA-F0-9]{32}")) }.orEmpty()}"
     source.matched || source.source.startsWith("lx:") -> "$requestKey:match:${source.cacheIdentity}"
     else -> requestKey
