@@ -34,6 +34,7 @@ import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.profile.ProfileUser
 import io.github.currencortex.music.data.qishui.QishuiHomeSnapshot
 import io.github.currencortex.music.data.qishui.QishuiScene
+import io.github.currencortex.music.data.qishui.mergeQishuiRecent
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.home.DailyRecommendationHero
 import io.github.currencortex.music.feature.home.HomeLibraryShortcuts
@@ -113,6 +114,7 @@ fun QishuiHomeScreen(
     val account by container.accountRepository.state.collectAsStateWithLifecycle()
     val preferences by container.musicSettings.state.collectAsStateWithLifecycle()
     val qishuiAccount by container.qishui.state.collectAsStateWithLifecycle()
+    val recentRevision by container.qishuiRecent.revision.collectAsStateWithLifecycle()
     val avatarVersions by container.profileRepository.avatarVersions.collectAsStateWithLifecycle()
     val scales by container.profileRepository.scales.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -143,6 +145,10 @@ fun QishuiHomeScreen(
     var state by remember(initial) { mutableStateOf(initial.toState()) }
     var refresh by remember { mutableIntStateOf(0) }
     var loadedRevision by remember { mutableStateOf(qishuiAccount.revision) }
+    val localRecent = remember(qishuiAccount.userId, recentRevision) {
+        container.qishuiRecent.page(qishuiAccount.userId, limit = 100).songs
+    }
+    val recent = remember(state.recent, localRecent) { mergeQishuiRecent(localRecent, state.recent) }
 
     fun reload() {
         if (state.loading) return
@@ -195,7 +201,7 @@ fun QishuiHomeScreen(
     PreloadMusicCovers(state.recommended.take(12).map(Song::cover), 320)
     PreloadMusicCovers(state.scenes.take(8).map(QishuiScene::cover), 320)
     PreloadMusicCovers(state.playlists.take(8).map(Playlist::cover), 320)
-    PreloadMusicCovers(state.recent.take(8).map(Song::cover), 320)
+    PreloadMusicCovers(recent.take(8).map(Song::cover), 320)
 
     SettingsUiScope {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -238,7 +244,7 @@ fun QishuiHomeScreen(
                                 )
                             }
                             val nothingLoaded = state.recommended.isEmpty() && state.scenes.isEmpty() &&
-                                state.playlists.isEmpty() && state.recent.isEmpty()
+                                state.playlists.isEmpty() && recent.isEmpty()
                             if (state.errors.isNotEmpty() && !state.loading && nothingLoaded) item(key = "retry") {
                                 MusicTextAction("部分内容加载失败，重新加载", ::reload, enabled = !state.loading)
                             }
@@ -333,7 +339,6 @@ fun QishuiHomeScreen(
                                     EmptyHomeText(if (qishuiAccount.loggedIn) "把喜欢的汽水音乐收进自己的歌单" else "登录后查看自己的汽水音乐歌单")
                                 }
                             }
-                            val recent = state.recent
                             item(key = "recent-header") { HomeSectionHeader("最近播放", "全部") { navigate("qishui/recent") } }
                             if (state.loading && recent.isEmpty() && qishuiAccount.loggedIn) item(key = "recent-loading") {
                                 LoadingSongList(2)

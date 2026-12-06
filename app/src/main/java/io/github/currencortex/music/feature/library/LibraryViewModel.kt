@@ -8,6 +8,7 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.library.*
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.qishui.mergeQishuiRecent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.time.LocalDate
@@ -705,7 +706,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                             container.qishui.recent(limit = 100).songs
                         } catch (cancelled: CancellationException) { throw cancelled }
                         catch (_: Exception) { emptyList() }
-                        val songs = (local + remote).distinctBy(Song::id)
+                        val songs = mergeQishuiRecent(local, remote)
                         previous.copy(title = "最近播放", description = "汽水音乐最近听过的歌曲",
                             cover = songs.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty(),
                             songs = songs, more = false)

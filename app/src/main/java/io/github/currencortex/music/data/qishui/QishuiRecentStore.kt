@@ -45,3 +45,7 @@ class QishuiRecentStore(context: Context, suffix: String = "") {
 
     private companion object { const val MAX_ENTRIES = 200 }
 }
+
+/** Local playback wins for ordering while remote entries fill in history from other devices. */
+internal fun mergeQishuiRecent(local: List<Song>, remote: List<Song>): List<Song> =
+    (local + remote).distinctBy(Song::id)

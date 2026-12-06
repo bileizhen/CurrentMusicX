@@ -227,7 +227,7 @@ class QishuiClient(
     private suspend fun withPublicToken(block: suspend (String) -> JsonObject): JsonObject {
         suspend fun token(expired: String? = null): String = tokenLock.withLock {
             publicToken?.takeIf { it != expired }?.let { return@withLock it }
-            var last: ApiException? = null
+            var last: IOException? = null
             repeat(2) { attempt ->
                 try {
                     val root = request(tokenQuery(), null, emptyMap()).root
@@ -239,6 +239,11 @@ class QishuiClient(
                 } catch (error: ApiException) {
                     last = error
                     if (attempt != 0 || error.kind !in RETRYABLE_READ_ERRORS) throw error
+                } catch (error: QishuiRejected) {
+                    throw error
+                } catch (error: IOException) {
+                    last = error
+                    if (attempt != 0) throw error
                 }
             }
             throw last ?: api(ErrorKind.Network, "汽水读取令牌请求失败")
@@ -251,6 +256,8 @@ class QishuiClient(
                 current = token(current)
             } catch (error: ApiException) {
                 if (attempt != 0 || error.kind !in RETRYABLE_READ_ERRORS) throw error
+            } catch (error: IOException) {
+                if (attempt != 0) throw error
             }
         }
         throw api(ErrorKind.Unknown, "汽水读取请求失败")
@@ -274,7 +281,7 @@ class QishuiClient(
                     if (!continuation.isActive) return
                     log("[Qishui] Network failure path=${request.url.encodedPath} ${e.javaClass.simpleName}")
                     continuation.resumeWithException(
-                        if (call.isCanceled()) CancellationException() else api(ErrorKind.Network, "汽水服务暂时无法连接"))
+                        if (call.isCanceled()) CancellationException() else e)
                 }
 
                 override fun onResponse(call: Call, response: Response) {

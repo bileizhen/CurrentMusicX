@@ -54,7 +54,7 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                 container.kugou.state.map { it.revision }.distinctUntilChanged(),
             ) { _, _, _, _, _ -> Unit }
                 .combine(container.qishui.state.map { it.revision }.distinctUntilChanged()) { _, _ -> Unit }
-                .collectLatest { refreshPlatformLikes(clear = true) }
+                .collectLatest { refreshPlatformLikes(clear = true, fresh = true) }
         }
         if (userId == null) viewModelScope.launch {
             combine(container.neteaseSongActions.revision, container.qqMusic.likedState,
@@ -83,7 +83,10 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                 }
         }
     }
-    fun reload() { refresh.update { it + 1 } }
+    fun reload() {
+        refresh.update { it + 1 }
+        if (userId == null) viewModelScope.launch { refreshPlatformLikes(fresh = true) }
+    }
     suspend fun pollStats() {
         while (currentCoroutineContext().isActive) {
             refreshStats()
@@ -106,7 +109,7 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
             is AppResult.Failure -> Unit
         }
     }
-    private suspend fun refreshPlatformLikes(clear: Boolean = false) {
+    private suspend fun refreshPlatformLikes(clear: Boolean = false, fresh: Boolean = false) {
         if (userId != null) return
         val platform = container.musicSettings.state.value.musicPlatform
         val accountId = container.accountRepository.state.value.account?.id
@@ -129,7 +132,7 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                 }
                 MusicPlatform.QISHUI -> {
                     if (!container.qishui.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
-                    container.qishui.likedSongs(fresh = true).size
+                    container.qishui.likedSongs(fresh = fresh).size
                 }
             }
         }
