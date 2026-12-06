@@ -338,10 +338,11 @@ class QishuiMusicRepository(
             }
             throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水没有返回这首歌的播放信息")
         }
-        var refusedHost = false
-        fun trusted(raw: String): String? = validateMediaUrl(raw).also { if (it == null) refusedHost = true }
+        var rejectedAudioAddress = false
         val requested = audioQuality(quality)
         for (variant in listOf("full", "preview")) {
+            var refusedHost = false
+            fun trusted(raw: String): String? = validateMediaUrl(raw).also { if (it == null) refusedHost = true }
             val info = QishuiParsing.obj(QishuiParsing.obj(player[variant])["video_model_info"])
             if (info.isEmpty()) continue
             var skipped = false
@@ -391,8 +392,7 @@ class QishuiMusicRepository(
                 }
             }
             if (candidates.isEmpty()) {
-                if (skipped || refusedHost) throw ApiException(ErrorKind.AudioUnavailable,
-                    userMessage = "汽水只返回了受保护或不可信的音频地址")
+                if (skipped || refusedHost) rejectedAudioAddress = true
                 continue
             }
             val allowed = candidates.filter { audioRank(it.quality) <= audioRank(requested) }
@@ -424,6 +424,8 @@ class QishuiMusicRepository(
                 clipStartMs = previewStartMs.takeIf { variant == "preview" } ?: 0L,
             )
         }
+        if (rejectedAudioAddress) throw ApiException(ErrorKind.AudioUnavailable,
+            userMessage = "汽水只返回了受保护或不可信的音频地址")
         throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水没有提供可播放的明文音频")
     }
 
