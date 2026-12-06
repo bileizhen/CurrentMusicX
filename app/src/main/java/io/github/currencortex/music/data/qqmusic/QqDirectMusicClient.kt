@@ -1667,7 +1667,7 @@ class QqDirectMusicClient(
         val usedEvkey: Boolean = false,
     )
 
-    private enum class StreamProbeResult { Available, NotFound, Rejected, TransportError }
+    private enum class StreamProbeResult { Available, NotFound, Rejected, Inconclusive }
 
     private data class StreamProbeOutcome(val result: StreamProbeResult, val status: Int = 0)
 
@@ -1745,9 +1745,11 @@ class QqDirectMusicClient(
      * issued a URL, not that the encoding exists; a missing file answers 404 with a JSON body,
      * while a playable one answers 206 (or 200 when the CDN ignores `Range`).
      *
+     * Only a 2xx response confirms the node is healthy and eligible for [preferredStreamOrigin].
      * A 404 establishes that the encoding is absent so we advance to the next quality immediately;
-     * 403/other 4xx or transport errors may be edge-node rejections (common overseas), so callers
-     * can try alternate CDN origins before giving up.
+     * 403/other 4xx, 5xx, or transport errors allow trying alternate CDN origins, with 5xx and
+     * transport errors treated as [StreamProbeResult.Inconclusive] so a failing node can still be
+     * used as a best-effort last resort without polluting [preferredStreamOrigin].
      */
     private fun probeStream(url: String): StreamProbeOutcome {
         val call = streamProbe.newCall(Request.Builder().url(url)
@@ -1758,17 +1760,21 @@ class QqDirectMusicClient(
             call.timeout().timeout(6, TimeUnit.SECONDS)
             call.execute().use { response ->
                 when {
-                    response.isSuccessful || response.code !in 400..499 ->
+                    response.isSuccessful ->
                         StreamProbeOutcome(StreamProbeResult.Available, response.code)
                     response.code == 404 ->
                         StreamProbeOutcome(StreamProbeResult.NotFound, 404)
-                    else ->
+                    response.code in 400..499 ->
                         StreamProbeOutcome(StreamProbeResult.Rejected, response.code)
+                    else -> {
+                        log("QQ direct stream probe inconclusive (status=${response.code} host=${safeLogHost(url)})")
+                        StreamProbeOutcome(StreamProbeResult.Inconclusive, response.code)
+                    }
                 }
             }
         } catch (failure: IOException) {
             log("QQ direct stream probe error (host=${safeLogHost(url)}): ${failure.message.orEmpty().take(80)}")
-            StreamProbeOutcome(StreamProbeResult.TransportError, 0)
+            StreamProbeOutcome(StreamProbeResult.Inconclusive, 0)
         }
     }
 
@@ -1779,7 +1785,7 @@ class QqDirectMusicClient(
         credential: DirectCredential?,
     ): String? {
         val triedOrigins = mutableSetOf<String>()
-        var firstTransportFallback: String? = null
+        var firstInconclusiveFallback: String? = null
         var recoveredAfterFailure = false
         val relativePurl = if (rawPurl.startsWith("http://") || rawPurl.startsWith("https://")) {
             val outcome = probeStream(rawPurl)
@@ -1793,14 +1799,14 @@ class QqDirectMusicClient(
                     recoveredAfterFailure = true
                     log("QQ direct stream ${candidate.prefix} rejected (status=${outcome.status} host=${safeLogHost(rawPurl)})")
                 }
-                StreamProbeResult.TransportError -> {
+                StreamProbeResult.Inconclusive -> {
                     recoveredAfterFailure = true
-                    firstTransportFallback = rawPurl
+                    firstInconclusiveFallback = rawPurl
                 }
             }
             val parsed = rawPurl.toHttpUrlOrNull()
             if (parsed == null || !parsed.host.endsWith(".qq.com", ignoreCase = true)) {
-                return firstTransportFallback
+                return firstInconclusiveFallback
             }
             triedOrigins += "${parsed.scheme}://${parsed.host}/"
             parsed.encodedPath.trimStart('/') + parsed.encodedQuery?.let { "?$it" }.orEmpty()
@@ -1844,10 +1850,10 @@ class QqDirectMusicClient(
                         if (preferredStreamOrigin == origin) preferredStreamOrigin = null
                         log("QQ direct stream ${candidate.prefix} rejected (status=${outcome.status} host=${safeLogHost(url)})")
                     }
-                    StreamProbeResult.TransportError -> {
+                    StreamProbeResult.Inconclusive -> {
                         recoveredAfterFailure = true
                         if (preferredStreamOrigin == origin) preferredStreamOrigin = null
-                        if (firstTransportFallback == null) firstTransportFallback = url
+                        if (firstInconclusiveFallback == null) firstInconclusiveFallback = url
                     }
                 }
             }
@@ -1865,7 +1871,7 @@ class QqDirectMusicClient(
             if (dispatchNotFound) return null
         }
 
-        firstTransportFallback?.let { fallback ->
+        firstInconclusiveFallback?.let { fallback ->
             log("QQ direct stream ${candidate.prefix} probe fallback (host=${safeLogHost(fallback)})")
             return fallback
         }
