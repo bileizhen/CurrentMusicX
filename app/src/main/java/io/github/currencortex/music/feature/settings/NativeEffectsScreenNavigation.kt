@@ -23,6 +23,7 @@ import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
 
 private const val NETEASE_EFFECTS_PACKAGE = "netease_effects_package"
+private const val KUGOU_EFFECTS_PACKAGE = "kugou_effects_package"
 private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectKind.SPEAKER.name, SoundEffectKind.AI_MASTER.name)
 
 /** All master details stay inside Compose; returning preserves the gallery's exact scroll/pager state. */
@@ -84,6 +85,7 @@ private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectK
                 when (page) {
                     "adaptive_audio" -> AdaptiveAudioScreen(vm, ::leaveDetail)
                     NETEASE_EFFECTS_PACKAGE -> NeteaseEffectsPackageScreen(vm, ::leaveDetail)
+                    KUGOU_EFFECTS_PACKAGE -> KugouEffectsPackageScreen(vm, ::leaveDetail)
                     SoundEffectKind.MOOD.name -> MoodEffectsDetail(mood, song, playback.playing,
                         onBack = ::leaveDetail,
                         onToggle = { if (mood.requestedEnabled) vm.turnOff() else vm.originalMoodEnabled(true) },
@@ -109,7 +111,8 @@ private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectK
                     else -> SoundEffectsMainScreen(vm, onBack, onEqualizer,
                         onDetails = { kind -> vm.stopPreview(); route = kind.name },
                         onAdaptive = { vm.stopPreview(); route = "adaptive_audio" },
-                        onPackage = { vm.stopPreview(); route = NETEASE_EFFECTS_PACKAGE })
+                        onPackage = { vm.stopPreview(); route = NETEASE_EFFECTS_PACKAGE },
+                        onKugouPackage = { vm.stopPreview(); route = KUGOU_EFFECTS_PACKAGE })
                 }
             }
         }

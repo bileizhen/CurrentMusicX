@@ -287,6 +287,17 @@ user account data is bundled. Member functions require the current account's
 actual entitlement.
 
 
+## Kugou sound-effect interoperability resources
+
+The optional Kugou sound-effect package uses unmodified arm64 `libeffect0.so`,
+`libviper4android.so`, and `3d_output2.vpf` from Kugou Music 20.9.2, obtained
+either on demand or by importing from the user's APK/installation, with exact
+SHA-256 hashes pinned by the application. Kugou retains the rights to its
+binaries and preset parameters. These resources do not imply endorsement. Only
+strictly free official presets are exposed; no VIP, SVIP, or entitlement check
+bypass is included.
+
+
 ## Folia Monet lyric motion and transport fade (Android port)
 
 Copyright chthollyphile and Folia contributors. Source: https://github.com/chthollyphile/folia-major/tree/26c57f9b1b26b402a09e8943171a332215418ce6/src/components/visualizer/monet

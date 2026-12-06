@@ -34,4 +34,13 @@ if(ANDROID_ABI STREQUAL "arm64-v8a")
     target_link_options(currentmusic_netease_usb PRIVATE "-nostdlib++" "-Wl,-z,max-page-size=16384" "-Wl,--no-undefined")
     target_link_libraries(currentmusic_netease_usb PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/../jniLibs/arm64-v8a/libc++_shared.so" dl log)
+
+    add_library(currentmusic_kugou_bridge SHARED kugou_pcm_bridge.c)
+    set_target_properties(currentmusic_kugou_bridge PROPERTIES
+        C_STANDARD 11
+        C_STANDARD_REQUIRED ON
+        C_VISIBILITY_PRESET hidden)
+    target_link_libraries(currentmusic_kugou_bridge PRIVATE m log)
+    target_link_options(currentmusic_kugou_bridge PRIVATE
+        "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL" "-Wl,--no-undefined")
 endif()

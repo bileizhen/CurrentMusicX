@@ -94,7 +94,9 @@ class MusicService : MediaSessionService() {
         /** Set once the real length of the item this deck was handed has been examined. */
         var durationChecked: Boolean = false,
         var startPositionMs: Long = 0,
-        var startedPlayback: Boolean = false)
+        var startedPlayback: Boolean = false,
+        var kugouProcessed: KugouOriginalPreset? = null,
+        var kugouFailed: Pair<KugouOriginalPreset, String>? = null)
     private val playerSlots = mutableMapOf<ExoPlayer, PlayerSlot>()
     private val outputManager by lazy { getSystemService(android.media.AudioManager::class.java) }
     private val usbHostManager by lazy { getSystemService(android.hardware.usb.UsbManager::class.java) }
@@ -147,6 +149,7 @@ class MusicService : MediaSessionService() {
             if (container.adaptiveAudio.state.value.enabled) add("动态音频处理系统")
             if (container.smartTuning.effective.value.enabled) add("Android EQ / 智能调音")
             if (container.originalProcessingPreset.value != null) add("网易云原版 PCM 音效")
+            if (container.kugouProcessingPreset.value != null) add("酷狗原版 PCM 音效")
             if (container.originalAiMasterEffects.state.value.requestedEnabled) add("MNN / AI 调音")
             if (container.originalSpeakerEffects.state.value.requestedEnabled) add("网易云扬声器音效")
         }
@@ -156,6 +159,7 @@ class MusicService : MediaSessionService() {
             if (container.adaptiveAudioRuntime.value.processing) add("动态音频处理系统（PCM）")
             if (container.equalizer.state.value.active) add("Android EQ")
             if (playerSlots[player]?.originalProcessed != null) add("网易云原版 PCM 音效（已观察处理回调）")
+            if (playerSlots[player]?.kugouProcessed != null) add("酷狗原版 PCM 音效（已观察处理回调）")
         }
         container.audioDiagnostics.update { it.copy(requestedEffects = plan.requested, appliedEffects = applied, processingBypass = plan.reason) }
     }
@@ -455,9 +459,9 @@ class MusicService : MediaSessionService() {
                 wasExternal = external
             }
         }
-        scope.launch { combine(container.smartTuning.effective, container.originalProcessingPreset, container.originalSpeakerEffects.state,
-            container.originalEffectsReady) { settings, original, speaker, ready ->
-            if (original == null && !(ready && speaker.requestedEnabled)) settings else settings.copy(enabled = false)
+        scope.launch { combine(container.smartTuning.effective, container.originalProcessingPreset, container.kugouProcessingPreset,
+            container.originalSpeakerEffects.state, container.originalEffectsReady) { settings, original, kugou, speaker, ready ->
+            if (original == null && kugou == null && !(ready && speaker.requestedEnabled)) settings else settings.copy(enabled = false)
         }.combine(container.audioOutput.state) { settings, output ->
             if (output.mode != io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) settings.copy(enabled = false) else settings
         }.collect { settings ->
@@ -596,6 +600,7 @@ class MusicService : MediaSessionService() {
             val settings = container.smartTuning.effective.value
             configure(if (container.audioOutput.state.value.mode == io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK &&
                 container.originalProcessingPreset.value == null &&
+                container.kugouProcessingPreset.value == null &&
                 !(container.originalEffectsReady.value && container.originalSpeakerEffects.state.value.requestedEnabled)) settings
             else settings.copy(enabled = false))
         }
@@ -617,6 +622,25 @@ class MusicService : MediaSessionService() {
                     slot.originalFailed = null
                     if (::transitions.isInitialized && playerSlots[player] === slot)
                         acknowledgeOriginalProcessing(processedPreset)
+                }
+            } },
+            kugouPreset = { container.kugouProcessingPreset.value },
+            kugouFailure = { failedPreset, message -> scope.launch {
+                val slot = playerSlots.values.firstOrNull { it.meter === meter } ?: return@launch
+                if (failedPreset != null) {
+                    slot.kugouFailed = failedPreset to message
+                    if (slot.kugouProcessed == failedPreset) slot.kugouProcessed = null
+                    if (::transitions.isInitialized && playerSlots[player] === slot)
+                        reportKugouFailure(failedPreset, message)
+                }
+            } },
+            kugouProcessing = { processedPreset -> scope.launch {
+                val slot = playerSlots.values.firstOrNull { it.meter === meter }
+                if (slot != null) {
+                    slot.kugouProcessed = processedPreset
+                    slot.kugouFailed = null
+                    if (::transitions.isInitialized && playerSlots[player] === slot)
+                        acknowledgeKugouProcessing(processedPreset)
                 }
             } }, outputSampleRate = { container.audioOutput.state.value.sampleRate },
             outputSettings = { outputRouter.effective(container.audioOutput.state.value) }, outputStatus = { if (primary()) reportOutput(it) },
@@ -761,6 +785,15 @@ class MusicService : MediaSessionService() {
             container.originalSoundEffects.selection.value === preset -> container.originalSoundEffects.reportFailure(message)
         }
     }
+    private fun acknowledgeKugouProcessing(preset: KugouOriginalPreset) {
+        if (container.kugouProcessingPreset.value != preset) return
+        container.kugouSoundEffects.reportProcessing(preset.effect.id)
+        updateEffectDiagnostics()
+    }
+    private fun reportKugouFailure(preset: KugouOriginalPreset, message: String) {
+        if (container.kugouProcessingPreset.value != preset) return
+        container.kugouSoundEffects.reportFailure(message)
+    }
     private fun transitionOffer(): TransitionOffer? {
         val state = container.playerController.state.value
         val from = container.playbackQueue.state.value.current ?: return null
@@ -796,6 +829,8 @@ class MusicService : MediaSessionService() {
             slot.originalFailed?.let { (preset, message) -> reportOriginalFailure(preset, message) }
             slot.originalProcessed?.let(::acknowledgeOriginalProcessing)
             container.volumeNormalizationRuntime.value = slot.lastLoudnessRuntime
+            slot.kugouFailed?.let { (preset, message) -> reportKugouFailure(preset, message) }
+            slot.kugouProcessed?.let(::acknowledgeKugouProcessing)
         }
         container.audioDiagnostics.update { it.copy(playing = incoming.isPlaying) }
         updateEffectDiagnostics()

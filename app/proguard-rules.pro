@@ -10,6 +10,7 @@
 -keep class com.netease.cloudmusic.media.audiofx.effects.AudioEffects { *; }
 -keep class com.netease.cloudmusic.core.mnn.MNNNetNative { *; }
 -keep class com.netease.cloudmusic.core.mnn.MNNTensorInfo { *; }
+-keep class com.kugou.common.player.kugouplayer.effect.EffectInstanceCreator { *; }
 
 # WebView calls these named Java members from bundled page/recognition JavaScript.
 -keepclassmembers class * {

@@ -3,6 +3,7 @@ package io.github.currencortex.music.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.data.effects.KugouSoundEffect
 import io.github.currencortex.music.data.effects.NeteaseSoundEffect
 import io.github.currencortex.music.data.effects.NativeEffectTile
 import io.github.currencortex.music.data.effects.parseNativeEffectsPage
@@ -27,9 +28,9 @@ data class SoundCatalogState(val loading: Boolean = true, val items: List<Neteas
     val error: String? = null)
 data class NativeEffectsPageState(val loading: Boolean = true, val banner: List<NativeEffectTile> = emptyList(),
     val featured: List<NativeEffectTile> = emptyList(), val error: String? = null)
-enum class SoundEffectKind { AI_MASTER, SPEAKER, MOOD, SMART, ORIGINAL, LOCAL_SMART, MANUAL }
+enum class SoundEffectKind { AI_MASTER, SPEAKER, MOOD, SMART, ORIGINAL, KUGOU, LOCAL_SMART, MANUAL }
 data class SoundEffectSelection(val kind: SoundEffectKind = SoundEffectKind.MOOD,
-    val name: String = "AI 情绪调音师", val id: Long? = null)
+    val name: String = "AI 情绪调音师", val id: Long? = null, val kugouId: String? = null)
 
 class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
     internal val originalPageApi by lazy { OriginalEffectsPageApi(container, this) }
@@ -76,6 +77,9 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
     internal val originalEffectsEngineReady = container.originalEffectsEngineReady
     internal val originalImport = container.originalEffectsInstall
     internal val originalEffectsReady = container.originalEffectsReady
+    val kugou = container.kugouSoundEffects.state
+    internal val kugouImport = container.kugouEffectsInstall
+    internal val kugouEffectsReady = container.kugouEffectsReady
     val updateSettings = container.updateSettings.state
     val catalog = MutableStateFlow(SoundCatalogState())
     val page = MutableStateFlow(NativeEffectsPageState())
@@ -96,7 +100,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            combine(originalMood, originalSmart, original, preferences, manual) { mood, smart, single, local, eq ->
+            val baseSelection = combine(originalMood, originalSmart, original, preferences, manual) { mood, smart, single, local, eq ->
                 when {
                     mood.requestedEnabled -> SoundEffectSelection()
                     smart.requestedEnabled -> SoundEffectSelection(SoundEffectKind.SMART, "网易云智能音效")
@@ -105,6 +109,16 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
                     local.smartEnabled -> SoundEffectSelection(SoundEffectKind.LOCAL_SMART, "本机智能调音")
                     eq.enabled -> SoundEffectSelection(SoundEffectKind.MANUAL, "均衡器 · ${eq.preset.label}")
                     else -> null
+                }
+            }
+            combine(baseSelection, kugou) { other, kugouState ->
+                when {
+                    kugouState.selectedId != null -> SoundEffectSelection(
+                        SoundEffectKind.KUGOU,
+                        kugouState.selectedName.orEmpty(),
+                        kugouId = kugouState.selectedId,
+                    )
+                    else -> other
                 }
             }.collect { if (!userSelected && it != null) lastSelection.value = it }
         }
@@ -261,6 +275,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
             container.originalSoundEffects.clear()
             container.originalSmartEffects.disable()
             container.originalMoodEffects.disable(); disableAdditional()
+            container.kugouSoundEffects.clear()
         }
         localRequest = viewModelScope.launch { container.soundEffectsSettings.setSmartEnabled(enabled) }
         if (enabled) notice("本机智能调音", 0, combine(preferences, runtime) { local, engine ->
@@ -290,6 +305,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         localRequest?.cancel()
         container.originalMoodEffects.disable(); disableAdditional()
         container.originalSmartEffects.disable()
+        container.kugouSoundEffects.clear()
         container.originalSoundEffects.retry()
     }
     fun originalSmartEnabled(enabled: Boolean) {
@@ -300,6 +316,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         if (enabled) {
             container.originalSoundEffects.clear()
             container.originalMoodEffects.disable(); disableAdditional()
+            container.kugouSoundEffects.clear()
         }
         container.originalSmartEffects.setEnabled(enabled)
         if (enabled) notice("网易云智能音效", 3, originalSmart.map {
@@ -311,6 +328,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         localRequest?.cancel()
         container.originalMoodEffects.disable(); disableAdditional()
         container.originalSoundEffects.clear()
+        container.kugouSoundEffects.clear()
         if (originalSmart.value.requestedEnabled) container.originalSmartEffects.refresh()
         else originalSmartEnabled(true)
     }
@@ -323,6 +341,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         if (enabled) {
             container.originalSoundEffects.clear()
             container.originalSmartEffects.disable()
+            container.kugouSoundEffects.clear()
         }
         container.originalMoodEffects.setEnabled(enabled)
         if (enabled) notice("AI 情绪调音师", 4, originalMood.map {
@@ -335,6 +354,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         localRequest?.cancel()
         container.originalSoundEffects.clear()
         container.originalSmartEffects.disable()
+        container.kugouSoundEffects.clear()
         if (originalMood.value.requestedEnabled) container.originalMoodEffects.refresh()
         else originalMoodEnabled(true)
     }
@@ -374,6 +394,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
             container.originalMoodEffects.disable()
             container.originalSmartEffects.disable()
             container.originalSoundEffects.clear()
+            container.kugouSoundEffects.clear()
         }
         container.originalAiMasterEffects.setEnabled(enabled)
         if (enabled) notice("AI 调音大师", 4, originalAiMaster.map {
@@ -388,6 +409,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
             container.originalMoodEffects.disable()
             container.originalSmartEffects.disable()
             container.originalSoundEffects.clear()
+            container.kugouSoundEffects.clear()
         }
         container.originalSpeakerEffects.setEnabled(enabled)
         if (enabled) notice("外放音效", 4, originalSpeaker.map {
@@ -407,6 +429,44 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         cancelTile()
         container.removeOriginalEffects()
     }
+    fun useKugou(effect: KugouSoundEffect) {
+        cancelTile()
+        userSelected = true
+        lastSelection.value = SoundEffectSelection(SoundEffectKind.KUGOU, effect.displayName, kugouId = effect.id)
+        localRequest?.cancel()
+        container.originalSoundEffects.clear()
+        container.originalSmartEffects.disable()
+        container.originalMoodEffects.disable()
+        disableAdditional()
+        container.kugouSoundEffects.select(effect)
+        notice(effect.displayName, 0, kugou.map { state ->
+            when {
+                state.error != null -> SoundEffectNoticeResult(SoundEffectNoticePhase.FAILED, state.error)
+                state.selectedId == effect.id -> SoundEffectNoticeResult(
+                    SoundEffectNoticePhase.READY,
+                    if (state.processing) "酷狗音效已生效" else "已开启，播放后生效",
+                )
+                state.unavailableReason != null -> SoundEffectNoticeResult(
+                    SoundEffectNoticePhase.FAILED,
+                    state.unavailableReason,
+                )
+                else -> null
+            }
+        })
+    }
+    fun clearKugou() {
+        clearFeedback()
+        cancelTile()
+        container.kugouSoundEffects.clear()
+    }
+    fun downloadKugouEffects() = container.downloadKugouEffects()
+    fun importKugou(uri: android.net.Uri) = container.importKugouApk(uri)
+    fun importInstalledKugou() = container.importInstalledKugou()
+    fun removeKugouEffects() {
+        clearFeedback()
+        cancelTile()
+        container.removeKugouEffects()
+    }
     fun useLocal(preset: EqualizerPreset) {
         cancelTile()
         userSelected = true
@@ -415,6 +475,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         container.originalMoodEffects.disable(); disableAdditional()
         container.originalSmartEffects.disable()
         container.originalSoundEffects.clear()
+        container.kugouSoundEffects.clear()
         val selected = manual.value.copy(enabled = true, preset = preset, gains = preset.gains)
         container.smartTuning.previewManual(selected)
         container.equalizer.configure(selected)
@@ -436,6 +497,7 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         container.originalMoodEffects.disable(); disableAdditional()
         container.originalSmartEffects.disable()
         container.originalSoundEffects.clear()
+        container.kugouSoundEffects.clear()
         val disabled = manual.value.copy(enabled = false)
         container.smartTuning.previewManual(disabled)
         container.equalizer.configure(disabled)
@@ -453,12 +515,14 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
             SoundEffectKind.SMART -> originalSmartEnabled(true)
             SoundEffectKind.LOCAL_SMART -> smartEnabled(true)
             SoundEffectKind.ORIGINAL -> catalog.value.items.firstOrNull { it.id == lastSelection.value.id }?.let(::useOriginal)
+            SoundEffectKind.KUGOU -> lastSelection.value.kugouId?.let(KugouSoundEffect::byId)?.let(::useKugou)
             SoundEffectKind.MANUAL -> {
                 userSelected = true
                 localRequest?.cancel()
                 container.originalMoodEffects.disable(); disableAdditional()
                 container.originalSmartEffects.disable()
                 container.originalSoundEffects.clear()
+                container.kugouSoundEffects.clear()
                 val selected = manual.value.copy(enabled = true)
                 container.smartTuning.previewManual(selected)
                 container.equalizer.configure(selected)
