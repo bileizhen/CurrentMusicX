@@ -340,8 +340,15 @@ private fun QishuiPlaylistIndexScreen(
     var offset by remember(route) { mutableIntStateOf(0) }
     var error by remember(route) { mutableStateOf<String?>(null) }
     var reload by remember(route) { mutableIntStateOf(0) }
+    var pageRequestGeneration by remember(route) { mutableIntStateOf(0) }
 
     suspend fun loadPage(reset: Boolean, fresh: Boolean = false) {
+        if (reset) {
+            pageRequestGeneration++
+            loading = true
+            loadingMore = false
+        }
+        val requestGeneration = pageRequestGeneration
         if (!account.loggedIn) {
             playlists = emptyList()
             loading = false
@@ -352,9 +359,11 @@ private fun QishuiPlaylistIndexScreen(
             return
         }
         val requestedOffset = if (reset) 0 else offset
-        if (reset) loading = true else loadingMore = true
+        if (!reset) loadingMore = true
         error = null
-        when (val result = appResult { container.qishui.playlists(requestedOffset, QISHUI_PLAYLIST_PAGE, fresh) }) {
+        val result = appResult { container.qishui.playlists(requestedOffset, QISHUI_PLAYLIST_PAGE, fresh) }
+        if (requestGeneration != pageRequestGeneration) return
+        when (result) {
             is AppResult.Success -> {
                 val next = result.value.filterNot { it.nativeLiked }
                 playlists = if (reset) next else (playlists + next).distinctBy {
