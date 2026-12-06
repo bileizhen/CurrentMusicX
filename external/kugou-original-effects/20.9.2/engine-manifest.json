@@ -1,0 +1,26 @@
+{
+  "engineVersion": "Kugou 20.9.2",
+  "abi": "arm64-v8a",
+  "download": "optional",
+  "packagedRuntime": {
+    "name": "libc++_shared.so",
+    "sha256": "3e6d529147ffd66bd31fab85c8902b526abd1c06e43554ce64b97519e255e4b3"
+  },
+  "files": [
+    {
+      "name": "libeffect0.so",
+      "size": 2264088,
+      "sha256": "648b76c0d1b8ea4590f26674ee5f5ea251e83e199a9e7f46dbb73e153a6a60b4"
+    },
+    {
+      "name": "libviper4android.so",
+      "size": 891136,
+      "sha256": "de5f26c7f257bab6e4c525d1eb669a3cfd69a62ae3a036facd54c8bdc44feafc"
+    },
+    {
+      "name": "3d_output2.vpf",
+      "size": 814,
+      "sha256": "ef9cdd54bea9bee041c3272cde4c942e7cb502e790b68d7b9a83d0ffee2ae52f"
+    }
+  ]
+}
