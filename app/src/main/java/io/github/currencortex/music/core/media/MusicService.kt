@@ -738,7 +738,7 @@ class MusicService : MediaSessionService() {
                     loading = false, resolving = false, error = if (container.audioOutput.state.value.mode.rawPcm)
                         container.audioOutput.status.value else if (container.playbackQueue.state.value.current?.video == true)
                         "MV 播放失败，请重试或降低清晰度" else "音频播放失败，请重试或降低音质")
-                container.logger.warn("Player", "Playback failed code=${error.errorCode}")
+                container.logger.warn("Player", "Playback failed errorCode=${error.errorCode}")
                 if (container.playerController.state.value.mode == PlayerMode.ROOM) container.playerController.external?.failed()
             }
         })
