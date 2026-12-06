@@ -61,13 +61,17 @@ class QqDirectMusicClient(
         const val FALLBACK_QIMEI36 = "6c9d3cd110abca9b16311cee10001e717614"
         const val DEFAULT_GUID = "abcdef1234567890abcdef1234567890"
         const val STREAM_ORIGIN = "https://isure.stream.qqmusic.qq.com/"
+        const val DL_STREAM_ORIGIN = "https://dl.stream.qqmusic.qq.com/"
         val FALLBACK_STREAM_ORIGINS = listOf(
+            DL_STREAM_ORIGIN,
             "https://aqqmusic.tc.qq.com/",
             "https://ws.stream.qqmusic.qq.com/",
         )
         val DEFAULT_STREAM_ORIGINS = listOf(STREAM_ORIGIN) + FALLBACK_STREAM_ORIGINS
         const val CDN_DISPATCH_TTL_MS = 30 * 60 * 1000L
+        const val MAX_CDN_DISPATCH_ORIGINS = 2
         const val MAX_STREAM_ORIGINS_PER_CANDIDATE = 6
+        const val VKEY_NO_RIGHTS = 104003
         /** QQ refuses vkey batches with `msg` "<ip>;invalidq;" when the playback ticket is rejected. */
         const val VKEY_SESSION_REJECTED = 104009
         const val VKEY_REJECTED_MESSAGE = "QQ 音乐拒绝了当前网络或登录会话（104009），请重新扫码登录 QQ 音乐或切换网络后重试"
@@ -1566,10 +1570,11 @@ class QqDirectMusicClient(
         val candidates = QqMusicStreamQuality.candidates(requested, supportsDolby = true, supportsDtsX = true)
         var lastResult = 0L
         var rejected = false
-        val evkeyRetryCandidates = mutableListOf<QqMusicStreamQuality>()
+        var hadAddress = false
         for (candidate in candidates) {
-            val resolved = playbackFile(candidate.filename(mid, mediaMid), mid, credential)
-            lastResult = resolved.result
+            val filename = candidate.filename(mid, mediaMid)
+            val resolved = playbackFile(filename, mid, credential)
+            if (resolved.result != 0L || lastResult == 0L) lastResult = resolved.result
             if (resolved.url.isBlank()) {
                 log(
                     "QQ direct vkey ${candidate.prefix} empty " +
@@ -1578,56 +1583,31 @@ class QqDirectMusicClient(
                         "sip=${resolved.sipCount})",
                 )
                 if (resolved.rejected) { rejected = true; break }
-                if (!resolved.usedEvkey) evkeyRetryCandidates += candidate
                 continue
             }
-            val url = resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential)
-                ?: continue
-            return streamUrlResponse(candidate, requested, url, resolved.data)
-        }
-        if (!rejected && evkeyRetryCandidates.isNotEmpty()) {
-            val evkeyData = try {
-                evkeyBatch(evkeyRetryCandidates.map { it.filename(mid, mediaMid) }, mid, credential)
-            } catch (failure: ApiException) {
-                if (failure.kind == ErrorKind.Unauthorized) throw failure
-                if (failure.status == VKEY_SESSION_REJECTED) {
-                    rejected = true
-                    log("QQ direct evkey batch rejected")
-                } else {
-                    log("QQ direct evkey batch failed (status=${failure.status ?: 0})")
-                }
-                null
+            hadAddress = true
+            resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential)?.let { url ->
+                return streamUrlResponse(candidate, requested, url, resolved.data)
             }
-            if (evkeyData != null) {
-                val evkeyRetcode = evkeyData.firstLong("retcode")
-                if (evkeyRetcode.toInt() == VKEY_SESSION_REJECTED) rejected = true
-                val rows = evkeyData.array("midurlinfo").mapNotNull { it as? JsonObject }
-                val rowsByFilename = rows.mapNotNull { row ->
-                    row.firstText("filename").takeIf(String::isNotBlank)?.let { it to row }
-                }.toMap()
-                val sipCount = evkeyData.array("sip").size
-                for ((index, candidate) in evkeyRetryCandidates.withIndex()) {
-                    val filename = candidate.filename(mid, mediaMid)
-                    val row = rowsByFilename[filename] ?: rows.getOrNull(index)?.takeIf { rows.size == evkeyRetryCandidates.size }
-                    val rowResult = row?.firstLong("result") ?: evkeyRetcode
-                    lastResult = rowResult
-                    if (rowResult.toInt() == VKEY_SESSION_REJECTED) rejected = true
-                    val purl = row?.firstText("purl", "wifiurl", "flowurl").orEmpty()
-                    if (purl.isBlank()) {
-                        val subcode = row?.firstLong("subcode") ?: 0L
-                        val errtype = row?.firstText("errtype").orEmpty().ifBlank { "none" }
-                        log(
-                            "QQ direct evkey ${candidate.prefix} empty " +
-                                "(result=$rowResult retcode=$evkeyRetcode subcode=$subcode " +
-                                "errtype=$errtype sip=$sipCount)",
-                        )
-                        continue
+            if (!resolved.usedEvkey) {
+                val evkeyResolved = evkeyPlaybackFile(filename, mid, credential)
+                if (evkeyResolved.result != 0L && lastResult == 0L) lastResult = evkeyResolved.result
+                if (evkeyResolved.url.isNotBlank()) {
+                    hadAddress = true
+                    resolvePlayableStreamUrl(candidate, evkeyResolved.url, evkeyResolved.data, credential)?.let { url ->
+                        return streamUrlResponse(candidate, requested, url, evkeyResolved.data)
                     }
-                    val url = resolvePlayableStreamUrl(candidate, purl, evkeyData, credential)
-                        ?: continue
-                    return streamUrlResponse(candidate, requested, url, evkeyData)
+                } else {
+                    log(
+                        "QQ direct evkey ${candidate.prefix} empty " +
+                            "(result=${evkeyResolved.result} retcode=${evkeyResolved.retcode} " +
+                            "subcode=${evkeyResolved.subcode} errtype=${evkeyResolved.errtype.ifBlank { "none" }} " +
+                            "sip=${evkeyResolved.sipCount})",
+                    )
+                    if (evkeyResolved.rejected) { rejected = true; break }
                 }
             }
+            log("QQ direct stream ${candidate.prefix} unavailable")
         }
         // A rejected ticket fails for every quality, so it is reported as a session problem rather
         // than as "this song has no playable source". Server keeps the cached-audio fallback that a
@@ -1636,7 +1616,8 @@ class QqDirectMusicClient(
         throw ApiException(
             ErrorKind.AudioUnavailable,
             lastResult.toInt(),
-            "QQ 音乐未提供可播放音源，请检查登录状态、会员权限或地区限制",
+            if (hadAddress) "腾讯已返回播放地址，但音频节点拒绝访问或文件不存在；请导出日志排查节点连接"
+            else "腾讯未返回播放地址（返回码 $lastResult），请检查登录授权；该结果不能单独确定为地区限制",
         )
     }
 
@@ -1667,7 +1648,7 @@ class QqDirectMusicClient(
         val usedEvkey: Boolean = false,
     )
 
-    private enum class StreamProbeResult { Available, NotFound, Rejected, Inconclusive }
+    private enum class StreamProbeResult { Available, Rejected, Inconclusive }
 
     private data class StreamProbeOutcome(val result: StreamProbeResult, val status: Int = 0)
 
@@ -1690,25 +1671,27 @@ class QqDirectMusicClient(
     }
 
     private fun originString(url: HttpUrl): String =
-        url.toString().let { if (it.endsWith('/')) it else "$it/" }
+        url.newBuilder()
+            .encodedPath(url.encodedPath.trimEnd('/') + "/")
+            .query(null)
+            .fragment(null)
+            .build()
+            .toString()
 
-    private fun extractSipOrigins(data: JsonObject): List<String> {
-        val primary = linkedSetOf<String>()
-        val httpFallbacks = linkedSetOf<String>()
-        data.array("sip").forEach { item ->
-            val raw = (item as? JsonPrimitive)?.contentOrNull ?: return@forEach
-            val parsed = normalizeOriginUrl(raw) ?: return@forEach
-            when {
-                parsed.scheme == "https" -> primary += originString(parsed)
-                parsed.host.endsWith(".qq.com", ignoreCase = true) -> {
-                    primary += originString(parsed.newBuilder().scheme("https").build())
-                    httpFallbacks += originString(parsed)
-                }
-                else -> primary += originString(parsed)
-            }
-        }
-        return (primary + httpFallbacks).toList()
+    private fun buildStreamUrl(origin: String, relativePurl: String): String? {
+        val parsed = normalizeOriginUrl(origin) ?: return null
+        return parsed.newBuilder()
+            .encodedPath(parsed.encodedPath.trimEnd('/') + "/")
+            .build()
+            .resolve(relativePurl.trimStart('/'))
+            ?.toString()
     }
+
+    private fun extractSipOrigins(data: JsonObject): List<String> =
+        data.array("sip").mapNotNull { item ->
+            val raw = (item as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+            normalizeOriginUrl(raw)?.let(::originString)
+        }.distinct()
 
     private fun cdnDispatchOrigins(credential: DirectCredential?): List<String> {
         val cached = dispatchedStreamOrigins
@@ -1729,7 +1712,7 @@ class QqDirectMusicClient(
                 userAgent = "QQMusic 14090008(android 15)",
             )
         }.getOrElse {
-            log("QQ direct CDN dispatch skipped: ${it.message.orEmpty().take(80)}")
+            log("QQ direct CDN dispatch skipped: ${it.javaClass.simpleName}")
             return emptyList()
         }
         val origins = extractSipOrigins(data)
@@ -1746,10 +1729,10 @@ class QqDirectMusicClient(
      * while a playable one answers 206 (or 200 when the CDN ignores `Range`).
      *
      * Only a 2xx response confirms the node is healthy and eligible for [preferredStreamOrigin].
-     * A 404 establishes that the encoding is absent so we advance to the next quality immediately;
-     * 403/other 4xx, 5xx, or transport errors allow trying alternate CDN origins, with 5xx and
-     * transport errors treated as [StreamProbeResult.Inconclusive] so a failing node can still be
-     * used as a best-effort last resort without polluting [preferredStreamOrigin].
+     * Any 4xx (including 403 and 404) is treated as [StreamProbeResult.Rejected] so alternate CDN
+     * origins can still be tried, while 5xx and transport errors are treated as
+     * [StreamProbeResult.Inconclusive] so a failing node can still be used as a best-effort last
+     * resort without polluting [preferredStreamOrigin].
      */
     private fun probeStream(url: String): StreamProbeOutcome {
         val call = streamProbe.newCall(Request.Builder().url(url)
@@ -1759,21 +1742,19 @@ class QqDirectMusicClient(
         return try {
             call.timeout().timeout(6, TimeUnit.SECONDS)
             call.execute().use { response ->
+                log("QQ direct CDN host=${safeLogHost(url)} HTTP ${response.code}")
                 when {
                     response.isSuccessful ->
                         StreamProbeOutcome(StreamProbeResult.Available, response.code)
-                    response.code == 404 ->
-                        StreamProbeOutcome(StreamProbeResult.NotFound, 404)
                     response.code in 400..499 ->
                         StreamProbeOutcome(StreamProbeResult.Rejected, response.code)
-                    else -> {
-                        log("QQ direct stream probe inconclusive (status=${response.code} host=${safeLogHost(url)})")
+                    else ->
                         StreamProbeOutcome(StreamProbeResult.Inconclusive, response.code)
-                    }
                 }
             }
         } catch (failure: IOException) {
-            log("QQ direct stream probe error (host=${safeLogHost(url)}): ${failure.message.orEmpty().take(80)}")
+            // Do not log the exception text: it may contain the signed URL or ticket.
+            log("QQ direct CDN host=${safeLogHost(url)} network failure=${failure.javaClass.simpleName}")
             StreamProbeOutcome(StreamProbeResult.Inconclusive, 0)
         }
     }
@@ -1791,10 +1772,6 @@ class QqDirectMusicClient(
             val outcome = probeStream(rawPurl)
             when (outcome.result) {
                 StreamProbeResult.Available -> return rawPurl
-                StreamProbeResult.NotFound -> {
-                    log("QQ direct stream ${candidate.prefix} unavailable (status=404 host=${safeLogHost(rawPurl)})")
-                    return null
-                }
                 StreamProbeResult.Rejected -> {
                     recoveredAfterFailure = true
                     log("QQ direct stream ${candidate.prefix} rejected (status=${outcome.status} host=${safeLogHost(rawPurl)})")
@@ -1820,18 +1797,21 @@ class QqDirectMusicClient(
             preferredStreamOrigin?.takeIf { it !in triedOrigins }?.let(::add)
             responseSipOrigins.filter { it !in triedOrigins }.forEach(::add)
             if (responseSipOrigins.isEmpty()) {
-                cdnDispatchOrigins(credential).filter { it !in triedOrigins }.forEach(::add)
+                cdnDispatchOrigins(credential)
+                    .filter { it !in triedOrigins }
+                    .take(MAX_CDN_DISPATCH_ORIGINS)
+                    .forEach(::add)
             }
             normalizedDefaults.filter { it !in triedOrigins }.forEach(::add)
         }
 
         var probesUsed = 0
-        fun probeOriginList(origins: Iterable<String>): Pair<String?, Boolean> {
+        fun probeOriginList(origins: Iterable<String>): String? {
             for (origin in origins) {
                 if (probesUsed >= MAX_STREAM_ORIGINS_PER_CANDIDATE) break
                 if (!triedOrigins.add(origin)) continue
+                val url = buildStreamUrl(origin, relativePurl) ?: continue
                 probesUsed++
-                val url = origin + relativePurl
                 val outcome = probeStream(url)
                 when (outcome.result) {
                     StreamProbeResult.Available -> {
@@ -1839,11 +1819,7 @@ class QqDirectMusicClient(
                         if (recoveredAfterFailure) {
                             log("QQ direct stream ${candidate.prefix} recovered (host=${safeLogHost(url)})")
                         }
-                        return url to false
-                    }
-                    StreamProbeResult.NotFound -> {
-                        log("QQ direct stream ${candidate.prefix} unavailable (status=404 host=${safeLogHost(url)})")
-                        return null to true
+                        return url
                     }
                     StreamProbeResult.Rejected -> {
                         recoveredAfterFailure = true
@@ -1857,18 +1833,16 @@ class QqDirectMusicClient(
                     }
                 }
             }
-            return null to false
+            return null
         }
 
-        val (resolvedPrimary, stopNotFound) = probeOriginList(primaryOrigins)
-        if (resolvedPrimary != null) return resolvedPrimary
-        if (stopNotFound) return null
+        probeOriginList(primaryOrigins)?.let { return it }
 
         if (responseSipOrigins.isNotEmpty() && probesUsed < MAX_STREAM_ORIGINS_PER_CANDIDATE) {
-            val dispatchOrigins = cdnDispatchOrigins(credential).filter { it !in triedOrigins }
-            val (resolvedDispatch, dispatchNotFound) = probeOriginList(dispatchOrigins)
-            if (resolvedDispatch != null) return resolvedDispatch
-            if (dispatchNotFound) return null
+            val dispatchOrigins = cdnDispatchOrigins(credential)
+                .filter { it !in triedOrigins }
+                .take(MAX_CDN_DISPATCH_ORIGINS)
+            probeOriginList(dispatchOrigins)?.let { return it }
         }
 
         firstInconclusiveFallback?.let { fallback ->
@@ -1880,13 +1854,15 @@ class QqDirectMusicClient(
 
     /**
      * One file's playback address. QQ answers `104009` (`msg` "<ip>;invalidq;") when it rejects the
-     * playback ticket, either as the batch code or per file in `midurlinfo`. Each rejected attempt
-     * falls through to the next route — the stable guid, a fresh guid, then the EVkey CGI, which
-     * accepts the same credential — and only a ticket every route refuses is reported as rejected.
+     * playback ticket, or `104003` when the standard VKey route denies the track or quality. Each
+     * non-playable attempt falls through to the EVkey web route (trying a fresh guid first only
+     * when `104009` rejected the ticket) so the same account's web authorization can resolve it.
      */
     private fun playbackFile(filename: String, mid: String, credential: DirectCredential?): PlaybackFile {
         var last = PlaybackFile("", 0L, JsonObject(emptyMap()), rejected = true)
+        var lastNonzeroResult = 0L
         for (route in 0..2) {
+            if (route == 1 && !last.rejected) continue
             val data = try {
                 when (route) {
                     0 -> vkeyBatch(filename, mid, credential, playbackGuid)
@@ -1894,48 +1870,68 @@ class QqDirectMusicClient(
                     else -> evkeyBatch(filename, mid, credential)
                 }
             } catch (failure: ApiException) {
-                if (failure.status != VKEY_SESSION_REJECTED) throw failure
-                log("QQ direct playback route $route rejected: ${failure.userMessage.orEmpty().take(120)}")
+                if (failure.status !in setOf(VKEY_NO_RIGHTS, VKEY_SESSION_REJECTED)) throw failure
+                lastNonzeroResult = failure.status.toLong()
+                last = PlaybackFile(
+                    url = "",
+                    result = lastNonzeroResult,
+                    data = JsonObject(emptyMap()),
+                    rejected = failure.status == VKEY_SESSION_REJECTED,
+                    retcode = lastNonzeroResult,
+                    usedEvkey = route == 2,
+                )
+                log("QQ direct playback route=$route refusal=${failure.status}")
                 continue
             }
-            val row = data.array("midurlinfo").firstOrNull() as? JsonObject
-            val retcode = data.firstLong("retcode")
-            val result = row?.firstLong("result") ?: retcode
-            val subcode = row?.firstLong("subcode") ?: 0L
-            val errtype = row?.firstText("errtype").orEmpty()
-            val sipCount = data.array("sip").size
-            val usedEvkey = route == 2
-            val purl = row?.firstText("purl", "wifiurl", "flowurl").orEmpty()
-            if (purl.isNotBlank()) {
-                return PlaybackFile(
-                    url = purl,
-                    result = result,
-                    data = data,
-                    retcode = retcode,
-                    subcode = subcode,
-                    errtype = errtype,
-                    sipCount = sipCount,
-                    usedEvkey = usedEvkey,
-                )
-            }
-            val rejected = result.toInt() == VKEY_SESSION_REJECTED ||
-                retcode.toInt() == VKEY_SESSION_REJECTED
-            last = PlaybackFile(
-                url = "",
-                result = result,
-                data = data,
-                rejected = rejected,
-                retcode = retcode,
-                subcode = subcode,
-                errtype = errtype,
-                sipCount = sipCount,
-                usedEvkey = usedEvkey,
-            )
-            // A file QQ refuses on its own (no rights, wrong media mid) will not change with another
-            // route; only a rejected ticket is worth retrying elsewhere.
-            if (!rejected) return last
+            val parsed = parsePlaybackFile(route, data, usedEvkey = route == 2)
+            if (parsed.url.isNotBlank()) return parsed
+            last = parsed
+            if (parsed.result != 0L) lastNonzeroResult = parsed.result
         }
-        return last
+        return if (last.result == 0L && lastNonzeroResult != 0L) last.copy(result = lastNonzeroResult) else last
+    }
+
+    private fun evkeyPlaybackFile(filename: String, mid: String, credential: DirectCredential?): PlaybackFile {
+        val data = try {
+            evkeyBatch(filename, mid, credential)
+        } catch (failure: ApiException) {
+            if (failure.status !in setOf(VKEY_NO_RIGHTS, VKEY_SESSION_REJECTED)) throw failure
+            val status = failure.status.toLong()
+            log("QQ direct playback route=2 refusal=${failure.status}")
+            return PlaybackFile(
+                url = "",
+                result = status,
+                data = JsonObject(emptyMap()),
+                rejected = failure.status == VKEY_SESSION_REJECTED,
+                retcode = status,
+                usedEvkey = true,
+            )
+        }
+        return parsePlaybackFile(route = 2, data = data, usedEvkey = true)
+    }
+
+    private fun parsePlaybackFile(route: Int, data: JsonObject, usedEvkey: Boolean): PlaybackFile {
+        val row = data.array("midurlinfo").firstOrNull() as? JsonObject
+        val retcode = data.firstLong("retcode")
+        val result = row?.firstLong("result") ?: retcode
+        val subcode = row?.firstLong("subcode") ?: 0L
+        val errtype = row?.firstText("errtype").orEmpty()
+        val sipCount = data.array("sip").size
+        val purl = row?.firstText("purl", "wifiurl", "flowurl").orEmpty()
+        log("QQ direct playback route=$route result=$result retcode=$retcode address=${purl.isNotBlank()} nodes=$sipCount")
+        val rejected = result.toInt() == VKEY_SESSION_REJECTED ||
+            retcode.toInt() == VKEY_SESSION_REJECTED
+        return PlaybackFile(
+            url = purl,
+            result = result,
+            data = data,
+            rejected = rejected,
+            retcode = retcode,
+            subcode = subcode,
+            errtype = errtype,
+            sipCount = sipCount,
+            usedEvkey = usedEvkey,
+        )
     }
 
     private fun vkeyBatch(filename: String, mid: String, credential: DirectCredential?, guid: String): JsonObject =
@@ -1954,14 +1950,11 @@ class QqDirectMusicClient(
      * Android client identity, so it builds its own comm instead of [playbackComm].
      */
     private fun evkeyBatch(filename: String, mid: String, credential: DirectCredential?): JsonObject =
-        evkeyBatch(listOf(filename), mid, credential)
-
-    private fun evkeyBatch(filenames: List<String>, mid: String, credential: DirectCredential?): JsonObject =
         cgi("music.vkey.GetEVkey", "CgiGetEVkey", buildJsonObject {
-            put("filename", buildJsonArray { filenames.forEach { add(JsonPrimitive(it)) } })
+            put("filename", buildJsonArray { add(JsonPrimitive(filename)) })
             put("guid", playbackGuid)
-            put("songmid", buildJsonArray { repeat(filenames.size) { add(JsonPrimitive(mid)) } })
-            put("songtype", buildJsonArray { repeat(filenames.size) { add(JsonPrimitive(0)) } })
+            put("songmid", buildJsonArray { add(JsonPrimitive(mid)) })
+            put("songtype", buildJsonArray { add(JsonPrimitive(0)) })
             put("uin", credential?.stringMusicId ?: "0")
             put("loginflag", 1)
             put("platform", "20")
