@@ -18,9 +18,29 @@
       "sha256": "de5f26c7f257bab6e4c525d1eb669a3cfd69a62ae3a036facd54c8bdc44feafc"
     },
     {
+      "name": "libvipercreativecore.so",
+      "size": 1184672,
+      "sha256": "97b979d5f810a19cab2cd7b4bbd8fad31adfe359c1341eeffc48ba05059db477"
+    },
+    {
       "name": "3d_output2.vpf",
       "size": 814,
       "sha256": "ef9cdd54bea9bee041c3272cde4c942e7cb502e790b68d7b9a83d0ffee2ae52f"
+    },
+    {
+      "name": "3d_spatial_lower.vpf",
+      "size": 814,
+      "sha256": "79e94303a5c77e68df52d200893737268539f0df4c96828dc9c15ea0106bd45e"
+    },
+    {
+      "name": "viper_blackdiamond.irs",
+      "size": 4034,
+      "sha256": "0260934cedd16b2ea95660dbc5f468714783f1a0a48e6d032bc187f8361ac5bd"
+    },
+    {
+      "name": "viper_blackdiamond_headset.irs",
+      "size": 9852,
+      "sha256": "f914c3adc2143b71428d8fbbc0933e6275205f7bd5aef3c5d1a41243a4dfdd28"
     }
   ]
 }
