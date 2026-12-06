@@ -83,9 +83,8 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
             val request = container.audioRequest(song, container.musicSettings.state.value
                 .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind))
             audioOwner = request
-            val clip = async { container.musicRepository.previewClip(song) }
             val resolved = container.audioSources.resolve(request)
-            val range = clip.await()
+            val range = container.musicRepository.previewClip(song, resolved.source)
             check(request == container.audioRequest(song, request.quality))
             val trackKey = io.github.currencortex.music.core.media.trackLoudnessKey(song, resolved.source)
             val cached = if (trackKey.isNotEmpty()) container.trackLoudnessStore.lookup(trackKey) else null

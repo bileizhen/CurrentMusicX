@@ -26,7 +26,10 @@ internal class QishuiPlaylistIndexCache(
     suspend fun get(
         revision: Long,
         load: suspend () -> List<QishuiCatalogEntry>,
-    ): List<QishuiCatalogEntry> = lock.withLock {
+        fresh: Boolean = false,
+    ): List<QishuiCatalogEntry> {
+        if (fresh) invalidate()
+        return lock.withLock {
         while (true) {
             val requestGeneration = synchronized(this) {
                 cachedEntries?.takeIf {
@@ -47,5 +50,6 @@ internal class QishuiPlaylistIndexCache(
             if (accepted) return@withLock entries
         }
         @Suppress("UNREACHABLE_CODE") emptyList()
+        }
     }
 }

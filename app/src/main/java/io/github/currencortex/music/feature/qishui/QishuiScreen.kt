@@ -341,7 +341,7 @@ private fun QishuiPlaylistIndexScreen(
     var error by remember(route) { mutableStateOf<String?>(null) }
     var reload by remember(route) { mutableIntStateOf(0) }
 
-    suspend fun loadPage(reset: Boolean) {
+    suspend fun loadPage(reset: Boolean, fresh: Boolean = false) {
         if (!account.loggedIn) {
             playlists = emptyList()
             loading = false
@@ -354,7 +354,7 @@ private fun QishuiPlaylistIndexScreen(
         val requestedOffset = if (reset) 0 else offset
         if (reset) loading = true else loadingMore = true
         error = null
-        when (val result = appResult { container.qishui.playlists(requestedOffset, QISHUI_PLAYLIST_PAGE) }) {
+        when (val result = appResult { container.qishui.playlists(requestedOffset, QISHUI_PLAYLIST_PAGE, fresh) }) {
             is AppResult.Success -> {
                 val next = result.value.filterNot { it.nativeLiked }
                 playlists = if (reset) next else (playlists + next).distinctBy {
@@ -373,7 +373,7 @@ private fun QishuiPlaylistIndexScreen(
     }
 
     LaunchedEffect(account.revision, playlistRevision, reload) {
-        loadPage(reset = true)
+        loadPage(reset = true, fresh = reload > 0)
     }
 
     PlaylistIndexBody(

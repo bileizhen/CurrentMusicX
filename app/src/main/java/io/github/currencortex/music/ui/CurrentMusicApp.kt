@@ -149,9 +149,10 @@ private fun isPlaylistRoute(route: String) = route == "lib/local" ||
         "kugou/daily", "kugou/new", "kugou/likes",
         "qishui/explore", "qishui/foryou", "qishui/likes", "qishui/recent")
 
-/** QQ and KuGou albums use the playlist artwork chrome but do not implement its shelf/ribbon overlays. */
+/** These detail screens do not implement the playlist shelf/ribbon overlays. */
 private fun supportsPlaylistOverlay(route: String) =
-    isPlaylistRoute(route) && !route.startsWith("qq/album/") && !route.startsWith("kugou/album/")
+    isPlaylistRoute(route) && !route.startsWith("qq/album/") && !route.startsWith("kugou/album/") &&
+        !route.startsWith("qishui/artist/")
 
 private val UnifiedMiniScrollClearance = 36.dp
 private const val ROOT = 0

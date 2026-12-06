@@ -46,7 +46,7 @@ class QishuiPlaybackFallbackTest {
         assertTrue("A response from a previous session must not restore a playback grant", cached.isEmpty())
     }
 
-    @Test fun stalePlaylistOwnerCannotBeWrittenAfterLogout() {
+    @Test fun stalePlaylistOwnerCannotBeWrittenAfterLogout() = runBlocking {
         val tokens = object : TokenStore {
             override fun read(): String? = null
             override fun write(token: String) {}

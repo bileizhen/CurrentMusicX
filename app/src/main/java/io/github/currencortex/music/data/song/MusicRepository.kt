@@ -21,7 +21,9 @@ class MusicRepository(private val api: ApiClient,
     private val qishui: io.github.currencortex.music.data.qishui.QishuiMusicRepository? = null,
     private val serverAudioSources: ServerAudioSources = ServerAudioSources(api)) {
     val insights = SongInsightsRepository(api)
-    suspend fun previewClip(song: Song): SongPreviewClip {
+    suspend fun previewClip(song: Song, source: AudioSource? = null): SongPreviewClip {
+        if (source?.preview == true) return songPreviewClip(emptyList(),
+            source.durationMs.takeIf { it > 0 } ?: source.expectedDurationMs)
         val id = NeteaseSongActionsRepository.songId(song)
         val segments = if (song.navidrome == null && id != null) {
             when (val response = appResult { insights.chorus(song) }) {

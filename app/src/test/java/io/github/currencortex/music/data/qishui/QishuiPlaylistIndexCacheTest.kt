@@ -5,6 +5,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class QishuiPlaylistIndexCacheTest {
+    @Test fun explicitRefreshLoadsANewSnapshotAndLaterPagesReuseIt() = runBlocking {
+        val cache = QishuiPlaylistIndexCache()
+        var loads = 0
+        val load = suspend {
+            loads++
+            listOf(QishuiCatalogEntry("$loads", "Playlist $loads"))
+        }
+        assertEquals("1", cache.get(7, load).single().id)
+        assertEquals("2", cache.get(7, load, fresh = true).single().id)
+        assertEquals("2", cache.get(7, load).single().id)
+        assertEquals(2, loads)
+    }
     @Test fun reusesTheWholeIndexForPagedReadsInTheSameSession() = runBlocking {
         val cache = QishuiPlaylistIndexCache()
         var loads = 0

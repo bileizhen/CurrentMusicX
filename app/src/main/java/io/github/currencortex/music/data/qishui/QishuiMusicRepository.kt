@@ -764,9 +764,10 @@ class QishuiMusicRepository(
     private suspend fun loadPlaylistEntries(
         creds: QishuiCredentials,
         expectedRevision: Long,
-    ): List<QishuiCatalogEntry> = playlistIndex.get(expectedRevision) {
+        fresh: Boolean = false,
+    ): List<QishuiCatalogEntry> = playlistIndex.get(expectedRevision, {
         loadPlaylistEntriesFromNetwork(creds, expectedRevision)
-    }
+    }, fresh)
 
     private suspend fun loadPlaylistEntriesFromNetwork(
         creds: QishuiCredentials,
@@ -807,9 +808,9 @@ class QishuiMusicRepository(
         return unique
     }
 
-    suspend fun playlists(offset: Int = 0, limit: Int = PAGE_SIZE): List<Playlist> {
+    suspend fun playlists(offset: Int = 0, limit: Int = PAGE_SIZE, fresh: Boolean = false): List<Playlist> {
         val (creds, expectedRevision) = requireAccountSnapshot()
-        val unique = loadPlaylistEntries(creds, expectedRevision)
+        val unique = loadPlaylistEntries(creds, expectedRevision, fresh)
         requireRevision(expectedRevision)
         return unique.drop(offset.coerceAtLeast(0)).take(limit.coerceIn(1, PAGE_LIMIT)).map { entry ->
             QishuiParsing.playlist(entry).copy(nativeOwned = entry.isOwned, nativeLiked = entry.isLiked)
