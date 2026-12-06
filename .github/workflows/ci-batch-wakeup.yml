@@ -2,6 +2,10 @@ name: Check pending CI release
 on:
   push:
     branches: [main]
+  # Reconcile even when GitHub loses or refuses a PR event. Avoid the top of the hour.
+  schedule:
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
   pull_request_target:
     # Retargeting away from main or converting the last blocking PR into
     # a draft must wake the pending batch even without a new main commit.
@@ -14,7 +18,7 @@ jobs:
   wake:
     if: >-
       github.repository == 'bileizhen/CurrentMusicX' &&
-      (github.event_name == 'push' ||
+      ((contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) && github.ref == 'refs/heads/main') ||
        (github.event.action == 'closed' && !github.event.pull_request.merged && github.event.pull_request.base.ref == 'main') ||
        (github.event.action == 'edited' && github.event.changes.base.ref.from == 'main' && github.event.pull_request.base.ref != 'main') ||
        (github.event.action == 'converted_to_draft' && github.event.pull_request.base.ref == 'main'))
@@ -38,21 +42,44 @@ jobs:
             const sha = (await github.rest.repos.getBranch({...context.repo, branch: 'main'})).data.commit.sha;
             const decision = await releaseDecision({github, context, sha});
             core.info(decision.reason);
+            await core.summary.addRaw(decision.reason).write();
             if (!decision.required) return;
 
             const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
               ...context.repo, workflow_id: 'android.yml', event: 'workflow_dispatch',
               branch: 'main', head_sha: sha, per_page: 100,
             });
-            for (const run of runs.filter(run => run.status !== 'completed')) {
-              // A run still checking scope may already have deferred to a PR that just closed.
-              const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRunAttempt, {
-                ...context.repo, run_id: run.id, attempt_number: run.run_attempt, per_page: 100,
-              });
-              if (jobs.some(job => job.name === 'build' && job.status === 'in_progress')) {
-                core.info(`Android CI is already building ${sha}`);
-                return;
-              }
+            // A scheduled check must not start another build while one is queued,
+            // checking scope, compiling, or requesting publication. If scope just
+            // deferred, the next reconciliation will recover it after completion.
+            if (runs.some(run => run.status !== 'completed')) {
+              core.info(`Android CI already active for ${sha}`);
+              return;
+            }
+            const publications = await github.paginate(github.rest.actions.listWorkflowRuns, {
+              ...context.repo, workflow_id: 'ci-distribution.yml',
+              branch: 'main', head_sha: sha, per_page: 100,
+            });
+            if (publications.some(run => run.status !== 'completed')) {
+              core.info(`CI publication already active for ${sha}`);
+              return;
+            }
+
+            // Allow explicit dispatches and real repository events to retry
+            // immediately; throttle persistent failures on scheduled checks.
+            const recentFailure = [...runs, ...publications].some(run =>
+              ['failure', 'startup_failure', 'timed_out', 'action_required'].includes(run.conclusion) &&
+              Date.now() - Date.parse(run.updated_at) < 60 * 60 * 1000);
+            if (context.eventName === 'schedule' && recentFailure) {
+              core.info('Recent CI failure; scheduled retries are limited to once per hour');
+              return;
+            }
+            // Re-evaluate after querying run state, since the PR queue or main
+            // may have changed while the controller was checking for duplicates.
+            const latest = await releaseDecision({github, context, sha});
+            if (!latest.required) {
+              core.info(latest.reason);
+              return;
             }
             await github.rest.actions.createWorkflowDispatch({
               ...context.repo, workflow_id: 'android.yml', ref: 'main', inputs: {batch_wakeup: 'true'},
