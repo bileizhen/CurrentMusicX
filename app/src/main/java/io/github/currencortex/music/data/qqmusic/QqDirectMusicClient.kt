@@ -1598,13 +1598,14 @@ class QqDirectMusicClient(
                         return streamUrlResponse(candidate, requested, url, evkeyResolved.data)
                     }
                 } else {
+                    // Standard UrlGetVkey already accepted the session for this candidate, so an
+                    // EVkey-only 104009 refusal must not abort remaining standard-route encodings.
                     log(
                         "QQ direct evkey ${candidate.prefix} empty " +
                             "(result=${evkeyResolved.result} retcode=${evkeyResolved.retcode} " +
                             "subcode=${evkeyResolved.subcode} errtype=${evkeyResolved.errtype.ifBlank { "none" }} " +
                             "sip=${evkeyResolved.sipCount})",
                     )
-                    if (evkeyResolved.rejected) { rejected = true; break }
                 }
             }
             log("QQ direct stream ${candidate.prefix} unavailable")
@@ -1868,10 +1869,11 @@ class QqDirectMusicClient(
      * when `104009` rejected the ticket) so the same account's web authorization can resolve it.
      */
     private fun playbackFile(filename: String, mid: String, credential: DirectCredential?): PlaybackFile {
-        var last = PlaybackFile("", 0L, JsonObject(emptyMap()), rejected = true)
+        var last = PlaybackFile("", 0L, JsonObject(emptyMap()), rejected = false)
         var lastNonzeroResult = 0L
+        var standardRejected = false
         for (route in 0..2) {
-            if (route == 1 && !last.rejected) continue
+            if (route == 1 && !standardRejected) continue
             val data = try {
                 when (route) {
                     0 -> vkeyBatch(filename, mid, credential, playbackGuid)
@@ -1883,13 +1885,15 @@ class QqDirectMusicClient(
                 if (route == 2) {
                     if (failure.kind == ErrorKind.Unauthorized) throw failure
                     if (isKnownRefusal) {
-                        lastNonzeroResult = failure.status.toLong()
+                        if (lastNonzeroResult == 0L || standardRejected) {
+                            lastNonzeroResult = failure.status.toLong()
+                        }
                         last = PlaybackFile(
                             url = "",
                             result = lastNonzeroResult,
                             data = JsonObject(emptyMap()),
-                            rejected = failure.status == VKEY_SESSION_REJECTED,
-                            retcode = lastNonzeroResult,
+                            rejected = standardRejected && failure.status == VKEY_SESSION_REJECTED,
+                            retcode = failure.status.toLong(),
                             usedEvkey = true,
                         )
                         log("QQ direct playback route=2 refusal=${failure.status}")
@@ -1902,12 +1906,13 @@ class QqDirectMusicClient(
                     continue
                 }
                 if (!isKnownRefusal) throw failure
+                standardRejected = failure.status == VKEY_SESSION_REJECTED
                 lastNonzeroResult = failure.status.toLong()
                 last = PlaybackFile(
                     url = "",
                     result = lastNonzeroResult,
                     data = JsonObject(emptyMap()),
-                    rejected = failure.status == VKEY_SESSION_REJECTED,
+                    rejected = standardRejected,
                     retcode = lastNonzeroResult,
                     usedEvkey = false,
                 )
@@ -1916,8 +1921,16 @@ class QqDirectMusicClient(
             }
             val parsed = parsePlaybackFile(route, data, usedEvkey = route == 2)
             if (parsed.url.isNotBlank()) return parsed
-            last = parsed
-            if (parsed.result != 0L) lastNonzeroResult = parsed.result
+            if (route < 2) {
+                standardRejected = parsed.rejected
+                last = parsed
+                if (parsed.result != 0L) lastNonzeroResult = parsed.result
+            } else {
+                last = parsed.copy(rejected = standardRejected && parsed.rejected)
+                if (parsed.result != 0L && (lastNonzeroResult == 0L || standardRejected)) {
+                    lastNonzeroResult = parsed.result
+                }
+            }
         }
         return if (last.result == 0L && lastNonzeroResult != 0L) last.copy(result = lastNonzeroResult) else last
     }
