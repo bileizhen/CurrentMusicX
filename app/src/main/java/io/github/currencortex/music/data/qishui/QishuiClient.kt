@@ -293,6 +293,7 @@ class QishuiClient(
                                     when (res.code) {
                                         401, 403 -> ErrorKind.Unauthorized
                                         429 -> ErrorKind.RateLimited
+                                        in 500..599 -> ErrorKind.Server
                                         else -> ErrorKind.Network
                                     }, "汽水请求失败（HTTP ${res.code}）", res.code)
                             }

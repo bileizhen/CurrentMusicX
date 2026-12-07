@@ -49,7 +49,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     var submitted by remember { mutableStateOf<String?>(null) }
     var settings by remember { mutableStateOf(false) }
     var preferences by remember { mutableStateOf(false) }
-    val choice = if (embedded) state.choice else state.catalog.choices.find { it.key == draftKey } ?: state.choice
+    val draft = if (embedded) null else state.catalog.choices.find { it.key == draftKey }
+    val shortcutUnavailable = draft == null && state.shortcut != null && state.pendingChoice == null
+    val choice = draft ?: state.pendingChoice ?: state.choice
     val qqMusic = station === container.qqMusicPersonalRoaming
     val kugou = station === container.kugouPersonalRoaming
     val qishui = station === container.qishuiPersonalRoaming
@@ -70,6 +72,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val bodyHeight = (LocalConfiguration.current.screenHeightDp * .48f).dp
     LaunchedEffect(Unit) { station.loadCatalog() }
     LaunchedEffect(account.revision) { draftKey = null; submitted = null }
+    LaunchedEffect(state.shortcut) { draftKey = null }
     LaunchedEffect(state.active, state.choice.key, state.loading, state.error) {
         if (submitted != null && state.active && !state.loading && state.error == null && submitted == state.choice.key) onDismiss()
         state.error?.let(container.errorNotices::show)
@@ -95,7 +98,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             kugou -> "登录酷狗音乐"
             qishui -> "登录汽水音乐"
             else -> "登录网易云"
-        } else if (state.loading) "正在寻找推荐…"
+        } else if (shortcutUnavailable && state.catalogLoading) "正在加载目标场景…"
+            else if (shortcutUnavailable) "目标场景暂不可用"
+            else if (state.loading) "正在寻找推荐…"
             else if (changed) if (state.active) "切换到${choice.title}" else if (guessYouLike) "播放推荐歌曲" else "开始漫游"
             else if (state.error != null) "重试推荐" else "继续聆听",
             onClick = {
@@ -106,7 +111,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     else -> onDismiss()
                 }
             }, modifier.testTag(if (loggedIn) "roaming_start" else "roaming_login"),
-            enabled = state.ready && !state.loading, cornerRadius = 14.dp,
+            enabled = state.ready && !state.loading && (!loggedIn || !shortcutUnavailable), cornerRadius = 14.dp,
             colors = ButtonDefaults.textButtonColors(color = colors.primary, textColor = colors.labelOnColor))
         }
         if (state.active) MusicDialogActions {
@@ -128,7 +133,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             .testTag("roaming_choices"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsGroup {
                 state.catalog.modes.forEachIndexed { index, mode ->
-                    SettingsChoiceRow(mode.title, choice.key == mode.key, { selectChoice(mode) },
+                    SettingsChoiceRow(mode.title, !shortcutUnavailable && choice.key == mode.key, { selectChoice(mode) },
                         Modifier.testTag("roaming_mode_${mode.code}"), summary = mode.subtitle,
                         enabled = state.ready && !state.loading)
                     if (index < state.catalog.modes.lastIndex) SettingsDivider()
@@ -139,7 +144,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             state.catalog.scenes.chunked(4).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     group.forEach { scene ->
-                        val selected = choice.key == scene.key
+                        val selected = !shortcutUnavailable && choice.key == scene.key
                         Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
                             .background(if (selected) colors.primary.copy(alpha = .1f) else Color.Transparent)
                             .selectable(selected, enabled = state.ready && !state.loading, role = Role.RadioButton,
