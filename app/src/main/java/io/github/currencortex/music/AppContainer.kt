@@ -599,7 +599,9 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         io.github.currencortex.music.feature.roaming.QishuiRoamingSessionStore(qishui.state), playerController,
         io.github.currencortex.music.data.roaming.RoamingPreferences(settingsStore), playerScope,
         musicSettings.state.map { it.musicPlatform.name }.distinctUntilChanged()
-            .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name))
+            .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name),
+        initialCatalog = io.github.currencortex.music.data.roaming.QishuiRoamingRepository.initialCatalog,
+        followOwnerInsteadOfTicket = true)
     val activePersonalRoaming
         get() = when {
             musicSettings.state.value.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QISHUI ->
@@ -625,11 +627,16 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val activePersonalRoamingIsKugou: Boolean get() = activePersonalRoaming === kugouPersonalRoaming
     val activePersonalRoamingIsQishui: Boolean get() = activePersonalRoaming === qishuiPersonalRoaming
     init {
+        val stations = listOf(personalRoaming, qqMusicPersonalRoaming, kugouPersonalRoaming, qishuiPersonalRoaming)
+        stations.forEach { controller ->
+            controller.inheritedRadioQueue = { session ->
+                stations.firstOrNull { it.ownsRadio(session) }?.queueBeforeRadio(session)
+            }
+        }
         // One shared dispatcher: all stations publish boundaries on the same player.
         playerController.onRadioBoundary = {
             val session = playbackQueue.state.value.radioSession
-            val owner = listOf(personalRoaming, qqMusicPersonalRoaming, kugouPersonalRoaming, qishuiPersonalRoaming)
-                .firstOrNull { it.ownsRadio(session) }
+            val owner = stations.firstOrNull { it.ownsRadio(session) }
             owner?.awaitNext()
         }
     }
@@ -845,13 +852,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         playerScope.launch {
             sessionRestored.await()
             var identity = qishui.audioIdentity
-            qishui.state.collect {
+            var owner = qishui.state.value.userId
+            qishui.state.collect { account ->
                 val next = qishui.audioIdentity
                 if (next != identity) {
                     identity = next
                     audioSources.invalidate()
-                    if (playbackQueue.state.value.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
-                        playerController.pause()
+                    if (owner != account.userId && playbackQueue.state.value.current?.musicSource == MusicSource.QISHUI)
+                        appResult { playerController.discardLoadedLocalAudio() }
+                    owner = account.userId
                 }
             }
         }

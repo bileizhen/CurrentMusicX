@@ -152,11 +152,13 @@ class AudioSourceResolver(private val cache: AudioCache, private val currentSess
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 // Never turn a denied or expired account response into an offline success.
+                val qishuiRequest = request.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
                 val unavailable = if (e is ApiException) e.kind == ErrorKind.Server else e is IOException
                 if (!unavailable) {
                     if (e is ApiException && e.kind != ErrorKind.RateLimited) {
-                        denied[key] = Denial(request, e)
                         memo.remove(key)
+                        if (!qishuiRequest || e.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden))
+                            denied[key] = Denial(request, e)
                     }
                     throw e
                 }
@@ -164,12 +166,12 @@ class AudioSourceResolver(private val cache: AudioCache, private val currentSess
                 val (cachedRequest, cachedAudio) = request.offlineAudio { candidate ->
                     val candidateKey = if (candidate == request) key else candidate.key
                     if (denied[candidateKey]?.request == candidate) return@offlineAudio null
-                    val matchedKey = cache.rememberedSourceKey(candidateKey)
-                    val matched = matchedKey?.let { mk ->
-                        cache.completeSource(mk)?.takeIf(request::accepts)?.let { ResolvedAudio(it, mk) }
-                    }
-                    matched ?: cache.completeSource(candidateKey)?.takeIf(request::accepts)
-                        ?.takeUnless { it.matched }?.let { ResolvedAudio(it, candidateKey) }
+                    val remembered = cache.rememberedSourceKey(candidateKey)
+                    fun complete(key: String) = cache.completeSource(key)?.takeIf(request::accepts)
+                        ?.let { ResolvedAudio(it, key) }
+                    remembered?.let(::complete)
+                        ?: complete(candidateKey)?.takeUnless { it.source.matched }
+                        ?: if (qishuiRequest) cache.completePreviewKey(candidateKey)?.let(::complete) else null
                 } ?: throw e
                 if (cachedRequest != request) {
                     checkRequest(request)

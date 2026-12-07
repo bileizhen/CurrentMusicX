@@ -28,8 +28,11 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** The dialog previews choices; the embedded listening page applies them on tap. */
-@Composable internal fun PersonalRoamingDialog(container: AppContainer, onDismiss: () -> Unit, onBinding: () -> Unit) {
-    PersonalRoamingContent(container, onDismiss, onBinding)
+@Composable internal fun PersonalRoamingDialog(container: AppContainer, onDismiss: () -> Unit,
+    station: PersonalRoamingController = container.activePersonalRoaming, onBinding: () -> Unit) {
+    val state by station.state.collectAsStateWithLifecycle()
+    val shortcut = state.shortcut
+    PersonalRoamingContent(container, { station.dismissShortcut(shortcut); onDismiss() }, onBinding, station = station)
 }
 
 @Composable internal fun PersonalRoamingPage(container: AppContainer, modifier: Modifier = Modifier,
@@ -41,8 +44,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable private fun PersonalRoamingContent(container: AppContainer, onDismiss: () -> Unit,
     onBinding: () -> Unit, embedded: Boolean = false, modifier: Modifier = Modifier,
-    onDialogActive: (Boolean) -> Unit = {}, header: @Composable () -> Unit = {}) {
-    val station = container.activePersonalRoaming
+    onDialogActive: (Boolean) -> Unit = {}, header: @Composable () -> Unit = {},
+    station: PersonalRoamingController = container.activePersonalRoaming) {
     val state by station.state.collectAsStateWithLifecycle()
     val account by station.sessions.state.collectAsStateWithLifecycle(RoamingSessionState())
     var draftKey by rememberSaveable { mutableStateOf<String?>(null) }

@@ -82,7 +82,7 @@ class QishuiMusicRepository(
     val knownLikeState: StateFlow<Set<Long>> = mutableKnownLikes.asStateFlow()
     private val mutablePlaylistRevision = MutableStateFlow(0L)
     val playlistRevision: StateFlow<Long> = mutablePlaylistRevision.asStateFlow()
-    private var revision = 0L
+    @Volatile private var revision = 0L
     private var deviceId = persistedRoot()?.text("deviceId")
         ?.takeIf { it.matches(Regex("[0-9]{19}")) } ?: newDeviceId()
     private var credentials: QishuiCredentials? = restoredCredentials(persistedRoot())
@@ -117,7 +117,9 @@ class QishuiMusicRepository(
     fun accepts(song: Song) = song.musicSource == MusicSource.QISHUI && song.qishui?.id?.matches(QishuiProtocol.MEDIA_ID) == true
     fun session() = RequestSession("qishui://account", null, revision)
     fun cachedHome() = synchronized(this) { homeSnapshot }
-    fun cacheHome(value: QishuiHomeSnapshot) = synchronized(this) { homeSnapshot = value }
+    fun cacheHome(value: QishuiHomeSnapshot, expectedRevision: Long) = synchronized(this) {
+        if (revision == expectedRevision) homeSnapshot = value
+    }
     private fun currentCredentials(): QishuiCredentials? = synchronized(this) { credentials }
     private fun accountSnapshot(): AccountSnapshot = synchronized(this) { AccountSnapshot(credentials, revision) }
     private fun requireAccountSnapshot(): Pair<QishuiCredentials, Long> = synchronized(this) {
@@ -234,7 +236,7 @@ class QishuiMusicRepository(
 
     fun isLiked(song: Song): Boolean = song.id in mutableLiked.value
 
-    suspend fun search(query: String, offset: Int = 0, type: String = "song"): QishuiSearchPage {
+    suspend fun search(query: String, offset: Int = 0, type: String = "song", searchId: String? = null): QishuiSearchPage {
         val keyword = query.trim()
         require(keyword.length <= 500) { "搜索关键词过长" }
         if (keyword.isBlank()) return QishuiSearchPage()
@@ -243,32 +245,31 @@ class QishuiMusicRepository(
             "playlist", "playlists" -> "playlist"
             else -> throw ApiException(ErrorKind.Parse, userMessage = "汽水暂不支持该搜索类型")
         }
-        val expectedRevision = revision
-        val rows = searchInternal(keyword, apiType, SEARCH_PAGE, offset.coerceAtLeast(0), expectedRevision)
+        val account = accountSnapshot()
+        val expectedRevision = account.revision
+        val requestId = searchId ?: UUID.randomUUID().toString()
+        val (rows, nextOffset) = searchInternal(keyword, apiType, offset.coerceAtLeast(0), account, requestId)
         requireRevision(expectedRevision)
         return when (apiType) {
             "track" -> {
-                val songs = rows.first.mapNotNull(QishuiParsing::track).distinctBy(Song::id)
-                QishuiSearchPage(songs = songs, total = songs.size, hasMore = rows.second)
+                val songs = rows.mapNotNull(QishuiParsing::track).distinctBy(Song::id)
+                QishuiSearchPage(songs = songs, total = songs.size, hasMore = nextOffset != null, nextOffset = nextOffset, searchId = requestId)
             }
             else -> {
-                val entries = rows.first.mapNotNull { QishuiParsing.collection(it, "playlist") }
+                val entries = rows.mapNotNull { QishuiParsing.collection(it, "playlist") }
                     .distinctBy(QishuiCatalogEntry::id)
                 rememberPlaylistOwners(entries, expectedRevision)
-                QishuiSearchPage(entries = entries, total = entries.size, hasMore = rows.second)
+                QishuiSearchPage(entries = entries, total = entries.size, hasMore = nextOffset != null, nextOffset = nextOffset, searchId = requestId)
             }
         }
     }
 
     private suspend fun searchInternal(
-        query: String, type: String, limit: Int, offset: Int, expectedRevision: Long,
-    ): Pair<List<JsonObject>, Boolean> {
+        query: String, type: String, offset: Int, account: AccountSnapshot, searchId: String,
+    ): Pair<List<JsonObject>, Int?> {
         val rows = mutableListOf<JsonObject>()
-        val searchId = UUID.randomUUID().toString()
         var cursor = offset.toLong()
-        var more = false
-        for (pageIndex in 0 until MAX_SEARCH_REQUESTS) {
-            if (rows.size >= limit) return rows.take(limit) to more
+        repeat(MAX_SEARCH_REQUESTS) {
             val data = client.platform("/search/", buildJsonObject {
                 put("q", query)
                 put("cursor", cursor.toString())
@@ -280,28 +281,27 @@ class QishuiMusicRepository(
                 put("scene_name", "search")
                 put("ab_param", "")
                 putJsonObject("last_viewed_media") {}
-            }, currentCredentials())
+            }, account.credentials)
             val groups = data["result_groups"] as? JsonArray
                 ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水搜索响应缺少候选分组")
             val group = groups.mapNotNull { it as? JsonObject }
                 .firstOrNull { it.text("id") == "${type}s" }
                 ?: groups.firstOrNull() as? JsonObject
-                ?: return rows to false
+                ?: return rows to null
             val batch = (group["data"] as? JsonArray)?.mapNotNull { value ->
                 val entity = ((value as? JsonObject)?.get("entity") as? JsonObject)?.get(type) as? JsonObject
                 entity
             }.orEmpty()
-            if (type == "track") batch.forEach { rememberPlayerInfo(it, expectedRevision) }
-            val remaining = limit - rows.size
-            rows += batch.take(remaining)
-            more = batch.size > remaining || group.bool("has_more") == true
-            if (rows.size >= limit || batch.isEmpty() || !more) return rows to more
+            if (type == "track") batch.forEach { rememberPlayerInfo(it, account.revision) }
+            rows += batch
+            if (group.bool("has_more") != true) return rows to null
             val next = group.long("next_cursor")
                 ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水搜索游标无效")
-            if (next <= cursor) throw ApiException(ErrorKind.Parse, userMessage = "汽水搜索游标没有前进")
+            if (next <= cursor || next > Int.MAX_VALUE) throw ApiException(ErrorKind.Parse, userMessage = "汽水搜索游标没有前进")
             cursor = next
+            if (rows.isNotEmpty()) return rows to cursor.toInt()
         }
-        return rows to more
+        return rows to null
     }
 
     suspend fun songDetail(song: Song): Song {
@@ -318,44 +318,47 @@ class QishuiMusicRepository(
 
     suspend fun detail(song: Song): Song = songDetail(song)
 
-    suspend fun source(song: Song, quality: AudioQuality): AudioSource {
-        val expectedRevision = revision
+    suspend fun source(song: Song, quality: AudioQuality, refresh: Boolean = false): AudioSource {
+        val account = accountSnapshot()
+        val expectedRevision = account.revision
         val id = mediaId(song)
-        var rawTrack = JsonObject(emptyMap())
-        var player = cachedPlayerInfo(id, expectedRevision)
-        if (player.isEmpty()) {
-            rawTrack = trackRaw(id)
-            rememberPlayerInfo(rawTrack, expectedRevision)
-            player = QishuiParsing.playerInfo(rawTrack)
-        }
-        if (player.isEmpty() && currentCredentials() != null) {
-            rawTrack = try { trackRaw(id, authenticated = true) } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: ApiException) {
-                log("[Qishui] Authenticated playback lookup failed: ${failure.kind}")
-                rawTrack
+        var failure: IOException? = null
+        var accountDenial: ApiException? = null
+        suspend fun lookup(authenticated: Boolean): JsonObject = try {
+            requireRevision(expectedRevision)
+            val row = trackRaw(id, authenticated)
+            rememberPlayerInfo(row, expectedRevision)
+            QishuiParsing.playerInfo(row)
+        } catch (error: IOException) {
+            requireRevision(expectedRevision)
+            if (authenticated && error is ApiException && error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden)) {
+                accountDenial = error
             }
-            rememberPlayerInfo(rawTrack, expectedRevision)
-            player = QishuiParsing.playerInfo(rawTrack)
+            if (failure == null || error !is ApiException || error.kind == ErrorKind.Server) failure = error
+            JsonObject(emptyMap())
         }
-        if (player.isEmpty()) {
-            val trackKeys = QishuiParsing.trackEntity(rawTrack).keys.sorted().joinToString(",")
-            val grantCount = synchronized(this) { playerInfoCache.size }
-            log("[Qishui] Playback metadata missing player_info grants=$grantCount track_keys=$trackKeys")
-            if (currentCredentials() == null) {
-                throw ApiException(ErrorKind.Unauthorized,
-                    userMessage = "登录汽水音乐后可播放歌曲，未登录仍可浏览和搜索")
-            }
-            throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水没有返回这首歌的播放信息")
-        }
+        val cached = cachedPlayerInfo(id, expectedRevision)
+        val public = if (refresh || cached.isEmpty()) lookup(false) else cached
+        var authenticated: JsonObject? = null
+        val inspected = mutableSetOf<Pair<String, JsonObject>>()
         var rejectedAudioAddress = false
-        var variantLookupFailure: Exception? = null
         val requested = audioQuality(quality)
-        variantLoop@ for (variant in listOf("full", "preview")) {
+        variantLoop@ for ((variant, useAccount) in listOf(
+            "full" to false, "full" to true, "preview" to false, "preview" to true,
+        )) {
+            val player = if (useAccount) {
+                if (account.credentials == null) continue
+                authenticated ?: lookup(true).also { authenticated = it }
+            } else public
+            val variantData = QishuiParsing.obj(player[variant])
+            if (!inspected.add(variant to variantData)) continue
             var refusedHost = false
             fun trusted(raw: String): String? = validateMediaUrl(raw).also { if (it == null) refusedHost = true }
-            val info = QishuiParsing.obj(QishuiParsing.obj(player[variant])["video_model_info"])
+            val info = QishuiParsing.obj(variantData["video_model_info"])
             if (info.isEmpty()) continue
+            val checkedAt = System.currentTimeMillis()
+            val expiresAt = grantExpiryMs(info.long("expire_at"), checkedAt)
+            if (expiresAt <= checkedAt) continue
             var skipped = false
             val candidates = mutableListOf<AudioCandidate>()
             val modelRaw = info["video_model"]
@@ -363,7 +366,7 @@ class QishuiMusicRepository(
                 is JsonObject -> modelRaw
                 is JsonPrimitive -> modelRaw.contentOrNull?.takeIf(String::isNotBlank)?.let { encoded ->
                     runCatching { Json.parseToJsonElement(encoded) as? JsonObject }.getOrElse {
-                        throw ApiException(ErrorKind.Parse, userMessage = "汽水播放模型格式无效")
+                        null
                     }
                 }
                 else -> null
@@ -391,15 +394,12 @@ class QishuiMusicRepository(
                             client.raw(playInfoUrl.toHttpUrl()).root
                         } catch (cancelled: CancellationException) {
                             throw cancelled
-                        } catch (failure: ApiException) {
-                            variantLookupFailure = failure
-                            continue@variantLoop
-                        } catch (failure: IOException) {
-                            variantLookupFailure = failure
+                        } catch (error: IOException) {
+                            if (failure == null || error !is ApiException || error.kind == ErrorKind.Server) failure = error
                             continue@variantLoop
                         }
                         val playList = QishuiParsing.playbackEntries(root)
-                            ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水播放列表缺失")
+                            ?: continue@variantLoop
                         playList.forEach { value ->
                             val item = value as? JsonObject ?: return@forEach
                             if (audioEncrypted(item)) return@forEach
@@ -421,15 +421,15 @@ class QishuiMusicRepository(
                 audioRank(it.quality)
             }.thenByDescending(AudioCandidate::bitrate)).first()
             requireRevision(expectedRevision)
-            val expires = info.long("expire_at")?.let { value ->
-                if (value > System.currentTimeMillis() / 1000) value * 1000 else null
-            }
-            val validFor = expires?.let { ((it - System.currentTimeMillis()) / 1000).coerceAtLeast(30) } ?: 300L
-            log("[Qishui] Plaintext audio selected: quality=${selected.quality} preview=${variant == "preview"}")
-            val previewStartMs = QishuiParsing.obj(QishuiParsing.obj(player["preview"])["duration"])
-                .long("start_ms")?.coerceAtLeast(0L) ?: 0L
-            val playbackDurationMs = QishuiParsing.obj(QishuiParsing.obj(player[variant])["duration"])
-                .long("duration_ms")?.takeIf { it > 0 } ?: song.durationMs
+            val remainingMs = expiresAt - System.currentTimeMillis()
+            if (remainingMs <= 0) continue
+            val preview = variant == "preview"
+            val duration = QishuiParsing.obj(variantData["duration"])
+            val previewStartMs = duration.long("start_ms")?.coerceAtLeast(0L) ?: 0L
+            val playbackDurationMs = duration.long("duration_ms")?.takeIf { it > 0 }
+                ?: if (preview) 0L else song.durationMs
+            val validFor = (remainingMs / 1000).coerceAtLeast(1L)
+            log("[Qishui] Plaintext audio selected: quality=${selected.quality} preview=$preview")
             return AudioSource(
                 url = selected.url,
                 level = selected.quality,
@@ -445,7 +445,11 @@ class QishuiMusicRepository(
                 clipStartMs = previewStartMs.takeIf { variant == "preview" } ?: 0L,
             )
         }
-        variantLookupFailure?.let { throw it }
+        requireRevision(expectedRevision)
+        accountDenial?.let { throw it }
+        failure?.let { throw it }
+        if (public.isEmpty() && account.credentials == null) throw ApiException(ErrorKind.AudioUnavailable,
+            userMessage = "登录汽水音乐后可播放歌曲，未登录仍可浏览和搜索")
         if (rejectedAudioAddress) throw ApiException(ErrorKind.AudioUnavailable,
             userMessage = "汽水只返回了受保护或不可信的音频地址")
         throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水没有提供可播放的明文音频")
@@ -483,8 +487,7 @@ class QishuiMusicRepository(
     }
 
     suspend fun recent(offset: Int = 0, limit: Int = 30): QishuiSongPage {
-        val creds = requireCredentials()
-        val expectedRevision = revision
+        val (creds, expectedRevision) = requireAccountSnapshot()
         val pageLimit = limit.coerceIn(1, PAGE_LIMIT)
         val songs = mutableListOf<Song>()
         var cursor = ""
@@ -559,8 +562,7 @@ class QishuiMusicRepository(
         limit: Int = 20,
     ): QishuiCommentsPage {
         val id = mediaId(song)
-        val credentials = requireCredentials()
-        val expectedRevision = revision
+        val (credentials, expectedRevision) = requireAccountSnapshot()
         val root = client.app(
             "/luna/comments",
             linkedMapOf(
@@ -587,8 +589,7 @@ class QishuiMusicRepository(
     ): QishuiCommentsPage {
         requireMediaId(commentId)
         val id = mediaId(song)
-        val credentials = requireCredentials()
-        val expectedRevision = revision
+        val (credentials, expectedRevision) = requireAccountSnapshot()
         val root = client.app(
             "/luna/comments/$commentId/replies",
             linkedMapOf(
@@ -715,20 +716,21 @@ class QishuiMusicRepository(
         if (cleanPreference != null && !cleanPreference.matches(Regex("[a-z][a-z_]{0,31}"))) {
             throw ApiException(ErrorKind.Parse, userMessage = "汽水推荐偏好无效")
         }
-        val cleanQueue = if (queue == "explore") "explore" else "fm"
+        val cleanQueue = when (queue) { "explore", "home" -> queue; else -> "fm" }
         val count = limit.coerceIn(1, PAGE_LIMIT)
         val key = "$cleanQueue:${cleanScene ?: cleanPreference ?: "default"}"
-        val expectedRevision = revision
-        val previous = synchronized(this) {
+        val account = accountSnapshot()
+        val expectedRevision = account.revision
+        val (previous, activeKey, requestTotal) = synchronized(this) {
+            requireRevision(expectedRevision)
             if (feedQueues.size > 100) {
                 feedQueues.clear(); activeFeedKeys.clear()
             }
-            feedQueues[key]
+            Triple(feedQueues[key], activeFeedKeys[cleanQueue], ++feedRequests)
         }
-        val state = if (first || previous == null || activeFeedKeys[cleanQueue] != key) {
+        val state = if (first || previous == null || activeKey != key) {
             FeedState(0, System.currentTimeMillis())
         } else previous
-        val requestTotal = synchronized(this) { ++feedRequests }
         val data = client.platform("/feed/song-tab/", buildJsonObject {
             putJsonArray("played_media") {}
             put("is_first_request", state.count == 0)
@@ -743,7 +745,7 @@ class QishuiMusicRepository(
                 put("preference_mode_request_count", state.count + 1)
                 put("current_mode_request_count", state.count + 1)
             }
-        }, currentCredentials())
+        }, account.credentials)
         val items = data["items"] as? JsonArray
             ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水推荐歌曲缺失")
         requireRevision(expectedRevision)
@@ -755,6 +757,7 @@ class QishuiMusicRepository(
             }
         }.distinctBy(Song::id)
         synchronized(this) {
+            requireRevision(expectedRevision)
             activeFeedKeys[cleanQueue] = key
             feedQueues[key] = state.copy(count = state.count + 1)
         }
@@ -871,17 +874,28 @@ class QishuiMusicRepository(
                 put("count", PAGE_SIZE)
                 put("cursor", cursor)
                 put("type", JsonNull)
-            }, currentCredentials())
-            if (collection == null) QishuiParsing.collection(data["playlist"])?.let { collection = it }
-            if (cursor == "0") QishuiParsing.collection(data["playlist"])?.let {
-                synchronized(this) { playlistCursors[key]?.collection = QishuiParsing.obj(data["playlist"]) }
+            }, account.credentials)
+            if (cursor == "0" || collection == null) QishuiParsing.collection(data["playlist"])?.let {
+                collection = it
+                if (cursor == "0") synchronized(this) {
+                    requireRevision(expectedRevision)
+                    playlistCursors[key]?.takeIf { current -> current.positions === mark.positions }
+                        ?.collection = QishuiParsing.obj(data["playlist"])
+                }
             }
             val batch = data["media_entities"] as? JsonArray
                 ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水歌单歌曲缺失")
             batch.forEach { rememberPlayerInfo(it, expectedRevision) }
-            val start = (offset - consumed).coerceAtLeast(0)
-            batch.asSequence().mapNotNull(QishuiParsing::track).drop(start).take(limit - songs.size)
-                .forEach { songs += it }
+            val start = (offset - consumed).coerceIn(0, batch.size)
+            var end = start
+            while (end < batch.size && songs.size < limit) {
+                QishuiParsing.track(batch[end++])?.let(songs::add)
+            }
+            if (end < batch.size) {
+                consumed += end
+                hasMore = true
+                break
+            }
             consumed += batch.size
             val upstreamMore = data.bool("has_more") == true
             hasMore = consumed > offset + songs.size || upstreamMore
@@ -892,7 +906,8 @@ class QishuiMusicRepository(
             if (upstreamMore && batch.isNotEmpty() && next.isNotBlank()) {
                 val nextLineage = CursorLineage(next, lineage)
                 synchronized(this) {
-                    playlistCursors[key]?.positions?.put(consumed, nextLineage)
+                    requireRevision(expectedRevision)
+                    playlistCursors[key]?.takeIf { it.positions === mark.positions }?.positions?.put(consumed, nextLineage)
                 }
                 lineage = nextLineage
             }
@@ -903,7 +918,7 @@ class QishuiMusicRepository(
             cursor = next
         }
         requireRevision(expectedRevision)
-        val currentUserId = currentCredentials()?.userId.orEmpty()
+        val currentUserId = account.credentials?.userId.orEmpty()
         val detail = collection?.let { entry ->
             val ownerId = entry.ownerId.ifBlank { resolvedOwnerId }
             val resolvedEntry = entry.copy(ownerId = ownerId)
@@ -912,18 +927,31 @@ class QishuiMusicRepository(
                 nativeLiked = entry.isLiked,
             )
         }
-        return QishuiPlaylistPage(detail, songs.distinctBy(Song::id), consumed,
-            hasMore && songs.isNotEmpty())
+        return QishuiPlaylistPage(detail, songs.distinctBy(Song::id), consumed, hasMore && consumed > offset)
     }
 
     suspend fun playlist(id: String, ownerId: String = "", limit: Int = PAGE_SIZE): Playlist =
         playlistTracks(id, ownerId, 0, limit).playlist ?: QishuiParsing.playlist(
             QishuiCatalogEntry(id = id, name = "汽水歌单"), emptyList())
 
-    private suspend fun loadLikedSongs(fresh: Boolean): List<Song> {
-        if (!fresh) synchronized(this) { likedCache }?.let { return it }
-        val creds = requireCredentials()
+    suspend fun allPlaylistTracks(id: String): List<Song> {
         val expectedRevision = revision
+        val songs = linkedMapOf<Long, Song>()
+        var offset = 0
+        repeat(MAX_CURSOR_PAGES) {
+            requireRevision(expectedRevision)
+            val page = playlistTracks(id, offset = offset)
+            requireRevision(expectedRevision)
+            page.songs.forEach { songs.putIfAbsent(it.id, it) }
+            if (!page.hasMore) return songs.values.toList()
+            offset = page.total
+        }
+        throw ApiException(ErrorKind.Parse, userMessage = "汽水歌单分页超过上限")
+    }
+
+    private suspend fun loadLikedSongs(fresh: Boolean): List<Song> {
+        if (!fresh) synchronized(this) { likedCache.takeIf { credentials != null } }?.let { return it }
+        val (creds, expectedRevision) = requireAccountSnapshot()
         val liked = findLikedPlaylist(creds)
             ?: throw ApiException(ErrorKind.Parse, userMessage = "未找到汽水“喜欢”歌单")
         val songs = mutableListOf<Song>()
@@ -953,11 +981,13 @@ class QishuiMusicRepository(
                 userMessage = "汽水喜欢游标没有前进")
             cursor = next
         }
-        requireRevision(expectedRevision)
         val ids = songs.map(Song::id).toSet()
-        synchronized(this) { likedCache = songs }
-        mutableLiked.value = ids
-        mutableKnownLikes.value = ids
+        synchronized(this) {
+            requireRevision(expectedRevision)
+            likedCache = songs
+            mutableLiked.value = ids
+            mutableKnownLikes.value = ids
+        }
         return songs
     }
 
@@ -965,24 +995,36 @@ class QishuiMusicRepository(
         likedLock.withLock { loadLikedSongs(fresh) }
 
     suspend fun refreshLiked(song: Song): Boolean = likedLock.withLock {
-        if (!state.value.loggedIn) return@withLock false
+        val account = accountSnapshot()
+        if (account.credentials == null) return@withLock false
         val liked = loadLikedSongs(false).any { it.qishui?.id == song.qishui?.id }
-        mutableKnownLikes.value += song.id
-        if (liked) mutableLiked.value += song.id else mutableLiked.value -= song.id
+        synchronized(this) {
+            requireRevision(account.revision)
+            mutableKnownLikes.value += song.id
+            if (liked) mutableLiked.value += song.id else mutableLiked.value -= song.id
+        }
         liked
     }
 
     suspend fun refreshLiked(songs: List<Song>) = likedLock.withLock {
-        if (!state.value.loggedIn || songs.isEmpty()) return@withLock
+        val account = accountSnapshot()
+        if (account.credentials == null || songs.isEmpty()) return@withLock
         val liked = loadLikedSongs(false).mapNotNull { it.qishui?.id }.toSet()
         val wanted = songs.map(Song::id).toSet()
-        mutableKnownLikes.value += wanted
-        mutableLiked.value = (mutableLiked.value - wanted) + songs.filter { it.qishui?.id in liked }.map(Song::id)
+        synchronized(this) {
+            requireRevision(account.revision)
+            mutableKnownLikes.value += wanted
+            mutableLiked.value = (mutableLiked.value - wanted) + songs.filter { it.qishui?.id in liked }.map(Song::id)
+        }
     }
 
-    suspend fun setLiked(song: Song, liked: Boolean): Boolean = likedLock.withLock {
-        val creds = requireCredentials()
-        val expectedRevision = revision
+    suspend fun setLiked(song: Song, liked: Boolean): Boolean {
+        val (creds, expectedRevision) = requireAccountSnapshot()
+        return likedLock.withLock { setLikedLocked(song, liked, creds, expectedRevision) }
+    }
+
+    private suspend fun setLikedLocked(song: Song, liked: Boolean, creds: QishuiCredentials, expectedRevision: Long): Boolean {
+        requireRevision(expectedRevision)
         val id = mediaId(song)
         if (liked) {
             client.command("/media/collect/", buildJsonObject {
@@ -995,24 +1037,26 @@ class QishuiMusicRepository(
                 putJsonArray("media") { add(buildJsonObject { put("id", id); put("type", "track") }) }
             }, creds)
         }
-        requireRevision(expectedRevision)
         synchronized(this) {
+            requireRevision(expectedRevision)
             likedCache = likedCache?.let { cache ->
                 if (liked) (cache + song).distinctBy(Song::id)
                 else cache.filterNot { it.qishui?.id == id }
             }
+            mutableKnownLikes.value += song.id
+            if (liked) mutableLiked.value += song.id else mutableLiked.value -= song.id
+            mutablePlaylistRevision.value++
         }
-        mutableKnownLikes.value += song.id
-        if (liked) mutableLiked.value += song.id else mutableLiked.value -= song.id
-        mutablePlaylistRevision.value++
-        liked
+        return liked
     }
 
     suspend fun toggleLiked(song: Song, desiredLiked: Boolean? = null): Boolean {
-        val current = desiredLiked?.not() ?: (isLiked(song) || refreshLiked(song))
-        val target = desiredLiked ?: !current
-        setLiked(song, target)
-        return target
+        val (creds, expectedRevision) = requireAccountSnapshot()
+        return likedLock.withLock {
+            requireRevision(expectedRevision)
+            val target = desiredLiked ?: !loadLikedSongs(false).any { it.qishui?.id == song.qishui?.id }
+            setLikedLocked(song, target, creds, expectedRevision)
+        }
     }
 
     suspend fun addToPlaylist(id: String, songs: List<Song>) = editPlaylist("append", id, songs)
@@ -1024,8 +1068,7 @@ class QishuiMusicRepository(
         if (songs.isEmpty()) return
         require(songs.size <= 100) { "单次最多处理 100 首歌曲" }
         val ids = songs.map(::mediaId).distinct()
-        val creds = requireCredentials()
-        val expectedRevision = revision
+        val (creds, expectedRevision) = requireAccountSnapshot()
         try {
             client.command("/playlist/$operation/", buildJsonObject {
                 put("playlist_id", id)
@@ -1035,10 +1078,13 @@ class QishuiMusicRepository(
             }, creds)
             requireRevision(expectedRevision)
         } finally {
-            synchronized(this) { playlistCursors.keys.removeAll { it.startsWith("$id:") } }
+            synchronized(this) { if (revision == expectedRevision) playlistCursors.keys.removeAll { it.startsWith("$id:") } }
         }
-        playlistIndex.invalidate()
-        mutablePlaylistRevision.value++
+        synchronized(this) {
+            requireRevision(expectedRevision)
+            playlistIndex.invalidate()
+            mutablePlaylistRevision.value++
+        }
     }
 
     suspend fun artist(id: String, offset: Int = 0, limit: Int = PAGE_SIZE): QishuiArtistDetail {
@@ -1115,8 +1161,7 @@ class QishuiMusicRepository(
     }
 
     suspend fun dislike(song: Song, disliked: Boolean = true) {
-        val creds = requireCredentials()
-        val expectedRevision = revision
+        val (creds, expectedRevision) = requireAccountSnapshot()
         val id = mediaId(song)
         client.command("/dislike/", buildJsonObject {
             put("item_id", id)
@@ -1274,29 +1319,37 @@ class QishuiMusicRepository(
         val base = QishuiParsing.obj(track["base_info"])
         val id = base.text("id").ifBlank { track.text("id") }
         if (!id.matches(QishuiProtocol.MEDIA_ID)) return
-        val expiry = listOf("full", "preview").mapNotNull { variant ->
-            val info = QishuiParsing.obj(QishuiParsing.obj(player[variant])["video_model_info"])
-            info.long("expire_at")
-        }.minOrNull()
-        val usableUntil = expiry?.let { value ->
-            when {
-                value > 1_000_000_000_000L -> value
-                value > 1_000_000_000L -> value * 1000
-                value > 0L -> System.currentTimeMillis() + value * 1000
-                else -> 0L
-            }
-        }?.takeIf { it > System.currentTimeMillis() } ?: System.currentTimeMillis() + 5 * 60_000L
+        val now = System.currentTimeMillis()
+        val variants = player.toMutableMap()
+        val expires = listOf("full", "preview").mapNotNull { variant ->
+            val data = QishuiParsing.obj(player[variant])
+            val info = QishuiParsing.obj(data["video_model_info"])
+            if (info.isEmpty()) return@mapNotNull null
+            val until = grantExpiryMs(info.long("expire_at"), now)
+            variants[variant] = JsonObject(data + ("video_model_info" to
+                JsonObject(info + ("expire_at" to JsonPrimitive(until)))))
+            until
+        }
+        val usableUntil = expires.maxOrNull() ?: return
         synchronized(this) {
             if (revision == expectedRevision) {
-                playerInfoCache[id] = CachedPlayerInfo(player, expectedRevision, usableUntil)
+                playerInfoCache[id] = CachedPlayerInfo(JsonObject(variants), expectedRevision, usableUntil)
             }
         }
     }
 
+    private fun grantExpiryMs(value: Long?, now: Long): Long = when {
+        value == null || value <= 0L -> now + 300_000L
+        value >= 1_000_000_000_000L -> value
+        value >= 1_000_000_000L -> value * 1000
+        else -> now + value * 1000
+    }
+
     internal fun cachedPlayerInfo(id: String, expectedRevision: Long): JsonObject = synchronized(this) {
+        if (revision != expectedRevision) return@synchronized null
         val entry = playerInfoCache[id]
         if (entry == null || entry.sessionRevision != expectedRevision ||
-            entry.usableUntilMs <= System.currentTimeMillis() || revision != expectedRevision) {
+            entry.usableUntilMs <= System.currentTimeMillis()) {
             playerInfoCache.remove(id)
             null
         } else entry.value
@@ -1477,7 +1530,6 @@ class QishuiMusicRepository(
     companion object {
         private const val PAGE_SIZE = 100
         private const val PAGE_LIMIT = 100
-        private const val SEARCH_PAGE = 30
         private const val MAX_SEARCH_REQUESTS = 10
         private const val MAX_CURSOR_PAGES = 500
         private const val MAX_PLAYLIST_CURSORS = 32

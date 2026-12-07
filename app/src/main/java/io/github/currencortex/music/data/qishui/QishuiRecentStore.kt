@@ -28,7 +28,7 @@ class QishuiRecentStore(context: Context, suffix: String = "") {
     fun page(ownerId: String = "", offset: Int = 0, limit: Int = 30): QishuiSongPage {
         val all = read(preferenceKey(ownerId))
         val start = offset.coerceAtLeast(0)
-        val size = limit.coerceIn(1, 100)
+        val size = limit.coerceIn(1, MAX_ENTRIES)
         val rows = all.drop(start).take(size)
         return QishuiSongPage(rows, all.size, start + rows.size < all.size)
     }

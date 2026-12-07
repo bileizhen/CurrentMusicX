@@ -16,7 +16,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QishuiPlaybackFallbackTest {
-    private fun repository(full: String, preview: String): Pair<QishuiMusicRepository, io.github.currencortex.music.data.song.Song> {
+    private fun repository(full: String, preview: String, fullExpiry: Long? = null): Pair<QishuiMusicRepository, io.github.currencortex.music.data.song.Song> {
         val tokens = object : TokenStore {
             private var value: String? = null
             override fun read() = value
@@ -27,7 +27,7 @@ class QishuiPlaybackFallbackTest {
         val row = Json.parseToJsonElement("""
             {"media_id":"7000000000000000001","track_entity":{"base_info":{"id":"7000000000000000001","name":"Fixture"},
               "player_info":{
-                "full":{"video_model_info":{"video_model":{"video_list":[{"main_url":"$full"}]}}},
+                "full":{"video_model_info":{${fullExpiry?.let { "\"expire_at\":$it," }.orEmpty()}"video_model":{"video_list":[{"main_url":"$full"}]}}},
                 "preview":{"duration":{"start_ms":30000,"duration_ms":15000},
                   "video_model_info":{"video_model":{"video_list":[{"main_url":"$preview"}]}}}
               }}}
@@ -100,6 +100,14 @@ class QishuiPlaybackFallbackTest {
         assertEquals("https://audio.douyinvod.com/preview.m4a", source.url)
         assertEquals(30000L, source.clipStartMs)
         assertEquals(15000L, source.durationMs)
+    }
+
+    @Test fun expiredFullGrantDoesNotDisplaceValidPreview() = runBlocking {
+        val (repository, song) = repository("https://audio.douyinvod.com/full.m4a",
+            "https://audio.douyinvod.com/preview.m4a", fullExpiry = 1_700_000_000L)
+        val source = repository.source(song, AudioQuality.STANDARD)
+        assertTrue(source.preview)
+        assertEquals("https://audio.douyinvod.com/preview.m4a", source.url)
     }
 
     @Test fun trustedFullAddressStillTakesPriority() = runBlocking {

@@ -78,7 +78,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         else -> null
     }
     LaunchedEffect(effectiveAvailable, selected, isQq, isKugou, isQishui) {
-        if ((isQq || isKugou || isQishui) && effectiveAvailable != null && selected != AudioQuality.AUTO && selected !in effectiveAvailable)
+        if ((isQq || isKugou || isQishui) && effectiveAvailable != null &&
+            (isQishui || selected != AudioQuality.AUTO) && selected !in effectiveAvailable)
             onSelect(if (isQishui) AudioQuality.STANDARD else AudioQuality.AUTO)
     }
     MusicBottomSheet(show = visible, title = title,
@@ -91,7 +92,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 visible = false
             }
         }, enabled, onNetwork?.let { action -> { afterDismiss = action; visible = false } },
-            available = effectiveAvailable, isQq = isQq, isKugou = isKugou, extraContent = {
+            available = effectiveAvailable, isQq = isQq, isKugou = isKugou, isQishui = isQishui, extraContent = {
             if (isQq && onEffects != null) {
                 Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MusicTextAction("搭配音效 ›", {
@@ -201,7 +202,7 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
 @Composable internal fun AudioQualityChoices(selected: AudioQuality, onSelect: (AudioQuality) -> Unit,
     enabled: Boolean = true, onNetwork: (() -> Unit)? = null, modifier: Modifier = Modifier,
     available: Collection<AudioQuality>? = null, isQq: Boolean = false, isKugou: Boolean = false,
-    extraContent: @Composable () -> Unit = {}) {
+    isQishui: Boolean = false, extraContent: @Composable () -> Unit = {}) {
     val colors = COUITheme.colorScheme
     val regularOptions = (available ?: listOf(AudioQuality.VIVID, AudioQuality.DOLBY, AudioQuality.JYEFFECT,
         AudioQuality.HIRES, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.HIGHER, AudioQuality.STANDARD))
@@ -257,10 +258,11 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
         rowOptions.forEach { quality ->
             QualityRow(quality, selected, enabled, onSelect, isQq, isKugou)
         }
-        QualityRow(AudioQuality.AUTO, selected, enabled, onSelect, isQq, isKugou)
+        if (!isQishui) QualityRow(AudioQuality.AUTO, selected, enabled, onSelect, isQq, isKugou)
         run {
             Text(when {
                 !enabled -> "请先退出一起听，再切换音质。"
+                isQishui -> "汽水音乐当前使用标准音质。"
                 isQq -> "可用音质取决于歌曲、账号权限和设备解码能力。"
                 isKugou -> "蝰蛇母带、蝰蛇超清与蝰蛇全景声需歌曲支持及酷狗相应会员权限，不支持时会自动回落到可用最高音质。"
                 else -> "按所选档位请求音源，实际音质取决于歌曲、音源及账号权限。自动最高会优先请求可用高音质。"

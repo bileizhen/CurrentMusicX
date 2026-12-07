@@ -22,8 +22,8 @@ class MusicRepository(private val api: ApiClient,
     private val serverAudioSources: ServerAudioSources = ServerAudioSources(api)) {
     val insights = SongInsightsRepository(api)
     suspend fun previewClip(song: Song, source: AudioSource? = null): SongPreviewClip {
-        if (source?.preview == true) return songPreviewClip(emptyList(),
-            source.durationMs.takeIf { it > 0 } ?: source.expectedDurationMs)
+        if (source?.preview == true) return SongPreviewClip(0,
+            source.durationMs.takeIf { it > 0 } ?: source.expectedDurationMs.takeIf { it > 0 } ?: Long.MAX_VALUE, false)
         val id = NeteaseSongActionsRepository.songId(song)
         val segments = if (song.navidrome == null && id != null) {
             when (val response = appResult { insights.chorus(song) }) {
@@ -63,7 +63,7 @@ class MusicRepository(private val api: ApiClient,
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
                 else requireNotNull(kugou).source(song, quality)
         }
-        if (song.musicSource == MusicSource.QISHUI) return requireNotNull(qishui).source(song, quality)
+        if (song.musicSource == MusicSource.QISHUI) return requireNotNull(qishui).source(song, quality, refresh)
         if (song.musicSource == MusicSource.NAVIDROME) return requireNotNull(navidrome).source(song, quality)
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
         if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,

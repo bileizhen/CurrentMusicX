@@ -54,10 +54,9 @@ internal class PlaylistPreviewPlayback(val enabled: Boolean, val play: (Playlist
                                 playlist.remoteId.toIntOrNull() ?: playlist.id.toInt(),
                                 playlist.name,
                             ).songs
-                            "qishui" -> vm.container.qishui.playlistTracks(
+                            "qishui" -> vm.container.qishui.allPlaylistTracks(
                                 playlist.remoteId.ifBlank { playlist.id.toString() },
-                                limit = 100,
-                            ).songs
+                            )
                             else -> vm.container.libraryRepository.playlist(playlist.id).songs
                         }
                     }

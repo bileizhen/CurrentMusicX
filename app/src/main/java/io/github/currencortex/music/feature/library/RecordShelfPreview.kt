@@ -63,7 +63,7 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
             player.setPreferredAudioDevice(context.getSystemService(android.media.AudioManager::class.java)
                 .preferredOutput(container.audioOutput.state.value.deviceKey))
             val item = MediaItem.Builder().setUri(source.uri).setCustomCacheKey(source.cacheKey)
-            if (!source.fullLength) item.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+            if (!source.fullLength && source.clip.endMs != Long.MAX_VALUE) item.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
                 .setStartPositionMs(source.clip.startMs).setEndPositionMs(source.clip.endMs).build())
             player.setMediaItem(item.build())
             player.prepare()

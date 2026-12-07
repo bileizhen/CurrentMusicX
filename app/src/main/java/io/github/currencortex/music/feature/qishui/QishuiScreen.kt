@@ -333,7 +333,7 @@ private fun QishuiPlaylistIndexScreen(
     val account by container.qishui.state.collectAsStateWithLifecycle()
     val playlistRevision by container.qishui.playlistRevision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var playlists by remember(route) { mutableStateOf(emptyList<io.github.currencortex.music.data.library.Playlist>()) }
+    var playlists by remember(route, account.userId) { mutableStateOf(emptyList<io.github.currencortex.music.data.library.Playlist>()) }
     var loading by remember(route) { mutableStateOf(true) }
     var loadingMore by remember(route) { mutableStateOf(false) }
     var hasMore by remember(route) { mutableStateOf(false) }
@@ -385,23 +385,25 @@ private fun QishuiPlaylistIndexScreen(
         loadPage(reset = true, fresh = reload > 0)
     }
 
-    PlaylistIndexBody(
-        vm = libraryVm,
-        navigate = navigate,
-        play = play,
-        onBack = onBack,
-        onCreate = {},
-        qqPlaylists = playlists,
-        qqLoading = loading && playlists.isEmpty(),
-        qqError = error,
-        onQqRefresh = { reload++ },
-        externalHasMore = hasMore,
-        externalLoadingMore = loadingMore,
-        onExternalLoadMore = {
-            if (hasMore && !loading && !loadingMore) scope.launch { loadPage(reset = false) }
-        },
-        externalPlatform = "qishui",
-    )
+    androidx.compose.runtime.key(account.userId) {
+        PlaylistIndexBody(
+            vm = libraryVm,
+            navigate = navigate,
+            play = play,
+            onBack = onBack,
+            onCreate = {},
+            qqPlaylists = playlists,
+            qqLoading = loading && playlists.isEmpty(),
+            qqError = error,
+            onQqRefresh = { reload++ },
+            externalHasMore = hasMore,
+            externalLoadingMore = loadingMore,
+            onExternalLoadMore = {
+                if (hasMore && !loading && !loadingMore) scope.launch { loadPage(reset = false) }
+            },
+            externalPlatform = "qishui",
+        )
+    }
 }
 
 private const val QISHUI_PLAYLIST_PAGE = 100

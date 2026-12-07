@@ -11,10 +11,10 @@ class QishuiShelfPreviewTest {
 
     @Test fun shortPreviewUsesStreamCoordinatesInsteadOfFullSongCoordinates() = runBlocking {
         val source = AudioSource("https://unused.invalid/preview", "standard", 0, 0,
-            durationMs = 15_000, preview = true, clipStartMs = 60_000)
+            durationMs = 30_000, preview = true, clipStartMs = 60_000)
         val clip = repository.previewClip(song, source)
         assertEquals(0L, clip.startMs)
-        assertEquals(15_000L, clip.endMs)
+        assertEquals(30_000L, clip.endMs)
     }
 
     @Test fun fullSourceKeepsTheSongSampleRange() = runBlocking {
@@ -22,6 +22,13 @@ class QishuiShelfPreviewTest {
             durationMs = 180_000)
         val clip = repository.previewClip(song, source)
         assertEquals(songPreviewClip(emptyList(), song.durationMs), clip)
+    }
+
+    @Test fun missingPreviewDurationLeavesEndToTheStream() = runBlocking {
+        val source = AudioSource("https://unused.invalid/preview", "standard", 0, 0, preview = true)
+        val clip = repository.previewClip(song, source)
+        assertEquals(0L, clip.startMs)
+        assertEquals(Long.MAX_VALUE, clip.endMs)
     }
 
     @Test fun previewCanUseExpectedStreamDuration() = runBlocking {

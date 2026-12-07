@@ -66,6 +66,8 @@ data class QishuiSearchPage(
     val entries: List<QishuiCatalogEntry> = emptyList(),
     val total: Int = 0,
     val hasMore: Boolean = false,
+    val nextOffset: Int? = null,
+    val searchId: String? = null,
 )
 
 data class QishuiSongPage(

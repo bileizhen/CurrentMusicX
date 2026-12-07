@@ -29,7 +29,8 @@ class SongDownloadManager(context: Context, namespace: String = "") {
                 io.github.currencortex.music.data.song.MusicSource.KUGOU,
                 io.github.currencortex.music.data.song.MusicSource.QISHUI)) return ""
         // Keep showing the account's current download when the selected LX plugin changes.
-        val accountIdentity = provider.substringBefore(":lx:")
+        val accountIdentity = if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI &&
+            provider.startsWith("qishui:")) provider.substringBeforeLast(':') else provider.substringBefore(":lx:")
         val stableRevision = if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
             ""
         } else {

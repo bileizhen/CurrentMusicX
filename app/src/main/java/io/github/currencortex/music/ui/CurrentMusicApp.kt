@@ -411,6 +411,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             backStack = backStack + route.toString()
         }
         var roamingRequest by rememberSaveable { mutableIntStateOf(0) }
+        var roamingProvider by rememberSaveable { mutableStateOf<String?>(null) }
         fun navigateLibrary(route: String) {
             if (backStack.last() == SEARCH.toString()) {
                 searchFocus = false
@@ -425,6 +426,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             }
             if (route in setOf("lib/roaming", "qq/roaming", "kugou/roaming", "qishui/roaming") ||
                 route in setOf("qishui/foryou", "qishui/explore") || route.startsWith("qishui/scene/")) {
+                roamingProvider = route.substringBefore('/')
                 roamingRequest++
                 navigateTo(PLAYER)
                 return
@@ -435,7 +437,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             if ("lib/roaming" in backStack) {
                 val reopen = backStack.last() in setOf("lib/roaming", PLAYER.toString())
                 backStack = backStack.filter { it != "lib/roaming" }
-                if (reopen) { roamingRequest++; navigateTo(PLAYER) }
+                if (reopen) { roamingProvider = "lib"; roamingRequest++; navigateTo(PLAYER) }
             }
         }
         LaunchedEffect(openDesktopRequest) { if (openDesktopRequest > 0) navigateLibrary("desktop-lyrics") }
@@ -1406,7 +1408,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     onRoom = { navigateLibrary("room/list") },
                     onDialogActive = { playerDialogOpen = it }, onNetwork = { navigateTo(NETWORK) },
                     onLike = if (currentSong?.emby == null) ({ currentSong?.let(libraryVm::choosePlaylist); Unit }) else null, onEqualizer = { playerEffectsOpen = true },
-                    onAiNavigate = ::navigateLibrary, roamingRequest = roamingRequest,
+                    onAiNavigate = ::navigateLibrary, roamingRequest = roamingRequest, roamingProvider = roamingProvider,
                     onRoamingRequestConsumed = { roamingRequest = 0 })
             }
         }

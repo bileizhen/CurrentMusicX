@@ -109,6 +109,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             // Matching compares providers afresh every load; only when it fails is the last
             // winner used, so an offline session still shows lyrics.
             cachedAutomaticMatch()?.let { return@withLock it }
+            if (!qqMusic) return@withLock unavailable()
         }
         memory[memoryKey]?.takeIf { keys.isNotEmpty() }?.let { entry ->
             val at = now()

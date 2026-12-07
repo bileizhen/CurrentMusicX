@@ -24,7 +24,7 @@ enum class SearchCategory(val label: String, val route: String) {
 data class SearchCategoryPage(val songs: List<Song> = emptyList(), val entries: List<CatalogEntry> = emptyList(),
     val total: Int = 0, val nextOffset: Int = 0, val more: Boolean = false, val loading: Boolean = false,
     val loaded: Boolean = false, val error: String? = null, val matchedLyrics: Map<Long, SearchLyricContext> = emptyMap(),
-    val backend: SearchBackend? = null) {
+    val backend: SearchBackend? = null, val qishuiSearchId: String? = null) {
     val count get() = songs.size + entries.size
 }
 data class SearchUiState(val query: String = "", val submitted: String = "", val category: SearchCategory = SearchCategory.SONG,
@@ -105,9 +105,10 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
             val serverChanged = previous.server != owner.server
             val qqRevisionChanged = previous.qqRevision != owner.qqRevision
             val kugouRevisionChanged = previous.kugouRevision != owner.kugouRevision
-            val qishuiRevisionChanged = previous.qishuiRevision != owner.qishuiRevision
+            val qishuiRevisionChanged = !neteaseRoomMode && owner.platform == MusicPlatform.QISHUI &&
+                previous.qishuiRevision != owner.qishuiRevision
             if (!platformChanged && !serverChanged && !qqRevisionChanged && !kugouRevisionChanged &&
-                !qishuiRevisionChanged) return@collect
+                !qishuiRevisionChanged) { activeOwner = owner; return@collect }
             cancelRequests()
             suggestionJob?.cancel(); suggestions.value = SearchSuggestions()
             landingJob?.cancel(); landing.value = SearchLandingState()
@@ -126,7 +127,9 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         }
     } }
     private fun currentPlatform() = if (neteaseRoomMode) MusicPlatform.NETEASE else activeOwner.platform
-    private fun currentOwner() = activeOwner
+    private fun currentOwner() = activeOwner.let {
+        if (currentPlatform() == MusicPlatform.QISHUI) it else it.copy(qishuiRevision = 0L)
+    }
     fun setNeteaseRoomMode(enabled: Boolean) {
         if (neteaseRoomMode == enabled) return
         neteaseRoomMode = enabled
@@ -276,9 +279,9 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         if (before.searched && !before.loading) load(category, append = before.page.loaded && before.more)
     }
     private suspend fun fetch(category: SearchCategory, query: String, offset: Int, backend: SearchBackend?,
-        platform: MusicPlatform): AppResult<SearchCategoryPage> =
+        platform: MusicPlatform, qishuiSearchId: String?): AppResult<SearchCategoryPage> =
         if (platform == MusicPlatform.QISHUI) when (val result = appResult {
-            container.qishui.search(query, offset, category.route)
+            container.qishui.search(query, offset, category.route, qishuiSearchId)
         }) {
             is AppResult.Success -> AppResult.Success(SearchCategoryPage(
                 songs = result.value.songs,
@@ -286,7 +289,8 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
                     CatalogEntry(0L, entry.name, entry.cover, entry.subtitle.ifBlank { "汽水歌单" },
                         remoteId = entry.id)
                 },
-                total = result.value.total, nextOffset = offset + 30, more = result.value.hasMore,
+                total = result.value.total, nextOffset = result.value.nextOffset ?: offset, more = result.value.hasMore,
+                qishuiSearchId = result.value.searchId,
             ))
             is AppResult.Failure -> result
         } else if (platform == MusicPlatform.KUGOU) when (val result = appResult {
@@ -336,7 +340,7 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         requests[target] = viewModelScope.launch {
             container.ready.await()
             if (rememberHistory) container.database.music().remember(SearchHistoryEntity(before.submitted, System.currentTimeMillis()))
-            val result = fetch(target, before.submitted, old.nextOffset, old.backend, platform)
+            val result = fetch(target, before.submitted, old.nextOffset, old.backend, platform, old.qishuiSearchId)
             ensureActive()
             if (requestGeneration != generation) return@launch
             state.update { current ->

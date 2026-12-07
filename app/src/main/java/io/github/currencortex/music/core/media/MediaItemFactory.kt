@@ -34,7 +34,8 @@ object MediaItemFactory {
                 }
             }
         }).setTitle(song.name).setArtist(song.artists).setAlbumTitle(song.album)
-            .setDurationMs(source?.durationMs?.takeIf { it > 0 } ?: song.durationMs.takeIf { it > 0 })
+            .setDurationMs(source?.durationMs?.takeIf { it > 0 }
+                ?: if (source?.preview == true) null else song.durationMs.takeIf { it > 0 })
             .setArtworkUri(song.cover.takeIf { it.isNotBlank() }?.let(Uri::parse)).build()).build()
 }
 

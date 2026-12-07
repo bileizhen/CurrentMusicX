@@ -70,7 +70,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     actions: (@Composable (io.github.currencortex.music.data.song.Song) -> Unit)? = null,
     onRoom: (() -> Unit)? = null, onDialogActive: (Boolean) -> Unit = {},
     onNetwork: (() -> Unit)? = null, onLike: (() -> Unit)? = null, onEqualizer: (() -> Unit)? = null,
-    onAiNavigate: (String) -> Unit = {}, roamingRequest: Int = 0, onRoamingRequestConsumed: () -> Unit = {}) {
+    onAiNavigate: (String) -> Unit = {}, roamingRequest: Int = 0, roamingProvider: String? = null, onRoamingRequestConsumed: () -> Unit = {}) {
     val state by vm.state.collectAsStateWithLifecycle()
     val queue by vm.queue.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -183,8 +183,13 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
     }
     LaunchedEffect(mvSongKey) { if (mvSongKey == null) { mvBackground = false; mvSource = null } }
+    var requestedRoamingProvider by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(roamingRequest) {
-        if (roamingRequest > 0) { overlay = PlayerOverlay.ROAMING; onRoamingRequestConsumed() }
+        if (roamingRequest > 0) {
+            requestedRoamingProvider = roamingProvider
+            overlay = PlayerOverlay.ROAMING
+            onRoamingRequestConsumed()
+        }
     }
     LaunchedEffect(roaming.error) { if (roaming.active) roaming.error?.let(vm.container.errorNotices::show) }
     var queueGesture by remember { mutableStateOf(false) }
@@ -422,7 +427,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
                         "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
                         Modifier.testTag("open_roaming_modes")
-                            .clickable(enabled = headerEnabled, role = Role.Button) { overlay = PlayerOverlay.ROAMING }
+                            .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
                             .padding(horizontal = 8.dp, vertical = 14.dp), color = Color.White.copy(alpha = .65f),
                         fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -716,13 +721,23 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     else -> "网易云用户"
                 }, readOnly = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
             PlayerOverlay.QUEUE -> Unit
-            PlayerOverlay.ROAMING -> io.github.currencortex.music.feature.roaming.PersonalRoamingDialog(vm.container, dismiss) {
-                onAiNavigate(when {
-                    vm.container.activePersonalRoamingIsKugou -> "kugou/account"
-                    vm.container.activePersonalRoamingIsQq -> "qq/account"
-                    vm.container.activePersonalRoamingIsQishui -> "qishui/account"
-                    else -> "user/binding"
-                })
+            PlayerOverlay.ROAMING -> {
+                val container = vm.container
+                val station = when (requestedRoamingProvider) {
+                    "lib" -> container.personalRoaming
+                    "qq" -> container.qqMusicPersonalRoaming
+                    "kugou" -> container.kugouPersonalRoaming
+                    "qishui" -> container.qishuiPersonalRoaming
+                    else -> container.activePersonalRoaming
+                }
+                io.github.currencortex.music.feature.roaming.PersonalRoamingDialog(container, dismiss, station) {
+                    onAiNavigate(when (station) {
+                        container.kugouPersonalRoaming -> "kugou/account"
+                        container.qqMusicPersonalRoaming -> "qq/account"
+                        container.qishuiPersonalRoaming -> "qishui/account"
+                        else -> "user/binding"
+                    })
+                }
             }
             PlayerOverlay.MODE -> MusicChoiceDialog("播放模式", dismiss) {
                 PlaybackMode.entries.filter { !together.active || it != PlaybackMode.HEART }.forEach { mode -> MusicDialogChoiceRow(mode.label, mode == playbackMode,
@@ -776,7 +791,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         io.github.currencortex.music.data.song.MusicSource.KUGOU,
                         io.github.currencortex.music.data.song.MusicSource.QISHUI)) "猜你喜欢" else "私人漫游",
                     summary = if (roaming.active) roaming.choice.title else "推荐歌曲",
-                    modifier = Modifier.testTag("open_player_roaming"), onClick = { overlay = PlayerOverlay.ROAMING })
+                    modifier = Modifier.testTag("open_player_roaming"), onClick = { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING })
                 if (onEqualizer != null) MusicDestinationRow("音效", onClick = { dismiss(); onEqualizer() },
                     modifier = Modifier.testTag("open_player_equalizer"))
                 MusicDestinationRow("播放模式", summary = playbackMode.label, onClick = { overlay = PlayerOverlay.MODE }, enabled = state.mode == PlayerMode.LOCAL || (together.active && !together.busy))

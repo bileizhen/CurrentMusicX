@@ -344,9 +344,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             PlaylistOverlayVisibility.visible[vm.route] = true
             onDispose { PlaylistOverlayVisibility.visible.remove(vm.route) }
         }
+        val shelfAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
         val previewContext = androidx.compose.ui.platform.LocalContext.current
         val previewLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        val preview = remember(vm.container) { RecordShelfPreview(previewContext, vm.container) }
+        val preview = remember(vm.container, if (songs.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI }) shelfAccount.userId else null) { RecordShelfPreview(previewContext, vm.container) }
         val previewPageActive = io.github.currencortex.music.ui.component.LocalMusicPageActive.current
         val previewAllowed by rememberUpdatedState(canPlay && previewPageActive)
         DisposableEffect(preview, previewLifecycle) {
@@ -458,10 +459,33 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val heroDescription = (if (albumPage) state.description.substringAfter('\n', "") else state.description).trim().takeUnless {
         it == "来自网易云音乐" || it == heroOrigin
     }.orEmpty()
+    var playAllJob by remember(vm.route) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val canStartNow by rememberUpdatedState(canPlay && pageActive)
+    val playQueue by rememberUpdatedState(play)
     fun start(shuffle: Boolean) {
-        if (songs.isEmpty() || !canPlay) return
-        vm.container.playerController.setMode(if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.LIST)
-        play(songs, if (shuffle) songs.indices.random() else 0)
+        if (songs.isEmpty() || !canPlay || playAllJob?.isActive == true) return
+        fun playTracks(tracks: List<Song>) {
+            if (tracks.isEmpty() || !canStartNow) return
+            vm.container.playerController.setMode(if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.LIST)
+            playQueue(tracks, if (shuffle) tracks.indices.random() else 0)
+        }
+        val playlist = state.playlist
+        if (query.isBlank() && state.more && playlist?.source == "qishui") {
+            val session = vm.container.qishui.session()
+            val player = vm.container.playerController
+            val command = player.commandRevision
+            playAllJob = scope.launch {
+                when (val result = io.github.currencortex.music.core.network.appResult {
+                    vm.container.qishui.allPlaylistTracks(playlist.remoteId.ifBlank { playlist.id.toString() })
+                }) {
+                    is io.github.currencortex.music.core.network.AppResult.Success -> if (
+                        session == vm.container.qishui.session() && command == player.commandRevision
+                    ) playTracks(result.value)
+                    is io.github.currencortex.music.core.network.AppResult.Failure ->
+                        vm.container.errorNotices.show(result.message)
+                }
+            }
+        } else playTracks(songs)
     }
     val context = LocalContext.current
     // Opening only transforms the toolbar. Reveal results when filtering starts.

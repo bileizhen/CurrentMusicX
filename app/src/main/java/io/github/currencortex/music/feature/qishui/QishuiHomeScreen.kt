@@ -157,15 +157,16 @@ fun QishuiHomeScreen(
     }
 
     LaunchedEffect(qishuiAccount.revision, refresh) {
-        val sameRevision = loadedRevision == qishuiAccount.revision
-        loadedRevision = qishuiAccount.revision
+        val account = qishuiAccount
+        val sameRevision = loadedRevision == account.revision
+        loadedRevision = account.revision
         state = if (sameRevision) state.copy(loading = true, errors = emptyMap())
         else QishuiHomeState(loading = true)
         coroutineScope {
-            val recommendedTask = async { appResult { container.qishui.personalFm(limit = 30) } }
+            val recommendedTask = async { appResult { container.qishui.personalFm(queue = "home", limit = 30) } }
             val scenesTask = async { appResult { container.qishui.feedModes() } }
-            val recentTask = if (qishuiAccount.loggedIn) async { appResult { container.qishui.recent(limit = 30) } } else null
-            val playlistsTask = if (qishuiAccount.loggedIn) async { appResult { container.qishui.playlists(limit = 50) } } else null
+            val recentTask = if (account.loggedIn) async { appResult { container.qishui.recent(limit = 30) } } else null
+            val playlistsTask = if (account.loggedIn) async { appResult { container.qishui.playlists(limit = 50) } } else null
             var next = state
             when (val result = recommendedTask.await()) {
                 is AppResult.Success -> next = next.copy(recommended = result.value)
@@ -194,7 +195,7 @@ fun QishuiHomeScreen(
             container.qishui.cacheHome(QishuiHomeSnapshot(
                 recommended = next.recommended, scenes = next.scenes, recent = next.recent,
                 playlists = next.playlists, complete = next.errors.isEmpty(),
-            ))
+            ), account.revision)
         }
     }
 

@@ -137,6 +137,12 @@ class AudioCache(context: Context, directory: File,
         cache.getContentMetadata(requestKey).get("cm.audio.matchedKey", "")
             ?.takeIf { it.startsWith("$requestKey:match:") || it.startsWith("$requestKey:preview:") }
     }.getOrNull()
+    internal fun completePreviewKey(requestKey: String): String? = runCatching {
+        awaitCapacityReady()
+        cache.keys.asSequence().filter { it.startsWith("$requestKey:preview:") }
+            .firstOrNull { completeSource(it)?.preview == true }
+    }.getOrNull()
+
     fun rememberSelection(requestKey: String, sourceKey: String) {
         awaitCapacityReady()
         cache.applyContentMetadataMutations(requestKey, ContentMetadataMutations()

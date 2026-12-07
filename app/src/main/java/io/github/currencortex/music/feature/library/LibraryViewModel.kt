@@ -423,7 +423,8 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
 data class LibraryDetailState(val loading: Boolean = true, val title: String = "", val description: String = "", val cover: String = "",
     val songs: List<Song> = emptyList(), val playlist: Playlist? = null, val albums: List<Album> = emptyList(),
     val more: Boolean = false, val moreAlbums: Boolean = false, val mv: MvDto? = null, val error: String? = null,
-    val loaded: Boolean = false, val refreshing: Boolean = false, val refreshError: String? = null)
+    val loaded: Boolean = false, val refreshing: Boolean = false, val refreshError: String? = null,
+    val qishuiNextOffset: Int = 0)
 
 class LibraryDetailViewModel(val container: AppContainer, val route: String) : ViewModel() {
     /** Explicit play intent: warm the shared URL/initial-byte cache without touching transport. */
@@ -581,9 +582,6 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 .combine(container.kugou.playlistRevision.map { if (kugouNative) it else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .combine(container.qishui.state.map { if (qishuiNative) it.revision else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .combine(container.qishui.playlistRevision.map { if (qishuiNative) it else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
-                .combine(container.qishuiRecent.revision.map {
-                    if (route == "qishui/recent") it else 0L
-                }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .collectLatest { keys ->
                     val nextIdentity = when {
                         qqNative -> keys + container.qqMusic.audioIdentity
@@ -596,12 +594,29 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                         kugouUserPlaylistPage = 0
                         kugouPagedOffset = 0
                         state.value = LibraryDetailState()
+                        qishuiRemoteRecent = emptyList()
+                        qishuiRecentOwner = null
                     }
                     identity = nextIdentity
                     reload()
                 }
         }
     }
+    private var qishuiRemoteRecent = emptyList<Song>()
+    private var qishuiRecentOwner: String? = null
+
+    init {
+        if (route == "qishui/recent") viewModelScope.launch {
+            container.qishuiRecent.revision.collect {
+                val account = container.qishui.state.value
+                val local = container.qishuiRecent.page(account.userId, limit = 200).songs
+                if (state.value.loaded && qishuiRecentOwner == account.userId) state.update { current ->
+                    current.copy(songs = mergeQishuiRecent(local, qishuiRemoteRecent))
+                } else if (task?.isActive != true && local.isNotEmpty()) reload()
+            }
+        }
+    }
+
     fun reload(more: Boolean = false, force: Boolean = false) {
         // Repeated pulls share the in-flight request; refresh only this resource's cache.
         if (force && task?.isActive == true) return
@@ -614,6 +629,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
             refreshing = previous.loaded && !more, error = null, refreshError = null)
         var completedKugouUserPlaylistPage: Int? = null
         var completedKugouOffset: Int? = null
+        var completedQishuiRecent: List<Song>? = null
         task = viewModelScope.launch {
             when (val result = appResult {
                 when (kind) {
@@ -701,11 +717,15 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     }
                     "recent" if route == "qishui/recent" -> {
                         val ownerId = container.qishui.state.value.userId
-                        val local = container.qishuiRecent.page(ownerId, limit = 100).songs
+                        val local = container.qishuiRecent.page(ownerId, limit = 200).songs
                         val remote = if (!container.qishui.state.value.loggedIn) emptyList() else try {
                             container.qishui.recent(limit = 100).songs
                         } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (_: Exception) { emptyList() }
+                        catch (failure: Exception) {
+                            if (local.isEmpty() && qishuiRemoteRecent.isEmpty()) throw failure
+                            qishuiRemoteRecent
+                        }
+                        completedQishuiRecent = remote
                         val songs = mergeQishuiRecent(local, remote)
                         previous.copy(title = "最近播放", description = "汽水音乐最近听过的歌曲",
                             cover = songs.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty(),
@@ -814,13 +834,13 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     }
                     "playlist" if qishuiNative -> {
                         val page = container.qishui.playlistTracks(remotePlaylistId,
-                            offset = if (more) previous.songs.size else 0)
+                            offset = if (more) previous.qishuiNextOffset else 0)
                         val combined = if (more) (previous.songs + page.songs).distinctBy(Song::id) else page.songs
                         val playlist = (page.playlist ?: previous.playlist)?.copy(songs = combined)
                         previous.copy(title = playlist?.name?.ifBlank { "汽水歌单" } ?: "汽水歌单",
                             description = playlist?.description.orEmpty(),
                             cover = playlist?.cover?.ifBlank { combined.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty() }.orEmpty(),
-                            songs = combined, playlist = playlist, more = page.hasMore)
+                            songs = combined, playlist = playlist, more = page.hasMore, qishuiNextOffset = page.total)
                     }
                     "artist" if qishuiNative -> {
                         val artist = container.qishui.artist(remotePlaylistId,
@@ -872,7 +892,15 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     if (expectedQishuiIdentity != null && expectedQishuiIdentity != container.qishui.audioIdentity) return@launch
                     completedKugouUserPlaylistPage?.let { kugouUserPlaylistPage = it }
                     completedKugouOffset?.let { kugouPagedOffset = it }
-                    state.value = merged.copy(loading = false, loaded = true, refreshing = false, error = null, refreshError = null)
+                    completedQishuiRecent?.let { remote ->
+                        qishuiRemoteRecent = remote
+                        qishuiRecentOwner = container.qishui.state.value.userId
+                    }
+                    val refreshed = completedQishuiRecent?.let {
+                        val local = container.qishuiRecent.page(container.qishui.state.value.userId, limit = 200).songs
+                        merged.copy(songs = mergeQishuiRecent(local, it))
+                    } ?: merged
+                    state.value = refreshed.copy(loading = false, loaded = true, refreshing = false, error = null, refreshError = null)
                 }
                 is AppResult.Failure -> {
                     ensureActive()
