@@ -70,7 +70,7 @@ class QqDirectMusicClient(
         val DEFAULT_STREAM_ORIGINS = listOf(STREAM_ORIGIN) + FALLBACK_STREAM_ORIGINS
         const val CDN_DISPATCH_TTL_MS = 30 * 60 * 1000L
         const val MAX_CDN_DISPATCH_ORIGINS = 2
-        const val MAX_STREAM_ORIGINS_PER_CANDIDATE = 6
+        const val MAX_STREAM_ORIGINS_PER_CANDIDATE = 8
         const val VKEY_NO_RIGHTS = 104003
         /** QQ refuses vkey batches with `msg` "<ip>;invalidq;" when the playback ticket is rejected. */
         const val VKEY_SESSION_REJECTED = 104009
@@ -1805,10 +1805,16 @@ class QqDirectMusicClient(
             normalizedDefaults.filter { it !in triedOrigins }.forEach(::add)
         }
 
+        val primaryLimit = if (responseSipOrigins.isNotEmpty()) {
+            (MAX_STREAM_ORIGINS_PER_CANDIDATE - MAX_CDN_DISPATCH_ORIGINS).coerceAtLeast(1)
+        } else {
+            MAX_STREAM_ORIGINS_PER_CANDIDATE
+        }
+
         var probesUsed = 0
-        fun probeOriginList(origins: Iterable<String>): String? {
+        fun probeOriginList(origins: Iterable<String>, limit: Int = MAX_STREAM_ORIGINS_PER_CANDIDATE): String? {
             for (origin in origins) {
-                if (probesUsed >= MAX_STREAM_ORIGINS_PER_CANDIDATE) break
+                if (probesUsed >= limit) break
                 if (!triedOrigins.add(origin)) continue
                 val url = buildStreamUrl(origin, relativePurl) ?: continue
                 probesUsed++
@@ -1836,13 +1842,16 @@ class QqDirectMusicClient(
             return null
         }
 
-        probeOriginList(primaryOrigins)?.let { return it }
+        probeOriginList(primaryOrigins, limit = primaryLimit)?.let { return it }
 
         if (responseSipOrigins.isNotEmpty() && probesUsed < MAX_STREAM_ORIGINS_PER_CANDIDATE) {
             val dispatchOrigins = cdnDispatchOrigins(credential)
                 .filter { it !in triedOrigins }
                 .take(MAX_CDN_DISPATCH_ORIGINS)
             probeOriginList(dispatchOrigins)?.let { return it }
+            if (probesUsed < MAX_STREAM_ORIGINS_PER_CANDIDATE) {
+                probeOriginList(primaryOrigins)?.let { return it }
+            }
         }
 
         firstInconclusiveFallback?.let { fallback ->
@@ -1870,7 +1879,29 @@ class QqDirectMusicClient(
                     else -> evkeyBatch(filename, mid, credential)
                 }
             } catch (failure: ApiException) {
-                if (failure.status !in setOf(VKEY_NO_RIGHTS, VKEY_SESSION_REJECTED)) throw failure
+                val isKnownRefusal = failure.status in setOf(VKEY_NO_RIGHTS, VKEY_SESSION_REJECTED)
+                if (route == 2) {
+                    if (failure.kind == ErrorKind.Unauthorized) throw failure
+                    if (isKnownRefusal) {
+                        lastNonzeroResult = failure.status.toLong()
+                        last = PlaybackFile(
+                            url = "",
+                            result = lastNonzeroResult,
+                            data = JsonObject(emptyMap()),
+                            rejected = failure.status == VKEY_SESSION_REJECTED,
+                            retcode = lastNonzeroResult,
+                            usedEvkey = true,
+                        )
+                        log("QQ direct playback route=2 refusal=${failure.status}")
+                    } else {
+                        if (lastNonzeroResult == 0L && failure.status != 0) {
+                            lastNonzeroResult = failure.status.toLong()
+                        }
+                        log("QQ direct playback route=2 failed (kind=${failure.kind} status=${failure.status})")
+                    }
+                    continue
+                }
+                if (!isKnownRefusal) throw failure
                 lastNonzeroResult = failure.status.toLong()
                 last = PlaybackFile(
                     url = "",
@@ -1878,7 +1909,7 @@ class QqDirectMusicClient(
                     data = JsonObject(emptyMap()),
                     rejected = failure.status == VKEY_SESSION_REJECTED,
                     retcode = lastNonzeroResult,
-                    usedEvkey = route == 2,
+                    usedEvkey = false,
                 )
                 log("QQ direct playback route=$route refusal=${failure.status}")
                 continue
@@ -1895,9 +1926,13 @@ class QqDirectMusicClient(
         val data = try {
             evkeyBatch(filename, mid, credential)
         } catch (failure: ApiException) {
-            if (failure.status !in setOf(VKEY_NO_RIGHTS, VKEY_SESSION_REJECTED)) throw failure
+            if (failure.kind == ErrorKind.Unauthorized) throw failure
             val status = failure.status.toLong()
-            log("QQ direct playback route=2 refusal=${failure.status}")
+            if (failure.status in setOf(VKEY_NO_RIGHTS, VKEY_SESSION_REJECTED)) {
+                log("QQ direct playback route=2 refusal=${failure.status}")
+            } else {
+                log("QQ direct playback route=2 failed (kind=${failure.kind} status=${failure.status})")
+            }
             return PlaybackFile(
                 url = "",
                 result = status,
