@@ -35,7 +35,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
+import io.github.currencortex.music.feature.mv.MvVideoView
 import io.github.currencortex.music.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -147,7 +147,7 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, playing: Boolean, active: 
         )
         AndroidView(
             factory = { ctx ->
-                (LayoutInflater.from(ctx).inflate(R.layout.dynamic_cover_video, null) as PlayerView).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.mv_video, null) as MvVideoView).apply {
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
