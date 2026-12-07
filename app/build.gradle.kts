@@ -226,7 +226,14 @@ dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.1")
     implementation("androidx.compose.material:material-icons-core:1.7.8")
     // Publishes the playing song and timed lyrics to Lyricon (词幕) for status-bar display.
-    implementation("io.github.proify.lyricon:provider:0.1.85")
+    implementation("io.github.proify.lyricon:provider:0.1.85") {
+        // The SDK is published against androidx.core 1.19.1, whose AAR metadata requires AGP 9.1.0;
+        // this project builds with AGP 8.13.2. Without this request androidx.core resolves to the
+        // core-ktx 1.17.0 declared above, which already has every API Lyricon calls
+        // (ContextCompat.registerReceiver, Drawable.toBitmap). Re-check that when bumping Lyricon,
+        // and drop this exclude once the project is on AGP 9.1.0.
+        exclude(group = "androidx.core", module = "core-ktx")
+    }
 
     implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
     implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
