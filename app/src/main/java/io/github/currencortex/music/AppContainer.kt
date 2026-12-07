@@ -569,12 +569,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
 
     init {
         if (externalPlayer == null) playerScope.launch {
-            combine(playerController.state, appForeground) { state, foreground ->
-                state.song?.takeIf { foreground && it.hasMv }
+            combine(playerController.state, appForeground, playbackNetworkStatus, musicSettings.state) { state, foreground, network, settings ->
+                state.song?.takeIf {
+                    foreground && it.hasMv && !it.video && settings.preloadAudio &&
+                        network.online && (!network.metered || settings.preloadMetered)
+                }
             }.distinctUntilChanged { previous, next -> previous?.mvRendition() == next?.mvRendition() }
                 .collectLatest { song ->
                     val key = song?.mvRendition() ?: return@collectLatest
-                    if (!song.video) mvCrop.warm(key) { resolveMvVideo(song) }
+                    mvCrop.warm(key) { resolveMvVideo(song) }
                 }
         }
     }

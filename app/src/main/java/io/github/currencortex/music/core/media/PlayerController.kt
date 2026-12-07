@@ -249,8 +249,12 @@ class PlayerController(private val context: Context, override val queue: Playbac
 
     private fun positionForPause(): Long {
         val current = state.value
-        if (current.song?.video == true && current.resolving) return current.positionMs
-        return controller?.currentPosition?.coerceAtLeast(0) ?: current.positionMs
+        val player = controller ?: return current.positionMs
+        val song = current.song
+        if (song?.video == true && (current.resolving || player.currentMediaItem?.mediaId != song.id.toString())) {
+            return current.positionMs
+        }
+        return player.currentPosition.coerceAtLeast(0)
     }
     internal suspend fun discardLoadedLocalAudio() {
         val playback = state.value
