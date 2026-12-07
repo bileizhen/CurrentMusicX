@@ -60,7 +60,6 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     var binder by remember { mutableStateOf<MusicService.VideoBinder?>(null) }
     var surface by remember { mutableStateOf<MvVideoView?>(null) }
     var autoCrop by rememberSaveable(song.musicSource.name, song.id, song.mv) { mutableStateOf(true) }
-    var croppedAspectRatio by remember { mutableFloatStateOf(0f) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val originalOrientation = rememberSaveable { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     var download by rememberSaveable { mutableStateOf(false) }
@@ -102,6 +101,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         view.keepScreenOn = state.showPause
         onDispose { view.keepScreenOn = previous }
     }
+    val croppedAspectRatio = state.mvCroppedAspectRatio.takeUnless { state.resolving } ?: 0f
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val immersive = fullscreen || maxWidth > maxHeight
         MvSystemBars(immersive)
@@ -112,18 +112,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             autoCrop = autoCrop, onCrop = { autoCrop = !autoCrop },
             stageAspectRatio = if (autoCrop && croppedAspectRatio > 0f)
                 croppedAspectRatio.coerceIn(1f, 2.6f) else 16f / 9f) { modifier ->
-            AndroidView(factory = { ctx ->
+            if (!state.resolving && state.error == null) AndroidView(factory = { ctx ->
                 (LayoutInflater.from(ctx).inflate(R.layout.mv_video, null) as MvVideoView).apply {
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    setKeepContentOnPlayerReset(true)
-                    onCroppedAspectRatio = { croppedAspectRatio = it }
                     surface = this
                 }
             }, update = {
                 it.setAutoCrop(autoCrop)
                 binder?.attach(it)
             }, onRelease = {
-                it.onCroppedAspectRatio = null
                 binder?.detach(it)
                 if (surface === it) surface = null
             }, modifier = modifier.testTag("mv_surface"))
@@ -188,8 +185,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("${mvTime(drag?.let { (it * duration).toLong() } ?: state.positionMs)} / ${mvTime(duration)}",
                                 color = Color.White.copy(alpha = .8f), fontSize = 11.sp, modifier = Modifier.weight(1f).testTag("mv_time"))
-                            MvTextAction(if (autoCrop) "自动裁边" else "原画",
-                                if (autoCrop) "查看原画" else "启用自动裁边", "mv_crop", { interact(onCrop) })
+                            if (state.mvCroppedAspectRatio > 0f && !state.resolving) {
+                                MvTextAction(if (autoCrop) "自动裁边" else "原画",
+                                    if (autoCrop) "查看原画" else "启用自动裁边", "mv_crop", { interact(onCrop) })
+                            }
                             MvTextAction("${state.song?.videoQuality ?: 1080}P", "选择清晰度", "mv_quality", { interact(onQuality) })
                             Box(Modifier.size(44.dp).clickable(role = Role.Button, onClick = onFullscreen).testTag("mv_fullscreen"), contentAlignment = Alignment.Center) {
                                 Icon(MusicIcons.Scale, if (fullscreen) "退出全屏" else "全屏", tint = Color.White, modifier = Modifier.size(20.dp))

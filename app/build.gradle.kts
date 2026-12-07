@@ -216,6 +216,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:1.11.1")
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
+    implementation("androidx.media3:media3-inspector-frame:1.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     implementation("androidx.core:core-ktx:1.17.0")

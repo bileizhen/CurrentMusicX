@@ -46,6 +46,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CancellationException
 import io.github.currencortex.music.core.netease.*
+import io.github.currencortex.music.feature.mv.MvCropPreloader
+import io.github.currencortex.music.feature.mv.mvRendition
+import io.github.currencortex.music.feature.mv.resolveMvVideo
 
 class AppContainer(context: Context, storageNamespace: String = "", externalPlayer: ExternalPlayer? = null,
     ttmlProvider: io.github.currencortex.music.feature.lyrics.data.LyricsProvider? = null,
@@ -562,6 +565,19 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val dockAudioLevel = DockAudioLevel()
     val autoSkip = AutoSkipPolicy { musicSettings.state.value.autoSkipShortOrFailed }
     val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope, autoSkip)
+    internal val mvCrop = MvCropPreloader(context.applicationContext)
+
+    init {
+        if (externalPlayer == null) playerScope.launch {
+            combine(playerController.state, appForeground) { state, foreground ->
+                state.song?.takeIf { foreground && it.hasMv }
+            }.distinctUntilChanged { previous, next -> previous?.mvRendition() == next?.mvRendition() }
+                .collectLatest { song ->
+                    val key = song?.mvRendition() ?: return@collectLatest
+                    if (!song.video) mvCrop.warm(key) { resolveMvVideo(song) }
+                }
+        }
+    }
     val personalRoaming = io.github.currencortex.music.feature.roaming.PersonalRoamingController(
         io.github.currencortex.music.feature.roaming.PersonalRoamingRepositoryAdapter(
             io.github.currencortex.music.data.roaming.PersonalRoamingRepository(neteaseTransport)),
