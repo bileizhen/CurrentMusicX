@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 5
     steps:
       # This dispatch-capable job only loads policy from the trusted main branch.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: refs/heads/main
           sparse-checkout: .github/scripts

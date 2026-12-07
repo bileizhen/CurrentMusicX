@@ -24,7 +24,7 @@ jobs:
     timeout-minutes: 10
     steps:
       # Write token never executes PR-head code, build scripts or downloaded artifacts.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           ref: main
           sparse-checkout: .github/scripts
