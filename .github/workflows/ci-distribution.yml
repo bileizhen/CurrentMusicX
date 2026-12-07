@@ -35,7 +35,7 @@ jobs:
       required: ${{ steps.scope.outputs.result }}
       run: ${{ steps.scope.outputs.run }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # Both supported triggers are restricted to the trusted main revision.
           ref: ${{ github.sha }}
@@ -74,7 +74,7 @@ jobs:
       pull-requests: read
     steps:
       # The only secret-bearing job runs trusted main scripts, never a PR head.
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           # Both supported triggers are restricted to the trusted main revision.
           ref: ${{ github.sha }}
