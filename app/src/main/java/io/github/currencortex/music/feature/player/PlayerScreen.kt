@@ -748,7 +748,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             }
             PlayerOverlay.QUALITY -> AudioQualitySheet(requestedQuality, vm::quality, dismiss, state.mode == PlayerMode.LOCAL,
                 onNetwork = onNetwork, song = queue.current, insights = vm.container.musicRepository.insights,
-                audioInfo = state.audioInfo, onRefresh = if (state.mode == PlayerMode.LOCAL && state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE && !state.resolving)
+                audioInfo = state.audioInfo, onRefresh = if (state.mode == PlayerMode.LOCAL && !state.resolving &&
+                    state.song?.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NETEASE,
+                        io.github.currencortex.music.data.song.MusicSource.QISHUI))
                     ({ vm.container.playerController.refreshSource() }) else null, container = vm.container,
                 onEffects = if (onEqualizer != null) ({ dismiss(); onEqualizer() }) else null)
             PlayerOverlay.ACTIONS -> if (queue.current != null) MusicChoiceDialog("歌曲操作", dismiss) { actions?.invoke(queue.current!!) }
