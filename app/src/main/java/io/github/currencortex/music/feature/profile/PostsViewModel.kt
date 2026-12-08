@@ -341,6 +341,14 @@ internal class PostsViewModel(
         }
     }
 
+    fun refreshCommentVisibility() {
+        if (state.value.busy || state.value.detail == null) return
+        commentTask?.cancel()
+        state.update { it.copy(comments = emptyList(), commentsLoading = false, nextAfter = null,
+            lastLoadedCommentId = 0, commentRetryAfter = 0) }
+        loadComments()
+    }
+
     fun loadComments(after: Long = 0) {
         val id = state.value.detail?.id ?: return
         if (state.value.commentsLoading) return

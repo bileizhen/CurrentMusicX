@@ -31,6 +31,10 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.data.profile.POST_COMMENT_LIMIT
+import io.github.currencortex.music.data.profile.CommentBlockedUser
+import kotlinx.coroutines.launch
+import io.github.currencortex.music.core.network.appResult
+import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.data.profile.PostComment
 import io.github.currencortex.music.data.profile.PostReplyTarget
 import io.github.currencortex.music.data.profile.postCharacterCount
@@ -122,6 +126,26 @@ private fun PostDetailPage(
         Triple(text, target, handled)
     }
     var replyTo by replyState
+    val blocks = vm.container.commentBlocks
+    val blockRevision by blocks.revision.collectAsStateWithLifecycle()
+    val blockOwner = blocks.owner()
+    val blocked = remember(blockRevision, blockOwner) { blocks.cached(blockOwner).map { it.id }.toSet() }
+    val visibleComments = state.comments.filterNot { it.author.id in blocked }
+    val scope = rememberCoroutineScope()
+    var blocking by remember(id, blockOwner) { mutableStateOf<PostComment?>(null) }
+    var menuComment by remember(id, blockOwner) { mutableStateOf<PostComment?>(null) }
+    var blockBusy by remember(id, blockOwner) { mutableStateOf(false) }
+    var blockError by remember(id, blockOwner) { mutableStateOf<String?>(null) }
+    LaunchedEffect(blockOwner) {
+        blockOwner?.let { owner ->
+            val result = appResult { blocks.refresh(owner) }
+            if (result is AppResult.Failure) blockError = result.message
+        }
+    }
+    LaunchedEffect(blockOwner, blockRevision) { vm.refreshCommentVisibility() }
+    LaunchedEffect(blocked) {
+        if (replyTo?.userId in blocked) replyTo = null
+    }
 
     // A send can finish between the old Activity saving the composer and the new one restoring it.
     var lastSent by sentState
@@ -131,7 +155,7 @@ private fun PostDetailPage(
             input.clearText()
             replyTo = null
             lastSent = sent
-            val index = state.comments.indexOfFirst { it.id == sent }
+            val index = visibleComments.indexOfFirst { it.id == sent }
             if (index >= 0) list.scrollToItem(index + 2) // Post and comments header precede the rows.
         }
     }
@@ -175,14 +199,14 @@ private fun PostDetailPage(
                         }
                     }
                     item { Text("评论 " + post.commentCount, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
-                    items(state.comments, key = { it.id }) { comment ->
+                    items(visibleComments, key = { it.id }) { comment ->
                         SettingsGroup {
                             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                                 Text(comment.author.nickname.ifBlank { comment.author.username },
                                     Modifier.clickable(enabled = comment.author.id > 0) { openRoute("user/profile/" + comment.author.id) },
                                     fontSize = 14.sp, fontWeight = FontWeight.Medium)
                                 UserIdentityDetails(comment.author.title, comment.author.ipRegion)
-                                comment.replyTo?.let { target ->
+                                comment.replyTo?.takeUnless { it.userId in blocked }?.let { target ->
                                     val name = target.nickname.ifBlank { "用户" + target.userId }
                                     Text("回复 @$name", fontSize = 12.sp, color = colors.primary)
                                 }
@@ -190,6 +214,9 @@ private fun PostDetailPage(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(postTime(comment.createdAt), Modifier.weight(1f), fontSize = 11.sp,
                                         color = colors.labelSecondaryVariant)
+                                    if (canComment && comment.author.id > 0 && comment.author.id != blockOwner?.id)
+                                        MusicTextAction("更多", { menuComment = comment },
+                                            Modifier.testTag("post_comment_more_${comment.id}"), enabled = !blockBusy)
                                     if (canComment) MusicTextAction("回复", {
                                         val author = comment.author
                                         replyTo = PostReplyTarget(comment.id, author.id, author.nickname.ifBlank { author.username })
@@ -206,8 +233,8 @@ private fun PostDetailPage(
                         SettingsHint(error, error = true)
                         MusicTextAction("重试", { vm.loadComments(state.commentRetryAfter) }, enabled = !state.busy)
                     } }
-                    if (!state.commentsLoading && state.commentsError == null && state.comments.isEmpty()) item {
-                        SettingsHint("还没有评论")
+                    if (!state.commentsLoading && state.commentsError == null && visibleComments.isEmpty()) item {
+                        SettingsHint(if (state.comments.isEmpty()) "还没有评论" else "当前评论已被屏蔽")
                     }
                     state.nextAfter?.takeIf { !state.commentsLoading && state.commentsError == null }?.let { cursor ->
                         item { MusicTextAction("加载更多评论", { vm.loadComments(cursor) }, enabled = !state.busy) }
@@ -216,6 +243,7 @@ private fun PostDetailPage(
             }
             if (post != null) Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                blockError?.let { SettingsHint(it, error = true) }
                 state.message?.let { SettingsHint(it) }
                 if (canComment) {
                     replyTo?.let { target ->
@@ -235,6 +263,39 @@ private fun PostDetailPage(
                     }
                 } else MusicTextAction("登录后评论", { openRoute("user/login") })
             }
+        }
+    }
+    menuComment?.let { comment ->
+        SettingsDialog(true, "评论操作", { menuComment = null }) {
+            MusicTextAction("拉黑该用户", { menuComment = null; blocking = comment })
+            MusicTextAction("举报该评论", {
+                clipboard.setText(AnnotatedString("举报帖子评论\n帖子 ID $id\n评论 ID ${comment.id}\n用户 ID ${comment.author.id}\n内容 ${comment.content}"))
+                menuComment = null
+                openRoute(io.github.currencortex.music.feature.settings.FEEDBACK_ROUTE)
+            })
+            SettingsHint("举报时将复制评论信息，请在意见反馈中粘贴并说明原因。")
+        }
+    }
+    blocking?.let { comment ->
+        SettingsDialog(true, "拉黑 ${comment.author.nickname.ifBlank { comment.author.username }}？",
+            { if (!blockBusy) blocking = null },
+            summary = "拉黑后将隐藏该用户的帖子评论和回复。黑名单会同步到当前账号，对方不会收到通知。",
+            positiveText = if (blockBusy) "处理中…" else "拉黑", positiveEnabled = !blockBusy,
+            negativeText = "取消", negativeEnabled = !blockBusy,
+            onPositive = {
+                val owner = blockOwner
+                if (owner != null) {
+                    blockBusy = true
+                    scope.launch {
+                        val result = appResult { blocks.set(owner, CommentBlockedUser(comment.author.id,
+                            comment.author.nickname.ifBlank { comment.author.username }, comment.author.avatar), true) }
+                        blockBusy = false
+                        if (result is AppResult.Success) { blocking = null; blockError = null }
+                        else if (result is AppResult.Failure) blockError = result.message
+                    }
+                }
+            }) {
+            blockError?.let { SettingsHint(it, error = true) }
         }
     }
     if (deletingPost && post != null) ConfirmPostDeletion("删除帖子？", { deletingPost = false }, "post_confirm_delete") {

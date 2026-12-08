@@ -772,6 +772,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     onFeedback = { navigateLibrary(FEEDBACK_ROUTE) },
                                     accountName = settingsAccountName, accountAvatarUrl = settingsAvatarUrl,
                                     onAccount = { navigateLibrary("user/account") },
+                            onCommentBlocks = { navigateLibrary("comment-blocks") },
                                     developerMode = settings.developerMode,
                                     onDeveloperOptions = { navigateTo(DEVELOPER_OPTIONS) })
                             }
@@ -820,6 +821,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             onFeedback = { navigateLibrary(FEEDBACK_ROUTE) },
                             accountName = settingsAccountName, accountAvatarUrl = settingsAvatarUrl,
                             onAccount = { navigateLibrary("user/account") },
+                            onCommentBlocks = { navigateLibrary("comment-blocks") },
                             developerMode = settings.developerMode,
                             onDeveloperOptions = { navigateTo(DEVELOPER_OPTIONS) })
                     }
@@ -833,6 +835,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     MusicSettingsScreen(musicSettingsVm, onNavidrome = { navigateLibrary("navidrome") },
                         onEmby = { navigateLibrary("emby") }, onLogin = { authVm.begin(); navigateLibrary("user/login") })
                 }
+                entry("comment-blocks") { io.github.currencortex.music.feature.settings.CommentBlocksScreen(container) }
                 entry("playback-settings") { io.github.currencortex.music.feature.settings.PlaybackSettingsScreen(musicSettingsVm) }
                 entry("audio-output") { io.github.currencortex.music.feature.settings.AudioOutputScreen(container) }
                 entry("desktop-lyrics") { io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsSettingsScreen(container) }
