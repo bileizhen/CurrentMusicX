@@ -31,7 +31,7 @@ jobs:
       matrix:
         language: [actions, javascript-typescript, python]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Initialize CodeQL
@@ -59,7 +59,7 @@ jobs:
           - language: c-cpp
             build-mode: none
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Set up JDK 21

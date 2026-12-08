@@ -41,6 +41,36 @@
       "name": "viper_blackdiamond_headset.irs",
       "size": 9852,
       "sha256": "f914c3adc2143b71428d8fbbc0933e6275205f7bd5aef3c5d1a41243a4dfdd28"
+    },
+    {
+      "name": "viper_svip_badge.webp",
+      "size": 1392,
+      "sha256": "08921673a0e9e4b2dd6fe1f461158101222aca9b70eaebd7120abd2288b5f1e4"
+    },
+    {
+      "name": "viper_vip_badge.webp",
+      "size": 1426,
+      "sha256": "059f83d0f736d6ce9bdc43a478f7900f3b3e4425792113801672e0c4e596466f"
+    },
+    {
+      "name": "viper_dts_badge.webp",
+      "size": 516,
+      "sha256": "82774be9d98bb902a2f1cafc67e169419fac2cbe18dd012f889518f2cc4b0f24"
+    },
+    {
+      "name": "viper_card_dots_bg.webp",
+      "size": 4642,
+      "sha256": "aa2bc0f45a790372a78695ea2b54544ac38e54be358ff3edb6fd5b1b3d5a87bd"
+    },
+    {
+      "name": "viper_panel_bg.webp",
+      "size": 3942,
+      "sha256": "674ddf8af9db4fee9589171f2710a0b24d3c872f5cb0ebe8ef1b5be03dade9a1"
+    },
+    {
+      "name": "viper_default_icon.webp",
+      "size": 1368,
+      "sha256": "bab751bc9c2042b84be66b977e6b533c7877cac5205e86ef5f0f2fe4f1f15c86"
     }
   ]
 }

@@ -21,7 +21,7 @@ jobs:
     outputs:
       required: ${{ steps.scope.outputs.required }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Determine Android build scope
@@ -49,7 +49,7 @@ jobs:
       group: android-build-${{ github.ref }}
       cancel-in-progress: true
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-java@v5
