@@ -31,30 +31,46 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import io.github.currencortex.music.feature.mv.MvCropPreloader
+import io.github.currencortex.music.feature.mv.MvFraming
+import io.github.currencortex.music.feature.mv.MvRendition
+import io.github.currencortex.music.feature.mv.withMvFraming
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
+import io.github.currencortex.music.feature.mv.MvVideoView
 import io.github.currencortex.music.R
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
+@OptIn(UnstableApi::class)
 internal data class PlayerMvSource(
     val urls: List<String>,
     val referer: String,
     val headers: Map<String, String> = emptyMap(),
     val userAgent: String = "Mozilla/5.0 (Linux; Android 13)",
     val mimeType: String? = null,
+    val rendition: MvRendition? = null,
+    val framing: MvFraming? = null,
 ) {
     constructor(url: String, referer: String) : this(listOf(url), referer)
+
+    fun requestHeaders() = mapOf("Referer" to referer, "User-Agent" to userAgent) + headers
+
+    fun httpFactory() = DefaultHttpDataSource.Factory()
+        .setDefaultRequestProperties(requestHeaders())
+        .setConnectTimeoutMs(12_000)
+        .setReadTimeoutMs(20_000)
+
+    fun item(url: String) = MediaItem.Builder().setUri(url).setMimeType(mimeType).build()
 }
 
 /** A muted looping MV layer. Audio remains owned by MusicService and the subtitle clock stays unchanged. */
 @OptIn(UnstableApi::class)
 @Composable
-internal fun PlayerMvBackdrop(source: PlayerMvSource, playing: Boolean, active: Boolean,
+internal fun PlayerMvBackdrop(source: PlayerMvSource, cropPreloader: MvCropPreloader, playing: Boolean, active: Boolean,
     positionMs: Long, timelineRevision: Long, playbackSpeed: Float, onError: (String) -> Unit,
     modifier: Modifier = Modifier) {
     val context = LocalContext.current
@@ -68,15 +84,7 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, playing: Boolean, active: 
         }
     }
     val mediaSourceFactory = remember(source.referer, source.headers, source.userAgent) {
-        val http = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(buildMap {
-                put("Referer", source.referer)
-                put("User-Agent", source.userAgent)
-                putAll(source.headers)
-            })
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(20_000)
-        DefaultMediaSourceFactory(http)
+        DefaultMediaSourceFactory(source.httpFactory())
     }
     val player = remember(source.referer, source.headers, source.userAgent) {
         ExoPlayer.Builder(context)
@@ -110,14 +118,17 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, playing: Boolean, active: 
             player.release()
         }
     }
-    LaunchedEffect(player, currentUrl) {
+    LaunchedEffect(player, currentUrl, source) {
         if (currentUrl.isBlank()) return@LaunchedEffect
-        val item = MediaItem.Builder().setUri(currentUrl).apply {
-            source.mimeType?.let(::setMimeType)
-        }.build()
-        player.setMediaItem(item)
+        val item = source.item(currentUrl)
+        val framing = if (attempt == 0) source.framing else {
+            player.stop()
+            player.clearMediaItems()
+            cropPreloader.framing(source.rendition, item, source.requestHeaders())
+        }
+        player.setMediaItem(item.withMvFraming(framing))
         player.prepare()
-        player.seekTo(positionMs.coerceAtLeast(0))
+        player.seekTo(latest.positionMs.coerceAtLeast(0))
     }
     LaunchedEffect(player, playing, active, lifecycleState, playbackSpeed) {
         player.playWhenReady = active && playing && lifecycleState.isAtLeast(Lifecycle.State.STARTED)
@@ -147,11 +158,9 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, playing: Boolean, active: 
         )
         AndroidView(
             factory = { ctx ->
-                (LayoutInflater.from(ctx).inflate(R.layout.dynamic_cover_video, null) as PlayerView).apply {
+                (LayoutInflater.from(ctx).inflate(R.layout.mv_video, null) as MvVideoView).apply {
                     useController = false
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    setKeepContentOnPlayerReset(true)
                     this.player = player
                 }
             },

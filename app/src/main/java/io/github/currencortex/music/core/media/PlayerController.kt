@@ -215,7 +215,7 @@ class PlayerController(private val context: Context, override val queue: Playbac
         val action = ++transportGeneration
         commandIntent = play
         state.value = state.value.copy(playRequested = play, playing = if (play) state.value.playing else false,
-            positionMs = if (!play) controller?.currentPosition?.coerceAtLeast(0) ?: state.value.positionMs else state.value.positionMs,
+            positionMs = if (play) state.value.positionMs else positionForPause(),
             anchorRealtimeMs = if (!play) SystemClock.elapsedRealtime() else state.value.anchorRealtimeMs,
             bufferedPositionMs = if (play && needsSource) 0 else state.value.bufferedPositionMs,
             audioFullyCached = if (play && needsSource) false else state.value.audioFullyCached,
@@ -225,8 +225,9 @@ class PlayerController(private val context: Context, override val queue: Playbac
             if (action != transportGeneration) return@launch
             if (!play) player.pause()
             else if (player.playbackState == Player.STATE_ENDED) load(position = 0)
-            else if (player.playbackState == Player.STATE_IDLE) load()
-            else player.play()
+            else if (player.playbackState == Player.STATE_IDLE) {
+                if (state.value.song?.video == true) load(position = state.value.positionMs) else load()
+            } else player.play()
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { if (action == transportGeneration) state.value = state.value.copy(playing = false,
             playRequested = false, loading = false, resolving = false, error = "无法连接播放器") }
@@ -242,8 +243,18 @@ class PlayerController(private val context: Context, override val queue: Playbac
         external?.let { it.play(false); return }
         ++transportGeneration; commandIntent = false
         state.value = state.value.copy(playing = false, playRequested = false, loading = false, resolving = false,
-            positionMs = controller?.currentPosition?.coerceAtLeast(0) ?: state.value.positionMs, anchorRealtimeMs = SystemClock.elapsedRealtime())
+            positionMs = positionForPause(), anchorRealtimeMs = SystemClock.elapsedRealtime())
         controller?.let { it.pause(); commandIntent = null }
+    }
+
+    private fun positionForPause(): Long {
+        val current = state.value
+        val player = controller ?: return current.positionMs
+        val song = current.song
+        if (song?.video == true && (current.resolving || player.currentMediaItem?.mediaId != song.id.toString())) {
+            return current.positionMs
+        }
+        return player.currentPosition.coerceAtLeast(0)
     }
     internal suspend fun discardLoadedLocalAudio() {
         val playback = state.value
