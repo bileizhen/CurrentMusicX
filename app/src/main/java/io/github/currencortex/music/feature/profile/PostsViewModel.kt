@@ -53,6 +53,7 @@ internal class PostsViewModel(
     private var feedTask: Job? = null
     private var detailTask: Job? = null
     private var commentTask: Job? = null
+    private var commentVisibility: Pair<CommentBlockOwner?, Set<Long>>? = null
     private var actionTask: Job? = null
     private var attachmentTask: Job? = null
     private var attachmentGeneration = 0L
@@ -308,6 +309,7 @@ internal class PostsViewModel(
     private fun loadDetail(id: Long?, focusComments: Boolean, refreshing: Boolean = false) {
         detailTask?.cancel()
         commentTask?.cancel()
+        commentVisibility = id?.let { currentCommentVisibility() }
         state.update { it.copy(detailId = id, detail = null, detailLoading = id != null, detailShareable = false, detailError = null, focusComments = focusComments,
             comments = emptyList(), commentsLoading = false, commentsError = null, nextAfter = null, lastLoadedCommentId = 0, commentRetryAfter = 0,
             postedCommentId = if (refreshing) it.postedCommentId else null,
@@ -341,8 +343,20 @@ internal class PostsViewModel(
         }
     }
 
-    fun refreshCommentVisibility() {
-        if (state.value.busy || state.value.detail == null) return
+    private fun currentCommentVisibility(): Pair<CommentBlockOwner?, Set<Long>> {
+        val blocks = container.commentBlocks
+        val owner = blocks.owner()
+        return owner to blocks.cached(owner).mapTo(mutableSetOf()) { it.id }
+    }
+
+    fun refreshCommentVisibility(postId: Long) {
+        val current = state.value
+        if (current.detailId != postId || current.busy) return
+        val visibility = currentCommentVisibility()
+        if (commentVisibility == visibility) return
+        commentVisibility = visibility
+        // If detail is still loading, its initial request will use the current visibility.
+        if (current.detail == null) return
         commentTask?.cancel()
         state.update { it.copy(comments = emptyList(), commentsLoading = false, nextAfter = null,
             lastLoadedCommentId = 0, commentRetryAfter = 0) }
@@ -356,6 +370,7 @@ internal class PostsViewModel(
         state.update { it.copy(commentsLoading = true, commentsError = null, commentRetryAfter = after) }
         commentTask = viewModelScope.launch {
             val result = appResult { repository.comments(id, after) }
+            ensureActive()
             if (expected != session() || state.value.detailId != id) return@launch
             state.update { current -> when (result) {
                 is AppResult.Success -> current.copy(commentsLoading = false,

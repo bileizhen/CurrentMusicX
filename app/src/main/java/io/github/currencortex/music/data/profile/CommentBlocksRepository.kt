@@ -42,6 +42,7 @@ internal class CommentBlocksRepository(context: Context, suffix: String, private
     }
 
     private fun save(owner: CommentBlockOwner, page: CommentBlocksPage) {
+        if (cached(owner) == page.users) return
         preferences.edit().putString(owner.key, ApiJson.encodeToString(CommentBlocksPage.serializer(), page)).apply()
         changes.value += 1
     }

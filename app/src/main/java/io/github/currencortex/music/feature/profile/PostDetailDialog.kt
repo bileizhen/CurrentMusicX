@@ -142,7 +142,7 @@ private fun PostDetailPage(
             if (result is AppResult.Failure) blockError = result.message
         }
     }
-    LaunchedEffect(blockOwner, blockRevision) { vm.refreshCommentVisibility() }
+    LaunchedEffect(vm, id, blockOwner, blocked, state.busy) { vm.refreshCommentVisibility(id) }
     LaunchedEffect(blocked) {
         if (replyTo?.userId in blocked) replyTo = null
     }

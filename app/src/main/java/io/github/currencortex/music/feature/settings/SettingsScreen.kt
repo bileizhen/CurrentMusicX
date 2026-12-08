@@ -298,6 +298,14 @@ fun SettingsScreen(
                                     SettingsCategoryCard(null) {
                                         item {
                                             ArrowPreference(
+                                                title = "评论黑名单",
+                                                startAction = { SettingIcon(COUIIcons.Contacts, colors.blue) },
+                                                onClick = onCommentBlocks,
+                                                modifier = Modifier.testTag("open_comment_blocks"),
+                                            )
+                                        }
+                                        item {
+                                            ArrowPreference(
                                                 title = "默认打开链接",
                                                 startAction = { SettingIcon(COUIIcons.Link, colors.blue) },
                                                 onClick = {
