@@ -3,6 +3,7 @@ package io.github.currencortex.music.feature.mv
 import android.content.*
 import android.content.pm.ActivityInfo
 import android.os.IBinder
+import android.view.LayoutInflater
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.*
@@ -37,8 +38,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.R
 import io.github.currencortex.music.core.media.MusicService
 import io.github.currencortex.music.core.media.PlayerState
 import io.github.currencortex.music.feature.player.PlayerTransportButton
@@ -57,7 +58,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val state by container.playerController.state.collectAsStateWithLifecycle()
     val song = state.song ?: return
     var binder by remember { mutableStateOf<MusicService.VideoBinder?>(null) }
-    var surface by remember { mutableStateOf<PlayerView?>(null) }
+    var surface by remember { mutableStateOf<MvVideoView?>(null) }
+    var autoCrop by rememberSaveable(song.musicSource.name, song.id, song.mv) { mutableStateOf(true) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val originalOrientation = rememberSaveable { activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
     var download by rememberSaveable { mutableStateOf(false) }
@@ -99,19 +101,29 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         view.keepScreenOn = state.showPause
         onDispose { view.keepScreenOn = previous }
     }
+    val croppedAspectRatio = state.mvCroppedAspectRatio.takeUnless { state.resolving } ?: 0f
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val immersive = fullscreen || maxWidth > maxHeight
         MvSystemBars(immersive)
         MvPlayerContent(state, immersive, fullscreen, info.mvLabel(),
             onBack = { if (fullscreen) toggleFullscreen() else onBack() }, onToggle = { controller.toggle() },
             onSeek = controller::seek, onFullscreen = ::toggleFullscreen, onDownload = { download = true },
-            onQuality = { quality = true }, onRetry = { controller.load(true, state.positionMs) }) { modifier ->
-            AndroidView(factory = { PlayerView(it).apply {
-                useController = false
-                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                setKeepContentOnPlayerReset(true)
-                surface = this
-            } }, update = { binder?.attach(it) }, onRelease = { binder?.detach(it) }, modifier = modifier.testTag("mv_surface"))
+            onQuality = { quality = true }, onRetry = { controller.load(true, state.positionMs) },
+            autoCrop = autoCrop, onCrop = { autoCrop = !autoCrop },
+            stageAspectRatio = if (autoCrop && croppedAspectRatio > 0f)
+                croppedAspectRatio.coerceIn(1f, 2.6f) else 16f / 9f) { modifier ->
+            if (!state.resolving && state.error == null) AndroidView(factory = { ctx ->
+                (LayoutInflater.from(ctx).inflate(R.layout.mv_video, null) as MvVideoView).apply {
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    surface = this
+                }
+            }, update = {
+                it.setAutoCrop(autoCrop)
+                binder?.attach(it)
+            }, onRelease = {
+                binder?.detach(it)
+                if (surface === it) surface = null
+            }, modifier = modifier.testTag("mv_surface"))
         }
     }
     if (download) MvDownloadDialog(song, container) { download = false }
@@ -121,6 +133,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable internal fun MvPlayerContent(state: PlayerState, immersive: Boolean, fullscreen: Boolean, downloadLabel: String,
     onBack: () -> Unit, onToggle: () -> Unit, onSeek: (Long) -> Unit, onFullscreen: () -> Unit,
     onDownload: () -> Unit, onQuality: () -> Unit, onRetry: () -> Unit,
+    autoCrop: Boolean, onCrop: () -> Unit, stageAspectRatio: Float,
     surface: @Composable (Modifier) -> Unit) {
     var controls by rememberSaveable(state.song?.id) { mutableStateOf(true) }
     var interaction by remember { mutableIntStateOf(0) }
@@ -144,7 +157,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Text("音乐视频", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f), modifier = Modifier.padding(end = 16.dp))
         }
         Box((if (immersive) Modifier.fillMaxWidth().weight(1f) else Modifier.padding(horizontal = 16.dp).widthIn(max = 840.dp)
-            .fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp)))
+            .fillMaxWidth().aspectRatio(stageAspectRatio).clip(RoundedCornerShape(20.dp)))
             .background(Color(0xff08090b)).testTag("mv_stage")) {
             surface(Modifier.fillMaxSize())
             Box(Modifier.matchParentSize().pointerInput(Unit) {
@@ -172,6 +185,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("${mvTime(drag?.let { (it * duration).toLong() } ?: state.positionMs)} / ${mvTime(duration)}",
                                 color = Color.White.copy(alpha = .8f), fontSize = 11.sp, modifier = Modifier.weight(1f).testTag("mv_time"))
+                            if (state.mvCroppedAspectRatio > 0f && !state.resolving) {
+                                MvTextAction(if (autoCrop) "自动裁边" else "原画",
+                                    if (autoCrop) "查看原画" else "启用自动裁边", "mv_crop", { interact(onCrop) })
+                            }
                             MvTextAction("${state.song?.videoQuality ?: 1080}P", "选择清晰度", "mv_quality", { interact(onQuality) })
                             Box(Modifier.size(44.dp).clickable(role = Role.Button, onClick = onFullscreen).testTag("mv_fullscreen"), contentAlignment = Alignment.Center) {
                                 Icon(MusicIcons.Scale, if (fullscreen) "退出全屏" else "全屏", tint = Color.White, modifier = Modifier.size(20.dp))

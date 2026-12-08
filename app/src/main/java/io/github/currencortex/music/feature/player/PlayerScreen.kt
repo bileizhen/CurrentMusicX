@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.player
 
+import io.github.currencortex.music.feature.mv.mvRendition
 import androidx.compose.animation.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
@@ -109,18 +110,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.NONE) }
     // MV: 在本页把 MV 当静音背景播放；音频仍归 MusicService，歌词时钟不变。
     var mvBackground by rememberSaveable { mutableStateOf(false) }
-    var mvSource by remember { mutableStateOf<PlayerMvSource?>(null) }
-    var mvLoading by remember { mutableStateOf(false) }
     val mvSong = state.song?.takeIf { it.hasMv }
-    val mvSongKey = mvSong?.let {
-        when (it.musicSource) {
-            io.github.currencortex.music.data.song.MusicSource.KUGOU ->
-                "kugou:${it.kugou?.mvHash.orEmpty()}:${it.mv}"
-            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ->
-                "qq:${it.qqMusic?.mvVid.orEmpty()}:${it.qqMusic?.songId ?: 0L}:${it.mv}"
-            else -> "ncm:${it.mv}"
-        }
-    }
+    val mvSongKey = mvSong?.mvRendition()
+    var mvSource by remember(mvSongKey) { mutableStateOf<PlayerMvSource?>(null) }
+    var mvLoading by remember(mvSongKey) { mutableStateOf(false) }
     LaunchedEffect(mvBackground, mvSongKey) {
         // 切歌先清空，避免上一首的 MV 继续显示到新地址返回
         mvSource = null
@@ -130,6 +123,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         // 服务端对不存在的档位返回 url = null（NotFound），按高→低回退
         val ladder = listOf(preferred, 1080, 720, 480, 240).distinct()
         var resolved: PlayerMvSource? = null
+        var resolvedTier = preferred
         try {
             when (mvSong.musicSource) {
                 io.github.currencortex.music.data.song.MusicSource.KUGOU -> {
@@ -138,6 +132,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                         catch (_: Exception) { emptyList() }
                         if (urls.isNotEmpty()) {
+                            resolvedTier = quality
                             resolved = PlayerMvSource(
                                 urls = urls,
                                 referer = io.github.currencortex.music.data.kugou.KugouProtocol.KUGOU_REFERER,
@@ -153,6 +148,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                         catch (_: Exception) { emptyList() }
                         if (urls.isNotEmpty()) {
+                            resolvedTier = quality
                             resolved = PlayerMvSource(
                                 urls = urls,
                                 referer = "https://y.qq.com/",
@@ -167,11 +163,18 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
                         catch (_: Exception) { null }
                         if (url != null) {
+                            resolvedTier = quality
                             resolved = PlayerMvSource(url, "https://music.163.com/")
                             break
                         }
                     }
                 }
+            }
+            resolved = resolved?.let { source ->
+                val item = source.item(source.urls.first())
+                val rendition = mvSong.mvRendition(resolvedTier)
+                val framing = vm.container.mvCrop.framing(rendition, item, source.requestHeaders())
+                source.copy(rendition = rendition, framing = framing)
             }
         } finally {
             mvLoading = false
@@ -473,7 +476,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         val mvFrame = mvSource
         if (mvBackground && mvFrame != null && !widePlayer) {
             PlayerMvBackdrop(
-                mvFrame,
+                mvFrame, vm.container.mvCrop,
                 playing = state.playing,
                 active = expanded && overlay == PlayerOverlay.NONE && !sidePage.active && !songNavigation.dialogActive,
                 positionMs = state.positionMs, timelineRevision = state.timelineRevision,

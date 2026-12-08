@@ -37,6 +37,9 @@ import kotlinx.coroutines.guava.future
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import io.github.currencortex.music.core.media.engine.*
+import io.github.currencortex.music.feature.mv.mvRendition
+import io.github.currencortex.music.feature.mv.resolveMvVideo
+import io.github.currencortex.music.feature.mv.withMvFraming
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import io.github.currencortex.music.feature.lyrics.timeline.LyricCaptionTimeline
@@ -876,7 +879,9 @@ class MusicService : MediaSessionService() {
                     container.autoSkip.learnShort(song)
                 if (!matchesItem || song?.let(container.autoSkip::skips) == true) {
                     container.autoSkip.reset()
-                    prepareSong(true, queue.positionMs)
+                    val state = container.playerController.state.value
+                    val position = if (song?.video == true && state.song == song) state.positionMs else queue.positionMs
+                    prepareSong(true, position)
                     return Futures.immediateVoidFuture()
                 }
                 if (directOutput()) resetPauseFade() else pauseFade.resume()
@@ -1115,6 +1120,11 @@ class MusicService : MediaSessionService() {
         }
         container.playerController.state.value = PlayerState(song = song, loading = true, resolving = true,
             playRequested = play, positionMs = position, durationMs = song.durationMs)
+        if (song.video && player.currentMediaItem != null) {
+            // A stopped MV must resolve the new rendition when resumed, even when its song ID matches.
+            player.stop()
+            player.clearMediaItems()
+        }
         if (play && container.autoSkip.skips(song)) {
             skipShortTrack(song, charge = false)
             return
@@ -1127,17 +1137,7 @@ class MusicService : MediaSessionService() {
             audioFocusReady.await()
             when (val result = appResult {
                 if (song.video) {
-                    val url = withContext(Dispatchers.IO) {
-                        when (song.musicSource) {
-                            io.github.currencortex.music.data.song.MusicSource.KUGOU ->
-                                container.kugou.mvSourceForVideo(song, song.videoQuality)
-                            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ->
-                                container.qqMusic.mvSourceForVideo(song, song.videoQuality)
-                            io.github.currencortex.music.data.song.MusicSource.QISHUI ->
-                                throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水音乐不提供 MV")
-                            else -> container.libraryRepository.mvSource(song.mv, song.videoQuality)
-                        }
-                    }
+                    val url = container.resolveMvVideo(song)
                     Triple(ResolvedAudio(io.github.currencortex.music.data.song.AudioSource(url, "video", 0, 0), ""), false, false)
                 } else {
                     val quality = container.musicSettings.snapshot()
@@ -1172,9 +1172,17 @@ class MusicService : MediaSessionService() {
                     if (container.playbackQueue.state.value.current?.id != song.id) return@launch
                     val (resolved, autoDolby, autoVivid) = result.value
                     val source = resolved.source
+                    val item = resolved.toPlaybackItem(song, autoDolby, autoVivid, position)
+                    val framing = if (song.video) {
+                        container.mvCrop.framing(song.mvRendition(), item)
+                    } else null
+                    val current = container.playbackQueue.state.value.current
+                    if (!isActive || current?.id != song.id || (song.video &&
+                            (current?.video != true || current.mvRendition() != song.mvRendition()))) return@launch
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false, error = null,
-                        audioFullyCached = source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(source))
-                    handOff(resolved.toPlaybackItem(song, autoDolby, autoVivid, position), position, play)
+                        audioFullyCached = source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(source),
+                        mvCroppedAspectRatio = framing?.croppedAspectRatio ?: 0f)
+                    handOff(item.withMvFraming(framing), position, play)
                 }
             }
         }
