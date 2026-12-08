@@ -43,6 +43,7 @@ class SongDownloadEngine(
     // Audio/image hosts never receive account headers or API interceptors.
     private val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS).build(),
+    private val qishuiCencKey: (String) -> ByteArray? = { null },
 ) {
     suspend fun download(song: Song, quality: AudioQuality, tree: Uri?, attempt: String,
         options: SongDownloadOptions = SongDownloadOptions(),
@@ -60,6 +61,9 @@ class SongDownloadEngine(
             progress(SongDownloadProgress("下载音频"))
             val raw = File(folder, "audio.download")
             fetch(source.url, raw, 512L * 1024 * 1024) { received, total -> progress(SongDownloadProgress("下载音频", received, total)) }
+            qishuiCencKey(source.url)?.let { key ->
+                io.github.currencortex.music.data.qishui.QishuiCencMp4Decryptor.decryptFileInPlace(raw, key)
+            }
             if (source.md5.matches(Regex("[a-fA-F0-9]{32}"))) {
                 val digest = MessageDigest.getInstance("MD5")
                 raw.inputStream().use { input -> val buffer = ByteArray(65536)

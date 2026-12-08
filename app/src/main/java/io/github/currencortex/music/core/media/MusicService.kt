@@ -530,6 +530,15 @@ class MusicService : MediaSessionService() {
                     container.playerController.qualityChanged()
             }
         }
+        scope.launch {
+            container.ready.await()
+            container.qishui.state.map { it.revision }.distinctUntilChanged().drop(1).collect {
+                if (container.playbackQueue.state.value.current?.musicSource ==
+                    io.github.currencortex.music.data.song.MusicSource.QISHUI) {
+                    container.playerController.qualityChanged()
+                }
+            }
+        }
         scope.launch(Dispatchers.Default) {
             queueCheckpoints.writeTo(
                 save = { snapshot ->

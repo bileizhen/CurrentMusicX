@@ -50,6 +50,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /** Quality is a requested level, never a claim about the stream returned by the provider. */
 @Composable internal fun AudioQualitySheet(selected: AudioQuality, onSelect: (AudioQuality) -> Unit,
     onDismiss: () -> Unit, enabled: Boolean = true, title: String = "当前歌曲音质", onNetwork: (() -> Unit)? = null,
+    onAccount: (() -> Unit)? = null,
     song: Song? = null, insights: SongInsightsRepository? = null,
     audioInfo: io.github.currencortex.music.core.media.AudioStreamInfo? = null, onRefresh: (() -> Unit)? = null,
     container: AppContainer? = null, onEffects: (() -> Unit)? = null,
@@ -61,6 +62,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     var afterDismiss by remember { mutableStateOf<(() -> Unit)?>(null) }
     val dismiss by rememberUpdatedState(onDismiss)
     var songQualities by remember(song?.id, song?.musicSource) { mutableStateOf<Set<AudioQuality>?>(null) }
+    val qishuiAccount = if (container != null && isQishui) {
+        container.qishui.state.collectAsStateWithLifecycle().value
+    } else null
+    val qishuiLoggedIn = qishuiAccount?.loggedIn == true
     val nativeQualitiesEnabled = qqNativeQualitiesEnabled(container)
     LaunchedEffect(isQq, isKugou, song?.id, song?.musicSource, container, nativeQualitiesEnabled) {
         songQualities = when {
@@ -74,13 +79,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val effectiveAvailable = available ?: when {
         isQq -> songQualities ?: available ?: qqAudioQualities(container)
         isKugou -> songQualities ?: available ?: kugouAudioQualities(container)
-        isQishui -> setOf(AudioQuality.STANDARD)
+        isQishui -> if (qishuiLoggedIn) qishuiAudioQualities else setOf(AudioQuality.STANDARD)
         else -> null
     }
     LaunchedEffect(effectiveAvailable, selected, isQq, isKugou, isQishui) {
         if ((isQq || isKugou || isQishui) && effectiveAvailable != null &&
-            (isQishui || selected != AudioQuality.AUTO) && selected !in effectiveAvailable)
-            onSelect(if (isQishui) AudioQuality.STANDARD else AudioQuality.AUTO)
+            selected != AudioQuality.AUTO && selected !in effectiveAvailable)
+            onSelect(AudioQuality.AUTO)
     }
     MusicBottomSheet(show = visible, title = title,
         modifier = Modifier.testTag("audio_quality_sheet"),
@@ -109,8 +114,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }
             audioInfo?.let { info ->
                 Text("实际播放 · ${info.summary}", Modifier.padding(4.dp).testTag("actual_audio_source"), fontSize = 13.sp)
+                qishuiAccount?.authorizationError?.let { error ->
+                    Text(error, Modifier.padding(4.dp).testTag("qishui_authorization_error"),
+                        fontSize = 12.sp, color = COUITheme.colorScheme.error)
+                }
+                if (isQishui && selected != AudioQuality.AUTO && info.level.isNotBlank() &&
+                    info.level != selected.value) {
+                    Text("本曲暂未提供所选音质，已自动播放当前最高可用档位。",
+                        Modifier.padding(4.dp).testTag("qishui_quality_fallback"), fontSize = 12.sp)
+                }
                 if (info.matched) Text("官方音源暂不可用，正在播放匹配音源。音质与版本以实际文件为准。",
                     Modifier.padding(4.dp), fontSize = 12.sp)
+            }
+            if (isQishui && onAccount != null) {
+                MusicTextAction("汽水登录授权 ›", { afterDismiss = onAccount; visible = false },
+                    Modifier.testTag("qishui_audio_login"))
             }
             onRefresh?.let { refresh -> MusicTextAction("重新获取音源", { afterDismiss = refresh; visible = false }, Modifier.testTag("refresh_audio_source")) }
             if (visible && song != null && insights != null && NeteaseSongActionsRepository.songId(song) != null)
@@ -132,6 +150,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val sources by container.lxSources.state.collectAsStateWithLifecycle()
     return qqAudioQualities(access, sources)
 }
+
+internal val qishuiAudioQualities = linkedSetOf(
+    AudioQuality.HIRES, AudioQuality.SKY, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.STANDARD,
+)
 
 private val qqQualityOrder = listOf(
     AudioQuality.DOLBY, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.STANDARD,
@@ -225,7 +247,7 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         run {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("已选 · ${selected.qualityLabel(isQq, isKugou)}", Modifier.weight(1f), fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                Text("已选 · ${selected.qualityLabel(isQq, isKugou, isQishui)}", Modifier.weight(1f), fontSize = 13.sp, color = colors.labelSecondaryVariant)
                 onNetwork?.let { action -> Text("网络与播放 ›", Modifier.heightIn(min = 48.dp).testTag("quality_network_settings")
                     .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = action)
                     .padding(horizontal = 8.dp, vertical = 14.dp), fontSize = 12.sp, color = colors.primary) }
@@ -233,20 +255,20 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
         }
         if (available == null) run {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FeaturedQuality(AudioQuality.SKY, selected, enabled, onSelect, false, false, Modifier.weight(1f).fillMaxHeight())
-                FeaturedQuality(AudioQuality.JYMASTER, selected, enabled, onSelect, false, false, Modifier.weight(1f).fillMaxHeight())
+                FeaturedQuality(AudioQuality.SKY, selected, enabled, onSelect, false, false, Modifier.weight(1f).fillMaxHeight(), isQishui = isQishui)
+                FeaturedQuality(AudioQuality.JYMASTER, selected, enabled, onSelect, false, false, Modifier.weight(1f).fillMaxHeight(), isQishui = isQishui)
             }
         } else if (isQq && qqFeaturedOptions.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 qqFeaturedOptions.forEach { quality ->
-                    FeaturedQuality(quality, selected, enabled, onSelect, true, false, Modifier.weight(1f).fillMaxHeight())
+                    FeaturedQuality(quality, selected, enabled, onSelect, true, false, Modifier.weight(1f).fillMaxHeight(), isQishui = isQishui)
                 }
             }
         } else if (isKugou && kugouFeaturedOptions.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(if (kugouFeaturedOptions.size >= 3) 8.dp else 12.dp)) {
                 val compact = kugouFeaturedOptions.size >= 3
                 kugouFeaturedOptions.forEach { quality ->
-                    FeaturedQuality(quality, selected, enabled, onSelect, false, true, Modifier.weight(1f).fillMaxHeight(), compact = compact)
+                    FeaturedQuality(quality, selected, enabled, onSelect, false, true, Modifier.weight(1f).fillMaxHeight(), compact = compact, isQishui = isQishui)
                 }
             }
         }
@@ -255,14 +277,15 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
             isKugou -> kugouOptions.filter { it !in kugouFeaturedOptions }
             else -> regularOptions
         }
+        if (isQishui) QualityRow(AudioQuality.AUTO, selected, enabled, onSelect, isQq, isKugou, isQishui = true)
         rowOptions.forEach { quality ->
-            QualityRow(quality, selected, enabled, onSelect, isQq, isKugou)
+            QualityRow(quality, selected, enabled, onSelect, isQq, isKugou, isQishui)
         }
         if (!isQishui) QualityRow(AudioQuality.AUTO, selected, enabled, onSelect, isQq, isKugou)
         run {
             Text(when {
                 !enabled -> "请先退出一起听，再切换音质。"
-                isQishui -> "汽水音乐当前使用标准音质。"
+                isQishui -> "按歌曲和账号可用的音源播放。所选音质不可用时会自动选择可播放的档位。"
                 isQq -> "可用音质取决于歌曲、账号权限和设备解码能力。"
                 isKugou -> "蝰蛇母带、蝰蛇超清与蝰蛇全景声需歌曲支持及酷狗相应会员权限，不支持时会自动回落到可用最高音质。"
                 else -> "按所选档位请求音源，实际音质取决于歌曲、音源及账号权限。自动最高会优先请求可用高音质。"
@@ -306,7 +329,7 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
 }
 
 @Composable private fun FeaturedQuality(quality: AudioQuality, selected: AudioQuality, enabled: Boolean,
-    onSelect: (AudioQuality) -> Unit, isQq: Boolean, isKugou: Boolean, modifier: Modifier, compact: Boolean = false) {
+    onSelect: (AudioQuality) -> Unit, isQq: Boolean, isKugou: Boolean, modifier: Modifier, compact: Boolean = false, isQishui: Boolean = false) {
     val colors = COUITheme.colorScheme
     val active = selected == quality
     val shape = RoundedCornerShape(if (compact) 18.dp else 22.dp)
@@ -329,13 +352,13 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
             QualityCheck(active)
         }
         Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-        Text(quality.qualityLabel(isQq, isKugou), fontSize = if (compact) 12.sp else 17.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary, maxLines = 2)
-        Text(quality.description(isQq, isKugou), fontSize = if (compact) 10.5.sp else 12.sp, color = colors.labelSecondaryVariant, maxLines = 2)
+        Text(quality.qualityLabel(isQq, isKugou, isQishui), fontSize = if (compact) 12.sp else 17.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary, maxLines = 2)
+        Text(quality.description(isQq, isKugou, isQishui), fontSize = if (compact) 10.5.sp else 12.sp, color = colors.labelSecondaryVariant, maxLines = 2)
     }
 }
 
 @Composable private fun QualityRow(quality: AudioQuality, selected: AudioQuality, enabled: Boolean,
-    onSelect: (AudioQuality) -> Unit, isQq: Boolean, isKugou: Boolean) {
+    onSelect: (AudioQuality) -> Unit, isQq: Boolean, isKugou: Boolean, isQishui: Boolean = false) {
     val colors = COUITheme.colorScheme
     val active = quality == selected
     Row(Modifier.fillMaxWidth().qualityClick(quality, active, enabled) { onSelect(quality) }
@@ -347,8 +370,8 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
             Text(quality.shortName(), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.primary)
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(quality.qualityLabel(isQq, isKugou), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.labelPrimary)
-            Text(quality.description(isQq, isKugou), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+            Text(quality.qualityLabel(isQq, isKugou, isQishui), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.labelPrimary)
+            Text(quality.description(isQq, isKugou, isQishui), fontSize = 12.sp, color = colors.labelSecondaryVariant)
         }
         QualityCheck(active)
     }
@@ -378,7 +401,7 @@ private fun AudioQuality.shortName() = when (this) {
     AudioQuality.QQ_STUDIO -> "臻品"
     AudioQuality.QQ_DTS_X -> "DTS:X"
     AudioQuality.QQ_NAC -> "NAC"
-    AudioQuality.VIVID -> "全景"
+    AudioQuality.SKY, AudioQuality.VIVID -> "全景"
     AudioQuality.DOLBY -> "杜比"
     AudioQuality.JYEFFECT -> "臻音"
     AudioQuality.HIRES -> "HR"
@@ -388,7 +411,16 @@ private fun AudioQuality.shortName() = when (this) {
     AudioQuality.STANDARD -> "标"
     else -> "自动"
 }
-internal fun AudioQuality.qualityLabel(qqMusic: Boolean, kugou: Boolean = false): String = when {
+internal fun AudioQuality.qualityLabel(qqMusic: Boolean, kugou: Boolean = false, qishui: Boolean = false): String = when {
+    qishui -> when (this) {
+        AudioQuality.AUTO -> "自动选择"
+        AudioQuality.HIRES -> "录音室音质"
+        AudioQuality.SKY -> "全景声"
+        AudioQuality.LOSSLESS -> "无损音质"
+        AudioQuality.EXHIGH -> "极高音质"
+        AudioQuality.STANDARD -> "标准音质"
+        else -> label
+    }
     qqMusic -> when (this) {
         AudioQuality.LOSSLESS -> "SQ 无损品质"
         AudioQuality.EXHIGH -> "HQ 高品质"
@@ -406,7 +438,17 @@ internal fun AudioQuality.qualityLabel(qqMusic: Boolean, kugou: Boolean = false)
     else -> label
 }
 
-private fun AudioQuality.description(qqMusic: Boolean, kugou: Boolean = false) = when (this) {
+private fun AudioQuality.description(qqMusic: Boolean, kugou: Boolean = false, qishui: Boolean = false): String {
+    if (qishui) return when (this) {
+        AudioQuality.AUTO -> "按歌曲与账号可用范围选择最高音质"
+        AudioQuality.HIRES -> "24 位高解析音源，需歌曲与 SVIP 权限支持"
+        AudioQuality.SKY -> "沉浸式空间环绕音源，需歌曲与 SVIP 权限支持"
+        AudioQuality.LOSSLESS -> "无损音源，需汽水会员权益与歌曲支持"
+        AudioQuality.EXHIGH -> "高码率音源，依照汽水账号与歌曲授权提供"
+        AudioQuality.STANDARD -> "均衡音质，更省流量"
+        else -> "汽水音乐音源档位"
+    }
+    return when (this) {
     AudioQuality.QQ_MASTER -> "QQ 音乐高解析母带音源"
     AudioQuality.QQ_SURROUND -> "QQ 音乐全景声音源"
     AudioQuality.QQ_STUDIO -> "QQ 音乐高品质音源"
@@ -415,6 +457,7 @@ private fun AudioQuality.description(qqMusic: Boolean, kugou: Boolean = false) =
     AudioQuality.KUGOU_VIPER_MASTER -> "还原录音棚细节"
     AudioQuality.KUGOU_VIPER_CLEAR -> "声音纯净通透"
     AudioQuality.KUGOU_VIPER_ATMOS -> "身临其境环绕感"
+    AudioQuality.SKY -> "空间环绕音源，需歌曲与账号支持"
     AudioQuality.VIVID -> "臻音全景声档位，需歌曲与账号支持"
     AudioQuality.DOLBY -> if (qqMusic) "QQ 音乐杜比全景声，需歌曲、账号和设备支持" else "杜比全景声档位，需音源、账号与设备支持"
     AudioQuality.JYEFFECT -> "网易云高清臻音档位，与 Hi-Res 分开选择"
@@ -424,4 +467,5 @@ private fun AudioQuality.description(qqMusic: Boolean, kugou: Boolean = false) =
     AudioQuality.HIGHER -> "较高码率，兼顾清晰度与流量"
     AudioQuality.STANDARD -> "均衡音质，更省流量"
     else -> "优先请求可用的最高音质"
+    }
 }

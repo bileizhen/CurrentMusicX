@@ -28,7 +28,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioCache(context: Context, directory: File,
     client: OkHttpClient = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build(),
-    initialMaxBytes: Long = DEFAULT_MAX_BYTES, initialCapacityReady: Boolean = true) : java.io.Closeable {
+    initialMaxBytes: Long = DEFAULT_MAX_BYTES, initialCapacityReady: Boolean = true,
+    cencKeyProvider: (String) -> ByteArray? = { null }) : java.io.Closeable {
     init { require(initialMaxBytes > 0) { "Audio cache capacity must be positive" } }
     // This is reclaimable playback cache, never the user's explicit downloads directory.
     // Defer accounting until outside SimpleCache's lock to avoid lock inversion on eviction.
@@ -36,7 +37,8 @@ class AudioCache(context: Context, directory: File,
     private val evictor = DynamicLruCacheEvictor(initialMaxBytes) { evicted.set(true) }
     private val cacheDelegate = lazy { SimpleCache(directory, evictor, StandaloneDatabaseProvider(context.applicationContext)) }
     private val cache get() = cacheDelegate.value
-    private val upstream = OkHttpDataSource.Factory(client)
+    private val networkUpstream = OkHttpDataSource.Factory(client)
+    private val upstream: DataSource.Factory = QishuiCencDataSource.Factory(networkUpstream, cencKeyProvider)
     private val appContext = context.applicationContext
     private val localAware = DefaultDataSource.Factory(context.applicationContext, upstream)
     private val writers = ConcurrentHashMap.newKeySet<CacheWriter>()

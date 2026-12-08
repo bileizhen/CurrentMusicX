@@ -5,13 +5,29 @@ package io.github.currencortex.music.data.qishui
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.song.Song
 
+enum class QishuiMembership {
+    NONE, MEMBER, VIP, SVIP;
+
+    companion object {
+        // NetMyInfo.vip_stage uses the official VipStatus values.
+        fun fromSignals(stage: String, isVip: Boolean?): QishuiMembership? = when (stage.trim().lowercase()) {
+            "svip" -> SVIP
+            "vip" -> VIP
+            "free_vip", "incentive_vip" -> MEMBER
+            "free", "unknown_vip" -> NONE
+            else -> if (isVip == true) MEMBER else NONE
+        }
+    }
+}
+
 data class QishuiAccountState(
     val loggedIn: Boolean = false,
     val nickname: String = "",
     val avatar: String = "",
     val userId: String = "",
-    val isVip: Boolean = false,
+    val membership: QishuiMembership = QishuiMembership.NONE,
     val revision: Long = 0,
+    val authorizationError: String? = null,
 )
 
 data class QishuiCredentials(
@@ -26,7 +42,7 @@ data class QishuiCredentials(
     val userId: String,
     val nickname: String = "",
     val avatar: String = "",
-    val isVip: Boolean = false,
+    val membership: QishuiMembership = QishuiMembership.NONE,
 )
 
 enum class QishuiQrStatus { WAITING, SCANNED, CONFIRMED, EXPIRED, ERROR }

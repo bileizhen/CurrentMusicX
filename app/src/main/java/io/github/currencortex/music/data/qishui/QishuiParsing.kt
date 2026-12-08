@@ -35,18 +35,11 @@ object QishuiParsing {
         (get(key) as? JsonPrimitive)?.booleanOrNull
     }
 
-    fun image(raw: JsonElement?): String {
-        (raw as? JsonPrimitive)?.contentOrNull?.takeIf { it.startsWith("https://") }?.let { return it }
-        val value = obj(raw)
-        val url = array(value["urls"]).mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            .firstOrNull { it.startsWith("https://") } ?: return ""
-        val uri = value.text("uri")
-        if (uri.isNotBlank() && url.endsWith('/')) {
-            val prefix = value.text("template_prefix")
-            return url + uri + if (prefix.isNotBlank()) "~$prefix-image.image" else ""
-        }
-        return url
-    }
+    fun image(raw: JsonElement?): String = qishuiArtwork(raw)
+
+    fun accountAvatar(user: JsonObject): String =
+        sequenceOf("medium_avatar_url", "larger_avatar_url", "avatar_url", "thumb_avatar_url")
+            .map { image(user[it]) }.firstOrNull { it.isNotBlank() }.orEmpty()
 
     fun localId(value: String): Long {
         var hash = 0x811c9dc5L

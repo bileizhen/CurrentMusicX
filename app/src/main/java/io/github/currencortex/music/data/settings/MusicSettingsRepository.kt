@@ -56,19 +56,20 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val notificationFavoriteMode: NotificationFavoriteMode = NotificationFavoriteMode.SYNC_PLATFORM,
                          val notificationPlayerStyle: NotificationPlayerStyle = NotificationPlayerStyle.defaultFor(),
                          val playerKeepScreenOn: Boolean = false,
-                         /** The car protocol exposes one plaintext quality level. */
-                         val qishuiQuality: AudioQuality = AudioQuality.STANDARD) {
+                         val qishuiMobileQuality: AudioQuality = AudioQuality.AUTO,
+                         val qishuiWirelessQuality: AudioQuality = AudioQuality.AUTO,
+                         val qishuiDownloadQuality: AudioQuality = AudioQuality.AUTO) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
-        MusicSource.QISHUI -> qishuiQuality
+        MusicSource.QISHUI -> if (network == PlaybackNetworkKind.WIRELESS) qishuiWirelessQuality else qishuiMobileQuality
         else -> if (network == PlaybackNetworkKind.WIRELESS) wirelessQuality else mobileQuality
     }
 
     fun downloadQualityFor(source: MusicSource?): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> qqDownloadQuality
         MusicSource.KUGOU -> kugouDownloadQuality
-        MusicSource.QISHUI -> qishuiQuality
+        MusicSource.QISHUI -> qishuiDownloadQuality
         else -> downloadQuality
     }
 }
@@ -200,7 +201,10 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val kugouMobileQuality = stringPreferencesKey("music.kugouQuality.mobile")
     private val kugouWirelessQuality = stringPreferencesKey("music.kugouQuality.wireless")
     private val kugouDownloadQuality = stringPreferencesKey("music.kugouQuality.download")
-    private val qishuiQuality = stringPreferencesKey("music.qishuiQuality")
+    private val legacyQishuiQuality = stringPreferencesKey("music.qishuiQuality")
+    private val qishuiMobileQuality = stringPreferencesKey("music.qishuiMobileQuality")
+    private val qishuiWirelessQuality = stringPreferencesKey("music.qishuiWirelessQuality")
+    private val qishuiDownloadQuality = stringPreferencesKey("music.qishuiDownloadQuality")
     private val restore = booleanPreferencesKey("music.restore")
     private val autoplayOnLaunch = booleanPreferencesKey("music.autoplayOnLaunch")
     private val autoSkipShortOrFailed = booleanPreferencesKey("music.autoSkipShortOrFailed")
@@ -324,7 +328,9 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             notificationFavoriteMode = NotificationFavoriteMode.from(p[notificationFavoriteMode]),
             notificationPlayerStyle = NotificationPlayerStyle.from(p[notificationPlayerStyle]),
             playerKeepScreenOn = p[playerKeepScreenOn] ?: false,
-            qishuiQuality = p[qishuiQuality]?.let(AudioQuality::from) ?: AudioQuality.STANDARD)
+            qishuiMobileQuality = (p[qishuiMobileQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
+            qishuiWirelessQuality = (p[qishuiWirelessQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
+            qishuiDownloadQuality = (p[qishuiDownloadQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
     val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
@@ -359,7 +365,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         qishui: Boolean = false) {
         store.edit {
             when {
-                qishui -> it[qishuiQuality] = AudioQuality.STANDARD.value
+                qishui -> it[qishuiMobileQuality] = value.value
                 kugou -> it[kugouMobileQuality] = value.value
                 qq -> it[qqMobileQuality] = value.value
                 else -> it[mobileQuality] = value.value
@@ -370,7 +376,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         qishui: Boolean = false) {
         store.edit {
             when {
-                qishui -> it[qishuiQuality] = AudioQuality.STANDARD.value
+                qishui -> it[qishuiWirelessQuality] = value.value
                 kugou -> it[kugouWirelessQuality] = value.value
                 qq -> it[qqWirelessQuality] = value.value
                 else -> it[wirelessQuality] = value.value
@@ -381,7 +387,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         qishui: Boolean = false) {
         store.edit {
             when {
-                qishui -> it[qishuiQuality] = AudioQuality.STANDARD.value
+                qishui -> it[qishuiDownloadQuality] = value.value
                 kugou -> it[kugouDownloadQuality] = value.value
                 qq -> it[qqDownloadQuality] = value.value
                 else -> it[downloadQuality] = value.value

@@ -26,6 +26,7 @@ import io.github.currencortex.music.data.settings.VolumeNormalizationTarget
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.player.AudioQualitySheet
 import io.github.currencortex.music.feature.player.kugouAudioQualities
+import io.github.currencortex.music.feature.player.qishuiAudioQualities
 import io.github.currencortex.music.feature.player.qqAudioQualities
 import io.github.currencortex.music.feature.player.qualityLabel
 import io.github.currencortex.music.core.media.AudioQuality
@@ -63,15 +64,15 @@ import kotlin.math.roundToInt
             Column {
                 MusicDestinationRow("移动网络播放", { mobileQualityOpen = true },
                     Modifier.testTag("mobile_playback_quality"),
-                    summary = settings.qualityFor(qualitySource).qualityLabel(isQq, isKugou))
+                    summary = settings.qualityFor(qualitySource).qualityLabel(isQq, isKugou, isQishui))
                 SettingsDivider()
                 MusicDestinationRow("无线网络播放", { wirelessQualityOpen = true },
                     Modifier.testTag("wireless_playback_quality"),
-                    summary = settings.qualityFor(qualitySource, PlaybackNetworkKind.WIRELESS).qualityLabel(isQq, isKugou))
+                    summary = settings.qualityFor(qualitySource, PlaybackNetworkKind.WIRELESS).qualityLabel(isQq, isKugou, isQishui))
                 SettingsDivider()
                 MusicDestinationRow("下载", { downloadQualityOpen = true },
                     Modifier.testTag("download_quality"),
-                    summary = settings.downloadQualityFor(qualitySource).qualityLabel(isQq, isKugou))
+                    summary = settings.downloadQualityFor(qualitySource).qualityLabel(isQq, isKugou, isQishui))
             }
         } }
         item("volume_normalization") { SettingsSection("音量均衡",
@@ -272,7 +273,7 @@ import kotlin.math.roundToInt
             val sources by vm.lxSources.collectAsStateWithLifecycle()
             kugouAudioQualities(provider, sources)
         }
-        isQishui -> setOf(AudioQuality.STANDARD)
+        isQishui -> qishuiAudioQualities
         else -> null
     }
     if (mobileQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource), vm::mobileQuality,

@@ -21,6 +21,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.qishui.qishuiCoverAtSize
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.squircle.squircleClip
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -28,6 +29,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = listOf(song.artists, song.album).filter { it.isNotBlank() }.joinToString(" · "))
 fun coverRequestUrl(url: String, pixels: Int): String {
     val parsed = url.toHttpUrlOrNull() ?: return url
+    qishuiCoverAtSize(parsed, pixels)?.let { return it }
     if (parsed.host != "music.126.net" && !parsed.host.endsWith(".music.126.net")) return url
     val size = pixels.coerceIn(32, 1200)
     return parsed.newBuilder().scheme("https").setQueryParameter("param", "${size}y$size").build().toString()
