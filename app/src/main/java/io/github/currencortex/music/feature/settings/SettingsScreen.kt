@@ -88,6 +88,7 @@ fun SettingsScreen(
     onAccount: () -> Unit = {},
     developerMode: Boolean = false,
     onDeveloperOptions: () -> Unit = {},
+    onCommentBlocks: () -> Unit = {},
 ) {
     val context = LocalContext.current
     var searching by rememberSaveable { mutableStateOf(false) }
@@ -152,6 +153,8 @@ fun SettingsScreen(
     val destinations = listOf(
         SettingsDestination("account", displayAccountName, "网易云账号与账号安全", COUIIcons.Contacts,
             colors.blue, onAccount),
+        SettingsDestination("comment_blocks", "评论黑名单", "管理已拉黑的帖子评论用户", COUIIcons.Contacts,
+            colors.blue, onCommentBlocks),
         SettingsDestination("updates", updateTitle, updateSummary, COUIIcons.Update,
             colors.blue) { onUpdates(null) },
         SettingsDestination("appearance", "外观", "主题、颜色、背景与界面效果", COUIIcons.Theme,
@@ -293,6 +296,14 @@ fun SettingsScreen(
                                 }
                                 item {
                                     SettingsCategoryCard(null) {
+                                        item {
+                                            ArrowPreference(
+                                                title = "评论黑名单",
+                                                startAction = { SettingIcon(COUIIcons.Contacts, colors.blue) },
+                                                onClick = onCommentBlocks,
+                                                modifier = Modifier.testTag("open_comment_blocks"),
+                                            )
+                                        }
                                         item {
                                             ArrowPreference(
                                                 title = "默认打开链接",
