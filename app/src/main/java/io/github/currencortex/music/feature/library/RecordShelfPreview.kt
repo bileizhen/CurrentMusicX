@@ -63,7 +63,7 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
             player.setPreferredAudioDevice(context.getSystemService(android.media.AudioManager::class.java)
                 .preferredOutput(container.audioOutput.state.value.deviceKey))
             val item = MediaItem.Builder().setUri(source.uri).setCustomCacheKey(source.cacheKey)
-            if (!source.fullLength) item.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
+            if (!source.fullLength && source.clip.endMs != Long.MAX_VALUE) item.setClippingConfiguration(MediaItem.ClippingConfiguration.Builder()
                 .setStartPositionMs(source.clip.startMs).setEndPositionMs(source.clip.endMs).build())
             player.setMediaItem(item.build())
             player.prepare()
@@ -85,7 +85,10 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
             audioOwner = request
             val clip = async { container.musicRepository.previewClip(song) }
             val resolved = container.audioSources.resolve(request)
-            val range = clip.await()
+            val range = if (resolved.source.preview) {
+                clip.cancelAndJoin()
+                container.musicRepository.previewClip(song, resolved.source)
+            } else clip.await()
             check(request == container.audioRequest(song, request.quality))
             val trackKey = io.github.currencortex.music.core.media.trackLoudnessKey(song, resolved.source)
             val cached = if (trackKey.isNotEmpty()) container.trackLoudnessStore.lookup(trackKey) else null

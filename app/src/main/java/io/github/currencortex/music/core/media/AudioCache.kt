@@ -132,11 +132,17 @@ class AudioCache(context: Context, directory: File,
             cache.getContentMetadata(key).get(SOURCE, "")?.takeIf { it.isNotBlank() }?.let { ApiJson.decodeFromString<AudioSource>(it) }
         }.getOrNull()
     }
-    fun matchedSourceKey(requestKey: String): String? = runCatching {
+    fun rememberedSourceKey(requestKey: String): String? = runCatching {
         awaitCapacityReady()
         cache.getContentMetadata(requestKey).get("cm.audio.matchedKey", "")
-            ?.takeIf { it.startsWith("$requestKey:match:") }
+            ?.takeIf { it.startsWith("$requestKey:match:") || it.startsWith("$requestKey:preview:") }
     }.getOrNull()
+    internal fun completePreviewKey(requestKey: String): String? = runCatching {
+        awaitCapacityReady()
+        cache.keys.asSequence().filter { it.startsWith("$requestKey:preview:") }
+            .firstOrNull { completeSource(it)?.preview == true }
+    }.getOrNull()
+
     fun rememberSelection(requestKey: String, sourceKey: String) {
         awaitCapacityReady()
         cache.applyContentMetadataMutations(requestKey, ContentMetadataMutations()

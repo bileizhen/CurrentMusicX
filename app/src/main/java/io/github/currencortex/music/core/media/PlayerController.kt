@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.*
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.song.MusicSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.guava.await
@@ -208,8 +209,10 @@ class PlayerController(private val context: Context, override val queue: Playbac
     fun toggle() = scope.launch(Dispatchers.Main.immediate) {
         if (!transportAllowed()) return@launch
         external?.let { it.play(!state.value.playing); return@launch }
-        if (queue.state.value.current == null) return@launch
+        val current = queue.state.value.current ?: return@launch
         val play = !state.value.showPause
+        val retryQishuiSource = play && current.musicSource == MusicSource.QISHUI &&
+            state.value.song == current && state.value.error != null
         val needsSource = controller == null || controller?.playbackState in listOf(Player.STATE_IDLE, Player.STATE_ENDED) ||
             controller?.currentMediaItem?.mediaId != queue.state.value.current?.id?.toString()
         val action = ++transportGeneration
@@ -226,7 +229,8 @@ class PlayerController(private val context: Context, override val queue: Playbac
             if (!play) player.pause()
             else if (player.playbackState == Player.STATE_ENDED) load(position = 0)
             else if (player.playbackState == Player.STATE_IDLE) {
-                if (state.value.song?.video == true) load(position = state.value.positionMs) else load()
+                if (state.value.song?.video == true) load(position = state.value.positionMs)
+                else load(refreshSource = retryQishuiSource)
             } else player.play()
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { if (action == transportGeneration) state.value = state.value.copy(playing = false,

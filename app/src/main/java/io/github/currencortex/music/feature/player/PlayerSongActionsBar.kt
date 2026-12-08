@@ -23,23 +23,24 @@ import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
     val navidrome = queue.current?.privateLibrary == true
     val qqMusic = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC
     val kugou = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU
+    val qishui = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
     val netease = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE
-    val current = actions.takeIf { it.songId == if (navidrome || qqMusic || kugou) queue.current?.id else id }
+    val current = actions.takeIf { it.songId == if (navidrome || qqMusic || kugou || qishui) queue.current?.id else id }
     PlayerFunctionBar(actionCount = 5, transportAligned = onOptions != null) {
         // Match transport: fixed 48dp end buttons, three equally weighted middle slots.
         val middleSlot = if (onOptions != null) Modifier.weight(1f) else Modifier
         val liked = likePreview?.takeIf { it.song.id == queue.current?.id && it.song.musicSource == queue.current?.musicSource &&
             it.song.privateIdentity == queue.current?.privateIdentity }?.liked
-            ?: if (platformLikes || navidrome || qqMusic || kugou || netease) current?.liked == true else statuses[queue.current?.id]?.liked == true
+            ?: if (platformLikes || navidrome || qqMusic || kugou || qishui || netease) current?.liked == true else statuses[queue.current?.id]?.liked == true
         PlayerIconButton(PlayerIcon.LIKE, if (liked) "取消喜欢" else "喜欢", vm::togglePrimaryLike,
             Modifier.testTag("player_like"), selected = liked, count = current?.likeCount,
             countLabel = current?.likeCountLabel,
             showCount = true, enabled = queue.current?.video == false && queue.current?.musicSource != io.github.currencortex.music.data.song.MusicSource.LOCAL &&
-                ((!qqMusic && !kugou && !netease && queue.current?.musicSource != io.github.currencortex.music.data.song.MusicSource.EMBY) ||
+                ((!qqMusic && !kugou && !qishui && !netease && queue.current?.musicSource != io.github.currencortex.music.data.song.MusicSource.EMBY) ||
                     current?.liked != null), onLongClick = onLike)
         Box(middleSlot, contentAlignment = Alignment.Center) {
             PlayerIconButton(PlayerIcon.COMMENT, "评论区", onComments, Modifier.testTag("player_comments"),
-                count = current?.commentCount, showCount = true, enabled = id != null || qqMusic || kugou)
+                count = current?.commentCount, showCount = true, enabled = id != null || qqMusic || kugou || qishui)
         }
         // Lit while a timer is running, so an armed timer is visible without opening the sheet.
         Box(middleSlot, contentAlignment = Alignment.Center) {

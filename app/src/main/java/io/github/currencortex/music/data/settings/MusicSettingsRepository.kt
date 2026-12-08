@@ -55,22 +55,26 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val autoSkipShortOrFailed: Boolean = false,
                          val notificationFavoriteMode: NotificationFavoriteMode = NotificationFavoriteMode.SYNC_PLATFORM,
                          val notificationPlayerStyle: NotificationPlayerStyle = NotificationPlayerStyle.defaultFor(),
-                         val playerKeepScreenOn: Boolean = false) {
+                         val playerKeepScreenOn: Boolean = false,
+                         /** The car protocol exposes one plaintext quality level. */
+                         val qishuiQuality: AudioQuality = AudioQuality.STANDARD) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
+        MusicSource.QISHUI -> qishuiQuality
         else -> if (network == PlaybackNetworkKind.WIRELESS) wirelessQuality else mobileQuality
     }
 
     fun downloadQualityFor(source: MusicSource?): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> qqDownloadQuality
         MusicSource.KUGOU -> kugouDownloadQuality
+        MusicSource.QISHUI -> qishuiQuality
         else -> downloadQuality
     }
 }
 
 enum class MusicPlatform(val label: String) {
-    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐"), KUGOU("酷狗音乐");
+    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐"), KUGOU("酷狗音乐"), QISHUI("汽水音乐");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: NETEASE }
 }
 
@@ -196,6 +200,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val kugouMobileQuality = stringPreferencesKey("music.kugouQuality.mobile")
     private val kugouWirelessQuality = stringPreferencesKey("music.kugouQuality.wireless")
     private val kugouDownloadQuality = stringPreferencesKey("music.kugouQuality.download")
+    private val qishuiQuality = stringPreferencesKey("music.qishuiQuality")
     private val restore = booleanPreferencesKey("music.restore")
     private val autoplayOnLaunch = booleanPreferencesKey("music.autoplayOnLaunch")
     private val autoSkipShortOrFailed = booleanPreferencesKey("music.autoSkipShortOrFailed")
@@ -318,7 +323,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             autoSkipShortOrFailed = p[autoSkipShortOrFailed] ?: false,
             notificationFavoriteMode = NotificationFavoriteMode.from(p[notificationFavoriteMode]),
             notificationPlayerStyle = NotificationPlayerStyle.from(p[notificationPlayerStyle]),
-            playerKeepScreenOn = p[playerKeepScreenOn] ?: false)
+            playerKeepScreenOn = p[playerKeepScreenOn] ?: false,
+            qishuiQuality = p[qishuiQuality]?.let(AudioQuality::from) ?: AudioQuality.STANDARD)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
     val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
@@ -349,27 +355,33 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             if (mode == CurrentMusicServer.CUSTOM) it[customServer] = normalized
         }
     }
-    suspend fun setMobileQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false) {
+    suspend fun setMobileQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false,
+        qishui: Boolean = false) {
         store.edit {
             when {
+                qishui -> it[qishuiQuality] = AudioQuality.STANDARD.value
                 kugou -> it[kugouMobileQuality] = value.value
                 qq -> it[qqMobileQuality] = value.value
                 else -> it[mobileQuality] = value.value
             }
         }
     }
-    suspend fun setWirelessQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false) {
+    suspend fun setWirelessQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false,
+        qishui: Boolean = false) {
         store.edit {
             when {
+                qishui -> it[qishuiQuality] = AudioQuality.STANDARD.value
                 kugou -> it[kugouWirelessQuality] = value.value
                 qq -> it[qqWirelessQuality] = value.value
                 else -> it[wirelessQuality] = value.value
             }
         }
     }
-    suspend fun setDownloadQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false) {
+    suspend fun setDownloadQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false,
+        qishui: Boolean = false) {
         store.edit {
             when {
+                qishui -> it[qishuiQuality] = AudioQuality.STANDARD.value
                 kugou -> it[kugouDownloadQuality] = value.value
                 qq -> it[qqDownloadQuality] = value.value
                 else -> it[downloadQuality] = value.value

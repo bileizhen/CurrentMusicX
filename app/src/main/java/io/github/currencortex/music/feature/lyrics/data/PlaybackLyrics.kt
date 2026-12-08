@@ -24,12 +24,15 @@ fun managedLyricsRequests(requests: Flow<LyricsRequest>, settings: Flow<Map<Stri
 
 /** Application-owned data, not tied to an Activity, renderer, or PlayerViewModel subscriber. */
 class PlaybackLyrics(requests: Flow<LyricsRequest>, private val load: suspend (Song) -> LyricsResult,
-    scope: CoroutineScope, songSettings: StateFlow<Map<String, LyricsSongSettings>>? = null) {
+    scope: CoroutineScope, songSettings: StateFlow<Map<String, LyricsSongSettings>>? = null,
+    previewStartMs: Flow<Long> = flowOf(0L)) {
     private val mutable = MutableStateFlow(PlaybackLyricsState())
-    val state: StateFlow<PlaybackLyricsState> = if (songSettings == null) mutable.asStateFlow() else
-        combine(mutable, songSettings) { lyrics, settings ->
-            lyrics.copy(songOffsetMs = settings[lyrics.songKey]?.offsetMs ?: 0)
-        }.stateIn(scope, SharingStarted.Eagerly, PlaybackLyricsState())
+    val state: StateFlow<PlaybackLyricsState> = combine(mutable,
+        songSettings ?: flowOf(emptyMap()), previewStartMs) { lyrics, settings, clipStartMs ->
+        val userOffset = settings[lyrics.songKey]?.offsetMs ?: 0
+        // Preview audio starts at 0 in the player but represents a later point in the song.
+        lyrics.copy(songOffsetMs = userOffset - clipStartMs.coerceAtLeast(0))
+    }.stateIn(scope, SharingStarted.Eagerly, PlaybackLyricsState())
     private var epoch = 0L
     private var pending: Job? = null
     init { scope.launch {

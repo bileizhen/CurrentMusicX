@@ -40,6 +40,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     onPlayAll: ((List<Song>) -> Unit)? = null,
     qqMusic: Boolean = false,
     kugouMusic: Boolean = false,
+    qishuiMusic: Boolean = false,
     onPlay: (Song) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val platform by vm.platform.collectAsStateWithLifecycle()
@@ -75,13 +76,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
     var inputFocused by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Rect?>(null) }
-    LaunchedEffect(roomName != null, ownerRevision, qqMusic, kugouMusic) {
+    LaunchedEffect(roomName != null, ownerRevision, qqMusic, kugouMusic, qishuiMusic) {
         if (state.category !in categories) vm.select(categories.first())
         // The app's platform flag can update before the ViewModel has cleared the previous
         // owner's results. Wait for the matching owner revision before starting landing work.
         val expectedPlatform = when {
             kugouMusic -> MusicPlatform.KUGOU
             qqMusic -> MusicPlatform.QQ_MUSIC
+            qishuiMusic -> MusicPlatform.QISHUI
             else -> MusicPlatform.NETEASE
         }
         if (roomName == null && expectedPlatform == platform) vm.loadLanding()
@@ -182,6 +184,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Row(Modifier.fillMaxWidth().clickable(enabled = hasEntryId, role = Role.Button) {
                 if (platform == MusicPlatform.KUGOU) navigate("kugou/${category.route}/$entryId")
                 else if (platform == MusicPlatform.QQ_MUSIC) navigate(qqRoute(category.route, entryId))
+                else if (platform == MusicPlatform.QISHUI) navigate(
+                    "qishui/playlist/${java.net.URLEncoder.encode(entryId, Charsets.UTF_8.name())}")
                 else navigate("lib/${if (category == SearchCategory.PLAYLIST) "ncmplaylist" else category.route}/$entryId")
             }.padding(vertical = 8.dp).testTag("search_${category.route}_$entryId"),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -190,7 +194,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     Text(searchMatchText(entry.name, state.submitted, colors.primary), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(entry.subtitle.ifBlank { when (category) {
                         SearchCategory.ARTIST -> if (platform != MusicPlatform.NETEASE) "歌手" else "艺人"
-                        SearchCategory.PLAYLIST -> when (platform) { MusicPlatform.KUGOU -> "酷狗歌单"; MusicPlatform.QQ_MUSIC -> "QQ 音乐歌单"; else -> "网易云歌单" }
+                        SearchCategory.PLAYLIST -> when (platform) {
+                            MusicPlatform.KUGOU -> "酷狗歌单"
+                            MusicPlatform.QQ_MUSIC -> "QQ 音乐歌单"
+                            MusicPlatform.QISHUI -> "汽水歌单"
+                            else -> "网易云歌单"
+                        }
                         else -> "专辑"
                     } }, fontSize = 12.sp,
                         color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
