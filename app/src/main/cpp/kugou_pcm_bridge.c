@@ -156,6 +156,8 @@ typedef struct KugouSession {
     void **liyin_plus_tbl;
     void *liyin_plus_handle;
     float *liyin_plus_in_f32;
+    int16_t *liyin_plus_out_buf;
+    size_t liyin_plus_out_cap_bytes;
     int32_t liyin_plus_fade_frames;
     int liyin_plus_drained;
 
@@ -188,6 +190,15 @@ static int ensure_work_buf(KugouSession *s, size_t need_bytes) {
     if (!p) return 0;
     s->work_buf = (int16_t *)p;
     s->work_cap_bytes = need_bytes;
+    return 1;
+}
+
+static int ensure_liyin_plus_out_buf(KugouSession *s, size_t need_bytes) {
+    if (need_bytes <= s->liyin_plus_out_cap_bytes) return 1;
+    void *p = realloc(s->liyin_plus_out_buf, need_bytes);
+    if (!p) return 0;
+    s->liyin_plus_out_buf = (int16_t *)p;
+    s->liyin_plus_out_cap_bytes = need_bytes;
     return 1;
 }
 
@@ -239,6 +250,7 @@ static void destroy_session_struct(KugouSession *s) {
         ((void (*)(void *, void *))s->liyin_plus_tbl[0x08 / 8])(s->liyin_plus_handle, NULL);
     }
     free(s->liyin_plus_in_f32);
+    free(s->liyin_plus_out_buf);
     free(s->dts_in_f32);
     free(s->dts_out_f32);
     free(s->block_buf);
@@ -342,7 +354,8 @@ static int push_liyin_plus_output(KugouSession *s, const float *out_f32, int32_t
     if ((size_t)out_frames > (size_t)64 * 1024 * 1024) return 0;
     size_t out_ch = (s->input_channels == 1) ? 1u : 2u;
     size_t need_bytes = (size_t)out_frames * out_ch * sizeof(int16_t);
-    if (!ensure_work_buf(s, need_bytes)) return 0;
+    if (!ensure_liyin_plus_out_buf(s, need_bytes)) return 0;
+    int16_t *out_s16 = s->liyin_plus_out_buf;
 
     int32_t n = s->liyin_plus_fade_frames;
     for (int32_t i = 0; i < out_frames; i++) {
@@ -358,7 +371,7 @@ static int push_liyin_plus_output(KugouSession *s, const float *out_f32, int32_t
             float m = 0.5f * (l + r) * 32768.0f;
             if (m > 32767.0f) m = 32767.0f;
             else if (m < -32768.0f) m = -32768.0f;
-            s->work_buf[i] = (int16_t)lrintf(m);
+            out_s16[i] = (int16_t)lrintf(m);
         } else {
             float lf = l * 32768.0f;
             float rf = r * 32768.0f;
@@ -366,12 +379,12 @@ static int push_liyin_plus_output(KugouSession *s, const float *out_f32, int32_t
             else if (lf < -32768.0f) lf = -32768.0f;
             if (rf > 32767.0f) rf = 32767.0f;
             else if (rf < -32768.0f) rf = -32768.0f;
-            s->work_buf[i * 2] = (int16_t)lrintf(lf);
-            s->work_buf[i * 2 + 1] = (int16_t)lrintf(rf);
+            out_s16[i * 2] = (int16_t)lrintf(lf);
+            out_s16[i * 2 + 1] = (int16_t)lrintf(rf);
         }
     }
     s->liyin_plus_fade_frames = n;
-    return queue_push(&s->out_queue, s->work_buf, need_bytes);
+    return queue_push(&s->out_queue, out_s16, need_bytes);
 }
 
 static int process_exact_block(KugouSession *s, int16_t *block, int valid_frames) {
