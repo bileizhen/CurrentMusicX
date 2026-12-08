@@ -18,12 +18,14 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -36,9 +38,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import io.github.currencortex.music.core.media.KugouNativeEngine
 import io.github.currencortex.music.data.effects.KugouSoundEffect
 import io.github.currencortex.music.data.effects.NativeEffectTile
 import io.github.currencortex.music.data.effects.NeteaseSoundEffect
+import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
@@ -88,24 +94,34 @@ import kotlinx.serialization.json.*
     val context = LocalContext.current
     var selectedEffect by remember { mutableStateOf<NeteaseSoundEffect?>(null) }
     var selectedKugouEffect by remember { mutableStateOf<KugouSoundEffect?>(null) }
+    var selectedKugouOnline by remember { mutableStateOf<io.github.currencortex.music.data.effects.KugouOnlineSoundEffect?>(null) }
+    val kugouVip by vm.kugouVip.collectAsStateWithLifecycle()
+    val kugouIcons by vm.kugouIcons.collectAsStateWithLifecycle()
+    val musicPlatform by vm.musicPlatform.collectAsStateWithLifecycle()
+    val showNetease = musicPlatform == MusicPlatform.NETEASE
+    val showKugou = musicPlatform == MusicPlatform.KUGOU
     var launchError by remember { mutableStateOf<String?>(null) }
     var catalogOpen by rememberSaveable { mutableStateOf(false) }
     var kugouCatalogOpen by rememberSaveable { mutableStateOf(false) }
-    val expandedCatalog = installed && catalogOpen
-    val expandedKugouCatalog = kugouInstalled && !expandedCatalog && kugouCatalogOpen
+    val expandedCatalog = showNetease && installed && catalogOpen
+    val expandedKugouCatalog = showKugou && kugouInstalled && !expandedCatalog && kugouCatalogOpen
+    LaunchedEffect(expandedKugouCatalog) {
+        if (expandedKugouCatalog && !vm.kugouVip.value.loaded && !vm.kugouVip.value.loading) vm.refreshKugouVip()
+    }
     var tileDetails by remember { mutableStateOf<NativeEffectTile?>(null) }
     LaunchedEffect(expandedCatalog) { if (expandedCatalog) vm.refreshMore() }
-    LaunchedEffect(installed) {
-        if (!installed) {
+    LaunchedEffect(showNetease, installed) {
+        if (!showNetease || !installed) {
             catalogOpen = false
             selectedEffect = null
             tileDetails = null
         }
     }
-    LaunchedEffect(kugouInstalled) {
-        if (!kugouInstalled) {
+    LaunchedEffect(showKugou, kugouInstalled) {
+        if (!showKugou || !kugouInstalled) {
             kugouCatalogOpen = false
             selectedKugouEffect = null
+            selectedKugouOnline = null
         }
     }
     BackHandler(enabled = LocalMusicPageActive.current && expandedCatalog) { catalogOpen = false }
@@ -186,7 +202,7 @@ import kotlinx.serialization.json.*
                         Modifier.testTag("open_adaptive_audio"), onClick = onAdaptive)
                 }
             }
-            item {
+            if (showNetease) item {
                 Card(Modifier.padding(horizontal = 16.dp)) {
                     SettingsPreference("网易云音效", when {
                         transfer.removing -> "正在移除"
@@ -196,7 +212,7 @@ import kotlinx.serialization.json.*
                     }, Modifier.testTag("open_netease_engine"), onClick = onPackage)
                 }
             }
-            item {
+            if (showKugou) item {
                 Card(Modifier.padding(horizontal = 16.dp)) {
                     SettingsPreference("酷狗音效", when {
                         kugouTransfer.removing -> "正在移除"
@@ -208,7 +224,7 @@ import kotlinx.serialization.json.*
                 }
             }
             }
-            if (installed && !expandedKugouCatalog) {
+            if (showNetease && installed && !expandedKugouCatalog) {
             if (!expandedCatalog) {
             item { SettingsListHeader("大师音效") }
             item(key = "masters") {
@@ -388,7 +404,7 @@ import kotlinx.serialization.json.*
             }
 
             }
-            if (kugouInstalled && !expandedCatalog) {
+            if (showKugou && kugouInstalled && !expandedCatalog) {
                 if (!expandedKugouCatalog) {
                     item {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp).height(28.dp),
@@ -406,12 +422,13 @@ import kotlinx.serialization.json.*
                             val cardWidth = ((maxWidth - 48.dp) / 3f).coerceIn(104.dp, 196.dp)
                             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(KugouSoundEffect.flagship, key = { "kugou_card_${it.id}" }) { effect ->
-                                    val chosen = kugou.selectedId == effect.id
+                                    val chosen = kugou.selectedId == effect.id || kugou.requestedId == effect.id
                                     KugouOfficialSoundCard(
                                         effect = effect,
+                                        iconUrl = effect.officialCode?.let { kugouIcons[it] },
                                         modifier = Modifier.width(cardWidth),
                                         chosen = chosen,
-                                        dark = dark,
+                                        loading = kugou.loading && kugou.requestedId == effect.id,
                                         onDetails = { selectedKugouEffect = effect },
                                         onApply = { if (chosen) vm.turnOff() else vm.useKugou(effect) },
                                     )
@@ -419,10 +436,45 @@ import kotlinx.serialization.json.*
                             }
                         }
                     }
+                    item {
+                        Text("会员专区 · 3D 丽音 Plus / 黑钻蝰蛇 / Livehouse / DTS", Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (kugou.loggedIn) "使用前会向酷狗核验当前账号的 VIP / SVIP 权益，到期或切换账号后自动关闭"
+                            else "会员音效需先在“设置 → 账号”登录拥有对应权益的酷狗账号",
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("kugou_member_hint"),
+                            fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    }
+                    item {
+                        BoxWithConstraints(Modifier.fillMaxWidth().testTag("kugou_member_effects")) {
+                            val cardWidth = ((maxWidth - 48.dp) / 3f).coerceIn(104.dp, 196.dp)
+                            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(KugouSoundEffect.vipFlagship + KugouSoundEffect.dtsEffects, key = { "kugou_vip_card_${it.id}" }) { effect ->
+                                    val chosen = kugou.selectedId == effect.id || kugou.requestedId == effect.id
+                                    KugouOfficialSoundCard(
+                                        effect = effect,
+                                        iconUrl = effect.officialCode?.let { kugouIcons[it] },
+                                        modifier = Modifier.width(cardWidth),
+                                        chosen = chosen,
+                                        loading = kugou.loading && kugou.requestedId == effect.id,
+                                        onDetails = { selectedKugouEffect = effect },
+                                        onApply = { if (chosen) vm.turnOff() else vm.useKugou(effect) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (kugou.loading && kugou.requestedName != null) item {
+                        Text(
+                            if (kugou.permissionPending) "正在向酷狗核验 ${kugou.requestedName} 的会员权益…"
+                            else "正在准备 ${kugou.requestedName}…",
+                            Modifier.padding(horizontal = 16.dp).testTag("sound_kugou_loading"),
+                            fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    }
                     if (kugou.error != null) item {
                         Card(Modifier.padding(horizontal = 16.dp)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("酷狗音效 · ${kugou.selectedName.orEmpty()}",
+                                Text("酷狗音效 · ${kugou.selectedName ?: kugou.requestedName.orEmpty()}",
                                     Modifier.testTag("sound_kugou_selected"), fontSize = 17.sp)
                                 kugou.error?.let {
                                     Text(it, Modifier.testTag("sound_kugou_error"),
@@ -437,19 +489,69 @@ import kotlinx.serialization.json.*
                 } else {
                     item { SettingsListHeader("特色音效") }
                     items(KugouSoundEffect.flagship, key = { "kugou_more_${it.id}" }) { effect ->
-                        val chosen = kugou.selectedId == effect.id
+                        val chosen = kugou.selectedId == effect.id || kugou.requestedId == effect.id
                         KugouCatalogRow(
                             effect = effect,
+                            iconUrl = effect.officialCode?.let { kugouIcons[it] },
                             chosen = chosen,
                             onDetails = { selectedKugouEffect = effect },
                             onApply = { if (chosen) vm.turnOff() else vm.useKugou(effect) },
                         )
+                    }
+                    item { SettingsListHeader("会员专区") }
+                    items(KugouSoundEffect.vipFlagship, key = { "kugou_more_vip_${it.id}" }) { effect ->
+                        val chosen = kugou.selectedId == effect.id || kugou.requestedId == effect.id
+                        KugouCatalogRow(
+                            effect = effect,
+                            iconUrl = effect.officialCode?.let { kugouIcons[it] },
+                            chosen = chosen,
+                            onDetails = { selectedKugouEffect = effect },
+                            onApply = { if (chosen) vm.turnOff() else vm.useKugou(effect) },
+                        )
+                    }
+                    item { SettingsListHeader("DTS 音效") }
+                    items(KugouSoundEffect.dtsEffects, key = { "kugou_more_dts_${it.id}" }) { effect ->
+                        val chosen = kugou.selectedId == effect.id || kugou.requestedId == effect.id
+                        KugouCatalogRow(
+                            effect = effect,
+                            iconUrl = effect.officialCode?.let { kugouIcons[it] },
+                            chosen = chosen,
+                            onDetails = { selectedKugouEffect = effect },
+                            onApply = { if (chosen) vm.turnOff() else vm.useKugou(effect) },
+                        )
+                    }
+                    item { SettingsListHeader("云端会员音效") }
+                    if (kugouVip.loading) item {
+                        Text("正在获取酷狗云端音效…", Modifier.padding(horizontal = 16.dp), fontSize = 13.sp,
+                            color = colors.labelSecondaryVariant)
+                    }
+                    kugouVip.error?.let { message -> item {
+                        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(message, Modifier.weight(1f), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                            MusicTextAction("重试", vm::refreshKugouVip, Modifier.testTag("kugou_vip_retry"))
+                        }
+                    } }
+                    if (!kugouVip.loading && kugouVip.error == null && kugouVip.loaded && kugouVip.items.isEmpty()) item {
+                        Text("酷狗暂未返回可用的云端音效", Modifier.padding(horizontal = 16.dp), fontSize = 13.sp,
+                            color = colors.labelSecondaryVariant)
+                    }
+                    items(kugouVip.items, key = { "kugou_online_${it.id}" }) { online ->
+                        val chosen = kugou.selectedId == online.choiceId || kugou.requestedId == online.choiceId
+                        KugouOnlineRow(online, chosen,
+                            onDetails = { selectedKugouOnline = online },
+                            onApply = { if (chosen) vm.turnOff() else vm.useKugouOnline(online) })
+                    }
+                    item {
+                        Text("多音轨与环境音混音依赖酷狗播放器内的独立音频流，无法作为立体声 PCM 音效应用，暂不提供。",
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("kugou_unsupported_note"),
+                            fontSize = 12.sp, color = colors.labelSecondaryVariant)
                     }
                     item { SettingsListHeader("均衡器预设") }
                     items(KugouSoundEffect.equalizers, key = { "kugou_eq_${it.id}" }) { effect ->
                         val chosen = kugou.selectedId == effect.id
                         KugouCatalogRow(
                             effect = effect,
+                            iconUrl = effect.officialCode?.let { kugouIcons[it] },
                             chosen = chosen,
                             onDetails = { selectedKugouEffect = effect },
                             onApply = { if (chosen) vm.turnOff() else vm.useKugou(effect) },
@@ -485,7 +587,7 @@ import kotlinx.serialization.json.*
         }
     }
     // Both dialogs stay composed so their exit animation plays; `show` drives visibility.
-    val tile = tileDetails?.takeIf { installed }
+    val tile = tileDetails?.takeIf { showNetease && installed }
     SettingsDialog(
         show = tile != null,
         title = tile?.name.orEmpty(),
@@ -496,7 +598,7 @@ import kotlinx.serialization.json.*
         negativeText = "返回音效页",
         onNegative = { tileDetails = null },
     )
-    val effect = selectedEffect?.takeIf { installed }
+    val effect = selectedEffect?.takeIf { showNetease && installed }
     val unavailable = effect?.let(vm::originalUnavailableReason)
     SettingsDialog(
         show = effect != null,
@@ -531,16 +633,23 @@ import kotlinx.serialization.json.*
             catch (_: SecurityException) { launchError = "暂时无法打开网易云音乐" }
         },
     )
-    val kugouEffect = selectedKugouEffect?.takeIf { kugouInstalled }
+    val kugouEffect = selectedKugouEffect?.takeIf { showKugou && kugouInstalled }
     val kugouEffectChosen = kugouEffect != null && kugou.selectedId == kugouEffect.id
     SettingsDialog(
         show = kugouEffect != null,
         title = kugouEffect?.displayName.orEmpty(),
         onDismissRequest = { selectedKugouEffect = null },
         summary = kugouEffect?.let { current ->
-            "${current.description}\n\n使用酷狗音乐公开的免费原版音效引擎。选择会保存，重启后自动恢复；启用后暂时替代本机智能调音和均衡器。"
+            "${current.description}\n\n" + when (current.privilege) {
+                0 -> "使用酷狗音乐公开的免费原版音效引擎。选择会保存，重启后自动恢复；启用后暂时替代本机智能调音和均衡器。"
+                else -> "此音效需要有效的酷狗${if (current.privilege >= 2) "超级 VIP (SVIP)" else "VIP 会员"}。使用前会向酷狗核验当前登录账号的权益，到期、退出或切换账号后自动关闭；可在“设置 → 账号”登录酷狗。"
+            }
         },
-        positiveText = if (kugouEffectChosen) "关闭音效" else "使用原版音效",
+        positiveText = when {
+            kugouEffectChosen -> "关闭音效"
+            (kugouEffect?.privilege ?: 0) > 0 -> "核验权益并使用"
+            else -> "使用原版音效"
+        },
         onPositive = {
             kugouEffect?.let { current ->
                 if (kugou.selectedId == current.id) vm.turnOff() else vm.useKugou(current)
@@ -550,52 +659,81 @@ import kotlinx.serialization.json.*
         negativeText = "返回音效页",
         onNegative = { selectedKugouEffect = null },
     )
+    val kugouOnline = selectedKugouOnline?.takeIf { showKugou && kugouInstalled }
+    val kugouOnlineChosen = kugouOnline != null && kugou.selectedId == kugouOnline.choiceId
+    SettingsDialog(
+        show = kugouOnline != null,
+        title = kugouOnline?.name.orEmpty(),
+        onDismissRequest = { selectedKugouOnline = null },
+        summary = kugouOnline?.let { current ->
+            buildString {
+                append(current.description)
+                current.authorName?.let { append("\n\n作者：$it") }
+                append("\n\n")
+                append(when (current.privilege) {
+                    0 -> "酷狗官方云端音效，下载后由酷狗原生引擎处理。"
+                    1 -> "需要有效的酷狗 VIP 会员，使用前会核验当前账号权益。"
+                    else -> "需要有效的酷狗超级 VIP (SVIP)，使用前会核验当前账号权益。"
+                })
+            }
+        },
+        positiveText = when {
+            kugouOnlineChosen -> "关闭音效"
+            (kugouOnline?.privilege ?: 0) > 0 -> "核验权益并使用"
+            else -> "使用原版音效"
+        },
+        onPositive = {
+            kugouOnline?.let { current ->
+                if (kugou.selectedId == current.choiceId) vm.turnOff() else vm.useKugouOnline(current)
+            }
+            selectedKugouOnline = null
+        },
+        negativeText = "返回音效页",
+        onNegative = { selectedKugouOnline = null },
+    )
 }
 
-@Composable private fun KugouOfficialSoundCard(
-    effect: KugouSoundEffect,
-    modifier: Modifier,
-    chosen: Boolean,
-    dark: Boolean,
-    onDetails: () -> Unit,
-    onApply: () -> Unit,
+@Composable private fun KugouAssetImage(
+    model: Any?,
+    description: String?,
+    modifier: Modifier = Modifier,
+    scale: ContentScale = ContentScale.Fit,
 ) {
-    val background = if (dark) Color(0xFF1C2028) else Color(0xFFE4EAF2)
-    Box(modifier.squircleSurface(
-        color = background,
-        cornerRadius = 12.dp,
-        weight = SquircleDefaults.Weight,
-    ).then(if (chosen) Modifier.squircleBorder(
-        width = 1.5.dp,
-        color = COUITheme.colorScheme.primary,
-        cornerRadius = 12.dp,
-        weight = SquircleDefaults.Weight,
-    ) else Modifier)) {
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth().height(62.dp)) {
-                EffectsMembership(0, Modifier.align(Alignment.TopEnd).padding(8.dp))
-                Icon(MusicIcons.Headphones, null,
-                    Modifier.align(Alignment.Center).size(28.dp),
-                    tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f))
-            }
-            Column(
-                Modifier.fillMaxWidth().testTag("kugou_official_${effect.id}").semantics { selected = chosen }
-                    .clickable(role = Role.Button, onClick = onDetails).padding(horizontal = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(effect.displayName, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(effect.subtitle, Modifier.padding(top = 2.dp),
-                    color = COUITheme.colorScheme.labelSecondaryVariant, fontSize = 10.sp,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            SoundAction(if (chosen) "取消" else "使用", onApply,
-                Modifier.padding(top = 10.dp, bottom = 12.dp).width(60.dp).testTag("kugou_apply_${effect.id}"), true)
-        }
-    }
+    if (model == null) return
+    val context = LocalContext.current
+    val request = remember(context, model) { ImageRequest.Builder(context).data(model).build() }
+    AsyncImage(request, description, modifier, contentScale = scale)
 }
 
-@Composable private fun KugouCatalogRow(
-    effect: KugouSoundEffect,
+@Composable private fun KugouOfficialPrivilegeIcon(privilege: Int, modifier: Modifier = Modifier) {
+    if (privilege <= 0) return
+    val file = KugouNativeEngine.uiAssetFile(
+        if (privilege >= 2) KugouNativeEngine.UI_SVIP_BADGE else KugouNativeEngine.UI_VIP_BADGE,
+    ) ?: return
+    KugouAssetImage(file, if (privilege >= 2) "SVIP" else "VIP", modifier.size(20.dp))
+}
+
+@Composable private fun KugouEffectIcon(iconUrl: String?, modifier: Modifier = Modifier) {
+    var failed by remember(iconUrl) { mutableStateOf(false) }
+    val model: Any? = if (!iconUrl.isNullOrBlank() && !failed) {
+        iconUrl
+    } else {
+        KugouNativeEngine.uiAssetFile(KugouNativeEngine.UI_DEFAULT_ICON)
+    }
+    if (model == null) return
+    val context = LocalContext.current
+    val request = remember(context, model) { ImageRequest.Builder(context).data(model).build() }
+    AsyncImage(
+        model = request,
+        contentDescription = null,
+        modifier = modifier,
+        contentScale = ContentScale.Fit,
+        onError = { failed = true },
+    )
+}
+
+@Composable private fun KugouOnlineRow(
+    effect: io.github.currencortex.music.data.effects.KugouOnlineSoundEffect,
     chosen: Boolean,
     onDetails: () -> Unit,
     onApply: () -> Unit,
@@ -607,9 +745,127 @@ import kotlinx.serialization.json.*
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1A18)),
+                contentAlignment = Alignment.Center,
+            ) {
+                KugouEffectIcon(effect.activeImageUrl, Modifier.size(30.dp))
+            }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(effect.displayName, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(effect.name, Modifier.weight(1f, fill = false), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    KugouOfficialPrivilegeIcon(effect.privilege)
+                }
+                Text(effect.subtitle.ifBlank { effect.description }, fontSize = 12.sp, color = colors.labelSecondaryVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            SoundAction(
+                if (chosen) "取消" else "使用",
+                onApply,
+                Modifier.width(64.dp).testTag("kugou_online_apply_${effect.id}"),
+                enabled = true,
+            )
+        }
+    }
+}
+
+@Composable private fun KugouOfficialSoundCard(
+    effect: KugouSoundEffect,
+    iconUrl: String?,
+    modifier: Modifier,
+    chosen: Boolean,
+    loading: Boolean = false,
+    onDetails: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val viperGold = Color(0xFFFFCC92)
+    val panelBg = KugouNativeEngine.uiAssetFile(KugouNativeEngine.UI_PANEL_BG)
+    val dotsBg = if (effect.privilege >= 2) KugouNativeEngine.uiAssetFile(KugouNativeEngine.UI_CARD_DOTS_BG) else null
+    val dtsBadge = if (effect.dtsCode != null) KugouNativeEngine.uiAssetFile(KugouNativeEngine.UI_DTS_BADGE) else null
+    Box(modifier.squircleSurface(
+        color = Color(0xFF1D1A18),
+        cornerRadius = 12.dp,
+        weight = SquircleDefaults.Weight,
+    ).then(if (chosen) Modifier.squircleBorder(
+        width = 1.5.dp,
+        color = viperGold,
+        cornerRadius = 12.dp,
+        weight = SquircleDefaults.Weight,
+    ) else Modifier)) {
+        if (panelBg != null) {
+            KugouAssetImage(panelBg, null, Modifier.matchParentSize().alpha(0.55f), ContentScale.Crop)
+        }
+        if (dotsBg != null) {
+            KugouAssetImage(dotsBg, null, Modifier.matchParentSize().alpha(0.32f), ContentScale.Crop)
+        }
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(Modifier.fillMaxWidth().height(64.dp)) {
+                KugouOfficialPrivilegeIcon(effect.privilege, Modifier.align(Alignment.TopStart).padding(8.dp))
+                if (dtsBadge != null) {
+                    KugouAssetImage(dtsBadge, "DTS", Modifier.align(Alignment.TopEnd).padding(8.dp).height(12.dp))
+                }
+                KugouEffectIcon(iconUrl, Modifier.align(Alignment.Center).padding(top = 6.dp).size(40.dp))
+            }
+            Column(
+                Modifier.fillMaxWidth().testTag("kugou_official_${effect.id}").semantics { selected = chosen }
+                    .clickable(role = Role.Button, onClick = onDetails).padding(horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(effect.displayName, color = Color(0xFFF6EFE6), fontSize = 14.sp, fontWeight = FontWeight.Bold,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(effect.subtitle, Modifier.padding(top = 2.dp),
+                    color = Color(0xFF9E9489), fontSize = 10.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(
+                Modifier.padding(top = 10.dp, bottom = 12.dp).width(60.dp).heightIn(min = 32.dp)
+                    .clip(RoundedCornerShape(32.dp))
+                    .background(if (chosen) viperGold else Color(0xFF2E2A26))
+                    .testTag("kugou_apply_${effect.id}")
+                    .clickable(role = Role.Button, onClick = onApply)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (loading) "加载中…" else if (chosen) "取消" else "使用",
+                    color = if (chosen) Color(0xFF2A1800) else viperGold,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@Composable private fun KugouCatalogRow(
+    effect: KugouSoundEffect,
+    iconUrl: String?,
+    chosen: Boolean,
+    onDetails: () -> Unit,
+    onApply: () -> Unit,
+) {
+    val colors = COUITheme.colorScheme
+    Card(Modifier.padding(horizontal = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onDetails).padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1A18)),
+                contentAlignment = Alignment.Center,
+            ) {
+                KugouEffectIcon(iconUrl, Modifier.size(30.dp))
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(effect.displayName, Modifier.weight(1f, fill = false), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    KugouOfficialPrivilegeIcon(effect.privilege)
+                }
                 Text(effect.description, fontSize = 12.sp, color = colors.labelSecondaryVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }

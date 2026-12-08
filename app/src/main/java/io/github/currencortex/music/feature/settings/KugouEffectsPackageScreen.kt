@@ -62,7 +62,7 @@ internal fun KugouEffectsPackageScreen(vm: SoundEffectsViewModel, onBack: () -> 
                         transfer.removing -> "正在移除"
                         engineReady -> "已安装"
                         !supported -> "仅支持 ARM64 设备"
-                        else -> "3D 丽音、超重低音及酷狗官方音效"
+                        else -> "3D 丽音 Plus、黑钻蝰蛇、Livehouse、HiFi 现场及 DTS 等酷狗官方音效"
                     },
                 )
                 if (supported || transfer.loading || transfer.message != null) {

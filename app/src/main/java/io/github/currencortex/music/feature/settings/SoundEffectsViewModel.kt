@@ -8,6 +8,7 @@ import io.github.currencortex.music.data.effects.NeteaseSoundEffect
 import io.github.currencortex.music.data.effects.NativeEffectTile
 import io.github.currencortex.music.data.effects.parseNativeEffectsPage
 import io.github.currencortex.music.data.settings.EqualizerPreset
+import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.core.media.originalEffectUnavailableReason
 import io.github.currencortex.music.core.media.SoundEffectNoticePhase
 import io.github.currencortex.music.core.media.SoundEffectNoticeResult
@@ -28,6 +29,13 @@ data class SoundCatalogState(val loading: Boolean = true, val items: List<Neteas
     val error: String? = null)
 data class NativeEffectsPageState(val loading: Boolean = true, val banner: List<NativeEffectTile> = emptyList(),
     val featured: List<NativeEffectTile> = emptyList(), val error: String? = null)
+data class KugouOnlineListState(
+    val loading: Boolean = true,
+    val items: List<io.github.currencortex.music.data.effects.KugouOnlineSoundEffect> = emptyList(),
+    val error: String? = null,
+    val loaded: Boolean = false,
+    val query: String = "",
+)
 enum class SoundEffectKind { AI_MASTER, SPEAKER, MOOD, SMART, ORIGINAL, KUGOU, LOCAL_SMART, MANUAL }
 data class SoundEffectSelection(val kind: SoundEffectKind = SoundEffectKind.MOOD,
     val name: String = "AI 情绪调音师", val id: Long? = null, val kugouId: String? = null)
@@ -35,6 +43,10 @@ data class SoundEffectSelection(val kind: SoundEffectKind = SoundEffectKind.MOOD
 class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
     internal val originalPageApi by lazy { OriginalEffectsPageApi(container, this) }
     internal val originalPageAccount = container.neteaseSessions.state
+    val musicPlatform = container.musicSettings.state
+        .map { it.musicPlatform }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, container.musicSettings.state.value.musicPlatform)
     val preferences = container.soundEffectsSettings.state
     val adaptive = container.adaptiveAudio.state
     val adaptiveEffective = container.adaptiveAudio.effective
@@ -121,6 +133,13 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
                     else -> other
                 }
             }.collect { if (!userSelected && it != null) lastSelection.value = it }
+        }
+        viewModelScope.launch {
+            combine(kugouEffectsReady, musicPlatform, container.kugou.state.map { it.revision }.distinctUntilChanged()) { ready, platform, revision ->
+                Triple(ready, platform == MusicPlatform.KUGOU, revision)
+            }.distinctUntilChanged().collect { (ready, isKugou, _) ->
+                if (ready && isKugou) refreshKugouIcons()
+            }
         }
         viewModelScope.launch {
             combine(originalAiMaster, originalSpeaker) { master, speaker -> when {
@@ -429,20 +448,81 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
         cancelTile()
         container.removeOriginalEffects()
     }
-    fun useKugou(effect: KugouSoundEffect) {
+    val kugouVip = MutableStateFlow(KugouOnlineListState(loading = false))
+    val kugouDts = MutableStateFlow(KugouOnlineListState(loading = false))
+    val kugouSearch = MutableStateFlow(KugouOnlineListState(loading = false))
+    val kugouIcons = MutableStateFlow<Map<String, String>>(emptyMap())
+    private var kugouVipRequest: Job? = null
+    private var kugouDtsRequest: Job? = null
+    private var kugouSearchRequest: Job? = null
+    private var kugouIconsRequest: Job? = null
+    private val kugouOnlineKnown = mutableMapOf<String, io.github.currencortex.music.data.effects.KugouOnlineSoundEffect>()
+
+    fun refreshKugouIcons() {
+        kugouIconsRequest?.cancel()
+        kugouIconsRequest = viewModelScope.launch {
+            runCatching { container.kugouSoundEffectsRepository.fetchOfficialIcons() }
+                .getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { kugouIcons.value = it }
+        }
+    }
+
+    fun refreshKugouVip() {
+        kugouVipRequest?.cancel()
+        kugouVip.value = kugouVip.value.copy(loading = true, error = null)
+        kugouVipRequest = viewModelScope.launch {
+            kugouVip.value = runKugouList { container.kugouSoundEffectsRepository.vipSoundList() }
+        }
+    }
+    fun refreshKugouDts() {
+        kugouDtsRequest?.cancel()
+        kugouDts.value = kugouDts.value.copy(loading = true, error = null)
+        kugouDtsRequest = viewModelScope.launch {
+            kugouDts.value = runKugouList { container.kugouSoundEffectsRepository.dtsList() }
+        }
+    }
+    fun searchKugou(keyword: String) {
+        kugouSearchRequest?.cancel()
+        val q = keyword.trim()
+        if (q.isEmpty()) { kugouSearch.value = KugouOnlineListState(loading = false); return }
+        kugouSearch.value = KugouOnlineListState(loading = true, query = q)
+        kugouSearchRequest = viewModelScope.launch {
+            kugouSearch.value = runKugouList { container.kugouSoundEffectsRepository.search(q) }.copy(query = q)
+        }
+    }
+    private suspend fun runKugouList(
+        block: suspend () -> List<io.github.currencortex.music.data.effects.KugouOnlineSoundEffect>,
+    ): KugouOnlineListState = try {
+        val items = block()
+        synchronized(kugouOnlineKnown) { items.forEach { kugouOnlineKnown[it.choiceId] = it } }
+        KugouOnlineListState(loading = false, items = items, loaded = true)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        KugouOnlineListState(loading = false, error = failure.message?.take(120) ?: "获取酷狗音效失败", loaded = true)
+    }
+
+    fun useKugouOnline(effect: io.github.currencortex.music.data.effects.KugouOnlineSoundEffect) {
+        synchronized(kugouOnlineKnown) { kugouOnlineKnown[effect.choiceId] = effect }
+        startKugou(effect.choiceId, effect.name, effect.privilege) { container.kugouSoundEffects.selectOnline(effect) }
+    }
+
+    fun useKugou(effect: KugouSoundEffect) =
+        startKugou(effect.id, effect.displayName, effect.privilege) { container.kugouSoundEffects.select(effect) }
+
+    private fun startKugou(id: String, name: String, privilege: Int, select: () -> Unit) {
         cancelTile()
         userSelected = true
-        lastSelection.value = SoundEffectSelection(SoundEffectKind.KUGOU, effect.displayName, kugouId = effect.id)
+        lastSelection.value = SoundEffectSelection(SoundEffectKind.KUGOU, name, kugouId = id)
         localRequest?.cancel()
-        container.originalSoundEffects.clear()
-        container.originalSmartEffects.disable()
-        container.originalMoodEffects.disable()
-        disableAdditional()
-        container.kugouSoundEffects.select(effect)
-        notice(effect.displayName, 0, kugou.map { state ->
+        // Other effects are disabled by the controller's beforeSelection only after entitlement and preparation succeed.
+        select()
+        val membership = when (privilege) { 0 -> 0; 1 -> 3; else -> 4 }
+        notice(name, membership, kugou.map { state ->
             when {
-                state.error != null -> SoundEffectNoticeResult(SoundEffectNoticePhase.FAILED, state.error)
-                state.selectedId == effect.id -> SoundEffectNoticeResult(
+                state.error != null && state.requestedId == null -> SoundEffectNoticeResult(SoundEffectNoticePhase.FAILED, state.error)
+                state.selectedId == id && state.requestedId == null -> SoundEffectNoticeResult(
                     SoundEffectNoticePhase.READY,
                     if (state.processing) "酷狗音效已生效" else "已开启，播放后生效",
                 )
@@ -515,7 +595,10 @@ class SoundEffectsViewModel(private val container: AppContainer) : ViewModel() {
             SoundEffectKind.SMART -> originalSmartEnabled(true)
             SoundEffectKind.LOCAL_SMART -> smartEnabled(true)
             SoundEffectKind.ORIGINAL -> catalog.value.items.firstOrNull { it.id == lastSelection.value.id }?.let(::useOriginal)
-            SoundEffectKind.KUGOU -> lastSelection.value.kugouId?.let(KugouSoundEffect::byId)?.let(::useKugou)
+            SoundEffectKind.KUGOU -> lastSelection.value.kugouId?.let { id ->
+                KugouSoundEffect.byId(id)?.let(::useKugou)
+                    ?: synchronized(kugouOnlineKnown) { kugouOnlineKnown[id] }?.let(::useKugouOnline)
+            }
             SoundEffectKind.MANUAL -> {
                 userSelected = true
                 localRequest?.cancel()

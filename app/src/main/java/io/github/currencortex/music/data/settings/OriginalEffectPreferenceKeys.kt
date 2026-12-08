@@ -13,6 +13,8 @@ internal object OriginalEffectPreferenceKeys {
     val masterEnabled = booleanPreferencesKey("original_ai_master.enabled")
     val masterOwner = longPreferencesKey("original_ai_master.owner_id")
     val kugouId = stringPreferencesKey("kugou_effects.id")
+    val kugouName = stringPreferencesKey("kugou_effects.name")
+    val kugouOwner = stringPreferencesKey("kugou_effects.owner")
     fun masterRequestedFor(p: Preferences, uid: Long) = p[masterEnabled] == true && uid > 0 && p[masterOwner] == uid
     fun clearMaster(p: MutablePreferences) { p.remove(masterEnabled); p.remove(masterOwner) }
     val moodOwner = longPreferencesKey("original_mood.owner_id")
@@ -28,5 +30,9 @@ internal object OriginalEffectPreferenceKeys {
     fun clearSingle(p: MutablePreferences) { p.remove(singleId); p.remove(singleName); p.remove(singleOwner) }
     fun clearSmart(p: MutablePreferences) { p.remove(smartEnabled); p.remove(smartOwner) }
     fun clearMood(p: MutablePreferences) { p.remove(moodEnabled); p.remove(moodOwner) }
-    fun clearKugou(p: MutablePreferences) { p.remove(kugouId) }
+    fun clearKugou(p: MutablePreferences) {
+        p.remove(kugouId)
+        p.remove(kugouName)
+        p.remove(kugouOwner)
+    }
 }

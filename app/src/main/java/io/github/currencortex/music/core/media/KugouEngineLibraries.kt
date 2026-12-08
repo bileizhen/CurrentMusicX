@@ -3,43 +3,115 @@ package io.github.currencortex.music.core.media
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import com.kugou.common.player.kugouplayer.ViPERCreativeCore
 import io.github.currencortex.music.core.update.UpdateSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
 import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 /** Version-bound unmodified Kugou 20.9.2 arm64 DSP libraries installed on demand. */
 internal object KugouEngineLibraries {
-    const val DOWNLOAD_SIZE = 3_156_038L
+    const val DOWNLOAD_SIZE = 4_555_544L
     private const val EFFECT0_NAME = "libeffect0.so"
     private const val V4A_NAME = "libviper4android.so"
+    private const val CREATIVE_CORE_NAME = "libvipercreativecore.so"
+    private const val SAUDIO_NAME = "libSAudio.so"
     private const val VPF_NAME = "3d_output2.vpf"
+    private const val SPATIAL_LOWER_VPF_NAME = "3d_spatial_lower.vpf"
+    private const val BLACK_DIAMOND_IRS_NAME = "viper_blackdiamond.irs"
+    private const val BLACK_DIAMOND_HEADSET_IRS_NAME = "viper_blackdiamond_headset.irs"
+    const val UI_SVIP_BADGE_NAME = "viper_svip_badge.webp"
+    const val UI_VIP_BADGE_NAME = "viper_vip_badge.webp"
+    const val UI_DTS_BADGE_NAME = "viper_dts_badge.webp"
+    const val UI_CARD_DOTS_BG_NAME = "viper_card_dots_bg.webp"
+    const val UI_PANEL_BG_NAME = "viper_panel_bg.webp"
+    const val UI_DEFAULT_ICON_NAME = "viper_default_icon.webp"
+
     private const val EFFECT0_HASH = "648b76c0d1b8ea4590f26674ee5f5ea251e83e199a9e7f46dbb73e153a6a60b4"
     private const val V4A_HASH = "de5f26c7f257bab6e4c525d1eb669a3cfd69a62ae3a036facd54c8bdc44feafc"
+    private const val CREATIVE_CORE_HASH = "97b979d5f810a19cab2cd7b4bbd8fad31adfe359c1341eeffc48ba05059db477"
+    private const val SAUDIO_HASH = "4e9dce869fa3591d8998469132e303e5f3867a706f82b053c62ba3db947b5d92"
     private const val VPF_HASH = "ef9cdd54bea9bee041c3272cde4c942e7cb502e790b68d7b9a83d0ffee2ae52f"
+    private const val SPATIAL_LOWER_VPF_HASH = "79e94303a5c77e68df52d200893737268539f0df4c96828dc9c15ea0106bd45e"
+    private const val BLACK_DIAMOND_IRS_HASH = "0260934cedd16b2ea95660dbc5f468714783f1a0a48e6d032bc187f8361ac5bd"
+    private const val BLACK_DIAMOND_HEADSET_IRS_HASH = "f914c3adc2143b71428d8fbbc0933e6275205f7bd5aef3c5d1a41243a4dfdd28"
+    private const val UI_SVIP_BADGE_HASH = "08921673a0e9e4b2dd6fe1f461158101222aca9b70eaebd7120abd2288b5f1e4"
+    private const val UI_VIP_BADGE_HASH = "059f83d0f736d6ce9bdc43a478f7900f3b3e4425792113801672e0c4e596466f"
+    private const val UI_DTS_BADGE_HASH = "82774be9d98bb902a2f1cafc67e169419fac2cbe18dd012f889518f2cc4b0f24"
+    private const val UI_CARD_DOTS_BG_HASH = "aa2bc0f45a790372a78695ea2b54544ac38e54be358ff3edb6fd5b1b3d5a87bd"
+    private const val UI_PANEL_BG_HASH = "674ddf8af9db4fee9589171f2710a0b24d3c872f5cb0ebe8ef1b5be03dade9a1"
+    private const val UI_DEFAULT_ICON_HASH = "bab751bc9c2042b84be66b977e6b533c7877cac5205e86ef5f0f2fe4f1f15c86"
+
+    const val DTS_SO_FILE_NAME = "c3ef2115c4229eb4dc8c6b76b55bd7c5.so"
+    private const val DTS_SO_MD5 = "c3ef2115c4229eb4dc8c6b76b55bd7c5"
+    private const val DTS_LIC_FILE_NAME = "c35f04a6419530c9b727ea7de0d4daa8.lic"
+    private const val DTS_LIC_URL = "https://soundbssdlbig.cloud.kugou.com/c35f04a6419530c9b727ea7de0d4daa8.lic"
+    private const val DTS_LIC_MD5 = "c35f04a6419530c9b727ea7de0d4daa8"
+
+    private const val MNN_DL_ZIP_URL = "https://webfile.yun.kugou.com/a108d06c3fbaf8d687c9cf64619e0dc0.zip"
+    private const val MNN_DL_ZIP_MD5 = "a108d06c3fbaf8d687c9cf64619e0dc0"
+    private const val MNN_DL_SO_NAME = "libMNN_dl.so"
+    private const val MNN_DL_SO_MD5 = "70dc92cad0405acc252427bb44a08b6b"
+    private const val LIYIN_PLUS_MODEL_ZIP_NAME = "09b291e3fc3f929df4bef78096f4b5e0.zip"
+    private const val LIYIN_PLUS_MODEL_ZIP_MD5 = "09b291e3fc3f929df4bef78096f4b5e0"
+    private const val LIYIN_PLUS_MODEL_VERSION = 2
+
     private const val MAX_APK = 600L * 1024 * 1024
-    private const val MAX_REMOTE_FILE = 16L * 1024 * 1024
+    private const val MAX_REMOTE_FILE = 32L * 1024 * 1024
     private const val REPOSITORY_FILES_PATH = "/external/kugou-original-effects/20.9.2/arm64-v8a"
     private const val BRIDGE_LIBRARY = "currentmusic_kugou_bridge"
     private const val KUGOU_PACKAGE = "com.kugou.android"
+
+    internal data class ThreeDLiyinPlusPaths(
+        val modelPath: String,
+        val mnnSoPath: String,
+        val sAudioPath: String,
+    )
 
     internal data class RemoteFile(val name: String, val sha256: String, val size: Long, val apkEntry: String)
 
     internal val remoteFiles = listOf(
         RemoteFile(EFFECT0_NAME, EFFECT0_HASH, 2_264_088L, "lib/arm64-v8a/libeffect0.so"),
         RemoteFile(V4A_NAME, V4A_HASH, 891_136L, "lib/arm64-v8a/libviper4android.so"),
+        RemoteFile(CREATIVE_CORE_NAME, CREATIVE_CORE_HASH, 1_184_672L, "lib/arm64-v8a/libvipercreativecore.so"),
+        RemoteFile(SAUDIO_NAME, SAUDIO_HASH, 186_848L, "lib/arm64-v8a/libSAudio.so"),
         RemoteFile(VPF_NAME, VPF_HASH, 814L, "assets/soundeffect/3d_output2.vpf"),
+        RemoteFile(SPATIAL_LOWER_VPF_NAME, SPATIAL_LOWER_VPF_HASH, 814L, "assets/soundeffect/3d_spatial_lower.vpf"),
+        RemoteFile(BLACK_DIAMOND_IRS_NAME, BLACK_DIAMOND_IRS_HASH, 4_034L, "assets/soundeffect/viper_blackdiamond.irs"),
+        RemoteFile(BLACK_DIAMOND_HEADSET_IRS_NAME, BLACK_DIAMOND_HEADSET_IRS_HASH, 9_852L, "assets/soundeffect/viper_blackdiamond_headset.irs"),
+        RemoteFile(UI_SVIP_BADGE_NAME, UI_SVIP_BADGE_HASH, 1_392L, "res/f/bw_.webp"),
+        RemoteFile(UI_VIP_BADGE_NAME, UI_VIP_BADGE_HASH, 1_426L, "res/f/bwa.webp"),
+        RemoteFile(UI_DTS_BADGE_NAME, UI_DTS_BADGE_HASH, 516L, "res/f/e6k.webp"),
+        RemoteFile(UI_CARD_DOTS_BG_NAME, UI_CARD_DOTS_BG_HASH, 4_642L, "res/f/e7c.webp"),
+        RemoteFile(UI_PANEL_BG_NAME, UI_PANEL_BG_HASH, 3_942L, "res/f/e6q.webp"),
+        RemoteFile(UI_DEFAULT_ICON_NAME, UI_DEFAULT_ICON_HASH, 1_368L, "res/f/e4s.webp"),
     )
 
     private var context: Context? = null
     @Volatile private var loaded = false
+    @Volatile private var dtsLoaded = false
+    private val dtsLock = Any()
     private var attempted = false
 
     @Synchronized fun configure(value: Context) { context = value.applicationContext }
@@ -47,7 +119,17 @@ internal object KugouEngineLibraries {
     internal fun digest(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
 
+    internal fun md5(bytes: ByteArray): String = MessageDigest.getInstance("MD5").digest(bytes)
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+
     internal fun directory(context: Context): File = context.getDir("kugou-original-2092", Context.MODE_PRIVATE)
+
+    internal fun dtsDirectory(context: Context): File = context.getDir("kugou-dts-2092", Context.MODE_PRIVATE)
+
+    internal fun threeDLiyinPlusDirectory(context: Context): File =
+        context.getDir("kugou-3dplus-2092", Context.MODE_PRIVATE)
+
+    private val liyinPlusLock = Any()
 
     internal fun filesPresentAndVerified(folder: File): Boolean = remoteFiles.all { file ->
         verified(File(folder, file.name), file.sha256)
@@ -67,7 +149,9 @@ internal object KugouEngineLibraries {
             }
             System.load(File(folder, EFFECT0_NAME).absolutePath)
             System.load(File(folder, V4A_NAME).absolutePath)
+            System.load(File(folder, CREATIVE_CORE_NAME).absolutePath)
             System.loadLibrary(BRIDGE_LIBRARY)
+            runCatching { ViPERCreativeCore.nativeSetHardwareFtzEnabled(true) }
             loaded = true
         } catch (_: LinkageError) {
             loaded = false
@@ -83,15 +167,231 @@ internal object KugouEngineLibraries {
         file.takeIf { verified(it, VPF_HASH) }?.readBytes()
     }.getOrNull()
 
+    @Synchronized fun spatial3dLowerVpfBytes(): ByteArray? = runCatching {
+        val owner = context ?: return null
+        val file = File(directory(owner), SPATIAL_LOWER_VPF_NAME)
+        file.takeIf { verified(it, SPATIAL_LOWER_VPF_HASH) }?.readBytes()
+    }.getOrNull()
+
+    @Synchronized fun blackDiamondIrsFile(speaker: Boolean): File? = runCatching {
+        val owner = context ?: return null
+        val (name, hash) = if (speaker) {
+            BLACK_DIAMOND_IRS_NAME to BLACK_DIAMOND_IRS_HASH
+        } else {
+            BLACK_DIAMOND_HEADSET_IRS_NAME to BLACK_DIAMOND_HEADSET_IRS_HASH
+        }
+        File(directory(owner), name).takeIf { verified(it, hash) }
+    }.getOrNull()
+
+    @Synchronized fun uiAssetFile(name: String): File? = runCatching {
+        val owner = context ?: return null
+        val hash = when (name) {
+            UI_SVIP_BADGE_NAME -> UI_SVIP_BADGE_HASH
+            UI_VIP_BADGE_NAME -> UI_VIP_BADGE_HASH
+            UI_DTS_BADGE_NAME -> UI_DTS_BADGE_HASH
+            UI_CARD_DOTS_BG_NAME -> UI_CARD_DOTS_BG_HASH
+            UI_PANEL_BG_NAME -> UI_PANEL_BG_HASH
+            UI_DEFAULT_ICON_NAME -> UI_DEFAULT_ICON_HASH
+            else -> return null
+        }
+        File(directory(owner), name).takeIf { verified(it, hash) }
+    }.getOrNull()
+
+    @Synchronized fun sAudioFile(): File? = runCatching {
+        val owner = context ?: return null
+        File(directory(owner), SAUDIO_NAME).takeIf { verified(it, SAUDIO_HASH) }
+    }.getOrNull()
+
+    fun dtsAvailable(): Boolean = synchronized(dtsLock) { dtsLoaded }
+
+    @Synchronized fun dtsLicenseBytes(): ByteArray? = runCatching {
+        val owner = context ?: return null
+        val file = File(dtsDirectory(owner), DTS_LIC_FILE_NAME)
+        file.takeIf { verifiedMd5(it, DTS_LIC_MD5) }?.readBytes()
+    }.getOrNull()
+
+    suspend fun ensureDtsReady(
+        context: Context,
+        client: OkHttpClient,
+        resolveSoUrls: suspend (String) -> List<String>,
+    ): ByteArray = withContext(Dispatchers.IO) {
+        check(available()) { "请先安装酷狗原版音效引擎" }
+        require("arm64-v8a" in Build.SUPPORTED_ABIS.orEmpty()) { "DTS 音效仅支持 ARM64 设备" }
+        val dir = dtsDirectory(context).apply { mkdirs() }
+        val soFile = File(dir, DTS_SO_FILE_NAME)
+        val licFile = File(dir, DTS_LIC_FILE_NAME)
+
+        val licBytes = if (verifiedMd5(licFile, DTS_LIC_MD5)) {
+            licFile.readBytes()
+        } else {
+            val downloaded = downloadExactMd5(client, listOf(DTS_LIC_URL), DTS_LIC_MD5, "DTS 授权文件")
+            writeReadOnly(licFile, downloaded)
+            downloaded
+        }
+
+        if (!verifiedMd5(soFile, DTS_SO_MD5)) {
+            val soUrls = resolveSoUrls(DTS_SO_FILE_NAME)
+            val downloaded = downloadExactMd5(client, soUrls, DTS_SO_MD5, "DTS 音效引擎")
+            writeReadOnly(soFile, downloaded)
+        }
+
+        synchronized(dtsLock) {
+            if (!dtsLoaded) {
+                check(verifiedMd5(soFile, DTS_SO_MD5)) { "DTS 音效引擎校验失败" }
+                System.load(soFile.absolutePath)
+                dtsLoaded = true
+            }
+        }
+        licBytes
+    }
+
+    suspend fun ensureThreeDLiyinPlusReady(
+        context: Context,
+        client: OkHttpClient,
+        resolveModelUrls: suspend (String) -> List<String>,
+    ): ThreeDLiyinPlusPaths = withContext(Dispatchers.IO) {
+        check(available()) { "请先安装酷狗原版音效引擎" }
+        require("arm64-v8a" in Build.SUPPORTED_ABIS.orEmpty()) { "3D 丽音 Plus 仅支持 ARM64 设备" }
+        val sAudio = sAudioFile()
+            ?: throw IllegalStateException("未找到 3D 丽音 Plus 音频组件 (libSAudio.so)，请在“酷狗音效”页更新音效包")
+        val dir = threeDLiyinPlusDirectory(context).apply { mkdirs() }
+        val mnnFile = File(dir, MNN_DL_SO_NAME)
+        val modelDir = File(dir, "model_v$LIYIN_PLUS_MODEL_VERSION")
+
+        if (!verifiedMd5(mnnFile, MNN_DL_SO_MD5)) {
+            val zipBytes = downloadExactMd5(client, listOf(MNN_DL_ZIP_URL), MNN_DL_ZIP_MD5, "3D 丽音 Plus 推理库")
+            val soBytes = extractSingleEntryFromZip(zipBytes, MNN_DL_SO_NAME)
+            require(md5(soBytes).equals(MNN_DL_SO_MD5, ignoreCase = true)) { "libMNN_dl.so MD5 校验失败" }
+            writeReadOnly(mnnFile, soBytes)
+        }
+
+        var modelFile = synchronized(liyinPlusLock) { findVerifiedLiyinPlusModel(modelDir) }
+        if (modelFile == null) {
+            val urls = resolveModelUrls(LIYIN_PLUS_MODEL_ZIP_NAME)
+            val modelZip = downloadExactMd5(client, urls, LIYIN_PLUS_MODEL_ZIP_MD5, "3D 丽音 Plus 声学模型")
+            modelFile = synchronized(liyinPlusLock) {
+                findVerifiedLiyinPlusModel(modelDir) ?: run {
+                    val staging = File(dir, "model_v$LIYIN_PLUS_MODEL_VERSION.tmp")
+                    staging.deleteRecursively()
+                    try {
+                        unzipSafely(modelZip, staging)
+                        val verified = findVerifiedLiyinPlusModel(staging)
+                            ?: throw IOException("3D 丽音 Plus 模型清单校验失败")
+                        modelDir.deleteRecursively()
+                        if (!staging.renameTo(modelDir)) {
+                            throw IOException("保存 3D 丽音 Plus 模型失败")
+                        }
+                        findVerifiedLiyinPlusModel(modelDir)
+                            ?: File(modelDir, verified.relativeTo(staging).path)
+                    } finally {
+                        staging.deleteRecursively()
+                    }
+                }
+            }
+        }
+
+        ThreeDLiyinPlusPaths(
+            modelPath = modelFile.absolutePath,
+            mnnSoPath = mnnFile.absolutePath,
+            sAudioPath = sAudio.absolutePath,
+        )
+    }
+
+    internal fun findVerifiedLiyinPlusModel(dir: File): File? {
+        if (!dir.isDirectory) return null
+        val manifest = File(dir, "manifest.json")
+        if (!manifest.isFile || manifest.length() !in 1..1024L * 1024L) return null
+        val root = runCatching {
+            Json.parseToJsonElement(manifest.readText(Charsets.UTF_8)) as? JsonObject
+        }.getOrNull() ?: return null
+        val version = (root["version"] as? JsonPrimitive)?.intOrNull ?: 0
+        if (version <= 0) return null
+        val files = root["files"] as? JsonObject ?: return null
+        if (files.isEmpty()) return null
+        val baseCanonical = dir.canonicalFile
+        var firstModel: File? = null
+        for ((rawRel, rawMd5) in files) {
+            val rel = rawRel.trim()
+            val expectedMd5 = (rawMd5 as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+            if (rel.isEmpty() || expectedMd5.isEmpty()) return null
+            val candidate = File(baseCanonical, rel).canonicalFile
+            val basePrefix = baseCanonical.path.let { if (it.endsWith(File.separator)) it else it + File.separator }
+            if (!candidate.path.startsWith(basePrefix)) return null
+            if (!verifiedMd5(candidate, expectedMd5)) return null
+            if (firstModel == null) firstModel = candidate
+        }
+        return firstModel
+    }
+
+    private fun extractSingleEntryFromZip(zipBytes: ByteArray, entryName: String): ByteArray {
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                try {
+                    if (!entry.isDirectory && File(entry.name).name == entryName) {
+                        return bounded(zis, MAX_REMOTE_FILE.toInt())
+                    }
+                } finally {
+                    zis.closeEntry()
+                }
+            }
+        }
+        throw IOException("压缩包中缺少 $entryName")
+    }
+
+    private fun unzipSafely(zipBytes: ByteArray, targetDir: File) {
+        check(targetDir.mkdirs() || targetDir.isDirectory) { "无法创建模型目录" }
+        val baseCanonical = targetDir.canonicalFile
+        val basePrefix = baseCanonical.path.let { if (it.endsWith(File.separator)) it else it + File.separator }
+        var totalExtracted = 0L
+        val buffer = ByteArray(8192)
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                try {
+                    val outFile = File(baseCanonical, entry.name).canonicalFile
+                    if (outFile != baseCanonical && !outFile.path.startsWith(basePrefix)) {
+                        throw IOException("非法压缩包路径: ${entry.name}")
+                    }
+                    if (entry.isDirectory) {
+                        outFile.mkdirs()
+                    } else {
+                        outFile.parentFile?.mkdirs()
+                        outFile.outputStream().use { out ->
+                            while (true) {
+                                val count = zis.read(buffer)
+                                if (count < 0) break
+                                totalExtracted += count
+                                require(totalExtracted <= MAX_REMOTE_FILE) { "模型解压体积超出限制" }
+                                out.write(buffer, 0, count)
+                            }
+                        }
+                    }
+                } finally {
+                    zis.closeEntry()
+                }
+            }
+        }
+    }
+
     suspend fun remove(context: Context): Unit = withContext(Dispatchers.IO) {
         synchronized(this@KugouEngineLibraries) {
             attempted = false
-            check(directory(context).deleteRecursively()) { "无法删除酷狗音效引擎，请重试" }
+            dtsLoaded = false
+            val baseRemoved = directory(context).deleteRecursively()
+            dtsDirectory(context).deleteRecursively()
+            threeDLiyinPlusDirectory(context).deleteRecursively()
+            context.getDir("kugou-presets", Context.MODE_PRIVATE).deleteRecursively()
+            File(context.filesDir, "kugou-presets").deleteRecursively()
+            check(baseRemoved) { "无法删除酷狗音效引擎，请重试" }
         }
     }
 
     private fun verified(file: File, expected: String): Boolean =
         file.isFile && file.length() in 1..MAX_REMOTE_FILE && digest(file.readBytes()) == expected
+
+    private fun verifiedMd5(file: File, expectedMd5: String): Boolean =
+        file.isFile && file.length() in 1..MAX_REMOTE_FILE && md5(file.readBytes()).equals(expectedMd5, ignoreCase = true)
 
     private fun writeReadOnly(file: File, bytes: ByteArray) {
         val temporary = File(file.parentFile, "${file.name}.downloading")
@@ -157,11 +457,49 @@ internal object KugouEngineLibraries {
                     return bytes
                 }
             } catch (failure: Exception) {
-                if (failure is kotlinx.coroutines.CancellationException) throw failure
+                if (failure is CancellationException) throw failure
                 failures += "$label: ${failure.message?.take(80)}"
             }
         }
         throw IOException("音效文件下载失败：${remote.name}。${failures.joinToString("；")}")
+    }
+
+    private suspend fun downloadExactMd5(
+        client: OkHttpClient,
+        urls: List<String>,
+        expectedMd5: String,
+        label: String,
+    ): ByteArray {
+        val failures = mutableListOf<String>()
+        for (url in urls) {
+            try {
+                val request = Request.Builder().url(url).get().build()
+                val response = suspendCancellableCoroutine<Response> { cont ->
+                    val call = client.newCall(request)
+                    cont.invokeOnCancellation { call.cancel() }
+                    call.enqueue(object : Callback {
+                        override fun onFailure(call: Call, e: IOException) {
+                            if (cont.isActive) cont.resumeWithException(e)
+                        }
+
+                        override fun onResponse(call: Call, response: Response) {
+                            cont.resume(response, onCancellation = { _, value, _ -> value.close() })
+                        }
+                    })
+                }
+                return response.use {
+                    if (!it.isSuccessful) throw IOException("HTTP ${it.code}")
+                    val body = it.body ?: throw IOException("下载内容为空")
+                    val bytes = body.byteStream().use { stream -> bounded(stream, MAX_REMOTE_FILE.toInt()) }
+                    require(md5(bytes).equals(expectedMd5, ignoreCase = true)) { "MD5 校验失败" }
+                    bytes
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                failures += failure.message?.take(80) ?: "unknown"
+            }
+        }
+        throw IOException("$label 下载失败：${failures.joinToString("；")}")
     }
 
     suspend fun installFromApk(context: Context, uri: Uri) = withContext(Dispatchers.IO) {

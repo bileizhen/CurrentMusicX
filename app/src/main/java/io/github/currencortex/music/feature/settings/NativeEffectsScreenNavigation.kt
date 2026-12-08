@@ -19,6 +19,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
 
@@ -43,14 +44,21 @@ private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectK
     val metadataLoading by vm.masterDetailLoading.collectAsStateWithLifecycle()
     val metadataError by vm.masterDetailError.collectAsStateWithLifecycle()
     val effectsReady by vm.originalEffectsReady.collectAsStateWithLifecycle()
+    val musicPlatform by vm.musicPlatform.collectAsStateWithLifecycle()
     val song = playback.song ?: queueSong
-    val visibleRoute = if (!effectsReady && route in neteaseEffectDetails) "" else route
+    val visibleRoute = when {
+        musicPlatform != MusicPlatform.NETEASE && (route == NETEASE_EFFECTS_PACKAGE || route in neteaseEffectDetails) -> ""
+        musicPlatform != MusicPlatform.KUGOU && route == KUGOU_EFFECTS_PACKAGE -> ""
+        !effectsReady && route in neteaseEffectDetails -> ""
+        else -> route
+    }
     fun leaveDetail() { vm.stopPreview(); route = "" }
-    BackHandler(enabled = active && route.isNotEmpty()) { leaveDetail() }
-    LaunchedEffect(route, effectsReady, song?.id, account.revision) {
-        if (route in neteaseEffectDetails) {
-            if (!effectsReady) leaveDetail()
-            else if (route == SoundEffectKind.AI_MASTER.name) vm.loadMasterDetail()
+    BackHandler(enabled = active && visibleRoute.isNotEmpty()) { leaveDetail() }
+    LaunchedEffect(route, visibleRoute, effectsReady, song?.id, account.revision) {
+        if (route.isNotEmpty() && visibleRoute.isEmpty()) {
+            leaveDetail()
+        } else if (route in neteaseEffectDetails && route == SoundEffectKind.AI_MASTER.name) {
+            vm.loadMasterDetail()
         }
     }
     LaunchedEffect(active) { if (!active) vm.stopPreview() }

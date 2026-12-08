@@ -293,12 +293,20 @@ Member functions require the current account's actual entitlement.
 ## Kugou sound-effect interoperability resources
 
 The optional Kugou sound-effect package provides on-demand download or local APK
-import of unmodified arm64 `libeffect0.so`, `libviper4android.so`, and
-`3d_output2.vpf` from Kugou Music 20.9.2. Their exact sizes and SHA-256 hashes are
-pinned in `external/kugou-original-effects/20.9.2/engine-manifest.json`. Kugou
-retains the rights to its binaries and preset parameters. These resources do not
-imply endorsement. Only strictly free official Kugou presets are exposed; no VIP,
-SVIP, or entitlement check bypass is included.
+import of 14 unmodified arm64 libraries, preset parameters, and UI WebP assets
+from Kugou Music 20.9.2 (`libeffect0.so`, `libviper4android.so`,
+`libvipercreativecore.so`, `libSAudio.so`, `3d_output2.vpf`, `3d_spatial_lower.vpf`,
+`viper_blackdiamond.irs`, `viper_blackdiamond_headset.irs`, and official badge/card
+WebP assets). Their exact sizes and SHA-256 hashes are pinned in
+`external/kugou-original-effects/20.9.2/engine-manifest.json`. Additional official
+components (`libkgdtslib.so` + license for DTS modes, `libMNN_dl.so` + MNN model
+zip for 3D Liyin Plus, and cloud VPF/IRS/XML presets) are downloaded on demand
+from official Kugou endpoints and verified against expected MD5/manifest hashes.
+Kugou retains the rights to its binaries, models, artwork, and preset parameters.
+These resources do not imply endorsement. No user account data is bundled, and paid
+member effects (VIP DTS, SVIP Black Diamond / Livehouse / 3D Spatial / HiFi Live /
+3D Liyin Plus, and paid cloud presets) strictly enforce live entitlement checks
+against the signed-in Kugou account (`vipInfo`), with no VIP or entitlement bypass.
 
 
 ## Folia Monet lyric motion and transport fade (Android port)

@@ -729,11 +729,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             soundEffectsSettings.setSmartEnabled(false)
             smartTuning.clearManualPreview()
         })
+    internal val kugouSoundEffectsRepository = io.github.currencortex.music.data.effects.KugouSoundEffectsRepository(
+        originalEngineContext, kugou, originalEngineHttpClient,
+    )
     val kugouSoundEffects: KugouSoundEffectsController = KugouSoundEffectsController(
+        kugou,
         kugouEffectsSettings,
+        kugouSoundEffectsRepository,
         speakerEnvironment.map { it.speaker },
         kugouEffectsReady,
-        KugouNativeEngine::speakerVpfBytes,
         playerScope,
     ) {
         originalSoundEffects.clear()

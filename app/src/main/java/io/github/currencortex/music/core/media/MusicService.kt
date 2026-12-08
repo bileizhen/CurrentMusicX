@@ -787,7 +787,7 @@ class MusicService : MediaSessionService() {
     }
     private fun acknowledgeKugouProcessing(preset: KugouOriginalPreset) {
         if (container.kugouProcessingPreset.value != preset) return
-        container.kugouSoundEffects.reportProcessing(preset.effect.id)
+        container.kugouSoundEffects.reportProcessing(preset.id)
         updateEffectDiagnostics()
     }
     private fun reportKugouFailure(preset: KugouOriginalPreset, message: String) {
