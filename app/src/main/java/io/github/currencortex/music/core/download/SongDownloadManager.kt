@@ -26,10 +26,17 @@ class SongDownloadManager(context: Context, namespace: String = "") {
     }
     fun ownerKey(song: Song, accountId: Long, server: String, provider: String, revision: String = ""): String {
         if (song.musicSource !in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
-                io.github.currencortex.music.data.song.MusicSource.KUGOU)) return ""
+                io.github.currencortex.music.data.song.MusicSource.KUGOU,
+                io.github.currencortex.music.data.song.MusicSource.QISHUI)) return ""
         // Keep showing the account's current download when the selected LX plugin changes.
-        val accountIdentity = provider.substringBefore(":lx:")
-        val raw = "$accountId\n${server.trimEnd('/')}\n$accountIdentity\n$revision"
+        val accountIdentity = if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI &&
+            provider.startsWith("qishui:")) provider.substringBeforeLast(':') else provider.substringBefore(":lx:")
+        val stableRevision = if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
+            ""
+        } else {
+            revision
+        }
+        val raw = "$accountId\n${server.trimEnd('/')}\n$accountIdentity\n$stableRevision"
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }

@@ -37,6 +37,9 @@ import kotlinx.coroutines.guava.future
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import io.github.currencortex.music.core.media.engine.*
+import io.github.currencortex.music.feature.mv.mvRendition
+import io.github.currencortex.music.feature.mv.resolveMvVideo
+import io.github.currencortex.music.feature.mv.withMvFraming
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import io.github.currencortex.music.feature.lyrics.timeline.LyricCaptionTimeline
@@ -241,6 +244,7 @@ class MusicService : MediaSessionService() {
     private fun currentSession(song: Song? = container.playbackQueue.state.value.current) =
         if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) container.qqMusic.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) container.kugou.session()
+        else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY) container.emby.session()
         else container.musicSession()
@@ -281,10 +285,13 @@ class MusicService : MediaSessionService() {
         }
         listening.update(SystemClock.elapsedRealtime(), isPlaying)
         if (isPlaying && !recorded && song != null && !song.video &&
-            (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.accepts(song)
+            (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.accepts(song)
+            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.accepts(song)
             else container.accountRepository.token != null ||
                 container.nativeNetease != null && container.neteaseSessions.state.value.loggedIn && !container.neteaseSessions.state.value.stale)) {
             recorded = true
+            if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+                container.qishuiRecent.add(song, container.qishui.state.value.userId)
             container.listeningReports.report(song, trackedSession)
         }
         if (!isPlaying) flushListening()
@@ -758,7 +765,7 @@ class MusicService : MediaSessionService() {
                     loading = false, resolving = false, error = if (container.audioOutput.state.value.mode.rawPcm)
                         container.audioOutput.status.value else if (container.playbackQueue.state.value.current?.video == true)
                         "MV 播放失败，请重试或降低清晰度" else "音频播放失败，请重试或降低音质")
-                container.logger.warn("Player", "Playback failed code=${error.errorCode}")
+                container.logger.warn("Player", "Playback failed errorCode=${error.errorCode}")
                 if (container.playerController.state.value.mode == PlayerMode.ROOM) container.playerController.external?.failed()
             }
         })
@@ -902,11 +909,14 @@ class MusicService : MediaSessionService() {
                 val queue = container.playbackQueue.state.value
                 val song = queue.current
                 val matchesItem = player.currentMediaItem?.mediaId == song?.id?.toString()
-                if (matchesItem && song != null && container.autoSkip.isShort(player.duration))
+                if (matchesItem && song != null && player.currentMediaItem?.previewAudio != true &&
+                    container.autoSkip.isShort(player.duration))
                     container.autoSkip.learnShort(song)
                 if (!matchesItem || song?.let(container.autoSkip::skips) == true) {
                     container.autoSkip.reset()
-                    prepareSong(true, queue.positionMs)
+                    val state = container.playerController.state.value
+                    val position = if (song?.video == true && state.song == song) state.positionMs else queue.positionMs
+                    prepareSong(true, position)
                     return Futures.immediateVoidFuture()
                 }
                 if (directOutput()) resetPauseFade() else pauseFade.resume()
@@ -1145,6 +1155,11 @@ class MusicService : MediaSessionService() {
         }
         container.playerController.state.value = PlayerState(song = song, loading = true, resolving = true,
             playRequested = play, positionMs = position, durationMs = song.durationMs)
+        if (song.video && player.currentMediaItem != null) {
+            // A stopped MV must resolve the new rendition when resumed, even when its song ID matches.
+            player.stop()
+            player.clearMediaItems()
+        }
         if (play && container.autoSkip.skips(song)) {
             skipShortTrack(song, charge = false)
             return
@@ -1157,15 +1172,7 @@ class MusicService : MediaSessionService() {
             audioFocusReady.await()
             when (val result = appResult {
                 if (song.video) {
-                    val url = withContext(Dispatchers.IO) {
-                        when (song.musicSource) {
-                            io.github.currencortex.music.data.song.MusicSource.KUGOU ->
-                                container.kugou.mvSourceForVideo(song, song.videoQuality)
-                            io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ->
-                                container.qqMusic.mvSourceForVideo(song, song.videoQuality)
-                            else -> container.libraryRepository.mvSource(song.mv, song.videoQuality)
-                        }
-                    }
+                    val url = container.resolveMvVideo(song)
                     Triple(ResolvedAudio(io.github.currencortex.music.data.song.AudioSource(url, "video", 0, 0), ""), false, false)
                 } else {
                     val quality = container.musicSettings.snapshot()
@@ -1200,9 +1207,17 @@ class MusicService : MediaSessionService() {
                     if (container.playbackQueue.state.value.current?.id != song.id) return@launch
                     val (resolved, autoDolby, autoVivid) = result.value
                     val source = resolved.source
+                    val item = resolved.toPlaybackItem(song, autoDolby, autoVivid, position)
+                    val framing = if (song.video) {
+                        container.mvCrop.framing(song.mvRendition(), item)
+                    } else null
+                    val current = container.playbackQueue.state.value.current
+                    if (!isActive || current?.id != song.id || (song.video &&
+                            (current?.video != true || current.mvRendition() != song.mvRendition()))) return@launch
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false, error = null,
-                        audioFullyCached = source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(source))
-                    handOff(resolved.toPlaybackItem(song, autoDolby, autoVivid, position), position, play)
+                        audioFullyCached = source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(source),
+                        mvCroppedAspectRatio = framing?.croppedAspectRatio ?: 0f)
+                    handOff(item.withMvFraming(framing), position, play)
                 }
             }
         }
@@ -1231,6 +1246,7 @@ class MusicService : MediaSessionService() {
         if (!policy.active || !policy.isShort(duration) ||
             container.playerController.state.value.mode != PlayerMode.LOCAL) return
         val item = source.currentMediaItem ?: return
+        if (item.previewAudio) return
         val queue = container.playbackQueue.state.value
         val song = if (source === player) queue.current?.takeIf { it.id.toString() == item.mediaId }
             else resolvedTransitionSongs[item.mediaId]

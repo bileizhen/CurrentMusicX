@@ -29,6 +29,7 @@ class ApiException(
     val status: Int = 0,
     val userMessage: String? = null,
     val missingRoute: Boolean = false,
+    val providerCode: String? = null,
 ) : IOException(userMessage ?: kind.message)
 sealed interface AppResult<out T> {
     data class Success<T>(val value: T) : AppResult<T>

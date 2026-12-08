@@ -25,6 +25,9 @@ internal data class SongShareContent(val title: String, val artists: String, val
                         song.kugou?.albumAudioId?.takeIf { it > 0 }?.let { "https://www.kugou.com/mixsong/$it.html" }
                             ?: song.kugou?.hash?.takeIf { it.matches(Regex("[A-Fa-f0-9]{32}")) }
                                 ?.let { "https://www.kugou.com/song/#hash=$it" }
+                    !song.video && song.musicSource == MusicSource.QISHUI ->
+                        song.qishui?.id?.takeIf { it.matches(Regex("[0-9]{1,30}")) }
+                            ?.let { "https://music.douyin.com/qishui/share/track?track_id=$it" }
                     else -> id?.let { "https://music.20110208.xyz/app/#/song/$it" }
                 })
         }

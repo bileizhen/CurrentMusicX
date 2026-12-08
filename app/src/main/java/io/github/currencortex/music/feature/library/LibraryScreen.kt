@@ -101,6 +101,22 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
         return listOf(GlassMenuItem("song_like_${song.id}", "喜欢 / 取消喜欢", onClick = { vm.togglePrimaryLike(song) }),
             GlassMenuItem("song_emby", "打开 Emby 曲库", onClick = { navigate("emby") }))
     }
+    if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
+        return buildList {
+            add(GlassMenuItem("song_like_${song.id}", "喜欢 / 取消喜欢", enabled = !song.video,
+                onClick = { vm.togglePrimaryLike(song) }))
+            add(GlassMenuItem("song_playlist_${song.id}", "加入汽水歌单", onClick = { vm.choosePlaylist(song) }))
+            song.qishui?.artistIds.orEmpty().forEachIndexed { index, id ->
+                val name = song.artists.split(",", "、", " / ").getOrNull(index).orEmpty()
+                add(GlassMenuItem("qishui_artist_$id", "歌手 · $name",
+                    onClick = { navigate("qishui/artist/${java.net.URLEncoder.encode(id, "UTF-8")}") }))
+            }
+            if (song.qishui?.artistIds.orEmpty().isEmpty() && song.artists.isNotBlank()) {
+                add(GlassMenuItem("qishui_artist_search", "搜索歌手",
+                    onClick = { navigate("qishui/search/artist/${java.net.URLEncoder.encode(song.artists, "UTF-8")}") }))
+            }
+        }
+    }
     val statuses by vm.statuses.collectAsStateWithLifecycle()
     val status = statuses[song.id] ?: SongStatus()
     LaunchedEffect(song.id) { vm.refreshStatuses(listOf(song)) }
@@ -128,7 +144,10 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
     val busy by vm.busy.collectAsStateWithLifecycle()
     if (song != null) MusicDialog("收藏到歌单", onDismiss = { vm.selectedSong.value = null }) {
         if (busy && lists.isEmpty()) Text("正在读取歌单…")
-        if (!busy && lists.isEmpty() && playlistError == null) Text("没有可编辑的歌单，请先创建歌单")
+        if (!busy && lists.isEmpty() && playlistError == null) Text(
+            if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+                "没有可编辑的汽水歌单，请先在汽水音乐 App 中创建"
+            else "没有可编辑的歌单，请先创建歌单")
         playlistError?.let { error -> Text(error); MusicDialogButton("重试", onClick = { vm.choosePlaylist(song!!) }, enabled = !busy) }
         LazyColumn(Modifier.heightIn(max = 360.dp)) {
             items(lists, key = { "${it.source}-${it.id}" }) { playlist ->
@@ -137,6 +156,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
                     summary = when (playlist.source) {
                         "kugou" -> "酷狗音乐"
                         "qqmusic" -> "QQ 音乐"
+                        "qishui" -> "汽水音乐"
                         "netease" -> "网易云音乐"
                         "navidrome" -> "Navidrome"
                         else -> "CurrentMusic"
@@ -202,7 +222,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
             },
             onQqArtist = { mid -> navigate("qq/artist/$mid") },
             onRefresh = { vm.reload(force = true) }, onDialogActive = onDialogActive)
-    } else if (vm.route.split('/').getOrNull(1) in setOf(
+    } else if (vm.route.startsWith("qishui/") || vm.route.split('/').getOrNull(1) in setOf(
         "playlist", "ncmplaylist", "user-playlist", "rank", "chart", "new",
         "album", "likes", "daily", "foryou", "recent", "cloud",
     )) {

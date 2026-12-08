@@ -142,13 +142,17 @@ private fun isPlaylistRoute(route: String) = route == "lib/local" ||
     route.startsWith("qq/chart/") || route.startsWith("qq/album/") ||
     route.startsWith("kugou/playlist/") || route.startsWith("kugou/user-playlist/") ||
     route.startsWith("kugou/rank/") || route.startsWith("kugou/album/") ||
+    route.startsWith("qishui/playlist/") || route.startsWith("qishui/artist/") ||
+    route.startsWith("qishui/scene/") || route.startsWith("qishui/search/artist/") ||
     route in setOf("lib/likes", "lib/daily", "lib/foryou", "lib/recent", "lib/cloud",
         "qq/daily", "qq/foryou", "qq/likes", "qq/recent",
-        "kugou/daily", "kugou/new", "kugou/likes")
+        "kugou/daily", "kugou/new", "kugou/likes",
+        "qishui/explore", "qishui/foryou", "qishui/likes", "qishui/recent")
 
-/** QQ and KuGou albums use the playlist artwork chrome but do not implement its shelf/ribbon overlays. */
+/** These detail screens do not implement the playlist shelf/ribbon overlays. */
 private fun supportsPlaylistOverlay(route: String) =
-    isPlaylistRoute(route) && !route.startsWith("qq/album/") && !route.startsWith("kugou/album/")
+    isPlaylistRoute(route) && !route.startsWith("qq/album/") && !route.startsWith("kugou/album/") &&
+        !route.startsWith("qishui/artist/")
 
 private val UnifiedMiniScrollClearance = 36.dp
 private const val ROOT = 0
@@ -205,6 +209,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     val lyricsFontSettings by container.musicSettings.state.collectAsStateWithLifecycle()
     val qqSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC
     val kugouSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.KUGOU
+    val qishuiSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QISHUI
     val lyricsFont = io.github.currencortex.music.feature.lyrics.ui.rememberLyricsFont(lyricsFontSettings)
     AppRefreshRateRequest(settings.refreshRate)
     val settingsVm: SettingsViewModel = viewModel(factory = viewModelFactory { SettingsViewModel(container.settings, container.rootBackgrounds) })
@@ -406,20 +411,33 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             backStack = backStack + route.toString()
         }
         var roamingRequest by rememberSaveable { mutableIntStateOf(0) }
+        var roamingProvider by rememberSaveable { mutableStateOf<String?>(null) }
         fun navigateLibrary(route: String) {
             if (backStack.last() == SEARCH.toString()) {
                 searchFocus = false
                 searchFocusManager.clearFocus()
                 searchKeyboard?.hide()
             }
-            if (route in setOf("lib/roaming", "qq/roaming", "kugou/roaming")) { roamingRequest++; navigateTo(PLAYER); return }
+            when {
+                route == "qishui/foryou" -> container.qishuiPersonalRoaming.requestChoice("FAMILIAR")
+                route == "qishui/explore" -> container.qishuiPersonalRoaming.requestChoice("EXPLORE")
+                route.startsWith("qishui/scene/") -> container.qishuiPersonalRoaming.requestChoice(
+                    route.substringAfterLast('/'), scene = true)
+            }
+            if (route in setOf("lib/roaming", "qq/roaming", "kugou/roaming", "qishui/roaming") ||
+                route in setOf("qishui/foryou", "qishui/explore") || route.startsWith("qishui/scene/")) {
+                roamingProvider = route.substringBefore('/')
+                roamingRequest++
+                navigateTo(PLAYER)
+                return
+            }
             if (backStack.last() != route) { playerSheetMotion = PlayerSheetMotion.NONE; backStack = backStack + route }
         }
         LaunchedEffect(Unit) {
             if ("lib/roaming" in backStack) {
                 val reopen = backStack.last() in setOf("lib/roaming", PLAYER.toString())
                 backStack = backStack.filter { it != "lib/roaming" }
-                if (reopen) { roamingRequest++; navigateTo(PLAYER) }
+                if (reopen) { roamingProvider = "lib"; roamingRequest++; navigateTo(PLAYER) }
             }
         }
         LaunchedEffect(openDesktopRequest) { if (openDesktopRequest > 0) navigateLibrary("desktop-lyrics") }
@@ -527,7 +545,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             onWebLinkConsumed(request.id)
         }
         fun requestSong(song: Song) {
-            if (song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC, io.github.currencortex.music.data.song.MusicSource.KUGOU)) {
+            if (song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
+                    io.github.currencortex.music.data.song.MusicSource.KUGOU,
+                    io.github.currencortex.music.data.song.MusicSource.QISHUI)) {
                 libraryVm.message.value = "一起听房间当前支持网易云歌曲"; return
             }
             if (song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NAVIDROME, io.github.currencortex.music.data.song.MusicSource.EMBY, io.github.currencortex.music.data.song.MusicSource.LOCAL)) { libraryVm.message.value = "本地或私有曲库歌曲不能提交到一起听房间"; return }
@@ -695,7 +715,24 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             Box(Modifier.fillMaxSize().then(if (tab == HOME_TAB && navidromeAccount.configured && navidromeAccount.home)
                                 Modifier.statusBarsPadding() else Modifier)) {
                             when (tab) {
-                                HOME_TAB -> if (kugouSelected)
+                                HOME_TAB -> if (qishuiSelected)
+                                    io.github.currencortex.music.feature.qishui.QishuiHomeScreen(
+                                        container = container,
+                                        libraryVm = libraryVm,
+                                        onSearch = { navigateTo(SEARCH) },
+                                        onProfile = { _, _ -> selectTab(ME_TAB) },
+                                        navigate = ::navigateLibrary,
+                                        play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
+                                        profile = myProfile.profile?.user,
+                                        onSearchBounds = { searchBounds = it },
+                                        hideSearch = searchPresented,
+                                        searchQuery = searchQuery,
+                                        onSearchSubmit = {
+                                            navigateTo(SEARCH)
+                                            val query = searchVm.state.value.query
+                                            if (query.isNotBlank()) { searchVm.search(query); searchFocus = false }
+                                        })
+                                else if (kugouSelected)
                                     io.github.currencortex.music.feature.kugou.KugouHomeScreen(
                                         container = container,
                                         libraryVm = libraryVm,
@@ -742,7 +779,11 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 DISCOVER_TAB -> CompositionLocalProvider(
                                     LocalMusicBottomInset provides if (discoverPager.targetPage == 3) 0.dp else scrollBottom,
                                     LocalMusicComposerBottomInset provides if (discoverPager.targetPage == 3) 0.dp else composerBottom) {
-                                    if (kugouSelected) DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary,
+                                    if (qishuiSelected) DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary,
+                                        musicPage = {
+                                            io.github.currencortex.music.feature.qishui.QishuiDiscoverMusicPage(container, ::navigateLibrary)
+                                        })
+                                    else if (kugouSelected) DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary,
                                         musicPage = {
                                             io.github.currencortex.music.feature.kugou.KugouDiscoverMusicPage(container, ::navigateLibrary)
                                         })
@@ -752,7 +793,11 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                         })
                                     else DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary)
                                 }
-                                ME_TAB -> if (kugouSelected)
+                                ME_TAB -> if (qishuiSelected)
+                                    MeScreen(profileVm, authVm, ::navigateLibrary, { selectTab(SETTINGS_TAB) },
+                                        play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
+                                        platform = io.github.currencortex.music.data.settings.MusicPlatform.QISHUI)
+                                else if (kugouSelected)
                                     MeScreen(profileVm, authVm, ::navigateLibrary, { selectTab(SETTINGS_TAB) },
                                         play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
                                         platform = io.github.currencortex.music.data.settings.MusicPlatform.KUGOU)
@@ -797,10 +842,11 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 onPlayAll = { songs -> playWithPermission { container.playerController.playList(songs, 0) } },
                                 actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) }, navigate = ::navigateLibrary,
                                 onBack = ::navigateBack, sheet = searchSheet, autoFocus = searchFocus, onFocused = { searchFocus = false },
-                                recommendations = if (qqSelected || kugouSelected) emptyList() else libraryHome.daily + libraryHome.forYou,
-                                recent = if (qqSelected || kugouSelected) emptyList() else libraryHome.recent,
+                                recommendations = if (qqSelected || kugouSelected || qishuiSelected) emptyList() else libraryHome.daily + libraryHome.forYou,
+                                recent = if (qqSelected || kugouSelected || qishuiSelected) emptyList() else libraryHome.recent,
                                 qqMusic = qqSelected,
-                                kugouMusic = kugouSelected) { song ->
+                                kugouMusic = kugouSelected,
+                                qishuiMusic = qishuiSelected) { song ->
                                 playWithPermission { container.playerController.playSong(song) }
                             }
                         }
@@ -1132,6 +1178,48 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         }
                     }
                 }
+                backStack.filter { it.startsWith("qishui/") }.distinct().forEach { route ->
+                    entry(route) {
+                        when {
+                            route == "qishui/account" -> io.github.currencortex.music.feature.qishui.QishuiAccountScreen(
+                                container, ::navigateBack)
+                            route in setOf("qishui/scenes", "qishui/playlists") ||
+                                route == "qishui/roaming" -> io.github.currencortex.music.feature.qishui.QishuiScreen(
+                                container = container,
+                                route = route,
+                                onBack = ::navigateBack,
+                                navigate = ::navigateLibrary,
+                                play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
+                                libraryVm = libraryVm,
+                            )
+                            route.startsWith("qishui/artist/") -> {
+                                val remoteId = URLDecoder.decode(route.substringAfterLast('/'), "UTF-8")
+                                val artistVm: io.github.currencortex.music.feature.artist.ArtistViewModel = viewModel(key = route,
+                                    factory = viewModelFactory {
+                                        io.github.currencortex.music.feature.artist.ArtistViewModel(
+                                            container = container,
+                                            id = io.github.currencortex.music.data.qishui.QishuiParsing.localId(remoteId),
+                                            qishuiId = remoteId,
+                                        )
+                                    })
+                                io.github.currencortex.music.feature.artist.ArtistScreen(
+                                    artistVm, libraryVm, ::navigateBack, ::navigateLibrary,
+                                ) { songs, index ->
+                                    playWithPermission { container.playerController.playList(songs, index) }
+                                }
+                            }
+                            else -> {
+                                val detailVm: LibraryDetailViewModel = viewModel(key = route,
+                                    factory = viewModelFactory { LibraryDetailViewModel(container, route) })
+                                LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
+                                    play = { songs, index ->
+                                        playWithPermission { container.playerController.playList(songs, index) }
+                                    }, playMv = {}, deleted = ::navigateBack,
+                                    onDialogActive = { playerDialogOpen = it })
+                            }
+                        }
+                    }
+                }
                 backStack.filter { it.startsWith("lib/") }.distinct().forEach { route ->
                     entry(route) {
                         when {
@@ -1320,7 +1408,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     onRoom = { navigateLibrary("room/list") },
                     onDialogActive = { playerDialogOpen = it }, onNetwork = { navigateTo(NETWORK) },
                     onLike = if (currentSong?.emby == null) ({ currentSong?.let(libraryVm::choosePlaylist); Unit }) else null, onEqualizer = { playerEffectsOpen = true },
-                    onAiNavigate = ::navigateLibrary, roamingRequest = roamingRequest,
+                    onAiNavigate = ::navigateLibrary, roamingRequest = roamingRequest, roamingProvider = roamingProvider,
                     onRoamingRequestConsumed = { roamingRequest = 0 })
             }
         }

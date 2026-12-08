@@ -197,10 +197,14 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     val kugouLikes by vm.container.kugou.likedState.collectAsStateWithLifecycle()
     val kugouKnownLikes by vm.container.kugou.knownLikeState.collectAsStateWithLifecycle()
     val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
+    val qishuiLikes by vm.container.qishui.likedState.collectAsStateWithLifecycle()
+    val qishuiKnownLikes by vm.container.qishui.knownLikeState.collectAsStateWithLifecycle()
+    val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val liking by vm.primaryLikeBusy.collectAsStateWithLifecycle()
     val liked = when {
         song.musicSource == MusicSource.QQ_MUSIC -> song.id in qqLikes
         song.musicSource == MusicSource.KUGOU -> song.id in kugouLikes
+        song.musicSource == MusicSource.QISHUI -> song.id in qishuiLikes
         song.musicSource == MusicSource.NETEASE ->
             io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in nativeLikes
         else -> statuses[song.id]?.liked == true
@@ -210,13 +214,18 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
             song.id !in qqKnownLikes
         val kugouStateUnknown = song.musicSource == MusicSource.KUGOU && kugouAccount.loggedIn &&
             song.id !in kugouKnownLikes
-        val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.NETEASE) &&
+        val qishuiStateUnknown = song.musicSource == MusicSource.QISHUI && qishuiAccount.loggedIn &&
+            song.id !in qishuiKnownLikes
+        val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU,
+            MusicSource.QISHUI, MusicSource.NETEASE) &&
             statuses[song.id]?.pending == true
         SearchResultIconAction(if (liked) Icons.Default.Favorite else MusicIcons.Heart,
             if (liked) "取消喜欢：${song.name}" else "喜欢：${song.name}",
             Modifier.testTag("search_like_${song.id}").semantics { stateDescription = if (liked) "已喜欢" else "未喜欢" },
             enabled = !liking && !pending, accent = liked, grouped = true) {
-                vm.togglePrimaryLike(song, desiredLiked = true.takeIf { qqStateUnknown || kugouStateUnknown })
+                vm.togglePrimaryLike(song, desiredLiked = true.takeIf {
+                    qqStateUnknown || kugouStateUnknown || qishuiStateUnknown
+                })
             }
     }
     SearchResultIconAction(playlistAddIcon, "下一首播放：${song.name}", Modifier.testTag("search_play_next_${song.id}"),

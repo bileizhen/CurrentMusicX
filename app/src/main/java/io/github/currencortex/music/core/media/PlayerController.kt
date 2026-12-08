@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.*
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.song.MusicSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.guava.await
@@ -208,14 +209,16 @@ class PlayerController(private val context: Context, override val queue: Playbac
     fun toggle() = scope.launch(Dispatchers.Main.immediate) {
         if (!transportAllowed()) return@launch
         external?.let { it.play(!state.value.playing); return@launch }
-        if (queue.state.value.current == null) return@launch
+        val current = queue.state.value.current ?: return@launch
         val play = !state.value.showPause
+        val retryQishuiSource = play && current.musicSource == MusicSource.QISHUI &&
+            state.value.song == current && state.value.error != null
         val needsSource = controller == null || controller?.playbackState in listOf(Player.STATE_IDLE, Player.STATE_ENDED) ||
             controller?.currentMediaItem?.mediaId != queue.state.value.current?.id?.toString()
         val action = ++transportGeneration
         commandIntent = play
         state.value = state.value.copy(playRequested = play, playing = if (play) state.value.playing else false,
-            positionMs = if (!play) controller?.currentPosition?.coerceAtLeast(0) ?: state.value.positionMs else state.value.positionMs,
+            positionMs = if (play) state.value.positionMs else positionForPause(),
             anchorRealtimeMs = if (!play) SystemClock.elapsedRealtime() else state.value.anchorRealtimeMs,
             bufferedPositionMs = if (play && needsSource) 0 else state.value.bufferedPositionMs,
             audioFullyCached = if (play && needsSource) false else state.value.audioFullyCached,
@@ -225,8 +228,10 @@ class PlayerController(private val context: Context, override val queue: Playbac
             if (action != transportGeneration) return@launch
             if (!play) player.pause()
             else if (player.playbackState == Player.STATE_ENDED) load(position = 0)
-            else if (player.playbackState == Player.STATE_IDLE) load()
-            else player.play()
+            else if (player.playbackState == Player.STATE_IDLE) {
+                if (state.value.song?.video == true) load(position = state.value.positionMs)
+                else load(refreshSource = retryQishuiSource)
+            } else player.play()
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { if (action == transportGeneration) state.value = state.value.copy(playing = false,
             playRequested = false, loading = false, resolving = false, error = "无法连接播放器") }
@@ -242,8 +247,18 @@ class PlayerController(private val context: Context, override val queue: Playbac
         external?.let { it.play(false); return }
         ++transportGeneration; commandIntent = false
         state.value = state.value.copy(playing = false, playRequested = false, loading = false, resolving = false,
-            positionMs = controller?.currentPosition?.coerceAtLeast(0) ?: state.value.positionMs, anchorRealtimeMs = SystemClock.elapsedRealtime())
+            positionMs = positionForPause(), anchorRealtimeMs = SystemClock.elapsedRealtime())
         controller?.let { it.pause(); commandIntent = null }
+    }
+
+    private fun positionForPause(): Long {
+        val current = state.value
+        val player = controller ?: return current.positionMs
+        val song = current.song
+        if (song?.video == true && (current.resolving || player.currentMediaItem?.mediaId != song.id.toString())) {
+            return current.positionMs
+        }
+        return player.currentPosition.coerceAtLeast(0)
     }
     internal suspend fun discardLoadedLocalAudio() {
         val playback = state.value
