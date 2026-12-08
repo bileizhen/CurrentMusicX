@@ -213,6 +213,24 @@ class KugouMusicRepository(
     private suspend fun mobile(path: String, params: Map<String, String>): JsonObject =
         client.call(mobileBase, path, params)
 
+    internal suspend fun signedGatewayGet(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        check: Boolean = false,
+    ): JsonObject = gateway(path, params, check = check)
+
+    internal suspend fun signedMobileGet(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        check: Boolean = false,
+    ): JsonObject = signedAt(mobileBase, path, params, check = check)
+
+    internal suspend fun signedTrackerGet(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        check: Boolean = false,
+    ): JsonObject = signedAt("https://bsstrackercdngz.kugou.com/", path, params, check = check)
+
     // ---- account ----
 
     private fun clearAccountCaches() {

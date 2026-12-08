@@ -19,10 +19,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
 
 private const val NETEASE_EFFECTS_PACKAGE = "netease_effects_package"
+private const val KUGOU_EFFECTS_PACKAGE = "kugou_effects_package"
 private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectKind.SPEAKER.name, SoundEffectKind.AI_MASTER.name)
 
 /** All master details stay inside Compose; returning preserves the gallery's exact scroll/pager state. */
@@ -42,14 +44,21 @@ private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectK
     val metadataLoading by vm.masterDetailLoading.collectAsStateWithLifecycle()
     val metadataError by vm.masterDetailError.collectAsStateWithLifecycle()
     val effectsReady by vm.originalEffectsReady.collectAsStateWithLifecycle()
+    val musicPlatform by vm.musicPlatform.collectAsStateWithLifecycle()
     val song = playback.song ?: queueSong
-    val visibleRoute = if (!effectsReady && route in neteaseEffectDetails) "" else route
+    val visibleRoute = when {
+        musicPlatform != MusicPlatform.NETEASE && (route == NETEASE_EFFECTS_PACKAGE || route in neteaseEffectDetails) -> ""
+        musicPlatform != MusicPlatform.KUGOU && route == KUGOU_EFFECTS_PACKAGE -> ""
+        !effectsReady && route in neteaseEffectDetails -> ""
+        else -> route
+    }
     fun leaveDetail() { vm.stopPreview(); route = "" }
-    BackHandler(enabled = active && route.isNotEmpty()) { leaveDetail() }
-    LaunchedEffect(route, effectsReady, song?.id, account.revision) {
-        if (route in neteaseEffectDetails) {
-            if (!effectsReady) leaveDetail()
-            else if (route == SoundEffectKind.AI_MASTER.name) vm.loadMasterDetail()
+    BackHandler(enabled = active && visibleRoute.isNotEmpty()) { leaveDetail() }
+    LaunchedEffect(route, visibleRoute, effectsReady, song?.id, account.revision) {
+        if (route.isNotEmpty() && visibleRoute.isEmpty()) {
+            leaveDetail()
+        } else if (route in neteaseEffectDetails && route == SoundEffectKind.AI_MASTER.name) {
+            vm.loadMasterDetail()
         }
     }
     LaunchedEffect(active) { if (!active) vm.stopPreview() }
@@ -84,6 +93,7 @@ private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectK
                 when (page) {
                     "adaptive_audio" -> AdaptiveAudioScreen(vm, ::leaveDetail)
                     NETEASE_EFFECTS_PACKAGE -> NeteaseEffectsPackageScreen(vm, ::leaveDetail)
+                    KUGOU_EFFECTS_PACKAGE -> KugouEffectsPackageScreen(vm, ::leaveDetail)
                     SoundEffectKind.MOOD.name -> MoodEffectsDetail(mood, song, playback.playing,
                         onBack = ::leaveDetail,
                         onToggle = { if (mood.requestedEnabled) vm.turnOff() else vm.originalMoodEnabled(true) },
@@ -109,7 +119,8 @@ private val neteaseEffectDetails = setOf(SoundEffectKind.MOOD.name, SoundEffectK
                     else -> SoundEffectsMainScreen(vm, onBack, onEqualizer,
                         onDetails = { kind -> vm.stopPreview(); route = kind.name },
                         onAdaptive = { vm.stopPreview(); route = "adaptive_audio" },
-                        onPackage = { vm.stopPreview(); route = NETEASE_EFFECTS_PACKAGE })
+                        onPackage = { vm.stopPreview(); route = NETEASE_EFFECTS_PACKAGE },
+                        onKugouPackage = { vm.stopPreview(); route = KUGOU_EFFECTS_PACKAGE })
                 }
             }
         }

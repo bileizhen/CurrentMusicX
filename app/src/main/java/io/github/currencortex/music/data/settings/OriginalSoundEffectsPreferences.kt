@@ -31,6 +31,7 @@ class OriginalSoundEffectsSettingsRepository(private val store: DataStore<Prefer
                 OriginalEffectPreferenceKeys.clearMaster(p)
                 OriginalEffectPreferenceKeys.clearSmart(p)
                 OriginalEffectPreferenceKeys.clearMood(p)
+                OriginalEffectPreferenceKeys.clearKugou(p)
                 p[id] = value.effectId; p[name] = value.name.take(128); p[owner] = value.ownerKey
             }
         }
