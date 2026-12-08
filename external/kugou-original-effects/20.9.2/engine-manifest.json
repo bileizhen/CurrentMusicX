@@ -23,6 +23,11 @@
       "sha256": "97b979d5f810a19cab2cd7b4bbd8fad31adfe359c1341eeffc48ba05059db477"
     },
     {
+      "name": "libSAudio.so",
+      "size": 186848,
+      "sha256": "4e9dce869fa3591d8998469132e303e5f3867a706f82b053c62ba3db947b5d92"
+    },
+    {
       "name": "3d_output2.vpf",
       "size": 814,
       "sha256": "ef9cdd54bea9bee041c3272cde4c942e7cb502e790b68d7b9a83d0ffee2ae52f"

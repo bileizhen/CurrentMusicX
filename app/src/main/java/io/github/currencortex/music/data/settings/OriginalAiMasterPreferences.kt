@@ -34,7 +34,7 @@ class OriginalAiMasterSettingsRepository(private val store: DataStore<Preference
         store.edit { p ->
             if (value.enabled) {
                 OriginalEffectPreferenceKeys.clearSingle(p); OriginalEffectPreferenceKeys.clearSmart(p)
-                OriginalEffectPreferenceKeys.clearMood(p)
+                OriginalEffectPreferenceKeys.clearMood(p); OriginalEffectPreferenceKeys.clearKugou(p)
                 p[enabled] = true; p[owner] = value.ownerId
             } else { p.remove(enabled); p.remove(owner) }
         }

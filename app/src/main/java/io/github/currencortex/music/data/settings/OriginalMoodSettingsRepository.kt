@@ -24,6 +24,7 @@ class OriginalMoodSettingsRepository(private val store: DataStore<Preferences>, 
                 OriginalEffectPreferenceKeys.clearMaster(p)
                 OriginalEffectPreferenceKeys.clearSingle(p)
                 OriginalEffectPreferenceKeys.clearSmart(p)
+                OriginalEffectPreferenceKeys.clearKugou(p)
                 p[enabled] = true; p[owner] = value.ownerId
             } else OriginalEffectPreferenceKeys.clearMood(p)
         }

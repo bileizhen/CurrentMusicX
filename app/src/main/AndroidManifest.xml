@@ -25,6 +25,7 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <queries>
         <package android:name="com.netease.cloudmusic" />
+        <package android:name="com.kugou.android" />
     </queries>
 
     <application

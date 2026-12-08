@@ -27,6 +27,7 @@ class OriginalSmartSettingsRepository(private val store: DataStore<Preferences>,
                 OriginalEffectPreferenceKeys.clearMaster(p)
                 OriginalEffectPreferenceKeys.clearSingle(p)
                 OriginalEffectPreferenceKeys.clearMood(p)
+                OriginalEffectPreferenceKeys.clearKugou(p)
                 p[enabled] = true; p[owner] = value.ownerId
             } else OriginalEffectPreferenceKeys.clearSmart(p)
         }

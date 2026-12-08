@@ -22,6 +22,7 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.core.media.*
 import io.github.currencortex.music.core.security.SecureTokenStore
 import io.github.currencortex.music.data.auth.*
+import io.github.currencortex.music.data.effects.KugouEffectsInstallState
 import io.github.currencortex.music.data.effects.NeteaseEffectsAssetRepository
 import io.github.currencortex.music.data.effects.NeteaseEffectsInstallState
 import io.github.currencortex.music.data.song.MusicRepository
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -130,9 +132,64 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         .followSslRedirects(false)
         .build()
     val originalEffectsAssets = NeteaseEffectsAssetRepository(originalEngineContext, originalEngineHttpClient)
-    init { NeteaseNativeEngine.configure(originalEngineContext) }
+    init {
+        NeteaseNativeEngine.configure(originalEngineContext)
+        KugouNativeEngine.configure(originalEngineContext)
+    }
     private val effectsInstall = MutableStateFlow(NeteaseEffectsInstallState())
     internal val originalEffectsInstall = effectsInstall.asStateFlow()
+
+    private val kugouInstall = MutableStateFlow(KugouEffectsInstallState())
+    internal val kugouEffectsInstall = kugouInstall.asStateFlow()
+
+    fun importKugouApk(uri: android.net.Uri) = installKugou("正在校验酷狗音效引擎…") {
+        KugouNativeEngine.installFromApk(originalEngineContext, uri)
+    }
+
+    fun importInstalledKugou() = installKugou("正在校验酷狗音效引擎…") {
+        KugouNativeEngine.installFromInstalled(originalEngineContext)
+    }
+
+    fun downloadKugouEffects() = installKugou("正在准备下载…") {
+        check("arm64-v8a" in android.os.Build.SUPPORTED_ABIS) { "此设备暂不支持酷狗音效" }
+        val source = updateSettings.snapshot().effectiveDownloadSource
+        val total = KugouEngineLibraries.DOWNLOAD_SIZE
+        kugouInstall.value = KugouEffectsInstallState(loading = true, message = "正在下载酷狗音效引擎…", progress = 0)
+        KugouNativeEngine.installFromRepository(originalEngineContext, originalEngineHttpClient, source) { received, _ ->
+            kugouInstall.value = KugouEffectsInstallState(
+                loading = true,
+                message = "正在下载酷狗音效引擎…",
+                progress = (received * 100 / total).toInt().coerceIn(0, 100),
+            )
+        }
+    }
+
+    fun removeKugouEffects() = installKugou("正在移除酷狗音效包…", removing = true) {
+        kugouReady.value = false
+        kugouSoundEffects.clear()
+        settingsStore.edit { preferences -> OriginalEffectPreferenceKeys.clearKugou(preferences) }
+        KugouEngineLibraries.remove(originalEngineContext)
+    }
+
+    private fun installKugou(message: String, removing: Boolean = false, action: suspend () -> Unit) {
+        if (kugouInstall.value.loading) return
+        kugouInstall.value = KugouEffectsInstallState(loading = true, message = message, removing = removing)
+        playerScope.launch {
+            var result = KugouEffectsInstallState()
+            try {
+                action()
+                if (removing) result = KugouEffectsInstallState(message = "酷狗音效包已移除")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val fallback = if (removing) "移除失败，请重试" else "安装失败，请重试"
+                result = KugouEffectsInstallState(message = failure.message?.take(160) ?: fallback, failed = true)
+            } finally {
+                refreshKugouEngine()
+                kugouInstall.value = result
+            }
+        }
+    }
 
     fun importOriginalApk(uri: android.net.Uri) = installOriginal("正在校验音效引擎…") {
         NeteaseNativeEngine.installFromApk(originalEngineContext, uri)
@@ -668,8 +725,14 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     internal val originalEffectsEngineReady = engineReady.asStateFlow()
     private val effectsReady = MutableStateFlow(engineReady.value && originalEffectsAssets.state.value.available)
     internal val originalEffectsReady = effectsReady.asStateFlow()
+    private val kugouReady = MutableStateFlow(KugouNativeEngine.available())
+    internal val kugouEffectsReady = kugouReady.asStateFlow()
+    val kugouEffectsSettings = io.github.currencortex.music.data.settings.KugouSoundEffectsSettingsRepository(settingsStore, appScope)
+    private val speakerEnvironmentObserver = OriginalSpeakerEnvironmentObserver(originalEngineContext)
+    private val speakerEnvironment = speakerEnvironmentObserver.state.shareIn(playerScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
     val originalSoundEffects: OriginalSoundEffectsController = OriginalSoundEffectsController(neteaseSoundEffects,
         neteaseSessions, originalEffectsSettings, playerScope, engineAvailable = { effectsReady.value }) {
+        kugouSoundEffects.clear()
         disableOriginalSmart()
         disableOriginalMood()
         disableOriginalAdditional()
@@ -679,6 +742,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val originalSmartEffects: OriginalSmartEffectsController = OriginalSmartEffectsController(neteaseSoundEffects, neteaseSessions,
         originalSmartSettings, playerController.state.map { it.song }, originalEffectsReady, playerScope,
         beforeEnable = {
+            kugouSoundEffects.clear()
             originalSoundEffects.clear()
             disableOriginalMood()
             disableOriginalAdditional()
@@ -690,6 +754,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val originalMoodEffects: OriginalMoodEffectsController = OriginalMoodEffectsController(originalMoodModels, neteaseSessions,
         originalMoodSettings, playerController.state.map { it.song }, originalEffectsReady, playerScope,
         beforeEnable = {
+            kugouSoundEffects.clear()
             originalSoundEffects.clear()
             originalSmartEffects.disable()
             disableOriginalAdditional()
@@ -703,6 +768,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val originalAiMasterEffects: OriginalAiMasterEffectsController = OriginalAiMasterEffectsController(
         originalAiMasterRepository, neteaseSessions, originalAiMasterSettings, playerController.state.map { it.song },
         originalEffectsReady, playerScope, beforeEnable = {
+            kugouSoundEffects.clear()
             originalSoundEffects.clear()
             originalSmartEffects.disable()
             originalMoodEffects.disable()
@@ -711,8 +777,9 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             smartTuning.clearManualPreview()
         }, definition = { originalEngineContext.assets.open("netease-ai-master-codec.js").use { it.readBytes() } })
     val originalSpeakerEffects: OriginalSpeakerEffectsController = OriginalSpeakerEffectsController(
-        originalSpeakerRepository, neteaseSessions, OriginalSpeakerEnvironmentObserver(originalEngineContext).state,
+        originalSpeakerRepository, neteaseSessions, speakerEnvironment,
         originalEffectsReady, playerScope, beforeEnable = {
+            kugouSoundEffects.clear()
             originalSoundEffects.clear()
             originalSmartEffects.disable()
             originalMoodEffects.disable()
@@ -720,11 +787,32 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             soundEffectsSettings.setSmartEnabled(false)
             smartTuning.clearManualPreview()
         })
+    internal val kugouSoundEffectsRepository = io.github.currencortex.music.data.effects.KugouSoundEffectsRepository(
+        originalEngineContext, kugou, originalEngineHttpClient,
+    )
+    val kugouSoundEffects: KugouSoundEffectsController = KugouSoundEffectsController(
+        kugou,
+        kugouEffectsSettings,
+        kugouSoundEffectsRepository,
+        speakerEnvironment.map { it.speaker },
+        kugouEffectsReady,
+        playerScope,
+    ) {
+        originalSoundEffects.clear()
+        disableOriginalSmart()
+        disableOriginalMood()
+        disableOriginalAdditional()
+        soundEffectsSettings.setSmartEnabled(false)
+        smartTuning.clearManualPreview()
+    }
     val originalProcessingPreset = combine(originalSoundEffects.selection, originalSmartEffects.selection,
         originalMoodEffects.selection, originalAiMasterEffects.selection, originalSpeakerEffects.selection) { single, smart, mood, master, speaker ->
         speaker ?: master ?: mood ?: smart ?: single
     }.combine(originalEffectsReady) { preset, ready -> preset.takeIf { ready } }
         .stateIn(playerScope, SharingStarted.Eagerly, null)
+    val kugouProcessingPreset = combine(kugouSoundEffects.selection, kugouEffectsReady) { preset, ready ->
+        preset.takeIf { ready }
+    }.stateIn(playerScope, SharingStarted.Eagerly, null)
     internal fun createEffectsAudition(scope: CoroutineScope) = EffectsAuditionController(originalEngineContext, this, scope)
     fun refreshOriginalEngine() {
         engineReady.value = NeteaseNativeEngine.available() && NeteaseEngineLibraries.moodAvailable()
@@ -734,6 +822,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         originalMoodEffects.refresh()
         originalAiMasterEffects.refresh()
         originalSpeakerEffects.refresh()
+    }
+    fun refreshKugouEngine() {
+        kugouReady.value = KugouNativeEngine.available()
+        kugouSoundEffects.refreshAvailability()
     }
     val playbackLyrics = io.github.currencortex.music.feature.lyrics.data.PlaybackLyrics(
         io.github.currencortex.music.feature.lyrics.data.managedLyricsRequests(
@@ -1016,6 +1108,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         originalMoodEffects.close()
         originalSmartEffects.close()
         originalSoundEffects.close()
+        kugouSoundEffects.close()
         smartTuning.close()
         equalizer.close()
         lyriconBridge.close()

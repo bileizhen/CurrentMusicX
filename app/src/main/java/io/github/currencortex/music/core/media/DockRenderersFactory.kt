@@ -12,6 +12,9 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
     private val originalPreset: () -> NeteaseOriginalPreset? = { null },
     private val originalFailure: (NeteaseOriginalPreset?, String) -> Unit = { _, _ -> },
     private val originalProcessing: (NeteaseOriginalPreset) -> Unit = {},
+    private val kugouPreset: () -> KugouOriginalPreset? = { null },
+    private val kugouFailure: (KugouOriginalPreset?, String) -> Unit = { _, _ -> },
+    private val kugouProcessing: (KugouOriginalPreset) -> Unit = {},
     private val outputSampleRate: () -> Int = { 0 },
     private val outputSettings: () -> io.github.currencortex.music.data.settings.AudioOutputSettings = {
         io.github.currencortex.music.data.settings.AudioOutputSettings(sampleRate = outputSampleRate()) },
@@ -115,7 +118,9 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                 if (processingSettings().mode.bypassProcessing) settings.copy(enabled = false) else settings
             }, volumeNormalizationTrack, volumeNormalizationMeasured, volumeNormalizationReport), NeteaseOriginalAudioProcessor({
                 if (processingSettings().mode.bypassProcessing) null else originalPreset()
-            }, originalFailure, originalProcessing), AdaptiveAudioProcessor({
+            }, originalFailure, originalProcessing), KugouOriginalAudioProcessor({
+                if (processingSettings().mode.bypassProcessing) null else kugouPreset()
+            }, kugouFailure, kugouProcessing), AdaptiveAudioProcessor({
                 val settings = adaptiveSettings()
                 if (processingSettings().mode.bypassProcessing) settings.copy(enabled = false) else settings
             }, hapticTimeline, adaptiveReport), DockAudioProcessor(meter, probe), OutputSampleRateProcessor(requestedRate = {
