@@ -18,9 +18,12 @@ class MusicRepository(private val api: ApiClient,
     private val emby: io.github.currencortex.music.data.emby.EmbyRepository? = null,
     private val qqMusic: io.github.currencortex.music.data.qqmusic.QqMusicRepository? = null,
     private val kugou: io.github.currencortex.music.data.kugou.KugouMusicRepository? = null,
+    private val qishui: io.github.currencortex.music.data.qishui.QishuiMusicRepository? = null,
     private val serverAudioSources: ServerAudioSources = ServerAudioSources(api)) {
     val insights = SongInsightsRepository(api)
-    suspend fun previewClip(song: Song): SongPreviewClip {
+    suspend fun previewClip(song: Song, source: AudioSource? = null): SongPreviewClip {
+        if (source?.preview == true) return SongPreviewClip(0,
+            source.durationMs.takeIf { it > 0 } ?: source.expectedDurationMs.takeIf { it > 0 } ?: Long.MAX_VALUE, false)
         val id = NeteaseSongActionsRepository.songId(song)
         val segments = if (song.navidrome == null && id != null) {
             when (val response = appResult { insights.chorus(song) }) {
@@ -33,6 +36,7 @@ class MusicRepository(private val api: ApiClient,
     suspend fun detail(song: Song): Song = when (song.musicSource) {
         MusicSource.QQ_MUSIC -> requireNotNull(qqMusic).detail(song)
         MusicSource.KUGOU -> requireNotNull(kugou).detail(song)
+        MusicSource.QISHUI -> requireNotNull(qishui).detail(song)
         MusicSource.EMBY -> requireNotNull(emby).detail(song)
         MusicSource.LOCAL -> song
         MusicSource.NAVIDROME -> requireNotNull(navidrome).detail(song)
@@ -42,6 +46,8 @@ class MusicRepository(private val api: ApiClient,
         requireNotNull(kugou).lyrics(song)
     } else if (song.musicSource == MusicSource.QQ_MUSIC) appResult {
         requireNotNull(qqMusic).lyrics(song)
+    } else if (song.musicSource == MusicSource.QISHUI) appResult {
+        requireNotNull(qishui).lyrics(song)
     } else if (song.musicSource == MusicSource.EMBY) appResult {
         io.github.currencortex.music.feature.lyrics.model.LyricsDocument(metadata = io.github.currencortex.music.feature.lyrics.model.LyricsMetadata(source = "Emby"))
     } else if (song.musicSource == MusicSource.NAVIDROME) appResult { requireNotNull(navidrome).lyrics(song) } else lyricsDocument(song.id)
@@ -57,6 +63,7 @@ class MusicRepository(private val api: ApiClient,
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
                 else requireNotNull(kugou).source(song, quality)
         }
+        if (song.musicSource == MusicSource.QISHUI) return requireNotNull(qishui).source(song, quality, refresh)
         if (song.musicSource == MusicSource.NAVIDROME) return requireNotNull(navidrome).source(song, quality)
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
         if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,

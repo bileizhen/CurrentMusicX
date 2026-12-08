@@ -12,7 +12,8 @@ import kotlinx.serialization.SerialName
                               val albumId: Long = 0, val translatedName: String = "",
                               val aliases: List<String> = emptyList(), val neteaseCloud: Boolean = false,
                               val qqMusic: QqMusicTrackRef? = null,
-                              val kugou: KugouTrackRef? = null) {
+                              val kugou: KugouTrackRef? = null,
+                              val qishui: QishuiTrackRef? = null) {
     val privateLibrary get() = musicSource == MusicSource.NAVIDROME || musicSource == MusicSource.EMBY
     val privateIdentity get() = emby?.identity ?: navidrome?.identity
     val hasMv get() = mv > 0 || !kugou?.mvHash.isNullOrBlank() || !qqMusic?.mvVid.isNullOrBlank()
@@ -22,7 +23,7 @@ import kotlinx.serialization.SerialName
         .filter { it.isNotBlank() && !it.equals(name, ignoreCase = true) }.distinct()
     val displayNames get() = listOf(name) + alternateNames
 }
-@Serializable enum class MusicSource { NETEASE, QQ_MUSIC, KUGOU, APPLE_MUSIC, SPOTIFY, NAVIDROME, LOCAL, EMBY,
+@Serializable enum class MusicSource { NETEASE, QQ_MUSIC, KUGOU, QISHUI, APPLE_MUSIC, SPOTIFY, NAVIDROME, LOCAL, EMBY,
     /** Persisted by the removed external-service feature; filtered when restoring a saved queue. */
     SERVICE }
 @Serializable data class QqMusicTrackRef(val mid: String, val songId: Long = 0, val albumMid: String = "",
@@ -32,12 +33,16 @@ import kotlinx.serialization.SerialName
     val hqHash: String = "", val sqHash: String = "", val resHash: String = "",
     val superHash: String = "", val dolbyHash: String = "", val mvHash: String = "", val fileId: Int = 0,
     val viperMasterHash: String = "", val viperClearHash: String = "", val viperAtmosHash: String = "")
+/** Qishui media IDs exceed Long, so the exact protocol ID lives here and Song.id is only a local key. */
+@Serializable data class QishuiTrackRef(val id: String, val previewClipStartMs: Long = 0,
+    val artistIds: List<String> = emptyList())
 @Serializable data class NavidromeTrackRef(val id: String, val identity: String, val format: String = "",
     val sampleRate: Int = 0, val channels: Int = 0,
     val trackGainDb: Float? = null, val albumGainDb: Float? = null,
     val trackPeak: Float? = null, val albumPeak: Float? = null)
 @Serializable data class SongExternalIds(val neteaseId: String? = null, val qqMusicId: String? = null,
-    val kugouId: String? = null, val appleMusicId: String? = null, val spotifyId: String? = null)
+    val kugouId: String? = null, val qishuiId: String? = null,
+    val appleMusicId: String? = null, val spotifyId: String? = null)
 @Serializable data class LyricContextDto(val t: Long? = null, val txt: String = "", val matched: Boolean = false)
 @Serializable data class SongDto(@SerialName("ncm_id") val id: Long, val name: String, val artists: String = "",
                                 val album: String = "", val pic: String = "", val duration: Long = 0, val mv: Long = 0,
@@ -92,7 +97,8 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
                                     val validForSeconds: Long = 30, val source: String = "", val requestedLevel: String = "",
     val matchSource: String = "", val bitrate: Long = 0, val bits: Int = 0, val size: Long = 0,
     val durationMs: Long = 0, val expectedDurationMs: Long = 0,
-    val gainDb: Float? = null, val peak: Float? = null) {
+    val gainDb: Float? = null, val peak: Float? = null,
+    val preview: Boolean = false, val clipStartMs: Long = 0) {
     val matched get() = level == "matched" || source == "netease-match"
     val qualityLabel get() = if (matched) "匹配音源" else when (level) {
         "flac24bit" -> "24bit"

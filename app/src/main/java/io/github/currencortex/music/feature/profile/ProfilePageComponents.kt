@@ -92,20 +92,26 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     showLikes: Boolean = true) {
     val qq = platform == MusicPlatform.QQ_MUSIC
     val kugou = platform == MusicPlatform.KUGOU
+    val qishui = platform == MusicPlatform.QISHUI
     val colors = COUITheme.colorScheme
     ProfileCardGroup("我的音乐") {
         CardListGroup {
             if (showLikes) item {
                 ProfileDestination("我喜欢", "收藏的歌曲", COUIIcons.Favorites, "open_likes", iconColor = colors.red) {
-                    navigate(when { kugou -> "kugou/likes"; qq -> "qq/likes"; else -> "lib/likes" })
+                    navigate(when { qishui -> "qishui/likes"; kugou -> "kugou/likes"; qq -> "qq/likes"; else -> "lib/likes" })
                 }
             }
             item {
-                ProfileDestination("歌单", "创建与收藏的歌单", COUIIcons.Playlist, "open_playlists", iconColor = colors.blue) {
-                    navigate(when { kugou -> "kugou/playlists"; qq -> "qq/playlists"; else -> "lib/playlists" })
+                ProfileDestination("歌单", if (qishui) "自有与收藏的汽水歌单" else "创建与收藏的歌单",
+                    COUIIcons.Playlist, "open_playlists", iconColor = colors.blue) {
+                    navigate(when { qishui -> "qishui/playlists"; kugou -> "kugou/playlists"; qq -> "qq/playlists"; else -> "lib/playlists" })
                 }
             }
-            if (kugou) {
+            if (qishui) item {
+                ProfileDestination("最近播放", "汽水音乐最近听过的歌曲", COUIIcons.Recent, "open_recent", iconColor = colors.green) {
+                    navigate("qishui/recent")
+                }
+            } else if (kugou) {
                 item {
                     ProfileDestination("每日推荐", "酷狗每日专属推荐", COUIIcons.Recent, "open_kugou_daily", iconColor = colors.green) {
                         navigate("kugou/daily")
@@ -130,6 +136,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }
             item {
                 ProfileDestination("听歌时长", when {
+                    qishui -> "本机与汽水音乐听歌足迹"
                     kugou -> "本机听歌足迹"
                     qq -> "本机与 QQ 音乐听歌足迹"
                     else -> "本机与网易云听歌足迹"
@@ -147,7 +154,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /** Account rows live on the account page opened from settings; services stay here. */
 @Composable internal fun ProfileServicesSection(navigate: (String) -> Unit, tasks: Boolean,
     navidromeConfigured: Boolean = false, embyConfigured: Boolean = false,
-    platform: MusicPlatform = MusicPlatform.NETEASE, qqBound: Boolean = false, kugouBound: Boolean = false) {
+    platform: MusicPlatform = MusicPlatform.NETEASE, qqBound: Boolean = false, kugouBound: Boolean = false,
+    qishuiBound: Boolean = false) {
     val colors = COUITheme.colorScheme
     ProfileCardGroup("音乐服务") {
         CardListGroup {
@@ -168,6 +176,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     ProfileDestination("收藏的专辑", "管理 QQ 音乐收藏专辑", COUIIcons.Album, "open_qq_albums", iconColor = colors.orange) {
                         navigate("qq/albums")
                     }
+                }
+            }
+            if (platform == MusicPlatform.QISHUI) {
+                item {
+                    ProfileDestination(if (qishuiBound) "汽水音乐账号" else "登录汽水音乐",
+                        if (qishuiBound) "已连接，管理汽水喜欢、最近播放与个人歌单" else "抖音扫码登录后访问个人音乐库与推荐",
+                        COUIIcons.ContactsCircle, "open_qishui_binding", iconColor = colors.blue) { navigate("qishui/account") }
                 }
             }
             if (tasks && platform == MusicPlatform.NETEASE) item {

@@ -34,20 +34,31 @@ import io.github.suqi8.coui.kmp.basic.Text
     val session by vm.container.neteaseSessions.state.collectAsStateWithLifecycle()
     val qqAccount by vm.container.qqMusic.state.collectAsStateWithLifecycle()
     val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
+    val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    var info by remember(playlist.id, playlist.source, session.revision, kugouAccount.revision) { mutableStateOf<Playlist?>(null) }
+    var info by remember(playlist.id, playlist.source, session.revision, kugouAccount.revision,
+        qishuiAccount.revision) { mutableStateOf<Playlist?>(null) }
     var kugouSubscribed by remember(playlist.id, playlist.source, kugouAccount.revision) {
         mutableStateOf(playlist.nativeSubscribed)
     }
     val native = playlist.source == "netease"
     val kugou = playlist.source == "kugou"
     val qq = playlist.source == "qqmusic"
-    LaunchedEffect(playlist.id, playlist.source, session.revision, kugouAccount.revision) {
+    val qishui = playlist.source == "qishui"
+    LaunchedEffect(playlist.id, playlist.source, session.revision, kugouAccount.revision,
+        qishuiAccount.revision) {
         if (native) when (val result = appResult { vm.container.neteaseLibrary.playlistInfo(playlist.id) }) {
             is AppResult.Success -> info = result.value
             is AppResult.Failure -> vm.container.errorNotices.show(result.message)
         } else if (kugou && kugouAccount.loggedIn && !playlist.nativeOwned && !playlist.nativeLiked) {
             kugouSubscribed = vm.container.kugou.isPlaylistSubscribed(playlist)
+        } else if (qishui) {
+            when (val result = appResult {
+                vm.container.qishui.playlist(playlist.remoteId.ifBlank { playlist.id.toString() })
+            }) {
+                is AppResult.Success -> info = result.value
+                is AppResult.Failure -> Unit
+            }
         }
     }
     val target = info
@@ -82,7 +93,13 @@ import io.github.suqi8.coui.kmp.basic.Text
     if (infoOpen) SettingsUiScope {
         MusicDialog("歌单信息", onDismiss = onDismiss) {
             Text(display.name, Modifier.testTag("playlist_preview_info_name"), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text(when (display.source) { "netease", "ncm" -> "网易云音乐"; "qqmusic" -> "QQ 音乐"; "kugou" -> "酷狗音乐"; else -> "CurrentMusic" }, fontSize = 13.sp)
+            Text(when (display.source) {
+                "netease", "ncm" -> "网易云音乐"
+                "qqmusic" -> "QQ 音乐"
+                "kugou" -> "酷狗音乐"
+                "qishui" -> "汽水音乐"
+                else -> "CurrentMusic"
+            }, fontSize = 13.sp)
             Text("${display.count} 首歌曲", fontSize = 13.sp)
             Text(display.description.ifBlank { "暂无歌单介绍" },
                 Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), fontSize = 14.sp)

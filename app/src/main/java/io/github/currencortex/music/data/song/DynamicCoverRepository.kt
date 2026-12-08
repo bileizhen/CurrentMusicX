@@ -114,7 +114,7 @@ class DynamicCoverRepository(
                     MusicSource.NETEASE -> resolveNetease(song) ?: resolveAppleMusic(song)
                     MusicSource.QQ_MUSIC -> resolveWithFallback(song) { resolveQq(song) }
                     MusicSource.KUGOU -> resolveWithFallback(song) { resolveKugou(song) }
-                    MusicSource.APPLE_MUSIC, MusicSource.SPOTIFY, MusicSource.NAVIDROME,
+                    MusicSource.APPLE_MUSIC, MusicSource.SPOTIFY, MusicSource.QISHUI, MusicSource.NAVIDROME,
                     MusicSource.LOCAL, MusicSource.EMBY -> resolveCrossPlatformFallback(song)
                     MusicSource.SERVICE -> null
                 }

@@ -118,6 +118,7 @@ internal fun trackLoudnessKey(song: Song, source: AudioSource? = null): String {
     if (song.video) return ""
     val base = when (song.musicSource) {
         MusicSource.QQ_MUSIC -> "qq:${song.qqMusic?.mid?.takeIf { it.isNotBlank() } ?: song.externalIds.qqMusicId ?: song.id}"
+        MusicSource.QISHUI -> "qishui:${song.qishui?.id ?: song.externalIds.qishuiId ?: song.id}"
         MusicSource.NAVIDROME -> "navidrome:${song.navidrome?.identity.orEmpty()}:${song.navidrome?.id.orEmpty()}"
         MusicSource.EMBY -> "emby:${song.emby?.identity.orEmpty()}:${song.emby?.id.orEmpty()}"
         MusicSource.LOCAL -> "local:${song.id}"

@@ -35,10 +35,33 @@ class KugouRoamingSessionStore(private val store: StateFlow<io.github.currencort
     override val snapshot get() = store.value.let { RoamingSessionState(loggedIn = true, stale = false, revision = it.revision, ownerId = it.userId) }
 }
 
+class QishuiRoamingSessionStore(private val store: StateFlow<io.github.currencortex.music.data.qishui.QishuiAccountState>) : RoamingSessionStore {
+    override val ready = CompletableDeferred<Unit>().apply { complete(Unit) }
+    override val state = store.map {
+        RoamingSessionState(it.loggedIn, false, it.revision,
+            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.userId.takeIf(String::isNotBlank) ?: "guest"))
+    }
+    override val snapshot get() = store.value.let {
+        RoamingSessionState(it.loggedIn, false, it.revision,
+            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.userId.takeIf(String::isNotBlank) ?: "guest"))
+    }
+}
+
+class RoamingShortcut(val key: String)
+
 data class RoamingState(val catalog: RoamingCatalog = RoamingCatalog.fallback, val catalogLoading: Boolean = false,
     val catalogError: String? = null, val choice: RoamingChoice = RoamingCatalog.fallback.modes.first(),
     val settings: RoamingSettings = RoamingSettings(), val active: Boolean = false,
-    val loading: Boolean = false, val error: String? = null, val waiting: Boolean = false, val ready: Boolean = false)
+    val loading: Boolean = false, val error: String? = null, val waiting: Boolean = false, val ready: Boolean = false,
+    val shortcut: RoamingShortcut? = null) {
+    val pendingChoice: RoamingChoice? get() = shortcut?.let { target -> catalog.choices.find { it.key == target.key } }
+}
+
+internal fun RoamingState.withCatalog(catalog: RoamingCatalog): RoamingState {
+    return copy(catalog = catalog,
+        choice = if (active) catalog.choices.find { it.key == choice.key } ?: choice
+            else catalog.choices.find { it.key == settings.selection } ?: catalog.modes.firstOrNull() ?: choice)
+}
 
 /** Application-scoped station: leaving its page keeps music playing, leaving the station restores the old queue. */
 interface RoamingRepository {
@@ -54,8 +77,10 @@ class PersonalRoamingRepositoryAdapter(private val repository: PersonalRoamingRe
 class PersonalRoamingController(private val repository: RoamingRepository,
     internal val sessions: RoamingSessionStore, private val player: PlayerController,
     private val preferences: RoamingPreferences, private val scope: CoroutineScope,
-    private val sourceIdentity: StateFlow<String>) {
-    val state = MutableStateFlow(RoamingState())
+    private val sourceIdentity: StateFlow<String>, initialCatalog: RoamingCatalog = RoamingCatalog.fallback,
+    private val followOwnerInsteadOfTicket: Boolean = false) {
+    val state = MutableStateFlow(RoamingState(catalog = initialCatalog,
+        choice = initialCatalog.modes.firstOrNull { it.key == "DEFAULT" } ?: initialCatalog.modes.first()))
     private var generation = 0L
     private var job: Job? = null
     private var catalogJob: Job? = null
@@ -67,13 +92,13 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     init {
         scope.launch {
             sessions.ready.await()
-            combine(sessions.state.map { it.revision }.distinctUntilChanged(), sourceIdentity) { revision, source -> revision to source }
+            combine(sessions.state.map { if (followOwnerInsteadOfTicket) it.ownerId else it.revision }.distinctUntilChanged(), sourceIdentity) { revision, source -> revision to source }
                 .collectLatest {
                     stop(restore = false)
-                    state.update { it.copy(ready = false) }
+                    state.update { it.copy(ready = false, shortcut = null) }
                     val uid = sessions.snapshot.ownerId
                     val saved = preferences.load(uid)
-                    val choice = state.value.catalog.choices.find { it.key == saved.selection } ?: RoamingCatalog.fallback.modes.first()
+                    val choice = state.value.catalog.choices.find { it.key == saved.selection } ?: initialCatalog.modes.firstOrNull { it.key == "DEFAULT" } ?: initialCatalog.modes.first()
                     state.value = state.value.copy(settings = saved, choice = choice, error = null, ready = true)
                 }
         }
@@ -82,12 +107,15 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 player.state.map { it.mode }.distinctUntilChanged()) { queue, mode -> queue to mode }.collect { (queue, mode) ->
                 val current = station ?: return@collect
                 if (queue.first != current || mode != PlayerMode.LOCAL) { stop(restore = false); return@collect }
-                if (queue.third <= 1 && state.value.settings.preload && !state.value.loading && state.value.error == null) refill()
+                if (queue.third <= PREFETCH_REMAINING && state.value.settings.preload &&
+                    !state.value.loading && state.value.error == null) refill()
             }
         }
     }
     /** Only the controller that started the current radio queue may answer its boundary. */
     internal fun ownsRadio(session: String?): Boolean = station != null && station == session
+    internal var inheritedRadioQueue: (String?) -> QueueSnapshot? = { null }
+    internal fun queueBeforeRadio(session: String?): QueueSnapshot? = original.takeIf { ownsRadio(session) }
     fun loadCatalog() {
         if (catalogJob?.isActive == true) return
         catalogJob = scope.launch {
@@ -98,16 +126,30 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 state.update { it.copy(catalogLoading = false) }; return@launch
             }
             when (result) {
-                is AppResult.Success -> state.update { old -> old.copy(catalog = result.value,
-                    choice = result.value.choices.find { it.key == old.choice.key }?.takeIf { old.active }
-                        ?: result.value.choices.find { it.key == old.settings.selection }
-                        ?: result.value.modes.firstOrNull() ?: old.choice) }
+                is AppResult.Success -> {
+                    state.update { it.withCatalog(result.value) }
+                }
                 is AppResult.Failure -> state.update { it.copy(catalogError = result.message) }
             }
             state.update { it.copy(catalogLoading = false) }
         }
     }
-    fun start(choice: RoamingChoice = state.value.choice) {
+    fun requestChoice(code: String, scene: Boolean = false) {
+        state.update { it.copy(shortcut = RoamingShortcut(if (scene) "scene:$code" else code)) }
+        if (state.value.catalogLoading) return
+        loadCatalog()
+    }
+    internal fun dismissShortcut(target: RoamingShortcut?) {
+        if (target != null) state.update { if (it.shortcut === target) it.copy(shortcut = null) else it }
+    }
+
+    private fun start() {
+        val current = state.value
+        val choice = if (current.shortcut == null) current.choice else current.pendingChoice ?: return
+        start(choice)
+    }
+
+    fun start(choice: RoamingChoice) {
         if (!state.value.ready) return
         if (player.state.value.mode != PlayerMode.LOCAL) {
             state.update { it.copy(error = "请先退出一起听，再开启私人漫游") }; return
@@ -118,6 +160,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         val source = sourceIdentity.value
         val commands = player.commandRevision
         val previousQueue = player.queue.state.value
+        val requestedAtStart = state.value.shortcut
         state.update { it.copy(loading = true, waiting = false, error = null) }
         job = scope.launch {
             try {
@@ -130,11 +173,13 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                     return@launch
                 }
                 if (songs.isEmpty()) { failedChoice = choice; state.update { it.copy(loading = false, error = "这个模式暂时没有可播放的推荐，试试其他模式") }; return@launch }
-                if (station == null) original = previousQueue.copy(positionMs = player.state.value.positionMs)
+                if (station == null) original = inheritedRadioQueue(previousQueue.radioSession) ?: previousQueue.copy(
+                    positionMs = player.state.value.positionMs, radioSession = null)
                 val session = UUID.randomUUID().toString()
                 waitingRevision = null
                 station = session; seen.clear(); seen.addAll(songs.map { it.id })
                 state.update { it.copy(choice = choice, active = true, loading = false, waiting = false,
+                    shortcut = it.shortcut?.takeUnless { target -> target === requestedAtStart },
                     settings = it.settings.copy(selection = choice.key)) }
                 player.queue.startRadio(songs, session)
                 player.load()
@@ -209,5 +254,10 @@ class PersonalRoamingController(private val repository: RoamingRepository,
             } else player.queue.state.value = player.queue.state.value.copy(radioSession = null)
         }
         original = null; seen.clear()
+    }
+
+    private companion object {
+        // Keep enough queued tracks that a six-item recommendation batch does not look like a fixed playlist.
+        const val PREFETCH_REMAINING = 5
     }
 }

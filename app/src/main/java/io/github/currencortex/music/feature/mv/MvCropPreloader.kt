@@ -16,6 +16,8 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.inspector.frame.FrameExtractor
 import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import kotlinx.coroutines.CancellationException
@@ -42,6 +44,7 @@ internal suspend fun AppContainer.resolveMvVideo(song: Song): String = withConte
     when (song.musicSource) {
         MusicSource.KUGOU -> kugou.mvSourceForVideo(song, song.videoQuality)
         MusicSource.QQ_MUSIC -> qqMusic.mvSourceForVideo(song, song.videoQuality)
+        MusicSource.QISHUI -> throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水音乐不提供 MV")
         else -> libraryRepository.mvSource(song.mv, song.videoQuality)
     }
 }
