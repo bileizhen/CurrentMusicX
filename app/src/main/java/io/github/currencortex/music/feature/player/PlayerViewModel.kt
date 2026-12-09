@@ -794,9 +794,11 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         val qq = queue.value.current?.musicSource == MusicSource.QQ_MUSIC
         val kugou = queue.value.current?.musicSource == MusicSource.KUGOU
         val qishui = queue.value.current?.musicSource == MusicSource.QISHUI
+        val selected = if (qishui && !container.qishui.state.value.loggedIn && value != io.github.currencortex.music.core.media.AudioQuality.STANDARD)
+            io.github.currencortex.music.core.media.AudioQuality.STANDARD else value
         if (container.playbackNetworkStatus.value.kind == PlaybackNetworkKind.WIRELESS)
-            container.musicSettings.setWirelessQuality(value, qq = qq, kugou = kugou, qishui = qishui)
-        else container.musicSettings.setMobileQuality(value, qq = qq, kugou = kugou, qishui = qishui)
+            container.musicSettings.setWirelessQuality(selected, qq = qq, kugou = kugou, qishui = qishui)
+        else container.musicSettings.setMobileQuality(selected, qq = qq, kugou = kugou, qishui = qishui)
     }
     fun lyricsFontSize(value: Float) = viewModelScope.launch { container.musicSettings.setLyricsFontSize(value) }
     fun lyricsFont(value: io.github.currencortex.music.data.settings.LyricsFont) = viewModelScope.launch { container.musicSettings.setLyricsFont(value) }

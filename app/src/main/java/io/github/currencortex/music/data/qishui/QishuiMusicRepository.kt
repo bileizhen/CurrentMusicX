@@ -66,13 +66,22 @@ class QishuiMusicRepository(
         val touchedAt: Long,
         val positions: MutableMap<Int, CursorLineage> = mutableMapOf(0 to CursorLineage("0")),
     )
-    private data class AudioCandidate(val url: String, val quality: String, val bitrate: Long)
+    private data class AudioCandidate(
+        val url: String,
+        val quality: String,
+        val bitrate: Long,
+        val format: String = "",
+        val sampleRate: Int = 0,
+        val size: Long = 0L,
+        val spadeKey: ByteArray? = null,
+    )
     private data class CachedPlayerInfo(val value: JsonObject, val sessionRevision: Long, val usableUntilMs: Long)
     private data class CachedSocial(val value: QishuiSocialPage, val fetchedAtMs: Long)
 
     private val loginLock = Mutex()
     private val likedLock = Mutex()
     private val playlistIndex = QishuiPlaylistIndexCache()
+    private val cencKeys = QishuiCencKeyRegistry()
     private val pending = ConcurrentHashMap<String, PendingQr>()
     private val mutableState = MutableStateFlow(QishuiAccountState())
     val state: StateFlow<QishuiAccountState> = mutableState.asStateFlow()
@@ -113,6 +122,8 @@ class QishuiMusicRepository(
     val audioIdentity: String get() = synchronized(this) {
         "qishui:$deviceId:${credentials?.userId.orEmpty()}:${credentials?.ticket?.hashCode() ?: 0}"
     }
+
+    fun cencKeyFor(url: String): ByteArray? = cencKeys.keyFor(url)
 
     fun accepts(song: Song) = song.musicSource == MusicSource.QISHUI && song.qishui?.id?.matches(QishuiProtocol.MEDIA_ID) == true
     fun session() = RequestSession("qishui://account", null, revision)
@@ -167,9 +178,7 @@ class QishuiMusicRepository(
             "access/code/get/", mapOf("auth_code" to authCode))).root)
         val issued = ticket(access, QishuiProtocol.createGuard())
         val user = user(issued)
-        val next = issued.copy(userId = user.text("id"), nickname = user.text("nickname"),
-            avatar = user.text("medium_avatar_url", "avatar_url", "thumb_avatar_url"),
-            isVip = user.bool("is_vip") == true)
+        val next = issued.withProfile(user)
         val accepted = loginLock.withLock {
             if (revision != expectedRevision || pending[key] !== value) false
             else {
@@ -183,7 +192,8 @@ class QishuiMusicRepository(
     }
 
     suspend fun loginStatus(): QishuiAccountState = loginLock.withLock {
-        val old = synchronized(this) { credentials } ?: return@withLock state.value
+        val (old, expectedRevision) = synchronized(this) { credentials to revision }
+        if (old == null) return@withLock state.value
         try {
             var candidate = old
             if (old.expiresAt < System.currentTimeMillis() + 60 * 60 * 1000) {
@@ -202,12 +212,7 @@ class QishuiMusicRepository(
                 clearSession()
                 throw ApiException(ErrorKind.Unauthorized, userMessage = "汽水账号身份已变化，请重新登录")
             }
-            val next = candidate.copy(
-                userId = userId,
-                nickname = currentUser.text("nickname").ifBlank { old.nickname },
-                avatar = currentUser.text("medium_avatar_url", "avatar_url", "thumb_avatar_url").ifBlank { old.avatar },
-                isVip = currentUser.bool("is_vip") ?: old.isVip,
-            )
+            val next = candidate.withProfile(currentUser, old)
             val sessionChanged = old.ticket != next.ticket || old.expiresAt != next.expiresAt ||
                 old.guardKey != next.guardKey || old.guardCert != next.guardCert ||
                 old.guardTsSign != next.guardTsSign || old.accessCode != next.accessCode
@@ -222,7 +227,9 @@ class QishuiMusicRepository(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: ApiException) {
-            if (failure.kind == ErrorKind.Unauthorized && failure.providerCode != null) clearSession()
+            if (failure.kind == ErrorKind.Unauthorized && failure.providerCode != null) {
+                invalidateAuthorization(expectedRevision, failure.providerCode)
+            }
             throw failure
         }
     }
@@ -232,6 +239,33 @@ class QishuiMusicRepository(
             pending.clear()
             clearSession()
         }
+    }
+
+    fun clearAuthorizationError() = publish()
+
+    private fun invalidateAuthorization(expectedRevision: Long, code: String) {
+        synchronized(this) {
+            if (revision != expectedRevision || credentials == null) return
+            credentials = null
+            revision++
+            homeSnapshot = QishuiHomeSnapshot()
+            likedCache = null
+            playlistCursors.clear()
+            artistCursors.clear()
+            playlistOwners.clear()
+            playerInfoCache.clear()
+            feedQueues.clear()
+            activeFeedKeys.clear()
+            pending.clear()
+            mutableLiked.value = emptySet()
+            mutableKnownLikes.value = emptySet()
+            mutablePlaylistRevision.value++
+        }
+        playlistIndex.invalidate()
+        cencKeys.clear()
+        save()
+        val message = "汽水登录授权已失效（$code），请重新扫码登录"
+        publish(message)
     }
 
     fun isLiked(song: Song): Boolean = song.id in mutableLiked.value
@@ -323,35 +357,75 @@ class QishuiMusicRepository(
         val expectedRevision = account.revision
         val id = mediaId(song)
         var failure: IOException? = null
-        var accountDenial: ApiException? = null
-        suspend fun lookup(authenticated: Boolean): JsonObject = try {
+        suspend fun lookupMget(): JsonObject = try {
             requireRevision(expectedRevision)
-            val row = trackRaw(id, authenticated)
+            val row = trackRaw(id)
             rememberPlayerInfo(row, expectedRevision)
             QishuiParsing.playerInfo(row)
         } catch (error: IOException) {
             requireRevision(expectedRevision)
-            if (authenticated && error is ApiException && error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden)) {
-                accountDenial = error
-            }
             if (failure == null || error !is ApiException || error.kind == ErrorKind.Server) failure = error
             JsonObject(emptyMap())
         }
+        suspend fun lookupByExactSearch(): JsonObject {
+            val queries = listOfNotNull(
+                listOfNotNull(song.name.trim(), song.artists.trim().takeUnless { it == "汽水音乐" })
+                    .filter { it.isNotBlank() }.joinToString(" ").takeIf { it.isNotBlank() },
+                song.name.trim().takeIf { it.isNotBlank() },
+            ).distinct()
+            for (query in queries) {
+                try {
+                    requireRevision(expectedRevision)
+                    val (rows, _) = searchInternal(query, "track", 0, account, UUID.randomUUID().toString())
+                    val match = rows.firstOrNull { row ->
+                        QishuiParsing.obj(QishuiParsing.trackEntity(row)["base_info"]).text("id") == id
+                    }
+                    if (match != null) {
+                        rememberPlayerInfo(match, expectedRevision)
+                        val info = QishuiParsing.playerInfo(match)
+                        if (info.isNotEmpty()) return info
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: IOException) {
+                    requireRevision(expectedRevision)
+                    if (failure == null || error !is ApiException || error.kind == ErrorKind.Server) failure = error
+                }
+            }
+            return JsonObject(emptyMap())
+        }
         val cached = cachedPlayerInfo(id, expectedRevision)
-        val public = if (refresh || cached.isEmpty()) lookup(false) else cached
-        var authenticated: JsonObject? = null
-        val inspected = mutableSetOf<Pair<String, JsonObject>>()
+        val initial = if (!refresh && cached.isNotEmpty()) cached else lookupMget()
+        // Keep a non-expired grant from feed/search when /media/mget/ returns catalogue-only rows.
+        val player = when {
+            initial.isNotEmpty() -> initial
+            cached.isNotEmpty() -> cached
+            else -> lookupByExactSearch()
+        }
         var rejectedAudioAddress = false
-        val requested = audioQuality(quality)
-        variantLoop@ for ((variant, useAccount) in listOf(
-            "full" to false, "full" to true, "preview" to false, "preview" to true,
-        )) {
-            val player = if (useAccount) {
-                if (account.credentials == null) continue
-                authenticated ?: lookup(true).also { authenticated = it }
-            } else public
+        val requestedRank = if (quality == AudioQuality.AUTO) audioRank(AudioQuality.HIRES.value) else audioRank(quality.value)
+        // Prefer a matching tier, then the best lower tier, then the nearest higher one.
+        fun preference(level: String): Int {
+            val rank = audioRank(level)
+            return if (rank <= requestedRank) rank else -rank
+        }
+        var fallback: AudioSource? = null
+        var fallbackExpiry = 0L
+        var fallbackKey: ByteArray? = null
+        fun currentFallback(): AudioSource? {
+            requireRevision(expectedRevision)
+            val remaining = fallbackExpiry - System.currentTimeMillis()
+            return if (remaining > 0) fallback?.copy(validForSeconds = (remaining / 1000).coerceAtLeast(1)) else null
+        }
+        fun emitFallback(): AudioSource? {
+            val resolved = currentFallback() ?: return null
+            fallbackKey?.let { cencKeys.register(resolved.url, it) }
+            return resolved
+        }
+        for (variant in listOf("full", "preview")) {
+            // Even a lower-quality full track takes precedence over a preview.
+            if (variant == "preview" && fallback?.preview == false) emitFallback()?.let { return it }
             val variantData = QishuiParsing.obj(player[variant])
-            if (!inspected.add(variant to variantData)) continue
             var refusedHost = false
             fun trusted(raw: String): String? = validateMediaUrl(raw).also { if (it == null) refusedHost = true }
             val info = QishuiParsing.obj(variantData["video_model_info"])
@@ -373,7 +447,12 @@ class QishuiMusicRepository(
             }
             (model?.get("video_list") as? JsonArray)?.forEach { value ->
                 val item = value as? JsonObject ?: return@forEach
-                if (audioEncrypted(item)) return@forEach
+                val encrypt = QishuiParsing.obj(item["encrypt_info"])
+                val spadeKey = if (audioEncrypted(item)) {
+                    val method = encrypt.text("encryption_method").lowercase(Locale.ROOT)
+                    if (method.isNotBlank() && method != "cenc-aes-ctr") return@forEach
+                    QishuiCencCrypto.decodeSpadeKey(encrypt.text("spade_a")) ?: return@forEach
+                } else null
                 val url = item.text("main_url")
                 if (url.isBlank()) return@forEach
                 val checked = trusted(url)
@@ -382,10 +461,18 @@ class QishuiMusicRepository(
                     return@forEach
                 }
                 val meta = QishuiParsing.obj(item["video_meta"])
-                candidates += AudioCandidate(checked, normalizeAudioQuality(meta.text("quality")),
-                    meta.long("bitrate") ?: 0L)
+                candidates += AudioCandidate(
+                    url = checked,
+                    quality = normalizeAudioQuality(meta.text("quality").ifBlank { item.text("quality") }),
+                    bitrate = meta.long("bitrate") ?: 0L,
+                    format = meta.text("codec_type").ifBlank { meta.text("vtype") },
+                    sampleRate = meta.int("audio_sample_rate") ?: meta.text("audio_sample_rate").toIntOrNull() ?: 0,
+                    size = meta.long("size") ?: 0L,
+                    spadeKey = spadeKey,
+                )
             }
-            if (candidates.isEmpty()) {
+            val requestedAvailable = candidates.any { audioRank(it.quality) == requestedRank }
+            if (!requestedAvailable) {
                 val rawInfoUrl = info.text("url_player_info")
                 if (rawInfoUrl.isNotBlank()) {
                     val playInfoUrl = trusted(rawInfoUrl)
@@ -396,18 +483,21 @@ class QishuiMusicRepository(
                             throw cancelled
                         } catch (error: IOException) {
                             if (failure == null || error !is ApiException || error.kind == ErrorKind.Server) failure = error
-                            continue@variantLoop
+                            null
                         }
-                        val playList = QishuiParsing.playbackEntries(root)
-                            ?: continue@variantLoop
-                        playList.forEach { value ->
+                        root?.let(QishuiParsing::playbackEntries)?.forEach { value ->
                             val item = value as? JsonObject ?: return@forEach
                             if (audioEncrypted(item)) return@forEach
                             val url = item.text("MainPlayUrl")
                             val checked = url.takeIf(String::isNotBlank)?.let(::trusted)
                             if (checked == null) return@forEach
-                            candidates += AudioCandidate(checked, normalizeAudioQuality(item.text("Quality")),
-                                item.long("Bitrate") ?: 0L)
+                            candidates += AudioCandidate(
+                                url = checked,
+                                quality = normalizeAudioQuality(item.text("Quality")),
+                                bitrate = item.long("Bitrate") ?: 0L,
+                                format = item.text("Codec").ifBlank { item.text("Format") },
+                                size = item.long("Size") ?: 0L,
+                            )
                         }
                     }
                 }
@@ -416,10 +506,14 @@ class QishuiMusicRepository(
                 if (skipped || refusedHost) rejectedAudioAddress = true
                 continue
             }
-            val allowed = candidates.filter { audioRank(it.quality) <= audioRank(requested) }
-            val selected = (allowed.ifEmpty { candidates }).sortedWith(compareByDescending<AudioCandidate> {
-                audioRank(it.quality)
-            }.thenByDescending(AudioCandidate::bitrate)).first()
+            val selected = if (requestedAvailable) {
+                candidates.filter { audioRank(it.quality) == requestedRank }
+                    .maxWith(compareBy<AudioCandidate> { it.bitrate }.thenBy { if (it.spadeKey == null) 1 else 0 })
+            } else {
+                candidates.maxWith(compareBy<AudioCandidate> { preference(it.quality) }
+                    .thenBy(AudioCandidate::bitrate)
+                    .thenBy { if (it.spadeKey == null) 1 else 0 })
+            }
             requireRevision(expectedRevision)
             val remainingMs = expiresAt - System.currentTimeMillis()
             if (remainingMs <= 0) continue
@@ -429,30 +523,42 @@ class QishuiMusicRepository(
             val playbackDurationMs = duration.long("duration_ms")?.takeIf { it > 0 }
                 ?: if (preview) 0L else song.durationMs
             val validFor = (remainingMs / 1000).coerceAtLeast(1L)
-            log("[Qishui] Plaintext audio selected: quality=${selected.quality} preview=$preview")
-            return AudioSource(
+            val source = AudioSource(
                 url = selected.url,
                 level = selected.quality,
-                sampleRate = 0,
+                sampleRate = selected.sampleRate,
                 channelCount = 0,
+                format = selected.format,
                 validForSeconds = validFor,
                 source = if (variant == "preview") "qishui-preview" else "qishui",
                 requestedLevel = quality.value,
                 bitrate = selected.bitrate,
+                size = selected.size,
                 durationMs = playbackDurationMs,
                 expectedDurationMs = playbackDurationMs,
                 preview = variant == "preview",
-                clipStartMs = previewStartMs.takeIf { variant == "preview" } ?: 0L,
+                clipStartMs = previewStartMs.takeIf { preview } ?: 0L,
             )
+            if (audioRank(source.level) == requestedRank) {
+                selected.spadeKey?.let { cencKeys.register(selected.url, it) }
+                return source
+            }
+            val best = currentFallback()
+            if (best == null || preference(source.level) > preference(best.level) ||
+                (source.level == best.level && source.bitrate > best.bitrate)) {
+                fallback = source
+                fallbackExpiry = expiresAt
+                fallbackKey = selected.spadeKey
+            }
         }
+        emitFallback()?.let { return it }
         requireRevision(expectedRevision)
-        accountDenial?.let { throw it }
         failure?.let { throw it }
-        if (public.isEmpty() && account.credentials == null) throw ApiException(ErrorKind.AudioUnavailable,
+        if (player.isEmpty() && account.credentials == null) throw ApiException(ErrorKind.AudioUnavailable,
             userMessage = "登录汽水音乐后可播放歌曲，未登录仍可浏览和搜索")
         if (rejectedAudioAddress) throw ApiException(ErrorKind.AudioUnavailable,
             userMessage = "汽水只返回了受保护或不可信的音频地址")
-        throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水没有提供可播放的明文音频")
+        throw ApiException(ErrorKind.AudioUnavailable, userMessage = "汽水没有提供可播放的音频")
     }
 
     suspend fun lyrics(song: Song): LyricsDocument {
@@ -1228,15 +1334,14 @@ class QishuiMusicRepository(
         return ""
     }
 
-    private suspend fun trackRaw(id: String, authenticated: Boolean = false): JsonObject {
+    private suspend fun trackRaw(id: String): JsonObject {
         requireMediaId(id)
         val expectedRevision = revision
         val body = buildJsonObject {
             putJsonArray("media_list") { add(buildJsonObject { put("id", id); put("type", "track") }) }
             putJsonObject("card_context") {}
         }
-        val data = if (authenticated) client.account("/media/mget/", body, requireCredentials())
-        else client.platform("/media/mget/", body, currentCredentials())
+        val data = client.platform("/media/mget/", body, currentCredentials())
         val media = data["media_list"] as? JsonArray
             ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水歌曲详情缺失")
         val item = media.mapNotNull { it as? JsonObject }.firstOrNull { row ->
@@ -1271,6 +1376,14 @@ class QishuiMusicRepository(
         )
     }
 
+    private fun QishuiCredentials.withProfile(user: JsonObject, previous: QishuiCredentials = this) = copy(
+        userId = user.text("id"),
+        nickname = user.text("nickname").ifBlank { previous.nickname },
+        avatar = QishuiParsing.accountAvatar(user).ifBlank { previous.avatar },
+        membership = QishuiMembership.fromSignals(user.text("vip_stage"), user.bool("is_vip"))
+            ?: previous.membership,
+    )
+
     private suspend fun user(credentials: QishuiCredentials): JsonObject {
         val data = client.account("/me/info/", credentials = credentials)
         val current = QishuiParsing.obj(data["my_info"])
@@ -1298,10 +1411,6 @@ class QishuiMusicRepository(
     private fun nestedData(root: JsonObject): JsonObject {
         val outer = root["data"] as? JsonObject ?: root
         return outer["data"] as? JsonObject ?: outer
-    }
-
-    private fun requireCredentials(): QishuiCredentials = synchronized(this) {
-        credentials ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
     }
 
     private fun mediaId(song: Song): String {
@@ -1416,27 +1525,22 @@ class QishuiMusicRepository(
         return value.isNotBlank() && !value.equals("false", true) && value != "0" && value != "null"
     }
 
-    private fun audioQuality(value: AudioQuality): String = when (value) {
-        AudioQuality.HIRES -> "hires"
-        AudioQuality.LOSSLESS -> "lossless"
-        AudioQuality.EXHIGH, AudioQuality.HIGHER -> "high"
-        else -> "standard"
-    }
-
     private fun normalizeAudioQuality(raw: String): String = raw.lowercase(Locale.ROOT).let { value ->
         when (value) {
-            "standard", "medium" -> AudioQuality.STANDARD.value
-            "high", "higher", "highest" -> AudioQuality.EXHIGH.value
+            "standard", "medium", "regular", "good" -> AudioQuality.STANDARD.value
+            "high", "higher", "higherer", "highest", "excellent" -> AudioQuality.EXHIGH.value
             "lossless" -> AudioQuality.LOSSLESS.value
-            "hires", "hi_res" -> AudioQuality.HIRES.value
+            "spatial", "immersive" -> AudioQuality.SKY.value
+            "hires", "hi_res", "original" -> AudioQuality.HIRES.value
             else -> AudioQuality.STANDARD.value
         }
     }
 
     private fun audioRank(value: String): Int = when (value) {
-        AudioQuality.HIRES.value, "hires", "hi_res" -> 3
+        AudioQuality.HIRES.value -> 4
+        AudioQuality.SKY.value -> 3
         AudioQuality.LOSSLESS.value -> 2
-        AudioQuality.EXHIGH.value, "high", "higher", "highest" -> 1
+        AudioQuality.EXHIGH.value, "high", "higher", "higherer", "highest", "excellent" -> 1
         else -> 0
     }
 
@@ -1454,10 +1558,22 @@ class QishuiMusicRepository(
         return QishuiCredentials(
             deviceId = deviceId, guardKey = user.text("guardKey"), ticket = ticket,
             guardCert = user.text("guardCert"), guardTsSign = user.text("guardTsSign"),
-            accessCode = accessCode, openId = user.text("openId"), expiresAt = user.long("expiresAt") ?: 0L,
+            accessCode = accessCode, openId = user.text("openId"),
+            expiresAt = canonicalExpiry(user.long("expiresAt")),
             userId = user.text("userId"), nickname = user.text("nickname"), avatar = user.text("avatar"),
-            isVip = user.bool("isVip") == true,
+            membership = QishuiMembership.entries.firstOrNull { it.name == user.text("membership") }
+                ?: QishuiMembership.fromSignals("", user.bool("isVip")) ?: QishuiMembership.NONE,
         )
+    }
+
+    private fun canonicalExpiry(value: Long?): Long {
+        val expiry = value ?: return 0L
+        return when {
+            expiry >= 1_000_000_000_000L -> expiry
+            expiry >= 1_000_000_000L -> expiry * 1000
+            expiry > 0L -> System.currentTimeMillis() + expiry * 1000
+            else -> 0L
+        }
     }
 
     private fun save() {
@@ -1469,18 +1585,22 @@ class QishuiMusicRepository(
                     put("ticket", value.ticket); put("guardKey", value.guardKey)
                     put("guardCert", value.guardCert); put("guardTsSign", value.guardTsSign)
                     put("expiresAt", value.expiresAt); put("userId", value.userId)
-                    put("nickname", value.nickname); put("avatar", value.avatar); put("isVip", value.isVip)
+                    put("nickname", value.nickname); put("avatar", value.avatar)
+                    put("membership", value.membership.name)
+                    put("isVip", value.membership != QishuiMembership.NONE)
                 }
             }
         }
         runCatching { tokenStore.write(root.toString()) }.onFailure { log("[Qishui] Session persistence failed") }
     }
 
-    private fun publish() = synchronized(this) {
+    private fun publish(authorizationError: String? = null) = synchronized(this) {
         val current = credentials
         mutableState.value = QishuiAccountState(
             loggedIn = current != null, nickname = current?.nickname.orEmpty(), avatar = current?.avatar.orEmpty(),
-            userId = current?.userId.orEmpty(), isVip = current?.isVip ?: false, revision = revision,
+            userId = current?.userId.orEmpty(), membership = current?.membership ?: QishuiMembership.NONE,
+            revision = revision,
+            authorizationError = authorizationError,
         )
     }
 
@@ -1501,6 +1621,7 @@ class QishuiMusicRepository(
             mutablePlaylistRevision.value++
         }
         playlistIndex.invalidate()
+        cencKeys.clear()
         save()
         publish()
     }
@@ -1523,6 +1644,7 @@ class QishuiMusicRepository(
             mutablePlaylistRevision.value++
         }
         playlistIndex.invalidate()
+        cencKeys.clear()
         save()
         publish()
     }
@@ -1537,7 +1659,8 @@ class QishuiMusicRepository(
         private const val SOCIAL_TTL_MS = 5 * 60 * 1000L
         private val TRUSTED_MEDIA_HOSTS = listOf(
             "365yg.com", "douyinvod.com", "douyinscdn.com", "bytefcdn.com", "bytecdn.cn", "byteicdn.com",
-            "ibytedtos.com", "pstatp.com", "snssdk.com", "bytedance.com", "bytetos.com", "volcvideo.com",
+            "douyinpic.com", "luna.douyinpic.com", "ibytedtos.com", "pstatp.com", "snssdk.com",
+            "bytedance.com", "bytetos.com", "volcvideo.com",
             "volccdn.com", "volces.com", "volcengineapi.com", "douyin.com", "qishui.com", "zijieapi.com", "zjcdn.com",
         )
     }

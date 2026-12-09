@@ -162,6 +162,7 @@ fun QishuiHomeScreen(
         loadedRevision = account.revision
         state = if (sameRevision) state.copy(loading = true, errors = emptyMap())
         else QishuiHomeState(loading = true)
+        container.qishui.cacheHome(QishuiHomeSnapshot(), account.revision)
         coroutineScope {
             val recommendedTask = async { appResult { container.qishui.personalFm(queue = "home", limit = 30) } }
             val scenesTask = async { appResult { container.qishui.feedModes() } }

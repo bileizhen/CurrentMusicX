@@ -755,7 +755,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     state.song?.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NETEASE,
                         io.github.currencortex.music.data.song.MusicSource.QISHUI))
                     ({ vm.container.playerController.refreshSource() }) else null, container = vm.container,
-                onEffects = if (onEqualizer != null) ({ dismiss(); onEqualizer() }) else null)
+                onEffects = if (onEqualizer != null) ({ dismiss(); onEqualizer() }) else null,
+                onAccount = if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) ({
+                    dismiss(); onAiNavigate("qishui/account")
+                }) else null)
             PlayerOverlay.ACTIONS -> if (queue.current != null) MusicChoiceDialog("歌曲操作", dismiss) { actions?.invoke(queue.current!!) }
             PlayerOverlay.OPTIONS -> MusicChoiceDialog("播放与歌词", dismiss) {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {

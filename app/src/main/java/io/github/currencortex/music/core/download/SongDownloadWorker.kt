@@ -114,7 +114,8 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
             lyrics = { track -> container.lyricsRepository.load(track).document },
             store = SongDownloadStore(applicationContext),
             guard = { verifySession(); check(session == currentSession()) { "账号已变化，请重新开始下载" } },
-            http = container.navidromeMedia)
+            http = container.navidromeMedia,
+            qishuiCencKey = container.qishui::cencKeyFor)
     }
     private fun notification(song: Song, progress: SongDownloadProgress): ForegroundInfo {
         val manager = applicationContext.getSystemService(NotificationManager::class.java)

@@ -74,7 +74,7 @@ object QishuiProtocol {
     ): Map<String, String> {
         require(credentials.guardKey.isNotBlank() && credentials.ticket.isNotBlank() &&
             credentials.guardCert.isNotBlank() && credentials.guardTsSign.isNotBlank())
-        val keyBytes = Base64.decode(credentials.guardKey, Base64.DEFAULT)
+        val keyBytes = decodeBase64(credentials.guardKey)
         val key = KeyFactory.getInstance("EC").generatePrivate(PKCS8EncodedKeySpec(keyBytes))
         val timestamp = System.currentTimeMillis() / 1000
         val content = "ticket=${credentials.ticket}&path=$signedTarget&timestamp=$timestamp"
@@ -86,7 +86,7 @@ object QishuiProtocol {
         val data = buildJsonObject {
             put("ts_sign", credentials.guardTsSign)
             put("req_content", "ticket,path,timestamp")
-            put("req_sign", Base64.encodeToString(signature, Base64.NO_WRAP))
+            put("req_sign", encodeBase64(signature))
             put("timestamp", timestamp)
         }
         return linkedMapOf<String, String>().apply {
@@ -94,9 +94,12 @@ object QishuiProtocol {
             if (mobileToken) put("x-tt-token", credentials.ticket)
             put("bd-ticket-guard-version", "1")
             put("bd-ticket-guard-client-cert", credentials.guardCert)
-            put("bd-ticket-guard-client-data", Base64.encodeToString(data.toString().toByteArray(), Base64.NO_WRAP))
+            put("bd-ticket-guard-client-data", encodeBase64(data.toString().toByteArray()))
         }
     }
+
+    internal fun encodeBase64(value: ByteArray): String = Base64.encodeToString(value, Base64.NO_WRAP)
+    internal fun decodeBase64(value: String): ByteArray = Base64.decode(value, Base64.DEFAULT)
 
     internal fun signedPath(path: String): String =
         "/${PREFIX.trim('/')}/${path.trimStart('/')}"

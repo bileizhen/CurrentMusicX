@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.core.network.appResult
+import io.github.currencortex.music.data.qishui.QishuiMembership
 import io.github.currencortex.music.data.qishui.QishuiQrSession
 import io.github.currencortex.music.data.qishui.QishuiQrStatus
 import io.github.currencortex.music.ui.component.DecoratedAvatar
@@ -157,16 +158,28 @@ fun QishuiAccountScreen(container: AppContainer, onBack: (() -> Unit)?) {
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(if (account.loggedIn) account.nickname.ifBlank { "汽水音乐用户" } else "未登录",
                                     fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                                Text(if (account.loggedIn) (if (account.isVip) "VIP 账号" else "抖音授权账号")
-                                    else "登录后同步我喜欢、最近播放和汽水歌单",
+                                val description = if (account.loggedIn) when (account.membership) {
+                                    QishuiMembership.SVIP -> "SVIP 账号"
+                                    QishuiMembership.VIP -> "VIP 账号"
+                                    QishuiMembership.MEMBER -> "会员账号 · 平台未返回等级"
+                                    QishuiMembership.NONE -> "抖音授权账号"
+                                } else "登录后同步我喜欢、最近播放和汽水歌单"
+                                Text(description,
                                     fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                                if (account.loggedIn && account.userId.isNotBlank()) {
+                                    Text("汽水 ID · ${account.userId}", fontSize = 12.sp,
+                                        color = COUITheme.colorScheme.labelSecondaryVariant)
+                                }
                             }
                         }
-                        if (account.loggedIn) {
+                        if (account.loggedIn || account.authorizationError != null) {
                             SettingsDivider()
                             SettingsPreference("刷新账号状态", "检查汽水登录凭据", onClick = {
                                 scope.launch {
-                                    status = when (val result = appResult { repository.loginStatus() }) {
+                                    if (!account.loggedIn) {
+                                        repository.clearAuthorizationError()
+                                        status = "请使用下方二维码重新登录汽水音乐"
+                                    } else status = when (val result = appResult { repository.loginStatus() }) {
                                         is AppResult.Success -> "账号状态已刷新"
                                         is AppResult.Failure -> result.message
                                     }
@@ -204,6 +217,16 @@ fun QishuiAccountScreen(container: AppContainer, onBack: (() -> Unit)?) {
                             Text("授权只用于汽水音乐账号读取与收藏，凭据保存在系统安全存储中。", fontSize = 12.sp,
                                 lineHeight = 18.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
                         }
+                    }
+                }
+                val authorizationError = account.authorizationError
+                if (authorizationError != null) item(key = "authorization-error") {
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                        .background(COUITheme.colorScheme.error.copy(alpha = .08f)).padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(MusicIcons.Info, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.error)
+                        Text(authorizationError, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 20.sp,
+                            color = COUITheme.colorScheme.error)
                     }
                 }
                 if (status.isNotBlank()) item(key = "status") {

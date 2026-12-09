@@ -5,6 +5,7 @@
 // src/services/onlineMusic/qishui/qishuiLyrics.ts and qishuiNormalize.ts, AGPL-3.0.
 package io.github.currencortex.music.feature.lyrics.data
 
+import io.github.currencortex.music.data.qishui.qishuiArtwork
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -74,22 +75,8 @@ class QishuiLyricsMatchSource(
             val album = (related?.get("album_link") as? JsonObject)?.string("name").orEmpty().take(512)
             val duration = base["duration_ms"]?.jsonPrimitive?.longOrNull?.takeIf { it in 0..604_800_000 } ?: 0L
             LyricsCandidate(LyricsMatchSource.QISHUI, id, title, artist, album, duration, id,
-                cover((track["display_info"] as? JsonObject)?.get("cover_url")))
+                qishuiArtwork((track["display_info"] as? JsonObject)?.get("cover_url")))
         }.distinctBy { it.id }.take(OnlineLyricsMatcher.MAX_RESULTS).toList()
-    }
-
-    private fun cover(raw: JsonElement?): String {
-        val direct = (raw as? JsonPrimitive)?.contentOrNull
-        if (direct != null) return direct.takeIf { it.startsWith("https://") && it.length <= 4096 }.orEmpty()
-        val value = raw as? JsonObject ?: return ""
-        val url = (value["urls"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-            ?.firstOrNull { it.startsWith("https://") && it.length <= 4096 } ?: return ""
-        val uri = value.string("uri")
-        val result = if (uri.isNotEmpty() && url.endsWith('/')) {
-            val prefix = value.string("template_prefix")
-            url + uri + if (prefix.isNotEmpty()) "~$prefix-image.image" else ""
-        } else url
-        return result.takeIf { it.length <= 4096 }.orEmpty()
     }
 
     suspend fun load(candidate: LyricsCandidate): LyricsDocument = bounded {

@@ -437,7 +437,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private val appContext = context.applicationContext
     val bannerVideoCache = BannerVideoCache(appContext, java.io.File(appContext.cacheDir, "banner_video$storageSuffix"))
     val audioCache = AudioCache(context.applicationContext, java.io.File(context.cacheDir, "audio$storageSuffix"), navidromeMedia,
-        initialMaxBytes = AudioCache.UNLIMITED_BYTES, initialCapacityReady = false)
+        initialMaxBytes = AudioCache.UNLIMITED_BYTES, initialCapacityReady = false,
+        cencKeyProvider = qishui::cencKeyFor)
     // The lyrics cache is mostly rows in the music database, so the storage page measures and
     // clears them through it rather than only counting cache/lyrics files.
     val storage = io.github.currencortex.music.core.storage.StorageStore(context.applicationContext, audioCache,
@@ -474,7 +475,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI }?.let {
             qishui.accepts(it) && request.session == qishui.session() &&
-                request.providerIdentity == qishui.audioIdentity
+                request.providerIdentity == qishui.audioIdentity &&
+                (request.quality == AudioQuality.STANDARD || qishui.state.value.loggedIn)
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME }?.let {
             navidrome.accepts(it) && request.session == navidrome.session() && request.providerIdentity == "navidrome:" + navidrome.state.value.identity
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY }?.let {

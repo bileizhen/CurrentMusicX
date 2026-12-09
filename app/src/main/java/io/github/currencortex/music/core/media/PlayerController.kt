@@ -314,7 +314,8 @@ class PlayerController(private val context: Context, override val queue: Playbac
         queue.startHeart(songs, playlistId, state.value.positionMs)
     }
     fun qualityChanged() { if (localOnly()) load(state.value.showPause,
-        if (state.value.song?.id == queue.state.value.current?.id) state.value.positionMs else queue.state.value.positionMs) }
+        if (state.value.song?.id == queue.state.value.current?.id) state.value.positionMs else queue.state.value.positionMs,
+        refreshSource = queue.state.value.current?.musicSource == MusicSource.QISHUI) }
     fun refreshSource() { if (localOnly() && !state.value.resolving) load(state.value.showPause, state.value.positionMs, refreshSource = true) }
     fun dismissError() { state.value = state.value.copy(error = null) }
     fun disconnect() { ++transportGeneration; commandIntent = null; controller?.release(); controller = null; connecting?.cancel(); connecting = null }
