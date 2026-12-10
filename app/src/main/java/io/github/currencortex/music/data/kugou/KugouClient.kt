@@ -9,6 +9,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -31,6 +32,12 @@ class KugouClient(
     private val log: ((String) -> Unit)? = null,
 ) {
     private val http = baseClient.newBuilder().callTimeout(20, TimeUnit.SECONDS).build()
+    /**
+     * Same pools and timeouts as [http] on a dispatcher of its own. OkHttp admits five async calls
+     * per host, so a request that playback is waiting for would otherwise queue behind every
+     * cover, comment and catalogue lookup in flight for the same gateway.
+     */
+    private val lane = http.newBuilder().dispatcher(Dispatcher().apply { maxRequestsPerHost = 8 }).build()
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val formMediaType = "application/x-www-form-urlencoded".toMediaType()
@@ -42,18 +49,19 @@ class KugouClient(
     /**
      * @param device when set the request is signed; [credentials] adds `userid`/`token` (anonymous calls send userid=0).
      * @param check reject payloads whose `status` is neither 1 nor 200 (play-URL answers use other codes legitimately).
+     * @param priority playback is waiting on the answer; keep it out of the shared per-host queue.
      */
     suspend fun call(
         base: String, path: String, params: Map<String, String> = emptyMap(), device: KugouDevice? = null,
         credentials: KugouCredentials? = null, router: String? = null, key: String = KugouProtocol.SIGN_KEY,
         appId: String = KugouProtocol.APP_ID, check: Boolean = true, headers: Map<String, String> = emptyMap(),
-        clientTimeSeconds: Long? = null, includeAuth: Boolean = true,
+        clientTimeSeconds: Long? = null, includeAuth: Boolean = true, priority: Boolean = false,
     ): JsonObject {
         val ts = clientTimeSeconds ?: nowSeconds()
         val query = buildQuery(params, device, credentials, ts, key, appId, body = "", includeAuth = includeAuth)
         val url = (base + path).toHttpUrl().newBuilder().apply { query.forEach { (name, value) -> addQueryParameter(name, value) } }.build()
         val request = baseRequest(url.toString(), router, headers).get().build()
-        return parseResponse("GET $path", execute(request), check)
+        return parseResponse("GET $path", execute(request, priority), check)
     }
 
     /**
@@ -65,7 +73,7 @@ class KugouClient(
         device: KugouDevice, credentials: KugouCredentials? = null, router: String? = null,
         key: String = KugouProtocol.SIGN_KEY, appId: String = KugouProtocol.APP_ID,
         check: Boolean = true, headers: Map<String, String> = emptyMap(), clientTimeSeconds: Long? = null,
-        includeAuth: Boolean = true, maxSignatureBodyBytes: Int = Int.MAX_VALUE,
+        includeAuth: Boolean = true, maxSignatureBodyBytes: Int = Int.MAX_VALUE, priority: Boolean = false,
     ): JsonObject {
         val ts = clientTimeSeconds ?: nowSeconds()
         val query = buildQuery(params, device, credentials, ts, key, appId, body = body,
@@ -74,7 +82,7 @@ class KugouClient(
         val request = baseRequest(url.toString(), router, headers)
             .post(body.toRequestBody(jsonMediaType))
             .build()
-        return parseResponse("POST $path", execute(request), check)
+        return parseResponse("POST $path", execute(request, priority), check)
     }
 
     /**
@@ -140,8 +148,9 @@ class KugouClient(
         throw ApiException(ErrorKind.Server, status.toInt(), message.ifBlank { null })
     }
 
-    private suspend fun execute(request: Request): String = suspendCancellableCoroutine { continuation ->
-        val call = http.newCall(request)
+    private suspend fun execute(request: Request, priority: Boolean = false): String =
+        suspendCancellableCoroutine { continuation ->
+            val call = (if (priority) lane else http).newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
