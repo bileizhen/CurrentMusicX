@@ -11,6 +11,7 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongExternalIds
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -40,6 +41,59 @@ object QishuiParsing {
     fun accountAvatar(user: JsonObject): String =
         sequenceOf("medium_avatar_url", "larger_avatar_url", "avatar_url", "thumb_avatar_url")
             .map { image(user[it]) }.firstOrNull { it.isNotBlank() }.orEmpty()
+
+    internal fun commentsPage(root: JsonObject, requestedCursor: String): QishuiCommentsPage {
+        val data = root["data"] as? JsonObject ?: root
+        val rows = sequenceOf("comments", "reply_infos").mapNotNull { data[it] as? JsonArray }.firstOrNull()
+            ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水评论列表缺失")
+        val comments = rows.mapNotNull(::comment).distinctBy(QishuiSocialComment::id)
+        val nextCursor = sequenceOf("next_cursor", "cursor").map { data.text(it) }
+            .firstOrNull { it.isNotBlank() && it != requestedCursor }.orEmpty()
+        val hasMore = (data.bool("has_more") ?: data.int("has_more")?.let { it == 1 }) == true
+        if (hasMore && nextCursor.isBlank()) {
+            throw ApiException(ErrorKind.Parse, userMessage = "汽水评论分页游标没有前进")
+        }
+        return QishuiCommentsPage(
+            comments = comments,
+            total = data.long("total_count", "count")?.coerceAtLeast(comments.size.toLong()),
+            nextCursor = nextCursor,
+            hasMore = hasMore,
+        )
+    }
+
+    internal fun comment(raw: JsonElement): QishuiSocialComment? {
+        val entry = raw as? JsonObject ?: return null
+        val row = entry["comment"] as? JsonObject ?: entry
+        val id = row.text("id", "comment_id")
+        if (id.isBlank()) return null
+        val content = row.text("content").trim().ifBlank {
+            when {
+                row["audio"]?.takeUnless { it == JsonNull } != null -> "[语音评论]"
+                row["sticker"]?.takeUnless { it == JsonNull } != null -> "[贴纸评论]"
+                array(row["image_list"]).isNotEmpty() -> "[图片评论]"
+                else -> ""
+            }
+        }
+        val user = obj(row["user"])
+        val replyTo = obj(row["reply_to"])
+        val replyUser = obj(replyTo["user"])
+        val timestamp = row.long("time_created")?.takeIf { it > 0 }?.let {
+            if (it < 1_000_000_000_000L) it * 1000 else it
+        } ?: 0L
+        return QishuiSocialComment(
+            id = id,
+            content = content.take(2000),
+            nickname = user.text("nickname", "public_name").take(120),
+            avatar = accountAvatar(user),
+            userId = user.text("id"),
+            createdAt = timestamp,
+            likedCount = row.long("count_digged")?.coerceAtLeast(0) ?: 0,
+            replyCount = row.int("count_reply")?.coerceAtLeast(0) ?: 0,
+            likedByMe = row.bool("user_digged") == true,
+            replyToContent = replyTo.text("content").trim().take(2000),
+            replyToNickname = replyUser.text("nickname", "public_name").take(120),
+        )
+    }
 
     fun localId(value: String): Long {
         var hash = 0x811c9dc5L

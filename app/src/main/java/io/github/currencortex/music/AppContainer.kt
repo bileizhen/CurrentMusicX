@@ -27,6 +27,7 @@ import io.github.currencortex.music.data.effects.NeteaseEffectsAssetRepository
 import io.github.currencortex.music.data.effects.NeteaseEffectsInstallState
 import io.github.currencortex.music.data.song.MusicRepository
 import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.RecentPlaybackStore
 import io.github.currencortex.music.data.song.ServerAudioSourceOwner
 import io.github.currencortex.music.data.song.ServerAudioSources
 import io.github.currencortex.music.data.local.MusicDatabase
@@ -344,8 +345,9 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         apiHttpClient ?: ApiClient.defaultHttpClient(),
         log = { logger.info("Network", it) },
     )
-    val qishuiRecent = io.github.currencortex.music.data.qishui.QishuiRecentStore(
-        context.applicationContext, storageSuffix)
+    val qishuiRecent = RecentPlaybackStore(context, MusicSource.QISHUI, "qishui-recent$storageSuffix")
+    val qqRecent = RecentPlaybackStore(context, MusicSource.QQ_MUSIC, "qqmusic-recent$storageSuffix")
+    val kugouRecent = RecentPlaybackStore(context, MusicSource.KUGOU, "kugou-recent$storageSuffix")
     val serverAudioSources = ServerAudioSources(apiClient)
     val musicRepository = MusicRepository(apiClient, audioSettings::access, navidrome = navidrome,
         lx = lxSources, emby = emby, qqMusic = qqMusic, kugou = kugou, qishui = qishui,

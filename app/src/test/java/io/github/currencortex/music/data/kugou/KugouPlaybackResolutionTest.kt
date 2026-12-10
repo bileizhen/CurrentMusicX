@@ -11,7 +11,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -95,6 +98,34 @@ class KugouPlaybackResolutionTest {
     private fun refused() = MockResponse().setBody("""{"status":2,"priv_status":0,"fail_process":["pkg","buy"]}""")
 
     private fun membership() = MockResponse().setBody("""{"status":1,"error_code":0,"data":{"is_vip":1,"vip_type":6}}""")
+
+    @Test fun recentlyPlayedPaginatesAndHydratesSongIdsInPlaybackOrder() = runBlocking {
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":{"songs":[{"mxid":22,"ot":100}],"bp":"continue","has_more":1}}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":{"songs":[{"mxid":33,"ot":200},{"mxid":22,"ot":90}],"has_more":0}}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":[
+                [{"album_audio_id":22,"ori_audio_name":"早一些","audio_info":{"hash_128":"$base"}}],
+                [{"album_audio_id":33,"ori_audio_name":"刚播放","audio_info":{"hash_128":"$hq"}}]
+            ]}
+        """.trimIndent()))
+
+        val songs = repository(member).recentlyPlayed()
+        assertEquals(listOf(33L, 22L), songs.map(Song::id))
+        assertEquals(listOf("刚播放", "早一些"), songs.map(Song::name))
+        assertEquals(listOf(hq, base), songs.map { it.kugou?.hash })
+
+        val first = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        val second = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        val details = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals("/playhistory/v1/get_songs", first.requestUrl?.encodedPath)
+        val body = Json.parseToJsonElement(second.body.readUtf8()).jsonObject
+        assertEquals("continue", body["bp"]?.jsonPrimitive?.content)
+        assertEquals("/v3/album_audio/audio", details.requestUrl?.encodedPath)
+    }
 
     @Test fun anonymousPlaybackIsOneTrackerRoundTrip() = runBlocking {
         server.enqueue(served("128"))

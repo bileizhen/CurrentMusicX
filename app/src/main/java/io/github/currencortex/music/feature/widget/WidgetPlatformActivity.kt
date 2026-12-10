@@ -137,7 +137,7 @@ class WidgetPlatformActivity : ComponentActivity() {
         MusicPlatform.QISHUI -> when(t) {
             0->{
                 val a=app.qishui.state.value
-                val local=app.qishuiRecent.page(a.userId,limit=200).songs
+                val local=app.qishuiRecent.songs(a.userId, limit = 200)
                 val remote=if(!a.loggedIn) emptyList() else try { app.qishui.recent(limit=100).songs }
                     catch(e: CancellationException) { throw e } catch(e: Exception) { if(local.isEmpty()) throw e else emptyList() }
                 mergeQishuiRecent(local,remote)

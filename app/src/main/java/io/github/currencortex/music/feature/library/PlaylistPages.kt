@@ -443,6 +443,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         vm.route.startsWith("kugou/rank/") -> "酷狗音乐 · 热门榜单"
         vm.route == "qishui/explore" -> "汽水音乐 · 探索推荐"
         vm.route == "qishui/foryou" -> "汽水音乐 · 猜你喜欢"
+        vm.route == "qq/recently-played" -> "QQ 音乐 · 最近播放"
+        vm.route == "kugou/recent" -> "酷狗音乐 · 最近播放"
         vm.route == "qishui/recent" -> "汽水音乐 · 最近播放"
         vm.route.startsWith("qishui/scene/") -> "汽水音乐 · 场景电台"
         vm.route.startsWith("qishui/artist/") -> "汽水音乐 · 音乐人"
@@ -634,6 +636,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         else if (vm.route == "lib/cloud") "云盘里还没有歌曲，请先在网易云音乐上传音乐。"
                         else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
                         else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
+                        else if (vm.route == "qq/recently-played") "暂无最近播放，播放 QQ 音乐后再来看看"
+                        else if (vm.route == "kugou/recent") "暂无最近播放，播放酷狗音乐后再来看看"
                         else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
                         else "这里还没有歌曲，可在搜索结果中加入歌单",
                         Modifier.fillMaxWidth().playlistPullSurface(pullMotion).padding(24.dp), fontSize = 14.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))

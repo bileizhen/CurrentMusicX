@@ -118,6 +118,9 @@ fun QqMusicHomeScreen(
     val preferences by container.musicSettings.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val qqAccount by container.qqMusic.state.collectAsStateWithLifecycle()
+    val recentRevision by container.qqRecent.revision.collectAsStateWithLifecycle()
+    val recentOwner = qqAccount.uin
+    val recentlyPlayed = remember(recentOwner, recentRevision) { container.qqRecent.songs(recentOwner) }
     val sessionRevision by container.accountRepository.sessionRevision.collectAsStateWithLifecycle()
     val avatarVersions by container.profileRepository.avatarVersions.collectAsStateWithLifecycle()
     val scales by container.profileRepository.scales.collectAsStateWithLifecycle()
@@ -420,6 +423,15 @@ fun QqMusicHomeScreen(
                         if (!state.loading && state.playlists.isEmpty() && state.errors["我的歌单"] == null) {
                             item(key = "playlists-empty") {
                                 EmptyHomeText(if (qqAccount.loggedIn) "把喜欢的 QQ 音乐收进自己的歌单" else "登录后查看自己的 QQ 音乐歌单")
+                            }
+                        }
+                        item(key = "recently-played-header") {
+                            HomeSectionHeader("最近播放", "全部") { navigate("qq/recently-played") }
+                        }
+                        itemsIndexed(recentlyPlayed.take(3), key = { _, song -> "recently-played-${song.id}" }) { index, song ->
+                            SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
+                                { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
+                                LibrarySongActions(libraryVm, song, navigate)
                             }
                         }
                         item(key = "recent-header") {

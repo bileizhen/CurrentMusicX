@@ -647,6 +647,9 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         .array("playlists").mapNotNull { QqMusicParsing.playlist(it) }
     suspend fun guessYouLike(): List<Song> = QqMusicParsing.songs(
         native("user/guess-you-like", requiresSession = true))
+    suspend fun recentlyPlayed(): List<Song> =
+        QqMusicParsing.songs(native("user/recently-played", requiresSession = true))
+
     suspend fun listeningRankPage(range: String = "week"): QqListeningRankPage {
         require(range in setOf("day", "week", "month", "year"))
         return QqMusicParsing.listeningRankPage(

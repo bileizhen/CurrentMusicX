@@ -107,11 +107,18 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     navigate(when { qishui -> "qishui/playlists"; kugou -> "kugou/playlists"; qq -> "qq/playlists"; else -> "lib/playlists" })
                 }
             }
-            if (qishui) item {
-                ProfileDestination("最近播放", "汽水音乐最近听过的歌曲", COUIIcons.Recent, "open_recent", iconColor = colors.green) {
-                    navigate("qishui/recent")
+            item {
+                val (description, route) = when {
+                    qishui -> "汽水音乐最近听过的歌曲" to "qishui/recent"
+                    kugou -> "最近听过的酷狗歌曲" to "kugou/recent"
+                    qq -> "最近听过的 QQ 音乐" to "qq/recently-played"
+                    else -> "回顾听过的歌曲" to "lib/recent"
                 }
-            } else if (kugou) {
+                ProfileDestination("最近播放", description, COUIIcons.Recent, "open_recent", iconColor = colors.green) {
+                    navigate(route)
+                }
+            }
+            if (kugou) {
                 item {
                     ProfileDestination("每日推荐", "酷狗每日专属推荐", COUIIcons.Recent, "open_kugou_daily", iconColor = colors.green) {
                         navigate("kugou/daily")
@@ -123,16 +130,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
             } else if (qq) item {
-                ProfileDestination("本周常听", "本周播放次数最多的歌曲", COUIIcons.Recent, "open_recent", iconColor = colors.green) {
+                ProfileDestination("本周常听", "本周播放次数最多的歌曲", COUIIcons.Recent, "open_qq_listening_rank", iconColor = colors.green) {
                     navigate("qq/recent")
                 }
-            } else {
-                item {
-                    ProfileDestination("音乐云盘", "网易云音乐个人云盘", COUIIcons.CloudFill, "open_cloud_drive", iconColor = colors.blue) { navigate("lib/cloud") }
-                }
-                item {
-                    ProfileDestination("最近播放", "回顾听过的歌曲", COUIIcons.Recent, "open_recent") { navigate("lib/recent") }
-                }
+            } else if (!qishui) item {
+                ProfileDestination("音乐云盘", "网易云音乐个人云盘", COUIIcons.CloudFill, "open_cloud_drive", iconColor = colors.blue) { navigate("lib/cloud") }
             }
             item {
                 ProfileDestination("听歌时长", when {

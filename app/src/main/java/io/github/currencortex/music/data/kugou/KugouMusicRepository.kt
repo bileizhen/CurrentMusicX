@@ -705,6 +705,92 @@ class KugouMusicRepository(
 
     // ---- song detail, qualities, playback, lyrics, MV ----
 
+    suspend fun recentlyPlayed(limit: Int = 100): List<Song> {
+        val expectedIdentity = audioIdentity
+        val (dev, creds) = requireCredentials()
+        val maxSongs = limit.coerceIn(1, 100)
+        val rows = mutableListOf<JsonObject>()
+        val cursors = mutableSetOf<String>()
+        var cursor = ""
+        while (cursors.size < 5 && cursors.add(cursor)) {
+            val body = buildJsonObject {
+                put("token", creds.token)
+                put("userid", creds.userId)
+                put("source_classify", "app")
+                put("to_subdivide_sr", 1)
+                if (cursor.isNotBlank()) put("bp", cursor)
+            }
+            val root = client.postJson(gatewayBase, "playhistory/v1/get_songs", body.toString(),
+                device = dev, credentials = creds, includeAuth = false)
+            if (audioIdentity != expectedIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+            val data = root.obj("data") ?: root
+            val page = data["songs"] as? JsonArray
+                ?: throw ApiException(ErrorKind.Parse, userMessage = "酷狗最近播放列表缺失")
+            rows += page.mapNotNull { it as? JsonObject }
+            cursor = data.text("bp")
+            if (rows.size >= maxSongs || cursor.isBlank() || data.text("has_more") in setOf("0", "false")) break
+        }
+        val history = rows.sortedByDescending { row ->
+            val timestamp = row.long("ot", "last_play_time")
+            if (timestamp in 1 until 10_000_000_000L) timestamp * 1000 else timestamp
+        }.mapNotNull { row ->
+            val id = row.long("mxid", "mixsongid", "album_audio_id")
+            val song = KugouParsing.song(if (id > 0) JsonObject(row + ("MixSongID" to JsonPrimitive(id))) else row)
+            song ?: id.takeIf { it > 0 }?.let {
+                Song(it, name = "", musicSource = MusicSource.KUGOU,
+                    kugou = KugouTrackRef(hash = "", albumAudioId = it))
+            }
+        }.distinctBy(Song::id).take(maxSongs)
+        val missing = history.filter { it.name.isBlank() }.associateBy(Song::id)
+        val details = missing.values.mapNotNull(Song::kugou).chunked(30).flatMap { refs ->
+            kmrTrackRows(refs, dev, creds, client.nowSeconds())
+        }.mapNotNull { item ->
+            val id = item.long("album_audio_id", "mixsongid")
+            missing[id]?.let { id to KugouParsing.kmrSongDetail(it, item).first }
+        }.toMap()
+        if (audioIdentity != expectedIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+        return history.map { details[it.id] ?: it }.filter { it.name.isNotBlank() }
+    }
+
+    private suspend fun kmrTrackRows(
+        refs: List<KugouTrackRef>,
+        device: KugouDevice,
+        credentials: KugouCredentials?,
+        time: Long,
+        priority: Boolean = false,
+    ): List<JsonObject> {
+        val body = buildJsonObject {
+            put("appid", KugouProtocol.APP_ID)
+            put("clientver", KugouProtocol.CLIENT_VERSION)
+            put("mid", device.mid)
+            put("clienttime", time)
+            put("key", "")
+            put("dfid", device.dfid.ifBlank { "-" })
+            put("area_code", "1")
+            put("show_privilege", "1")
+            put("is_publish", "1")
+            put("show_album_info", "1")
+            put("data", buildJsonArray {
+                refs.forEach { ref ->
+                    add(buildJsonObject {
+                        if (ref.albumAudioId > 0) put("album_audio_id", ref.albumAudioId.toString())
+                        else put("hash", ref.hash.lowercase())
+                    })
+                }
+            })
+        }
+        val root = client.postJson(gatewayBase, "v3/album_audio/audio", body.toString(),
+            device = device, credentials = credentials, router = "kmr.service.kugou.com",
+            clientTimeSeconds = time, priority = priority)
+        return root.array("data").mapNotNull { row ->
+            when (row) {
+                is JsonArray -> row.firstOrNull() as? JsonObject
+                is JsonObject -> row
+                else -> null
+            }
+        }
+    }
+
     /** @param priority playback is waiting on this lookup; see [KugouClient.call]. */
     private suspend fun fetchKmrDetail(song: Song, priority: Boolean = false): Pair<Song, Set<AudioQuality>> {
         val ref = song.kugou ?: return song to emptySet()
@@ -714,32 +800,7 @@ class KugouMusicRepository(
         val (dev, creds) = snapshot()
         val ts = client.nowSeconds()
         val kmrSong = runCatching {
-            val body = buildJsonObject {
-                put("appid", KugouProtocol.APP_ID)
-                put("clientver", KugouProtocol.CLIENT_VERSION)
-                put("mid", dev.mid)
-                put("clienttime", ts)
-                put("key", "")
-                put("dfid", dev.dfid.ifBlank { "-" })
-                put("area_code", "1")
-                put("show_privilege", "1")
-                put("is_publish", "1")
-                put("show_album_info", "1")
-                put("data", buildJsonArray {
-                    add(buildJsonObject {
-                        if (ref.albumAudioId > 0) put("album_audio_id", ref.albumAudioId.toString())
-                        else put("hash", ref.hash.lowercase())
-                    })
-                })
-            }
-            val root = gatewayPostJson("v3/album_audio/audio", body, router = "kmr.service.kugou.com", clientTimeSeconds = ts,
-                priority = priority)
-            val firstRow = root.array("data").firstOrNull()
-            val item = when (firstRow) {
-                is JsonArray -> firstRow.firstOrNull() as? JsonObject
-                is JsonObject -> firstRow
-                else -> null
-            }
+            val item = kmrTrackRows(listOf(ref), dev, creds, ts, priority).firstOrNull()
             if (item != null) KugouParsing.kmrSongDetail(song, item).first else song
         }.getOrDefault(song)
 

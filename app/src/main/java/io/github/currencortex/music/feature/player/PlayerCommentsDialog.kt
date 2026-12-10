@@ -91,7 +91,7 @@ import kotlinx.coroutines.flow.drop
                 }
             }
             if (state.enhanced != false) Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                CommentSort.entries.forEach { choice ->
+                CommentSort.entries.filter { !readOnly || it != CommentSort.RECOMMENDED }.forEach { choice ->
                     CommentTab(choice.label, state.sort == choice, "comments_${choice.value}") {
                         if (!composer.sending && state.busy.isEmpty()) sort(choice)
                     }
@@ -148,11 +148,14 @@ import kotlinx.coroutines.flow.drop
                         }
                     }
                 }
-                if (!state.loading && state.error == null && rows.isEmpty()) item {
+                state.previewNotice?.let { notice -> item {
+                    Text(notice, fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                } }
+                if (!state.loading && state.error == null && rows.isEmpty() && state.previewNotice == null) item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("还没有评论", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                        Text("写下你的感受，成为第一位听友", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                        if (!readOnly) Text("写下你的感受，成为第一位听友", fontSize = 13.sp, color = colors.labelSecondaryVariant)
                     }
                 }
                 state.error?.let { error -> item {
@@ -166,7 +169,7 @@ import kotlinx.coroutines.flow.drop
                         CommentAction(if (state.loading) "正在加载…" else "加载更多评论", "more_comments", !state.loading, more)
                     }
                 }
-                if (!showHot && rows.isNotEmpty() && !state.more && !state.loading && state.error == null) item {
+                if (!showHot && rows.isNotEmpty() && !state.more && !state.loading && state.error == null && state.previewNotice == null) item {
                     Text("已显示全部评论", Modifier.fillMaxWidth().padding(vertical = 8.dp), fontSize = 12.sp,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = colors.labelSecondaryVariant)
                 }

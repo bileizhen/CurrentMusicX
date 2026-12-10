@@ -379,7 +379,8 @@ class QqDirectMusicClient(
                 route == "user/radio-preference" -> radioPreference(requireNotNull(credential))
                 route == "user/radio-preference/save" -> saveRadioPreference(requireNotNull(credential), body ?: JsonObject(emptyMap()))
                 route == "user/daily-songs" -> dailySongs(requireNotNull(credential))
-                route == "user/listening-rank" -> recentListening(requireNotNull(credential))
+                route == "user/listening-rank" -> recentListening(requireNotNull(credential), weeklyOnly = true)
+                route == "user/recently-played" -> recentListening(requireNotNull(credential), weeklyOnly = false)
                 route == "recommend/toplists" -> topLists()
                 route == "recommend/toplist" -> topList(query)
                 route == "comment/new" -> comments(query, credential)
@@ -2723,7 +2724,7 @@ class QqDirectMusicClient(
         })
     }
 
-    private fun recentListening(credential: DirectCredential): JsonObject {
+    private fun recentListening(credential: DirectCredential, weeklyOnly: Boolean): JsonObject {
         val data = cgi("music.musicasset.PlayRecentlyRead", "GetPlayRecentlyInfo", buildJsonObject {
             put("requestCnt", 500)
             put("type", 2)
@@ -2739,6 +2740,9 @@ class QqDirectMusicClient(
             val millis = if (raw > 10_000_000_000L) raw else raw * 1000L
             Triple(track, millis, row.firstLong("listenCnt", "playCount"))
         }
+        if (!weeklyOnly) return wrapped(buildJsonObject {
+            put("songs", JsonArray(allRows.sortedByDescending { it.second }.map { it.first }))
+        })
         val weekly = allRows.filter { it.second >= cutoff }
         val selected = (weekly.ifEmpty { allRows }).take(100)
         val items = selected.map { (track, _, count) ->

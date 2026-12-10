@@ -26,7 +26,7 @@ data class PlayerComments(val songId: Long? = null, val total: Long? = null, val
     val latest: List<NeteaseComment> = emptyList(), val more: Boolean = false, val nextOffset: Int = 0,
     val loading: Boolean = false, val error: String? = null, val enhanced: Boolean? = null,
     val sort: CommentSort = CommentSort.RECOMMENDED, val nextPage: Int = 1, val cursor: String? = null,
-    val meUid: Long = 0, val replies: Map<String, CommentReplies> = emptyMap(),
+    val previewNotice: String? = null, val meUid: Long = 0, val replies: Map<String, CommentReplies> = emptyMap(),
     val busy: Set<String> = emptySet(), val actionError: String? = null, val retryMore: Boolean = false)
 data class CommentReplies(val comments: List<NeteaseComment> = emptyList(), val total: Long = 0,
     val cursor: String? = null, val more: Boolean = false, val loading: Boolean = false, val error: String? = null,
@@ -86,7 +86,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
     private var commentsJob: Job? = null
     private var commentSendJob: Job? = null
     private var commentsEpoch = 0L
-    private var commentsOwner: Pair<Long?, RequestSession>? = null
+    private var commentsOwner: Triple<Long?, MusicSource?, RequestSession>? = null
     private var heartStartJob: Job? = null
     private var heartStartRevision = 0L
     private val heartMutex = Mutex()
@@ -112,12 +112,15 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                     values.first() as Long? to values.drop(1)
                 }.collectLatest { (id, _) ->
                 actionEpoch++
-                val owner = id to container.musicSession()
+                val source = queue.value.current?.musicSource
+                val session = if (source == MusicSource.QISHUI) container.qishui.session() else container.musicSession()
+                val owner = Triple(id, source, session)
                 if (owner != commentsOwner) {
                     commentsOwner = owner; commentsEpoch++
                     commentsJob?.cancel(); commentSendJob?.cancel()
                     commentOperations.forEach(Job::cancel); commentOperations.clear()
-                    _comments.value = PlayerComments(songId = id)
+                    _comments.value = PlayerComments(songId = id,
+                        sort = if (source == MusicSource.QISHUI) CommentSort.HOT else CommentSort.RECOMMENDED)
                     commentComposer.value = PlayerCommentComposer()
                 }
                 val nextOwner = likeOwner()
@@ -443,18 +446,20 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                     when (val social = appResult { container.qishui.social(song, fresh = true) }) {
                         is AppResult.Success -> if (epoch == commentsEpoch) {
                             val value = social.value
-                            val rows = value.comments.map { it.toPlayerComment() }
+                            val rows = value.comments.map { it.toPlayerComment() }.distinctBy { it.id }
                             _comments.value = previous.copy(
                                 songId = id,
                                 total = value.commentCount,
-                                hot = if (previous.sort == CommentSort.LATEST) emptyList() else rows,
-                                latest = if (previous.sort == CommentSort.LATEST) rows else emptyList(),
+                                hot = emptyList(),
+                                latest = rows,
                                 more = false,
                                 nextOffset = 0,
                                 nextPage = 1,
                                 cursor = null,
                                 meUid = 0L,
                                 enhanced = false,
+                                previewNotice = if (error == null) "仅显示汽水分享页热评，登录后可查看完整评论"
+                                    else "完整评论加载失败，当前显示汽水分享页热评",
                                 loading = false,
                                 error = error,
                                 replies = if (more) previous.replies else emptyMap(),
@@ -481,23 +486,26 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                     }) {
                         is AppResult.Success -> if (epoch == commentsEpoch) {
                             val page = result.value
+                            val rows = ((if (more) previous.latest else emptyList()) +
+                                page.comments.map { it.toPlayerComment() }).distinctBy { it.id }
+                            val total = maxOf(page.total ?: 0, if (more) previous.total ?: 0 else 0, rows.size.toLong())
                             _comments.value = previous.copy(
                                 songId = id,
-                                total = page.total,
+                                total = total,
                                 hot = emptyList(),
-                                latest = ((if (more) previous.latest else emptyList()) +
-                                    page.comments.map { it.toPlayerComment() }).distinctBy { it.id },
+                                latest = rows,
                                 more = page.hasMore,
                                 nextOffset = page.comments.size,
                                 nextPage = (if (more) previous.nextPage else 1) + 1,
                                 cursor = page.nextCursor.takeIf(String::isNotBlank),
                                 meUid = container.qishui.state.value.userId.toLongOrNull() ?: 0L,
                                 enhanced = true,
+                                previewNotice = null,
                                 loading = false,
                                 error = null,
                                 replies = if (more) previous.replies else emptyMap(),
                             )
-                            _actions.update { it.copy(commentCount = page.total) }
+                            _actions.update { it.copy(commentCount = total) }
                         }
                         is AppResult.Failure -> if (more) {
                             if (epoch == commentsEpoch) {
@@ -644,7 +652,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                     )
                     io.github.currencortex.music.data.song.SongCommentsPage(
                         page.comments.map { it.toPlayerComment() },
-                        page.total,
+                        maxOf(page.total ?: 0, if (more) old.total else 0, page.comments.size.toLong()),
                         page.hasMore,
                         nextCursor = page.nextCursor.takeIf(String::isNotBlank),
                         meUid = container.qishui.state.value.userId.toLongOrNull() ?: 0L,
@@ -656,7 +664,8 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 val latest = state.replies[comment.id] ?: old
                 val next = when (result) {
                     is AppResult.Success -> result.value.let { page -> CommentReplies(
-                        ((if (more) latest.comments else emptyList()) + page.comments).distinctBy { it.id }, page.total,
+                        ((if (more) latest.comments else emptyList()) + page.comments).distinctBy { it.id },
+                        page.total,
                         page.nextCursor, page.more && !page.nextCursor.isNullOrBlank() && page.nextCursor != (if (more) old.cursor else null),
                         nextPage = (if (more) old.nextPage else 1) + 1) }
                     is AppResult.Failure -> latest.copy(loading = false, error = result.message)

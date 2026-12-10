@@ -145,8 +145,8 @@ private fun isPlaylistRoute(route: String) = route == "lib/local" ||
     route.startsWith("qishui/playlist/") || route.startsWith("qishui/artist/") ||
     route.startsWith("qishui/scene/") || route.startsWith("qishui/search/artist/") ||
     route in setOf("lib/likes", "lib/daily", "lib/foryou", "lib/recent", "lib/cloud",
-        "qq/daily", "qq/foryou", "qq/likes", "qq/recent",
-        "kugou/daily", "kugou/new", "kugou/likes",
+        "qq/daily", "qq/foryou", "qq/likes", "qq/recent", "qq/recently-played",
+        "kugou/daily", "kugou/new", "kugou/likes", "kugou/recent",
         "qishui/explore", "qishui/foryou", "qishui/likes", "qishui/recent")
 
 /** These detail screens do not implement the playlist shelf/ribbon overlays. */
@@ -1115,7 +1115,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 platform = io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC)
                             else if (route.startsWith("qq/playlist/") || route.startsWith("qq/chart/") ||
                                 route.startsWith("qq/mv/") ||
-                                route in setOf("qq/daily", "qq/foryou", "qq/likes", "qq/recent")) -> {
+                                route in setOf("qq/daily", "qq/foryou", "qq/likes", "qq/recent", "qq/recently-played")) -> {
                                 val detailVm: LibraryDetailViewModel = viewModel(key = route,
                                     factory = viewModelFactory { LibraryDetailViewModel(container, route) })
                                 LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
@@ -1166,7 +1166,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 route.startsWith("kugou/rank/") ||
                                 route.startsWith("kugou/album/") ||
                                 route.startsWith("kugou/mv/") ||
-                                route in setOf("kugou/daily", "kugou/new", "kugou/likes") -> {
+                                route in setOf("kugou/daily", "kugou/new", "kugou/likes", "kugou/recent") -> {
                                 val detailVm: LibraryDetailViewModel = viewModel(key = route,
                                     factory = viewModelFactory { LibraryDetailViewModel(container, route) })
                                 LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
