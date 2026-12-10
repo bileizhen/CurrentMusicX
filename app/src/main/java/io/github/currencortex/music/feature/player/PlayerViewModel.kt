@@ -794,7 +794,11 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         val qq = queue.value.current?.musicSource == MusicSource.QQ_MUSIC
         val kugou = queue.value.current?.musicSource == MusicSource.KUGOU
         val qishui = queue.value.current?.musicSource == MusicSource.QISHUI
-        val selected = if (qishui && !container.qishui.state.value.loggedIn && value != io.github.currencortex.music.core.media.AudioQuality.STANDARD)
+        // An LX script resolves its own qualities; only the direct Qishui source needs a login.
+        val viaLx = container.audioSettings.access().provider ==
+            io.github.currencortex.music.data.settings.AudioProvider.LX
+        val selected = if (qishui && !viaLx && !container.qishui.state.value.loggedIn &&
+            value != io.github.currencortex.music.core.media.AudioQuality.STANDARD)
             io.github.currencortex.music.core.media.AudioQuality.STANDARD else value
         if (container.playbackNetworkStatus.value.kind == PlaybackNetworkKind.WIRELESS)
             container.musicSettings.setWirelessQuality(selected, qq = qq, kugou = kugou, qishui = qishui)

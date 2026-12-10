@@ -73,18 +73,16 @@ import io.github.suqi8.coui.kmp.basic.TextField
             }
             if (provider.provider != AudioProvider.LX) audioState.message?.let { SettingsHint(it) }
         } }
-        // LX scripts only declare NetEase, QQ Music and Kugou. Qishui songs always play through the
-        // Qishui source, but the library still has to stay manageable while that platform is active.
+        // A Qishui-capable script declares a `qishui` source; otherwise this card still manages the
+        // scripts used by the other platforms while Qishui is active.
         if (provider.provider == AudioProvider.LX) item("lx_sources") {
             val platform = when (settings.musicPlatform) {
                 MusicPlatform.QQ_MUSIC -> LxPlatform.QQ_MUSIC
                 MusicPlatform.KUGOU -> LxPlatform.KUGOU
                 MusicPlatform.NETEASE -> LxPlatform.NETEASE
-                MusicPlatform.QISHUI -> LxPlatform.NETEASE
+                MusicPlatform.QISHUI -> LxPlatform.QISHUI
             }
-            LxSourceSettings(vm, platform, notice =
-                "落雪音源仅支持网易云、QQ 音乐和酷狗，汽水音乐歌曲始终由汽水音源播放。"
-                    .takeIf { settings.musicPlatform == MusicPlatform.QISHUI })
+            LxSourceSettings(vm, platform)
         }
         item("lyrics") { SettingsSection("歌词来源") {
             SettingsOptionsRow("默认来源", when (settings.lyricsSource) {

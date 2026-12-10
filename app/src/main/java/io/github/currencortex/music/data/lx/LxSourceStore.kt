@@ -242,6 +242,7 @@ class LxSourceStore(private val context: Context, private val vault: SecureToken
                 LxPlatform.QQ_MUSIC -> source.copy(qqPerformance = performance)
                 LxPlatform.KUGOU -> source.copy(kugouPerformance = performance)
                 LxPlatform.NETEASE -> source.copy(performance = performance)
+                LxPlatform.QISHUI -> source.copy(qishuiPerformance = performance)
             }
             val updated = entries.map { if (it.info.id == id) measured else it }
             // A statistics write failure must not discard a usable playback URL.

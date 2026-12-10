@@ -1,6 +1,7 @@
 package io.github.currencortex.music.data.lx
 
 import io.github.currencortex.music.core.media.AudioQuality
+import io.github.currencortex.music.data.qishui.QishuiProtocol
 import io.github.currencortex.music.data.song.*
 import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.Serializable
@@ -9,7 +10,7 @@ import java.security.MessageDigest
 
 internal const val LX_MAX_SCRIPT_BYTES = 1024 * 1024
 internal const val LX_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-internal const val LX_CAPABILITY_VERSION = 3
+internal const val LX_CAPABILITY_VERSION = 4
 internal val lxQualities = listOf(
     "128k", "320k", "flac", "flac24bit", "hires",
     "atmos", "atmos_plus", "master", "nac", "dtsx", "dolby",
@@ -17,17 +18,20 @@ internal val lxQualities = listOf(
 internal enum class LxPlatform(val key: String, val label: String) {
     NETEASE("wy", "网易云"),
     QQ_MUSIC("tx", "QQ 音乐"),
-    KUGOU("kg", "酷狗");
+    KUGOU("kg", "酷狗"),
+    // CurrentMusic extension: scripts declare a `qishui` source to serve Qishui tracks.
+    QISHUI("qishui", "汽水音乐");
 
     companion object {
         fun from(song: Song) = when (song.musicSource) {
             MusicSource.QQ_MUSIC -> QQ_MUSIC
             MusicSource.KUGOU -> KUGOU
+            MusicSource.QISHUI -> QISHUI
             else -> NETEASE
         }
     }
 }
-internal val lxPlatforms = linkedMapOf("wy" to "网易云", "tx" to "QQ 音乐", "kg" to "酷狗")
+internal val lxPlatforms = linkedMapOf("wy" to "网易云", "tx" to "QQ 音乐", "kg" to "酷狗", "qishui" to "汽水音乐")
 
 private fun lxCanonicalQuality(quality: String) = when (quality) {
     "dts", "qq_dts_x" -> "dtsx"
@@ -79,6 +83,16 @@ internal fun lxQualityLabel(platform: LxPlatform, quality: String) = when (platf
         "dolby" -> "杜比全景声"
         else -> quality
     }
+    LxPlatform.QISHUI -> when (quality) {
+        "128k" -> "标准"
+        "320k" -> "极高"
+        "flac" -> "无损"
+        "flac24bit" -> "24bit 无损"
+        "hires" -> "录音室"
+        "atmos", "atmos_plus", "dolby" -> "全景声"
+        "master" -> "母带"
+        else -> quality
+    }
 }
 
 internal fun lxQualityLevel(platform: LxPlatform, quality: String) = when (platform) {
@@ -102,6 +116,13 @@ internal fun lxQualityLevel(platform: LxPlatform, quality: String) = when (platf
         "dolby" -> AudioQuality.DOLBY.value
         "hires" -> AudioQuality.HIRES.value
         "flac24bit" -> "flac24bit"
+        "flac" -> AudioQuality.LOSSLESS.value
+        "320k" -> AudioQuality.EXHIGH.value
+        else -> AudioQuality.STANDARD.value
+    }
+    LxPlatform.QISHUI -> when (quality) {
+        "master", "hires", "flac24bit" -> AudioQuality.HIRES.value
+        "atmos", "atmos_plus", "dolby" -> AudioQuality.SKY.value
         "flac" -> AudioQuality.LOSSLESS.value
         "320k" -> AudioQuality.EXHIGH.value
         else -> AudioQuality.STANDARD.value
@@ -158,6 +179,7 @@ internal fun lxNormalizeCapabilities(sources: List<LxCapability>): List<LxCapabi
     val performance: LxSourcePerformance = LxSourcePerformance(),
     val qqPerformance: LxSourcePerformance = LxSourcePerformance(),
     val kugouPerformance: LxSourcePerformance = LxSourcePerformance(),
+    val qishuiPerformance: LxSourcePerformance = LxSourcePerformance(),
     val capabilitiesChecked: Boolean = false) {
     override fun toString() = "LxStoredSource(${info.id}, script=[private])"
 }
@@ -187,7 +209,7 @@ internal fun lxCapabilities(value: JsonObject): List<LxCapability> {
         LxCapability(platform.key, qualities)
     }
     return lxNormalizeCapabilities(declared).also {
-        if (it.isEmpty()) throw LxSourceException("此音源没有声明网易云、QQ 音乐或酷狗播放接口")
+        if (it.isEmpty()) throw LxSourceException("此音源没有声明网易云、QQ 音乐、酷狗或汽水播放接口")
     }
 }
 
@@ -210,6 +232,8 @@ private fun lxSongTarget(song: Song, sources: List<LxCapability>): LxSongTarget 
             ?: song.externalIds.qqMusicId?.takeIf(lxQqMid::matches)
         LxPlatform.KUGOU -> song.kugou?.hash?.takeIf(lxKugouHash::matches)?.uppercase()
             ?: song.externalIds.kugouId?.takeIf(lxKugouHash::matches)?.uppercase()
+        LxPlatform.QISHUI -> song.qishui?.id?.takeIf(QishuiProtocol.MEDIA_ID::matches)
+            ?: song.externalIds.qishuiId?.takeIf(QishuiProtocol.MEDIA_ID::matches)
     } ?: throw LxSourceException("歌曲缺少有效${platform.label} ID")
     return LxSongTarget(id, platform, supported, declared)
 }
@@ -220,6 +244,7 @@ private val lxQualityPreferences: Map<AudioQuality, List<String>> = mapOf(
     AudioQuality.EXHIGH to listOf("320k", "128k"),
     AudioQuality.LOSSLESS to listOf("flac", "flac24bit", "hires"),
     AudioQuality.HIRES to listOf("hires", "flac24bit", "flac"),
+    AudioQuality.SKY to listOf("atmos_plus", "atmos", "dolby", "hires", "flac24bit", "flac"),
     AudioQuality.JYEFFECT to listOf("atmos", "hires", "flac24bit", "flac"),
     AudioQuality.VIVID to listOf("atmos_plus", "atmos", "hires", "flac24bit", "flac"),
     AudioQuality.DOLBY to listOf("dolby", "atmos_plus", "atmos", "hires", "flac24bit", "flac"),
@@ -251,6 +276,7 @@ private fun lxTrackRequest(song: Song, target: LxSongTarget, selected: String): 
     val typeMap = buildJsonObject { pluginQualities.forEach { put(it, buildJsonObject { put("type", it) }) } }
     val isQq = target.platform == LxPlatform.QQ_MUSIC
     val isKugou = target.platform == LxPlatform.KUGOU
+    val isQishui = target.platform == LxPlatform.QISHUI
     val mediaMid = song.qqMusic?.mediaMid?.takeIf(lxQqMid::matches) ?: target.id
     val albumMid = song.qqMusic?.albumMid?.takeIf(lxQqMid::matches)
     val songId = song.qqMusic?.songId?.takeIf { it > 0 }
@@ -277,6 +303,7 @@ private fun lxTrackRequest(song: Song, target: LxSongTarget, selected: String): 
                     put("hash", target.id)
                     kugouAlbumId?.let { put("albumId", it) }
                 }
+                if (isQishui) put("qishuiId", target.id)
                 put("meta", buildJsonObject {
                     put("songId", target.id)
                     put("albumName", song.album)
@@ -297,6 +324,12 @@ private fun lxTrackRequest(song: Song, target: LxSongTarget, selected: String): 
                         put("_qualitys", typeMap)
                         put("picUrl", song.cover)
                         kugouAlbumId?.let { put("albumId", it) }
+                    }
+                    if (isQishui) {
+                        put("qishuiId", target.id)
+                        put("qualitys", types)
+                        put("_qualitys", typeMap)
+                        put("picUrl", song.cover)
                     }
                 })
             })
