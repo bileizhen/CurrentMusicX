@@ -52,6 +52,8 @@ import io.github.currencortex.music.feature.lyrics.ui.*
 import io.github.currencortex.music.data.settings.LyricsWeight
 import io.github.currencortex.music.data.settings.KaraokeScope
 import io.github.currencortex.music.data.settings.LyricsStyle
+import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.feature.share.SongShareDialog
 import io.github.currencortex.music.ui.component.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -63,6 +65,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
 private enum class PlayerContent { COVER, LYRICS }
+private data class SongLyricShare(val song: Song, val excerpt: String)
 private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, SHARE, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT, IMMERSION }
 internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePosition")
 
@@ -108,6 +111,11 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var sideDialog by remember { mutableStateOf(false) }
     LaunchedEffect(pager.settledPage) { content = PlayerContent.entries[pager.settledPage] }
     var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.NONE) }
+    var lyricShare by remember { mutableStateOf<SongLyricShare?>(null) }
+    val shareLyrics: (Song, String) -> Unit = { song, excerpt ->
+        lyricShare = SongLyricShare(song, excerpt)
+        overlay = PlayerOverlay.SHARE
+    }
     // MV: 在本页把 MV 当静音背景播放；音频仍归 MusicService，歌词时钟不变。
     var mvBackground by rememberSaveable { mutableStateOf(false) }
     val mvSong = state.song?.takeIf { it.hasMv }
@@ -231,6 +239,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         queueGestureJob?.cancel()
         queueGestureJob = null
         queueGesture = false
+        lyricShare = null
         overlay = PlayerOverlay.NONE
     }
     LaunchedEffect(overlay, queueGesture, sidePage.active, songNavigation.dialogActive) {
@@ -441,7 +450,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         Modifier.testTag("player_mv_background"),
                         selected = mvBackground, enabled = headerEnabled && !mvLoading)
                 }
-                PlayerIconButton(PlayerIcon.SHARE, "分享歌曲", { overlay = PlayerOverlay.SHARE }, Modifier.testTag("player_share"),
+                PlayerIconButton(PlayerIcon.SHARE, "分享歌曲", {
+                    lyricShare = null
+                    overlay = PlayerOverlay.SHARE
+                }, Modifier.testTag("player_share"),
                     enabled = headerEnabled && queue.current != null)
             }
         }
@@ -571,7 +583,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                         // Rasterizing the lyric rail competes with the mini-cover flight.
                                         // Reveal it after expansion; LyricsPanel retains it while collapsing.
                                         active = sheetSettled && (pager.currentPage == 1 || pager.isScrollInProgress), minimal = true,
-                                        prepare = appleLyrics && lyricsPrepared)
+                                        prepare = appleLyrics && lyricsPrepared, onShareLyrics = shareLyrics)
                                 }
                             }
                         }
@@ -626,7 +638,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                 active = pager.currentPage == 1 || pager.isScrollInProgress,
                                 expandLyricsWindow = controlsHidden ||
                                     (lyricsAutoHide && controlsAutoHidden && !controlsRevealed),
-                                prepare = appleLyrics && lyricsPrepared)
+                                prepare = appleLyrics && lyricsPrepared, onShareLyrics = shareLyrics)
                         } else CoverContent(vm, Modifier.fillMaxSize(), transitionTarget = pager.currentPage == 0,
                             active = pager.currentPage == 0 || pager.isScrollInProgress,
                             pagerRole = PlayerPagerArtworkRole.COVER,
@@ -707,7 +719,12 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             PlayerOverlay.NONE -> Unit
             PlayerOverlay.BACKGROUND -> PlayerBackgroundDialog(vm.container, dismiss)
             PlayerOverlay.LYRICS_MANAGEMENT -> queue.current?.let { PlayerLyricsManagementDialog(vm.container, it, dismiss) }
-            PlayerOverlay.SHARE -> queue.current?.let { io.github.currencortex.music.feature.share.SongShareDialog(it, dismiss) }
+            PlayerOverlay.SHARE -> {
+                val selected = lyricShare
+                (selected?.song ?: queue.current)?.let { song ->
+                    SongShareDialog(song, lyrics = selected?.excerpt.orEmpty(), onDismiss = dismiss)
+                }
+            }
             PlayerOverlay.COMMENTS -> PlayerCommentsDialog(comments, dismiss, { vm.loadComments() }, { vm.loadComments(more = true) },
                 commentComposer, vm::onCommentEdited, vm::replyTo, vm::sendComment,
                 vm::selectCommentSort, vm::loadCommentReplies, vm::likeComment, vm::deleteComment,
@@ -1034,7 +1051,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
 }
 
 @Composable private fun LyricsPanel(vm: PlayerViewModel, modifier: Modifier, active: Boolean = true, minimal: Boolean = false,
-    expandLyricsWindow: Boolean = false, prepare: Boolean = false) {
+    expandLyricsWindow: Boolean = false, prepare: Boolean = false, onShareLyrics: (Song, String) -> Unit) {
     // The pager keeps its neighbouring header measured for shared-element endpoints.
     // Apple paragraphs are prepared in the settled player's idle interval; waiting for
     // the first horizontal drag would put shaping and raster work on that gesture frame.
@@ -1065,7 +1082,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             settings.lyricsDisplay.copy(hideControls = expandLyricsWindow),
             minimal = minimal, perspective = settings.lyricsDisplay.perspective, cover = player.song?.cover.orEmpty(),
             mediaDurationMs = player.durationMs, playbackRunning = active && player.playing && !player.loading,
-            rhythmGlow = rhythmGlow)
+            rhythmGlow = rhythmGlow, onShareLyrics = player.song?.let { song ->
+                { excerpt -> onShareLyrics(song, excerpt) }
+            })
     } else Box(modifier.testTag("lyrics_panel"), contentAlignment = Alignment.Center) {
         if (lyrics.loading) Column(Modifier.fillMaxWidth().padding(28.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             MusicPlaceholder(Modifier.fillMaxWidth(.8f).height(30.dp))

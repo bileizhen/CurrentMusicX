@@ -57,12 +57,12 @@ internal object SongShareFiles {
         } catch (error: Exception) { file.delete(); throw error }
     }
 
-    fun shareIntent(context: Context, poster: SongShareFile): Intent {
+    fun shareIntent(context: Context, poster: SongShareFile, lyrics: String = ""): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", poster.file)
         return Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, poster.content.text)
+            putExtra(Intent.EXTRA_TEXT, poster.content.copy(lyrics = lyrics).text)
             putExtra(Intent.EXTRA_TITLE, poster.content.title)
             clipData = ClipData.newUri(context.contentResolver, "歌曲分享海报", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

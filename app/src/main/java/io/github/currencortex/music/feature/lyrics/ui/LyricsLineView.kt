@@ -1,7 +1,6 @@
 package io.github.currencortex.music.feature.lyrics.ui
 
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -24,12 +23,12 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
     resting: Boolean, distance: Int, canSeek: Boolean, onSeek: (Long) -> Unit, translation: Boolean,
     romanization: Boolean, wordAnimation: Boolean, effects: Boolean, fontSize: Float, weightMode: LyricsWeight,
     display: LyricsDisplayOptions, monetTone: MonetTone, browsing: Boolean = false,
-    rhythmGlow: State<Float>? = null) {
+    rhythmGlow: State<Float>? = null, onLineAction: () -> Unit) {
     val mainFocused by remember(line, position) {
         derivedStateOf { position.value >= line.startTimeMs && position.value < line.endTimeMs }
     }
     Box(Modifier.fillMaxWidth().testTag("lyric_line_$index").semantics { selected = focused }
-        .clickable(enabled = canSeek, role = Role.Button) { onSeek(line.startTimeMs) }) {
+        .lyricLineActions(canSeek, { onSeek(line.startTimeMs) }, onLineAction)) {
         // Keep the app's existing effective font size. Monet owns the independent track scale outside.
         Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
             val width = (constraints.maxWidth / 1.12f).roundToInt()
@@ -58,7 +57,7 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
                 Column(Modifier.padding(top = 10.dp).testTag("lyric_bg_${index}_$bgIndex")
                     .then(if (bgVisible) Modifier else Modifier.clearAndSetSemantics {})
                     .semantics { selected = bgFocused }
-                    .clickable(enabled = canSeek && bgVisible, role = Role.Button) { onSeek(bg.startTimeMs) }
+                    .then(if (bgVisible) Modifier.lyricLineActions(canSeek, { onSeek(bg.startTimeMs) }, onLineAction) else Modifier)
                     .graphicsLayer { alpha = bgAlpha.value }) {
                     LyricsVocalView(bg, position, bgFocused, false, translation, romanization, wordAnimation, fontSize * .75f, weightMode, display, effects, distance,
                         monetTone = monetTone, reserveAuxiliarySpace = true)

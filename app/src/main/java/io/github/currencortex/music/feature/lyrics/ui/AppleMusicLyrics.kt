@@ -2,10 +2,6 @@
 // Native Apple Music presentation; AMLL reference and attribution in THIRD_PARTY_NOTICES.md.
 package io.github.currencortex.music.feature.lyrics.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -16,9 +12,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
@@ -29,7 +22,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
@@ -47,7 +39,8 @@ import kotlin.math.sin
 @Composable internal fun AppleMusicLyrics(document: LyricsDocument, position: State<Long>, onSeek: (Long) -> Unit,
     modifier: Modifier, canSeek: Boolean, translation: Boolean, romanization: Boolean,
     wordAnimation: Boolean, effects: Boolean, fontSize: Float, weightMode: LyricsWeight,
-    lyricsOffsetMs: Long, display: LyricsDisplayOptions, mediaDurationMs: Long, playbackRunning: Boolean) {
+    lyricsOffsetMs: Long, display: LyricsDisplayOptions, mediaDurationMs: Long, playbackRunning: Boolean,
+    onLineAction: (Int) -> Unit) {
     val motionEnabled = (rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
     val timeline = remember(document, mediaDurationMs) {
         LyricsSynchronizer(if (document.metadata.durationMs == null && mediaDurationMs > 0)
@@ -72,7 +65,6 @@ import kotlin.math.sin
     val readingTarget = if (gap != null) gapTarget else target
     var browsing by remember(document) { mutableStateOf(false) }
     var followRequest by remember(document) { mutableIntStateOf(0) }
-    var actionLine by remember(document) { mutableStateOf<Int?>(null) }
     Box(modifier.testTag("lyrics_panel")) {
         BoxWithConstraints(Modifier.fillMaxSize().testTag("apple_music_lyrics")) {
             AppleMusicLyricsRail(document, readingTarget, active, Modifier.fillMaxSize(),
@@ -97,10 +89,10 @@ import kotlin.math.sin
                         }
                         .combinedClickable(interactionSource = interaction, indication = null,
                             role = Role.Button, onClickLabel = if (canSeek) "跳到此句" else "歌词操作",
-                            onLongClickLabel = "复制或分享歌词", onLongClick = { actionLine = index }, onClick = {
+                            onLongClickLabel = "复制或分享歌词", onLongClick = { onLineAction(index) }, onClick = {
                                 if (canSeek) LyricsSynchronizer.seekPositionOrNull(line.startTimeMs, lyricsOffsetMs, mediaDurationMs)?.let {
                                     onSeek(it); followRequest++
-                                } else actionLine = index
+                                } else onLineAction(index)
                             }),
                     fontSize = fontSize, translation = translation, romanization = romanization,
                     wordAnimation = wordAnimation, display = display, weightMode = weightMode,
@@ -119,7 +111,6 @@ import kotlin.math.sin
                     fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current))
         }
     }
-    actionLine?.let { index -> AppleLyricsActions(document, index, translation) { actionLine = null } }
 }
 
 /** Three media-clock-driven dots; pause, rate changes and backward seeks need no animation reset. */
@@ -142,37 +133,6 @@ import kotlin.math.sin
             drawCircle(Color.White.copy(alpha = (.22f + .68f * lit) * entrance * exit),
                 radius = 4.5.dp.toPx() * breath * if (motion) (.8f + .2f * entrance) else 1f,
                 center = Offset(start + (dot * 18 + 6).dp.toPx(), size.height / 2))
-        }
-    }
-}
-
-@Composable private fun AppleLyricsActions(document: LyricsDocument, initial: Int, translation: Boolean, dismiss: () -> Unit) {
-    val context = LocalContext.current
-    var selected by remember(document, initial) { mutableStateOf(setOf(initial)) }
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = (initial - 1).coerceAtLeast(0))
-    fun selectedText() = selected.sorted().joinToString("\n") { index ->
-        document.lines[index].let { if (translation && it.translation.isNotBlank()) "${it.text}\n${it.translation}" else it.text }
-    }
-    MusicDialog("选择歌词", dismiss) {
-        Column(Modifier.testTag("apple_lyrics_actions")) {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp), state = list) {
-                itemsIndexed(document.lines) { index, line ->
-                    MusicDialogChoiceRow(line.text, index in selected, {
-                        selected = if (index in selected && selected.size > 1) selected - index else selected + index
-                    })
-                }
-            }
-            MusicDialogButton("复制歌词", {
-                (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                    .setPrimaryClip(ClipData.newPlainText("歌词", selectedText()))
-                dismiss()
-            }, Modifier.fillMaxWidth())
-            MusicDialogButton("分享歌词", {
-                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"; putExtra(Intent.EXTRA_TEXT, selectedText())
-                }, "分享歌词"))
-                dismiss()
-            }, Modifier.fillMaxWidth())
         }
     }
 }

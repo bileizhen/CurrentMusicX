@@ -26,7 +26,7 @@ val LocalRoomSongRequest = staticCompositionLocalOf<RoomSongRequest?> { null }
 @Composable fun SongActionsSheet(menu: SongMenu, onDownload: ((Song) -> Unit)? = null, onDismiss: () -> Unit) {
     var sharing by remember(menu.song) { mutableStateOf(menu.shareInitially) }
     if (sharing) {
-        io.github.currencortex.music.feature.share.SongShareDialog(menu.song, onDismiss)
+        io.github.currencortex.music.feature.share.SongShareDialog(menu.song, onDismiss = onDismiss)
         return
     }
     MusicChoiceDialog(menu.song.name, onDismiss) {
