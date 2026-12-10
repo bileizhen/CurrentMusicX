@@ -27,7 +27,9 @@ import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import io.github.currencortex.music.feature.lyrics.model.MAX_SHARED_LYRIC_LINES
 import io.github.currencortex.music.ui.component.MusicDialogButton
 import io.github.currencortex.music.ui.util.showMusicMessage
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 internal fun toggleSharedLyric(selected: Set<Int>, index: Int): Set<Int> = when {
     index in selected -> selected - index
@@ -94,7 +96,9 @@ internal fun Modifier.lyricLineActions(canSeek: Boolean, seek: () -> Unit, openA
             }, enabled = selected.isNotEmpty(), modifier = Modifier.weight(1f).testTag("copy_selected_lyrics"))
             if (onSharePoster != null) MusicDialogButton("生成海报", {
                 onSharePoster(selected.sorted().map { document.lines[it].text.trim() })
-            }, enabled = selected.isNotEmpty(), modifier = Modifier.weight(1.35f).testTag("share_selected_lyrics"))
+            }, enabled = selected.isNotEmpty(), colors = ButtonDefaults.textButtonColors(
+                color = COUITheme.colorScheme.primary, textColor = COUITheme.colorScheme.labelOnColor),
+                modifier = Modifier.weight(1.35f).testTag("share_selected_lyrics"))
         }
     }
 }

@@ -40,37 +40,41 @@ import kotlinx.coroutines.launch
         }
     } }
     val poster = result?.getOrNull()
-    val previewHeight = (LocalConfiguration.current.screenHeightDp * .52f).coerceIn(130f, 550f).dp
+    val panelHeight = (LocalConfiguration.current.screenHeightDp * .60f).dp
     MusicDialog("歌词海报", onDismiss) {
-        Box(Modifier.fillMaxWidth().height(previewHeight).testTag("lyric_poster_preview"),
-            contentAlignment = Alignment.Center) {
-            if (poster != null) AsyncImage(poster.file, "《${song.name}》歌词海报",
-                Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            else if (result == null) CircularProgressIndicator()
-            else Text("海报生成失败")
-        }
-        MusicDialogActions(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (result?.isFailure == true) MusicDialogButton("重试", { attempt++ }, Modifier.weight(1f))
-            else {
-                MusicDialogButton("保存图片", {
-                    if (poster != null) scope.launch { try {
-                        documents.exportFile(poster.file, poster.content.filename.removeSuffix(".png") + "-歌词.png")
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        context.showMusicError("无法打开保存位置")
-                    } }
-                }, enabled = poster != null && !documents.busy, modifier = Modifier.weight(1f).testTag("save_lyric_poster"))
-                MusicDialogButton("分享海报", {
-                    if (poster != null) try {
-                        context.startActivity(Intent.createChooser(
-                            SongShareFiles.shareIntent(context, poster, includeSongText = false), "分享歌词海报"))
-                    } catch (_: ActivityNotFoundException) {
-                        context.showMusicError("无法打开分享面板")
-                    }
-                }, enabled = poster != null, colors = ButtonDefaults.textButtonColors(
-                    color = COUITheme.colorScheme.primary, textColor = COUITheme.colorScheme.labelOnColor),
-                    modifier = Modifier.weight(1f).testTag("send_lyric_poster"))
+        Column(Modifier.fillMaxWidth().heightIn(max = panelHeight), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(Modifier.fillMaxWidth().weight(1f).testTag("lyric_poster_preview"),
+                contentAlignment = Alignment.Center) {
+                if (poster != null) AsyncImage(poster.file, "《${song.name}》歌词海报",
+                    Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                else if (result == null) CircularProgressIndicator()
+                else Text("海报生成失败")
+            }
+            MusicDialogActions(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (result?.isFailure == true) MusicDialogButton("重试", { attempt++ }, Modifier.weight(1f))
+                else {
+                    MusicDialogButton("保存图片", {
+                        if (poster != null) scope.launch {
+                            try {
+                                documents.exportFile(poster.file, poster.content.filename.removeSuffix(".png") + "-歌词.png")
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                context.showMusicError("无法打开保存位置")
+                            }
+                        }
+                    }, enabled = poster != null && !documents.busy, modifier = Modifier.weight(1f).testTag("save_lyric_poster"))
+                    MusicDialogButton("分享海报", {
+                        if (poster != null) try {
+                            context.startActivity(Intent.createChooser(
+                                SongShareFiles.shareIntent(context, poster, includeSongText = false), "分享歌词海报"))
+                        } catch (_: ActivityNotFoundException) {
+                            context.showMusicError("无法打开分享面板")
+                        }
+                    }, enabled = poster != null, colors = ButtonDefaults.textButtonColors(
+                        color = COUITheme.colorScheme.primary, textColor = COUITheme.colorScheme.labelOnColor),
+                        modifier = Modifier.weight(1f).testTag("send_lyric_poster"))
+                }
             }
         }
     }
