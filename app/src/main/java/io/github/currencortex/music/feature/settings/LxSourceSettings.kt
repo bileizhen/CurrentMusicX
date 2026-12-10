@@ -22,7 +22,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.suqi8.coui.kmp.basic.TextField
 
 /** Uses the same grouped lists and anchored choice menu as the other source settings. */
-@Composable internal fun LxSourceSettings(vm: MusicSettingsViewModel, platform: LxPlatform) {
+@Composable internal fun LxSourceSettings(vm: MusicSettingsViewModel, platform: LxPlatform, notice: String? = null) {
     val sources by vm.lxSources.collectAsStateWithLifecycle()
     val provider by vm.audioProvider.collectAsStateWithLifecycle()
     val state by vm.audioState.collectAsStateWithLifecycle()
@@ -82,6 +82,7 @@ import io.github.suqi8.coui.kmp.basic.TextField
             SettingsPreference("移除此音源", modifier = Modifier.testTag("lx_remove"), enabled = !state.busy,
                 onClick = { removal = selected.id })
         }
+        notice?.let { SettingsHint(it) }
         state.message?.let { SettingsHint(it) }
     }
     SettingsDialog(
