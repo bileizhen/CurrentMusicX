@@ -26,7 +26,7 @@ import io.github.currencortex.music.data.settings.VolumeNormalizationTarget
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.player.AudioQualitySheet
 import io.github.currencortex.music.feature.player.kugouAudioQualities
-import io.github.currencortex.music.feature.player.qishuiAudioQualities
+import io.github.currencortex.music.feature.player.qishuiLxAudioQualities
 import io.github.currencortex.music.feature.player.qqAudioQualities
 import io.github.currencortex.music.feature.player.qualityLabel
 import io.github.currencortex.music.core.media.AudioQuality
@@ -273,7 +273,11 @@ import kotlin.math.roundToInt
             val sources by vm.lxSources.collectAsStateWithLifecycle()
             kugouAudioQualities(provider, sources)
         }
-        isQishui -> qishuiAudioQualities
+        isQishui -> {
+            val provider by vm.audioProvider.collectAsStateWithLifecycle()
+            val sources by vm.lxSources.collectAsStateWithLifecycle()
+            qishuiLxAudioQualities(provider, sources)
+        }
         else -> null
     }
     if (mobileQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource), vm::mobileQuality,

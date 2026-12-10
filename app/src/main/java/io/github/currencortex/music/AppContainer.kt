@@ -369,6 +369,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private fun kugouAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
+    internal fun qishuiAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
+        qishuiAudioIdentity(qishui.audioIdentity, access)
+
+    private fun qishuiAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
+        if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
+
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
@@ -379,7 +385,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
             return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(), song)
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
-            return AudioRequest(song.id, quality, 0L, qishui.session(), qishui.audioIdentity, song)
+            return AudioRequest(song.id, quality, 0L, qishui.session(), qishuiAudioIdentity(), song)
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
             return AudioRequest(song.id, quality, 0L, navidrome.session(), "navidrome:" + navidrome.state.value.identity, song)
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY)
@@ -474,9 +480,17 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 }
             }
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI }?.let {
-            qishui.accepts(it) && request.session == qishui.session() &&
-                request.providerIdentity == qishui.audioIdentity &&
-                (request.quality == AudioQuality.STANDARD || qishui.state.value.loggedIn)
+            if (!qishui.accepts(it) || request.session != qishui.session()) false
+            else {
+                val accountIdentity = qishui.audioIdentity
+                if (request.providerIdentity.substringBefore(":lx:") != accountIdentity) false
+                else {
+                    if (request.providerIdentity != qishuiAudioIdentity(accountIdentity, audioSettings.access()))
+                        throw ApiException(ErrorKind.AudioSourceChanged)
+                    request.providerIdentity != accountIdentity ||
+                        request.quality == AudioQuality.STANDARD || qishui.state.value.loggedIn
+                }
+            }
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME }?.let {
             navidrome.accepts(it) && request.session == navidrome.session() && request.providerIdentity == "navidrome:" + navidrome.state.value.identity
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY }?.let {
@@ -640,6 +654,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val dockAudioLevel = DockAudioLevel()
     val autoSkip = AutoSkipPolicy { musicSettings.state.value.autoSkipShortOrFailed }
     val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope, autoSkip)
+    /** Owned here so the media notification and the home-screen widget read one favorite state. */
+    internal var notificationFavoriteChanged: (() -> Unit)? = null
+    internal val notificationFavorite by lazy {
+        io.github.currencortex.music.core.media.NotificationFavoriteController(this, playerScope) {
+            notificationFavoriteChanged?.invoke()
+        }
+    }
     internal val mvCrop = MvCropPreloader(context.applicationContext)
 
     init {

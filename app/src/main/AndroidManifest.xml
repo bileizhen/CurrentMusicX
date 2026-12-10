@@ -45,6 +45,22 @@
         <meta-data android:name="lyricon_module_description" android:value="流声音乐（CurrentMusicX）歌词提供端" />
         <meta-data android:name="lyricon_module_tags" android:resource="@array/lyricon_module_tags" />
         <receiver android:name=".core.media.NeteaseUsbPermissionReceiver" android:exported="false" />
+        <activity
+            android:name=".feature.widget.WidgetPlatformActivity"
+            android:label="@string/widget_choose_platform"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.widget"
+            android:theme="@style/WidgetSheetTheme" />
+        <receiver
+            android:name=".feature.widget.PlaybackWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/playback_widget_info" />
+        </receiver>
         <provider android:name=".core.media.LocalArtworkProvider"
             android:authorities="${applicationId}.local-artwork" android:exported="false" />
         <provider android:name="androidx.core.content.FileProvider"

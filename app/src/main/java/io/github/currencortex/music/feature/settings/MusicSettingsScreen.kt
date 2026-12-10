@@ -73,12 +73,14 @@ import io.github.suqi8.coui.kmp.basic.TextField
             }
             if (provider.provider != AudioProvider.LX) audioState.message?.let { SettingsHint(it) }
         } }
-        if (provider.provider == AudioProvider.LX && settings.musicPlatform != MusicPlatform.QISHUI) item("lx_sources") {
+        // A Qishui-capable script declares a `qishui` source; otherwise this card still manages the
+        // scripts used by the other platforms while Qishui is active.
+        if (provider.provider == AudioProvider.LX) item("lx_sources") {
             val platform = when (settings.musicPlatform) {
                 MusicPlatform.QQ_MUSIC -> LxPlatform.QQ_MUSIC
                 MusicPlatform.KUGOU -> LxPlatform.KUGOU
                 MusicPlatform.NETEASE -> LxPlatform.NETEASE
-                MusicPlatform.QISHUI -> LxPlatform.NETEASE
+                MusicPlatform.QISHUI -> LxPlatform.QISHUI
             }
             LxSourceSettings(vm, platform)
         }
