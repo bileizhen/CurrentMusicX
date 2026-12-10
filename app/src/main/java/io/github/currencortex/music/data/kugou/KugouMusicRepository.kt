@@ -71,6 +71,34 @@ internal fun kugouVariants(ref: KugouTrackRef, requested: AudioQuality): List<Ku
     return candidates.filter { it.hash.isNotBlank() }.distinctBy { it.hash to it.quality }
 }
 
+/** A song that carries every tier, so [kugouVariants] yields the complete ladder of a quality. */
+private val EVERY_KUGOU_TIER = KugouTrackRef(
+    hash = "00000000000000000000000000000001", hqHash = "00000000000000000000000000000002",
+    sqHash = "00000000000000000000000000000003", resHash = "00000000000000000000000000000004",
+    superHash = "00000000000000000000000000000005", dolbyHash = "00000000000000000000000000000006",
+    viperMasterHash = "00000000000000000000000000000007", viperClearHash = "00000000000000000000000000000008",
+    viperAtmosHash = "00000000000000000000000000000009",
+)
+
+/**
+ * Every tier a request for [quality] may end up serving, best first. The first entry is what one
+ * tracker request names; the tracker answers with any entry at or below it.
+ */
+internal fun kugouLadder(quality: AudioQuality): List<KugouVariant> = kugouVariants(EVERY_KUGOU_TIER, quality)
+
+/** App-level quality of a tracker tier name; null for a tier this client does not model. */
+internal fun kugouLevel(quality: String): String? = when (quality.lowercase()) {
+    "128" -> AudioQuality.STANDARD.value
+    "320" -> AudioQuality.EXHIGH.value
+    "flac" -> AudioQuality.LOSSLESS.value
+    "high", "super" -> AudioQuality.HIRES.value
+    "dolby", "dolby2_448k", "dolby2_1500k" -> AudioQuality.DOLBY.value
+    "viper_tape" -> AudioQuality.KUGOU_VIPER_MASTER.value
+    "viper_clear", "viper_clear2" -> AudioQuality.KUGOU_VIPER_CLEAR.value
+    "viper_atmos" -> AudioQuality.KUGOU_VIPER_ATMOS.value
+    else -> null
+}
+
 /**
  * KuGou direct client built from the 20.9.2 Android protocol (docs/KUGOU_PROTOCOL_ANALYSIS.md). Catalog,
  * search, rankings, comments, MV, lyrics and free-tier playback work anonymously; QR login adds the account's
@@ -165,21 +193,22 @@ class KugouMusicRepository(
     private suspend fun gateway(
         path: String, params: Map<String, String> = emptyMap(), router: String? = null,
         check: Boolean = true, headers: Map<String, String> = emptyMap(), clientTimeSeconds: Long? = null,
+        priority: Boolean = false,
     ): JsonObject {
         val (dev, creds) = snapshot()
         return client.call(gatewayBase, path, params, dev, creds, router, check = check,
-            headers = headers, clientTimeSeconds = clientTimeSeconds)
+            headers = headers, clientTimeSeconds = clientTimeSeconds, priority = priority)
     }
 
     private suspend fun gatewayPostJson(
         path: String, body: JsonObject, params: Map<String, String> = emptyMap(), router: String? = null,
         check: Boolean = true, headers: Map<String, String> = emptyMap(), clientTimeSeconds: Long? = null,
-        includeAuth: Boolean = true, maxSignatureBodyBytes: Int = Int.MAX_VALUE,
+        includeAuth: Boolean = true, maxSignatureBodyBytes: Int = Int.MAX_VALUE, priority: Boolean = false,
     ): JsonObject {
         val (dev, creds) = snapshot()
         return client.postJson(gatewayBase, path, body.toString(), params, dev, creds, router,
             check = check, headers = headers, clientTimeSeconds = clientTimeSeconds,
-            includeAuth = includeAuth, maxSignatureBodyBytes = maxSignatureBodyBytes)
+            includeAuth = includeAuth, maxSignatureBodyBytes = maxSignatureBodyBytes, priority = priority)
     }
 
     private suspend fun signedAt(
@@ -589,7 +618,8 @@ class KugouMusicRepository(
         persist(); publish()
     }
 
-    suspend fun vipInfo(): KugouVipInfo {
+    /** @param priority playback is waiting on the answer; see [KugouClient.call]. */
+    suspend fun vipInfo(priority: Boolean = false): KugouVipInfo {
         val (_, creds) = requireCredentials()
         val data = gateway("vipos/v1/vip_info/detail/query", mapOf(
             "clientappid" to KugouProtocol.APP_ID,
@@ -601,7 +631,7 @@ class KugouMusicRepository(
             "tone_packet" to "1",
             "nameplate_flag" to "1",
             "fancy_flag" to "1",
-        ), headers = mapOf("KG-TID" to KugouProtocol.VIP_INFO_TID)).obj("data")
+        ), headers = mapOf("KG-TID" to KugouProtocol.VIP_INFO_TID), priority = priority).obj("data")
         val busiVips = data.array("busi_vip").mapNotNull { it as? JsonObject }
         val activeBusi = busiVips.filter { it.long("is_vip") == 1L }
         val hasSvipBusi = activeBusi.any {
@@ -671,7 +701,8 @@ class KugouMusicRepository(
 
     // ---- song detail, qualities, playback, lyrics, MV ----
 
-    private suspend fun fetchKmrDetail(song: Song): Pair<Song, Set<AudioQuality>> {
+    /** @param priority playback is waiting on this lookup; see [KugouClient.call]. */
+    private suspend fun fetchKmrDetail(song: Song, priority: Boolean = false): Pair<Song, Set<AudioQuality>> {
         val ref = song.kugou ?: return song to emptySet()
         val cacheKey = ref.albumAudioId.takeIf { it > 0 }?.toString() ?: ref.hash
         synchronized(this) { detailCache[cacheKey] }?.let { return it }
@@ -697,7 +728,8 @@ class KugouMusicRepository(
                     })
                 })
             }
-            val root = gatewayPostJson("v3/album_audio/audio", body, router = "kmr.service.kugou.com", clientTimeSeconds = ts)
+            val root = gatewayPostJson("v3/album_audio/audio", body, router = "kmr.service.kugou.com", clientTimeSeconds = ts,
+                priority = priority)
             val firstRow = root.array("data").firstOrNull()
             val item = when (firstRow) {
                 is JsonArray -> firstRow.firstOrNull() as? JsonObject
@@ -739,6 +771,7 @@ class KugouMusicRepository(
                     privBody,
                     router = KugouProtocol.MEDIASTORE_ROUTER,
                     check = false,
+                    priority = priority,
                 )
                 KugouParsing.applyPrivilege(kmrSong, privRoot.array("data"))
             }.getOrElse { kmrSong to KugouParsing.availableQualities(kmrRef) }
@@ -770,51 +803,108 @@ class KugouMusicRepository(
         return runCatching { fetchKmrDetail(song).second }.getOrDefault(defaultQualities(ref))
     }
 
+    /**
+     * Resolves playback in one tracker round trip. Asked for the top tier of [quality] with
+     * `quality_demotion=1`, `v5/url` answers for the whole ladder at once, the way the official
+     * client's `PlayServerDegrade` works: it grants that tier, or serves the best one the account
+     * may play and names it in `quality_demotion`, or refuses the song. The file is chosen by
+     * `album_audio_id` and `quality`, so the per-tier hashes a list row happens to carry are not
+     * needed and no detail lookup precedes the request.
+     */
     suspend fun source(song: Song, quality: AudioQuality): AudioSource {
-        val rawRef = song.kugou ?: throw ApiException(ErrorKind.NotFound)
-        val missingViper = rawRef.viperMasterHash.isBlank() && rawRef.viperClearHash.isBlank() && rawRef.viperAtmosHash.isBlank()
-        val needsEnrichment = (rawRef.albumAudioId > 0 || rawRef.hash.isNotBlank()) && (
-            (rawRef.hqHash.isBlank() && rawRef.sqHash.isBlank()) ||
-                (missingViper && quality in setOf(
-                    AudioQuality.AUTO,
-                    AudioQuality.KUGOU_VIPER_MASTER,
-                    AudioQuality.KUGOU_VIPER_CLEAR,
-                    AudioQuality.KUGOU_VIPER_ATMOS,
-                    AudioQuality.DOLBY,
-                    AudioQuality.HIRES,
-                ))
-            )
-        val enriched = if (needsEnrichment) detail(song) else song
-        val ref = enriched.kugou ?: throw ApiException(ErrorKind.NotFound)
-        var failure: ApiException? = null
-        for (variant in kugouVariants(ref, quality)) {
-            try { return resolve(enriched, ref, variant, quality) } catch (e: ApiException) {
-                if (e.kind != ErrorKind.AudioUnavailable) throw e
-                failure = e
+        var ref = song.kugou ?: throw ApiException(ErrorKind.NotFound)
+        if (ref.albumAudioId <= 0 && ref.hash.isBlank()) throw ApiException(ErrorKind.NotFound)
+        syncVip()
+        var expectedDurationMs = song.durationMs
+        // Without an id the tracker can only serve the hash it is given, which is the base tier.
+        if (ref.albumAudioId <= 0) runCatching { fetchKmrDetail(song, priority = true).first }.getOrDefault(song).let { detailed ->
+            expectedDurationMs = detailed.durationMs
+            detailed.kugou?.let { ref = it }
+        }
+        val ladder = kugouLadder(quality)
+        val ceiling = ladder.first()
+        val hash = kugouVariants(ref, quality).firstOrNull()?.hash ?: ref.hash
+        var refusal: ApiException? = null
+        // Null means the tracker refused the song for this account; anything else is rethrown.
+        suspend fun ask(tier: KugouVariant, demotion: Boolean): Located? = try {
+            locate(ref, tier, hash, quality, expectedDurationMs, demotion)
+        } catch (e: ApiException) {
+            if (e.kind != ErrorKind.AudioUnavailable) throw e
+            refusal = e
+            null
+        }
+        var asked = ceiling
+        var located = ask(asked, demotion = true)
+        if (located == null) {
+            // One answer refused the whole ladder. `super` is the exception: the tracker refuses it
+            // outright when a song has no such file instead of demoting, so the rung below it has
+            // to be asked before anything is concluded.
+            val below = ladder.getOrNull(1)?.takeIf { asked.quality == REFUSED_WITHOUT_DEMOTION }
+            if (below != null) {
+                asked = below
+                located = ask(asked, demotion = true)
+            }
+            if (located == null) {
+                // Only a tracker that ignores the flag could still grant a lower tier: ask for the
+                // base tier once instead of walking every rung. A row without any hash has none.
+                val base = kugouVariants(ref, quality).lastOrNull()?.takeIf { it.quality != asked.quality }
+                if (base != null) located = ask(base, demotion = false)
+                located ?: throw refusal ?: ApiException(ErrorKind.AudioUnavailable, userMessage = UNAVAILABLE)
             }
         }
-        throw failure ?: ApiException(ErrorKind.AudioUnavailable, userMessage = UNAVAILABLE)
+        if (!located.demoted) return located.source
+        if ((snapshot().second?.vipType ?: 0) > 0) {
+            // A member keeps a tier only when a request that did not allow demotion grants it, so the
+            // shortcut can never cost the account a tier. This only ever upgrades the answer: when it
+            // fails for any reason the tier the tracker served stands.
+            val full = try {
+                locate(ref, asked, hash, quality, expectedDurationMs, demotion = false)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (full != null) return full.source
+        }
+        if (located.level in ladder.map { it.level }) return located.source
+        // The tracker served a tier outside the ladder this app authored for [quality], such as
+        // 蝰蛇全景声 under 自动最高: keep the app's own order and walk what the row carries.
+        for (variant in kugouVariants(ref, quality)) {
+            try {
+                return locate(ref, variant, variant.hash, quality, expectedDurationMs, demotion = false).source
+            } catch (e: ApiException) {
+                if (e.kind != ErrorKind.AudioUnavailable) throw e
+            }
+        }
+        // Nothing in the ladder is playable, but the tracker did serve this one.
+        return located.source
     }
 
-    private suspend fun resolve(song: Song, ref: KugouTrackRef, variant: KugouVariant, requested: AudioQuality): AudioSource {
+    /** Members' tiers follow the account's status, which is read once per login before playback depends on it. */
+    private suspend fun syncVip() {
         val currentRev = state.value.revision
-        val needsVipSync = synchronized(this) { credentials != null && vipSyncedRevision != currentRev }
-        if (needsVipSync) {
-            runCatching { vipInfo() }.onFailure {
-                synchronized(this) { vipSyncedRevision = currentRev }
-            }
-        }
+        if (synchronized(this) { credentials == null || vipSyncedRevision == currentRev }) return
+        runCatching { vipInfo(priority = true) }.onFailure { synchronized(this) { vipSyncedRevision = currentRev } }
+    }
+
+    /** One tracker answer; [level] is the tier actually served, which may be lower than the one named. */
+    private data class Located(val level: String, val demoted: Boolean, val source: AudioSource)
+
+    private suspend fun locate(
+        ref: KugouTrackRef, target: KugouVariant, hash: String, requested: AudioQuality,
+        expectedDurationMs: Long, demotion: Boolean,
+    ): Located {
         val (dev, creds) = snapshot()
         val userId = (creds?.userId ?: 0).toString()
         val vipType = creds?.vipType ?: 0
         val params = mapOf(
             "album_id" to ref.albumId.ifBlank { "0" },
             "area_code" to "1",
-            "hash" to variant.hash.lowercase(),
+            "hash" to hash.lowercase(),
             "ssa_flag" to "is_fromtrack",
             "version" to KugouProtocol.CLIENT_VERSION,
             "page_id" to "967177867",
-            "quality" to variant.quality,
+            "quality" to target.quality,
             "album_audio_id" to ref.albumAudioId.toString(),
             "behavior" to "play",
             "pid" to "2",
@@ -826,10 +916,10 @@ class KugouMusicRepository(
             "cdnBackup" to "1",
             "kcard" to "0",
             "module" to "",
-            "key" to KugouProtocol.songUrlKey(variant.hash, dev.mid, userId),
+            "key" to KugouProtocol.songUrlKey(hash, dev.mid, userId),
             "token" to creds?.token.orEmpty(),
-        )
-        val root = gateway("v5/url", params, router = "trackercdn.kugou.com", check = false)
+        ) + if (demotion) mapOf("quality_demotion" to "1") else emptyMap()
+        val root = gateway("v5/url", params, router = "trackercdn.kugou.com", check = false, priority = true)
         val url = playableUrl(root["url"]) ?: playableUrl(root["backupUrl"]) ?: playableUrl(root["backup_url"])
         val status = root.text("status")
         if (status != "1" || url == null) {
@@ -837,17 +927,21 @@ class KugouMusicRepository(
             val failProcess = root.text("fail_process")
             val errCode = root.long("error_code", "err_code", "errcode").toInt()
             val errMsg = root.text("error", "error_msg", "errmsg", "info")
-            client.logEvent("KuGou v5/url denied quality=${variant.quality} status=$status priv=$privStatus fail=$failProcess err=$errCode loggedIn=${creds != null} vipType=$vipType")
+            client.logEvent("KuGou v5/url denied quality=${target.quality} status=$status priv=$privStatus fail=$failProcess err=$errCode loggedIn=${creds != null} vipType=$vipType")
             if (creds != null && (errCode in setOf(20018, 20019, 10001) || errMsg.contains("token", ignoreCase = true) || errMsg.contains("登录"))) {
                 throw ApiException(ErrorKind.Unauthorized, errCode, "酷狗登录已失效，请前往“我的 → 酷狗音乐账号”重新登录")
             }
             val msg = if (creds != null) "酷狗未授权当前账号播放此歌曲（可能需要酷狗 VIP 或该曲目暂无播放版权）" else UNAVAILABLE
             throw ApiException(ErrorKind.AudioUnavailable, userMessage = msg)
         }
-        val channels = if (variant.level == AudioQuality.KUGOU_VIPER_ATMOS.value) 6 else 2
-        return AudioSource(url, variant.level, sampleRate = 0, channelCount = channels, format = root.text("extName").ifBlank { "mp3" },
-            validForSeconds = 3600, source = "kugou", requestedLevel = requested.value, bitrate = root.long("bitRate"),
-            size = root.long("fileSize"), durationMs = root.long("timeLength") * 1000, expectedDurationMs = song.durationMs)
+        val demoted = root.text("is_quality_demotion") in setOf("1", "true")
+        // An unnamed or unknown tier stays unlabelled rather than passing the requested one off as served.
+        val level = if (demoted) kugouLevel(root.text("quality_demotion")).orEmpty() else target.level
+        val channels = if (level == AudioQuality.KUGOU_VIPER_ATMOS.value) 6 else 2
+        return Located(level, demoted, AudioSource(url, level, sampleRate = 0, channelCount = channels,
+            format = root.text("extName").ifBlank { "mp3" }, validForSeconds = 3600, source = "kugou",
+            requestedLevel = requested.value, bitrate = root.long("bitRate"), size = root.long("fileSize"),
+            durationMs = root.long("timeLength") * 1000, expectedDurationMs = expectedDurationMs))
     }
 
     suspend fun lyrics(song: Song): LyricsDocument {
@@ -2276,6 +2370,8 @@ class KugouMusicRepository(
     private companion object {
         const val PAGE_SIZE = 30
         const val UNAVAILABLE = "酷狗未提供完整播放地址，VIP 歌曲请先在“我的”页面登录酷狗账号"
+        /** The one tier the tracker refuses, rather than demotes, when a song has no such file. */
+        const val REFUSED_WITHOUT_DEMOTION = "super"
         val PRIVILEGE_QUALITIES = listOf(
             "128", "320", "flac", "high", "dolby", "dolby2_448k", "dolby2_1500k",
             "viper_atmos", "viper_tape", "viper_clear",
