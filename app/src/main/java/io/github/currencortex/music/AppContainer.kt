@@ -643,7 +643,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     /** Owned here so the media notification and the home-screen widget read one favorite state. */
     internal var notificationFavoriteChanged: (() -> Unit)? = null
     internal val notificationFavorite by lazy {
-        io.github.currencortex.music.core.media.NotificationFavoriteController(this, appScope) {
+        io.github.currencortex.music.core.media.NotificationFavoriteController(this, playerScope) {
             notificationFavoriteChanged?.invoke()
         }
     }
