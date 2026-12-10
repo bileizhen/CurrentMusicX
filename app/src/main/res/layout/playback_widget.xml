@@ -185,8 +185,7 @@
                     android:stateListAnimator="@animator/widget_control_press"
                     android:scaleType="fitCenter"
                     android:padding="7dp"
-                    android:src="@drawable/widget_play"
-                    android:tint="#585256" />
+                    android:src="@drawable/widget_play" />
             </FrameLayout>
 
             <ImageButton
