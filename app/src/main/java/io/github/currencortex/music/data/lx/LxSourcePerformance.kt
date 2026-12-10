@@ -22,6 +22,7 @@ internal fun LxStoredSource.performanceFor(platform: LxPlatform): LxSourcePerfor
     LxPlatform.QQ_MUSIC -> qqPerformance
     LxPlatform.KUGOU -> kugouPerformance
     LxPlatform.NETEASE -> performance
+    LxPlatform.QISHUI -> qishuiPerformance
 }
 
 /** Stable ordering keeps the manually selected plugin first when no measurements exist. */

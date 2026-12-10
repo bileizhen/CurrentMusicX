@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit
 open class CurrentMusicApplication : Application(), SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
+    internal val playbackWidget by lazy { io.github.currencortex.music.feature.widget.PlaybackWidget(this, container) }
     private val containerReady = kotlinx.coroutines.CompletableDeferred<AppContainer>()
     suspend fun awaitContainer(): AppContainer = containerReady.await()
     private val launchPending = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -43,6 +44,7 @@ open class CurrentMusicApplication : Application(), SingletonImageLoader.Factory
         containerReady.complete(container)
         CrashLogger.install(container.logger)
         container.logger.info("Application", "Application started")
+        playbackWidget.refresh()
     }
 
     /** Performance builds override dependency creation without touching the user's storage. */

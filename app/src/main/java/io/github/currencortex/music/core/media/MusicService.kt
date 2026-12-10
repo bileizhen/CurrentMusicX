@@ -211,7 +211,7 @@ class MusicService : MediaSessionService() {
     /** Current lyric line exposed through the session metadata; null keeps the song title. */
     private var sessionLyric: SessionLyricLine? = null
     private val sessionWindow = Timeline.Window()
-    private lateinit var notificationFavorite: NotificationFavoriteController
+    private val notificationFavorite get() = container.notificationFavorite
     private var loading: Job? = null
     /** How the track being loaded was reached; decides whether a skip may move on by itself. */
     private var loadDirection = SKIP_EXPLICIT
@@ -413,7 +413,7 @@ class MusicService : MediaSessionService() {
                 previous = output
             }
         }
-        notificationFavorite = NotificationFavoriteController(container, scope) { updateNotificationButtons() }
+        container.notificationFavoriteChanged = { updateNotificationButtons() }
         setMediaNotificationProvider(
             MusicNotificationProvider(
                 context = this,
@@ -1555,6 +1555,7 @@ class MusicService : MediaSessionService() {
         flushListening(); trackedSong = null; videoView?.player = null; videoView = null
         loading?.cancel()
         scope.cancel()
+        container.notificationFavoriteChanged = null
         resetPauseFade()
         session?.release(); session = null
         engine.release()

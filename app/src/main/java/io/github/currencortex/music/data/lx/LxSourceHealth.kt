@@ -3,6 +3,7 @@ package io.github.currencortex.music.data.lx
 import io.github.currencortex.music.core.network.SourceAvailabilityStatus
 import io.github.currencortex.music.data.song.KugouTrackRef
 import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.QishuiTrackRef
 import io.github.currencortex.music.data.song.QqMusicTrackRef
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongExternalIds
@@ -28,6 +29,12 @@ internal fun lxProbeSong(platform: LxPlatform): Song = when (platform) {
         Song(32100650L, "起风了", "买辣椒也用券", "起风了", durationMs = 325000,
             musicSource = MusicSource.KUGOU, externalIds = SongExternalIds(kugouId = hash),
             kugou = KugouTrackRef(hash = hash, albumId = "977768", albumAudioId = 32100650L, audioId = 20505418L))
+    }
+    LxPlatform.QISHUI -> {
+        val id = "7079108541549643812"
+        Song(4891133661387766411L, "小半", "陈粒", "小梦大半", durationMs = 297000,
+            musicSource = MusicSource.QISHUI, externalIds = SongExternalIds(qishuiId = id),
+            qishui = QishuiTrackRef(id))
     }
 }
 

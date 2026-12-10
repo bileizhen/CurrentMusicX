@@ -49,8 +49,10 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
         fun verifySession() {
             if (qishui) {
                 val account = container.qishui.state.value
-                check(account.loggedIn && container.qishui.accepts(song) &&
-                    inputData.getString("provider") == container.qishui.audioIdentity) {
+                val viaLx = container.audioSettings.access().provider ==
+                    io.github.currencortex.music.data.settings.AudioProvider.LX
+                check((viaLx || account.loggedIn) && container.qishui.accepts(song) &&
+                    inputData.getString("provider") == container.qishuiAudioIdentity()) {
                     "汽水音乐账号或音源已变化，请重新开始下载"
                 }
                 return

@@ -66,6 +66,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         container.qishui.state.collectAsStateWithLifecycle().value
     } else null
     val qishuiLoggedIn = qishuiAccount?.loggedIn == true
+    val qishuiLxQualities = if (container != null && isQishui) {
+        val access by container.audioSettings.state.collectAsStateWithLifecycle()
+        val sources by container.lxSources.state.collectAsStateWithLifecycle()
+        if (access.provider == AudioProvider.LX) qishuiLxAudioQualities(access, sources) else null
+    } else null
     val nativeQualitiesEnabled = qqNativeQualitiesEnabled(container)
     LaunchedEffect(isQq, isKugou, song?.id, song?.musicSource, container, nativeQualitiesEnabled) {
         songQualities = when {
@@ -79,7 +84,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val effectiveAvailable = available ?: when {
         isQq -> songQualities ?: available ?: qqAudioQualities(container)
         isKugou -> songQualities ?: available ?: kugouAudioQualities(container)
-        isQishui -> if (qishuiLoggedIn) qishuiAudioQualities else setOf(AudioQuality.STANDARD)
+        isQishui -> qishuiLxQualities ?: if (qishuiLoggedIn) qishuiAudioQualities else setOf(AudioQuality.STANDARD)
         else -> null
     }
     LaunchedEffect(effectiveAvailable, selected, isQq, isKugou, isQishui) {
@@ -154,6 +159,28 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 internal val qishuiAudioQualities = linkedSetOf(
     AudioQuality.HIRES, AudioQuality.SKY, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.STANDARD,
 )
+
+private val qishuiQualityOrder = listOf(
+    AudioQuality.SKY, AudioQuality.HIRES, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.STANDARD,
+)
+
+/** Qishui has no native LX qualities; take them from the selected script's `qishui` source. */
+internal fun qishuiLxAudioQualities(access: AudioProviderState, sources: List<LxSourceInfo>): Set<AudioQuality> {
+    if (access.provider != AudioProvider.LX) return qishuiAudioQualities
+    val supported = sources.asSequence().filter { access.lxSmartSwitch || it.id == access.lxSourceId }
+        .flatMap { it.qualities(LxPlatform.QISHUI).asSequence() }
+        .mapNotNull { quality -> when (quality) {
+            "128k" -> AudioQuality.STANDARD
+            "320k" -> AudioQuality.EXHIGH
+            "flac" -> AudioQuality.LOSSLESS
+            "flac24bit", "hires", "master" -> AudioQuality.HIRES
+            "atmos", "atmos_plus", "dolby" -> AudioQuality.SKY
+            else -> null
+        } }.toSet()
+    val available = linkedSetOf<AudioQuality>()
+    qishuiQualityOrder.forEach { if (it in supported) available += it }
+    return available
+}
 
 private val qqQualityOrder = listOf(
     AudioQuality.DOLBY, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.STANDARD,
