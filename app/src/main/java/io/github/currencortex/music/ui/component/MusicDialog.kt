@@ -10,9 +10,11 @@ import androidx.compose.ui.unit.dp
 fun MusicDialog(title: String?, onDismiss: () -> Unit,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     alignContent: Boolean = true, edgeToEdgeContent: Boolean = false,
+    renderInRootScaffold: Boolean = true,
     content: @Composable ColumnScope.() -> Unit) {
     MusicOverlayDialog(show = true, title = title, onDismissRequest = onDismiss,
-        alignContent = alignContent, edgeToEdgeContent = edgeToEdgeContent) {
+        alignContent = alignContent, edgeToEdgeContent = edgeToEdgeContent,
+        renderInRootScaffold = renderInRootScaffold) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (edgeToEdgeContent) 0.dp else 12.dp)) {
             content()
             footer?.let {

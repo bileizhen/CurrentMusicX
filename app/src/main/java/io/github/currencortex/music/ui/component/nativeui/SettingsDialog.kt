@@ -30,12 +30,16 @@ import io.github.suqi8.coui.kmp.overlay.OverlayDialog
     onNegative: (() -> Unit)? = null,
     negativeEnabled: Boolean = true,
     destructive: Boolean = false,
+    // A platform Dialog window sits above the root Scaffold, so its overlays must render into a
+    // Scaffold inside that window instead (the root host would be behind the window).
+    renderInRootScaffold: Boolean = true,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
     OverlayDialog(
         show = show,
         title = title,
         summary = summary,
+        renderInRootScaffold = renderInRootScaffold,
         onDismissRequest = onDismissRequest,
     ) {
         // COUI leaves the content slot unpadded so a button bar can span the panel; give the

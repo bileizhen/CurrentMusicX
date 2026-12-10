@@ -15,6 +15,7 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -53,7 +54,14 @@ internal fun PostDetailDialog(vm: PostsViewModel, state: PostsState, navigate: (
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
         dismissOnBackPress = !state.busy, dismissOnClickOutside = false)) {
         CompositionLocalProvider(LocalGlassBackdrop provides null, LocalMusicBottomInset provides 0.dp, LocalDensity provides density) {
-            PostDetailPage(vm, state, { route -> vm.detail(null); navigate(route) }, signedIn, close)
+            // The platform Dialog window is above the root Scaffold. Give this window its own
+            // popup host and keep the detail's overlays inside it; otherwise the comment menu
+            // renders behind the window and its taps never reach the menu.
+            Scaffold(modifier = Modifier.fillMaxSize(), containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
+                PostDetailPage(vm, state, { route -> vm.detail(null); navigate(route) }, signedIn, close,
+                    overlaysInRoot = false)
+            }
         }
     }
 }
@@ -106,6 +114,9 @@ private fun PostDetailPage(
     navigate: (String) -> Unit,
     signedIn: Boolean,
     onBack: () -> Unit,
+    // Inside the platform Dialog window the root host is behind the window, so its overlays
+    // render into the Scaffold this page is wrapped in instead.
+    overlaysInRoot: Boolean = true,
 ) {
     val id = state.detailId ?: return
     val post = state.detail
@@ -266,7 +277,7 @@ private fun PostDetailPage(
         }
     }
     menuComment?.let { comment ->
-        SettingsDialog(true, "评论操作", { menuComment = null }) {
+        SettingsDialog(true, "评论操作", { menuComment = null }, renderInRootScaffold = overlaysInRoot) {
             MusicTextAction("拉黑该用户", { menuComment = null; blocking = comment })
             MusicTextAction("举报该评论", {
                 clipboard.setText(AnnotatedString("举报帖子评论\n帖子 ID $id\n评论 ID ${comment.id}\n用户 ID ${comment.author.id}\n内容 ${comment.content}"))
@@ -279,6 +290,7 @@ private fun PostDetailPage(
     blocking?.let { comment ->
         SettingsDialog(true, "拉黑 ${comment.author.nickname.ifBlank { comment.author.username }}？",
             { if (!blockBusy) blocking = null },
+            renderInRootScaffold = overlaysInRoot,
             summary = "拉黑后将隐藏该用户的帖子评论和回复。黑名单会同步到当前账号，对方不会收到通知。",
             positiveText = if (blockBusy) "处理中…" else "拉黑", positiveEnabled = !blockBusy,
             negativeText = "取消", negativeEnabled = !blockBusy,
@@ -298,12 +310,14 @@ private fun PostDetailPage(
             blockError?.let { SettingsHint(it, error = true) }
         }
     }
-    if (deletingPost && post != null) ConfirmPostDeletion("删除帖子？", { deletingPost = false }, "post_confirm_delete") {
+    if (deletingPost && post != null) ConfirmPostDeletion("删除帖子？", { deletingPost = false }, "post_confirm_delete",
+        renderInRootScaffold = overlaysInRoot) {
         deletingPost = false
         vm.delete(post)
     }
     deletingComment?.let { comment ->
-        ConfirmPostDeletion("删除评论？", { deletingComment = null }, "post_comment_confirm_delete") {
+        ConfirmPostDeletion("删除评论？", { deletingComment = null }, "post_comment_confirm_delete",
+            renderInRootScaffold = overlaysInRoot) {
             deletingComment = null
             if (replyTo?.id == comment.id) replyTo = null
             vm.delete(comment)

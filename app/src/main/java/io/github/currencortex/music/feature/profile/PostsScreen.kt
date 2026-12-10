@@ -225,8 +225,9 @@ internal fun PostLikeButton(post: CommunityPost, busy: Boolean, onLike: () -> Un
 }
 
 @Composable
-internal fun ConfirmPostDeletion(title: String, dismiss: () -> Unit, tag: String, confirm: () -> Unit) {
-    MusicDialog(title, dismiss) {
+internal fun ConfirmPostDeletion(title: String, dismiss: () -> Unit, tag: String,
+    renderInRootScaffold: Boolean = true, confirm: () -> Unit) {
+    MusicDialog(title, dismiss, renderInRootScaffold = renderInRootScaffold) {
         Text("删除后无法恢复。")
         MusicDialogButton("确认删除", confirm, modifier = Modifier.testTag(tag))
     }
