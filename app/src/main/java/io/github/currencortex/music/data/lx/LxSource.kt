@@ -263,9 +263,18 @@ private val lxQualityPreferences: Map<AudioQuality, List<String>> = mapOf(
 
 private val lxLossyFallbacks = listOf("320k", "128k")
 
-private fun lxSelectedQuality(quality: AudioQuality, supported: List<String>): String =
-    (lxQualityPreferences[quality].orEmpty() + lxLossyFallbacks).firstOrNull { it in supported }
+/** Qishui scripts may advertise `master` through the HIRES picker; it must still resolve. */
+private val lxQishuiQualityPreferences: Map<AudioQuality, List<String>> = mapOf(
+    AudioQuality.HIRES to listOf("master", "hires", "flac24bit", "flac"),
+)
+
+private fun lxSelectedQuality(platform: LxPlatform, quality: AudioQuality, supported: List<String>): String {
+    val preferences = if (platform == LxPlatform.QISHUI) {
+        lxQishuiQualityPreferences[quality] ?: lxQualityPreferences[quality]
+    } else lxQualityPreferences[quality]
+    return (preferences.orEmpty() + lxLossyFallbacks).firstOrNull { it in supported }
         ?: supported.first()
+}
 
 private fun lxTrackRequest(song: Song, target: LxSongTarget, selected: String): LxTrackRequest {
     val pluginQualities = target.declared.ifEmpty { target.supported }
@@ -339,7 +348,7 @@ private fun lxTrackRequest(song: Song, target: LxSongTarget, selected: String): 
 
 internal fun lxTrackRequest(song: Song, quality: AudioQuality, sources: List<LxCapability>): LxTrackRequest {
     val target = lxSongTarget(song, sources)
-    return lxTrackRequest(song, target, lxSelectedQuality(quality, target.supported))
+    return lxTrackRequest(song, target, lxSelectedQuality(target.platform, quality, target.supported))
 }
 
 /** Only an explicit per-track rejection permits AUTO to try the next declared quality. */
@@ -350,7 +359,7 @@ internal suspend fun lxResolveTrack(song: Song, quality: AudioQuality, sources: 
         val fallback = lxQualityPreferences.getValue(AudioQuality.AUTO).filter { it in target.supported }
             .ifEmpty { target.supported }
         fallback.map { level -> lxTrackRequest(song, target, level) }
-    } else listOf(lxTrackRequest(song, target, lxSelectedQuality(quality, target.supported)))
+    } else listOf(lxTrackRequest(song, target, lxSelectedQuality(target.platform, quality, target.supported)))
     for ((index, request) in requests.withIndex()) {
         kotlinx.coroutines.currentCoroutineContext().ensureActive()
         try { return request to resolve(request.data) }
