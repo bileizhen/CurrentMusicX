@@ -3,9 +3,8 @@ package io.github.currencortex.music.feature.share
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 
-internal data class SongShareContent(val title: String, val artists: String, val publicUrl: String?,
-    val lyrics: String = "") {
-    val text: String get() = listOf("分享歌曲《$title》", artists, lyrics, publicUrl.orEmpty())
+internal data class SongShareContent(val title: String, val artists: String, val publicUrl: String?) {
+    val text: String get() = listOf("分享歌曲《$title》", artists, publicUrl.orEmpty())
         .filter(String::isNotBlank).joinToString("\n")
     val filename: String get() = title.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
         .take(64).trim().ifBlank { "歌曲分享" } + ".png"

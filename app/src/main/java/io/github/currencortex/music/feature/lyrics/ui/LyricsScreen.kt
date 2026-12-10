@@ -84,7 +84,17 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
     fontSize: Float = LyricsTypography.DEFAULT_SIZE, weightMode: LyricsWeight = LyricsWeight.CURRENT, lyricsOffsetMs: Long = 0,
     display: LyricsDisplayOptions = LyricsDisplayOptions(), minimal: Boolean = false, perspective: Boolean = false,
     cover: String = "", mediaDurationMs: Long = 0, playbackRunning: Boolean = true,
-    rhythmGlow: State<Float>? = null, onShareLyrics: ((String) -> Unit)? = null) {
+    rhythmGlow: State<Float>? = null, onShareLyrics: ((List<String>) -> Unit)? = null,
+    selectionActive: Boolean = true) {
+    var actionLine by remember(document) { mutableStateOf<Int?>(null) }
+    val openLineActions: (Int) -> Unit = { index ->
+        if (document.lines.getOrNull(index)?.text?.isNotBlank() == true) actionLine = index
+    }
+    actionLine?.let { index ->
+        LyricInlineSelection(document, index, translation, modifier, selectionActive, onShareLyrics,
+            onClose = { actionLine = null })
+        return
+    }
     // Resolve the quality once, then render with the reduced options; the saved preference is untouched.
     val context = LocalContext.current
     val lowRam = remember(context) {
@@ -99,11 +109,6 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
     val renderEffects = effects && renderDisplay.blur
     // Chorus detection runs once per document; it only tags roles, it never rewrites the text.
     val renderedDocument = remember(document) { document.withDetectedChorus() }
-    var actionLine by remember(document) { mutableStateOf<Int?>(null) }
-    val openLineActions = { index: Int -> actionLine = index }
-    actionLine?.let { index ->
-        LyricSelectionDialog(document, index, translation, onShareLyrics, onDismiss = { actionLine = null })
-    }
     if (renderDisplay.style == io.github.currencortex.music.data.settings.LyricsStyle.APPLE_MUSIC) {
         AppleMusicLyrics(renderedDocument, position, onSeek, modifier, canSeek, translation, romanization,
             wordAnimation, renderEffects, LyricsTypography.normalize(fontSize), weightMode,

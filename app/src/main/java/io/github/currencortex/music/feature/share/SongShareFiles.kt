@@ -24,7 +24,16 @@ internal data class SongShareFile(val file: File, val content: SongShareContent,
 
 internal object SongShareFiles {
     suspend fun create(context: Context, song: Song, style: SongShareStyle = SongShareStyle.SQUARE,
-        imageLoader: ImageLoader = SingletonImageLoader.get(context)): SongShareFile {
+        imageLoader: ImageLoader = SingletonImageLoader.get(context)): SongShareFile =
+        createPoster(context, song, imageLoader) { content, cover -> SongSharePoster.render(content, cover, style) }
+
+    suspend fun createLyrics(context: Context, song: Song, lines: List<String>): SongShareFile =
+        createPoster(context, song, SingletonImageLoader.get(context)) { content, cover ->
+            LyricSharePoster.render(content, cover, lines)
+        }
+
+    private suspend fun createPoster(context: Context, song: Song, imageLoader: ImageLoader,
+        render: (SongShareContent, Bitmap?) -> Bitmap): SongShareFile {
         val content = SongShareContent.from(song)
         val result = try {
             if (song.cover.isBlank()) null else withTimeoutOrNull(8000) {
@@ -35,7 +44,7 @@ internal object SongShareFiles {
           catch (_: Exception) { null }
         val cover = (result as? SuccessResult)?.image?.toBitmap()
         return withContext(Dispatchers.Default) {
-            val bitmap = SongSharePoster.render(content, cover, style)
+            val bitmap = render(content, cover)
             try {
                 write(context, content, bitmap, cover != null)
             } finally { bitmap.recycle() }
@@ -57,12 +66,12 @@ internal object SongShareFiles {
         } catch (error: Exception) { file.delete(); throw error }
     }
 
-    fun shareIntent(context: Context, poster: SongShareFile, lyrics: String = ""): Intent {
+    fun shareIntent(context: Context, poster: SongShareFile, includeSongText: Boolean = true): Intent {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", poster.file)
         return Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TEXT, poster.content.copy(lyrics = lyrics).text)
+            if (includeSongText) putExtra(Intent.EXTRA_TEXT, poster.content.text)
             putExtra(Intent.EXTRA_TITLE, poster.content.title)
             clipData = ClipData.newUri(context.contentResolver, "歌曲分享海报", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

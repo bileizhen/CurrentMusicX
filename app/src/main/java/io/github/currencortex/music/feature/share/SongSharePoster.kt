@@ -20,12 +20,7 @@ internal object SongSharePoster {
         val output = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val palette = if (cover == null) ArtworkGlowPalette.Neutral else {
-            val sample = Bitmap.createScaledBitmap(cover, 64, 64, true)
-            val pixels = IntArray(4096)
-            sample.getPixels(pixels, 0, 64, 0, 0, 64, 64)
-            ArtworkGlowPalette.fromPixels(pixels).also { if (sample !== cover) sample.recycle() }
-        }
+        val palette = posterArtworkPalette(cover)
         fun dark(color: Int, amount: Float) = Color.rgb((Color.red(color) * amount).toInt(),
             (Color.green(color) * amount).toInt(), (Color.blue(color) * amount).toInt())
         paint.shader = LinearGradient(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(),
@@ -132,5 +127,17 @@ internal object SongSharePoster {
 
     private fun drawParagraph(canvas: Canvas, layout: StaticLayout, x: Float, y: Float) {
         canvas.save(); canvas.translate(x, y); layout.draw(canvas); canvas.restore()
+    }
+}
+
+internal fun posterArtworkPalette(cover: Bitmap?): ArtworkGlowPalette {
+    if (cover == null) return ArtworkGlowPalette.Neutral
+    val sample = Bitmap.createScaledBitmap(cover, 64, 64, true)
+    val pixels = IntArray(64 * 64)
+    return try {
+        sample.getPixels(pixels, 0, 64, 0, 0, 64, 64)
+        ArtworkGlowPalette.fromPixels(pixels)
+    } finally {
+        if (sample !== cover) sample.recycle()
     }
 }
