@@ -127,6 +127,8 @@ class KugouMusicRepository(
     private var device = KugouDevice(newMid())
     private var credentials: KugouCredentials? = null
     private var vipSyncedRevision: Long = -1L
+    /** The cached `vipType` could not be refreshed this revision, so membership is unknown. */
+    private var vipStatusUnverified = false
     private var homeSnapshot = KugouHomeSnapshot()
     private var likedCache: List<Song>? = null
     private val likedFileIds = mutableMapOf<Long, Int>()
@@ -310,6 +312,7 @@ class KugouMusicRepository(
         synchronized(this) {
             credentials = creds
             vipSyncedRevision = -1L
+            vipStatusUnverified = false
         }
         clearAccountCaches()
         persist()
@@ -657,6 +660,7 @@ class KugouMusicRepository(
         }
         val changed = synchronized(this) {
             vipSyncedRevision = mutableState.value.revision
+            vipStatusUnverified = false
             val cur = credentials
             if (cur != null && cur.userId == creds.userId && cur.vipType != effectiveVipType) {
                 credentials = cur.copy(vipType = effectiveVipType)
@@ -822,18 +826,23 @@ class KugouMusicRepository(
             detailed.kugou?.let { ref = it }
         }
         val ladder = kugouLadder(quality)
-        val ceiling = ladder.first()
-        val hash = kugouVariants(ref, quality).firstOrNull()?.hash ?: ref.hash
+        // Tiers the row, or the detail lookup, actually has a hash for, best first.
+        val available = kugouVariants(ref, quality)
+        // With an id the tracker picks the file by id and tier on its own, so any hash of that song
+        // will do. Without one it serves the file the hash names: the hash has to match the tier.
+        fun hashFor(tier: KugouVariant): String =
+            if (ref.albumAudioId > 0) available.firstOrNull()?.hash ?: ref.hash else tier.hash
         var refusal: ApiException? = null
         // Null means the tracker refused the song for this account; anything else is rethrown.
         suspend fun ask(tier: KugouVariant, demotion: Boolean): Located? = try {
-            locate(ref, tier, hash, quality, expectedDurationMs, demotion)
+            locate(ref, tier, hashFor(tier), quality, expectedDurationMs, demotion)
         } catch (e: ApiException) {
             if (e.kind != ErrorKind.AudioUnavailable) throw e
             refusal = e
             null
         }
-        var asked = ceiling
+        // A row without an id whose detail lookup failed can only be asked for a tier it has a hash for.
+        var asked = if (ref.albumAudioId > 0) ladder.first() else available.firstOrNull() ?: ladder.first()
         var located = ask(asked, demotion = true)
         if (located == null) {
             // One answer refused the whole ladder. `super` is the exception: the tracker refuses it
@@ -847,18 +856,20 @@ class KugouMusicRepository(
             if (located == null) {
                 // Only a tracker that ignores the flag could still grant a lower tier: ask for the
                 // base tier once instead of walking every rung. A row without any hash has none.
-                val base = kugouVariants(ref, quality).lastOrNull()?.takeIf { it.quality != asked.quality }
+                val base = available.lastOrNull()?.takeIf { it.quality != asked.quality }
                 if (base != null) located = ask(base, demotion = false)
                 located ?: throw refusal ?: ApiException(ErrorKind.AudioUnavailable, userMessage = UNAVAILABLE)
             }
         }
         if (!located.demoted) return located.source
-        if ((snapshot().second?.vipType ?: 0) > 0) {
+        val (account, vipUnknown) = synchronized(this) { credentials to vipStatusUnverified }
+        if (account != null && (account.vipType > 0 || vipUnknown)) {
             // A member keeps a tier only when a request that did not allow demotion grants it, so the
             // shortcut can never cost the account a tier. This only ever upgrades the answer: when it
-            // fails for any reason the tier the tracker served stands.
+            // fails for any reason the tier the tracker served stands. An unknown status is treated
+            // the same way, at the cost of this one request; only a known non-member skips it.
             val full = try {
-                locate(ref, asked, hash, quality, expectedDurationMs, demotion = false)
+                locate(ref, asked, hashFor(asked), quality, expectedDurationMs, demotion = false)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -868,23 +879,33 @@ class KugouMusicRepository(
         }
         if (located.level in ladder.map { it.level }) return located.source
         // The tracker served a tier outside the ladder this app authored for [quality], such as
-        // 蝰蛇全景声 under 自动最高: keep the app's own order and walk what the row carries.
-        for (variant in kugouVariants(ref, quality)) {
+        // 蝰蛇全景声 under 自动最高: keep the app's own order and walk what the row carries. The
+        // served tier stays as the answer if a probe fails on a transient error.
+        for (variant in available) {
             try {
-                return locate(ref, variant, variant.hash, quality, expectedDurationMs, demotion = false).source
-            } catch (e: ApiException) {
-                if (e.kind != ErrorKind.AudioUnavailable) throw e
+                return locate(ref, variant, hashFor(variant), quality, expectedDurationMs, demotion = false).source
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                break
             }
         }
         // Nothing in the ladder is playable, but the tracker did serve this one.
         return located.source
     }
 
-    /** Members' tiers follow the account's status, which is read once per login before playback depends on it. */
+    /**
+     * Members' tiers follow the account's status, which is read once per login before playback
+     * depends on it. A failed lookup leaves the status unknown ([vipStatusUnverified]) rather than
+     * reporting a member as a non-member.
+     */
     private suspend fun syncVip() {
         val currentRev = state.value.revision
         if (synchronized(this) { credentials == null || vipSyncedRevision == currentRev }) return
-        runCatching { vipInfo(priority = true) }.onFailure { synchronized(this) { vipSyncedRevision = currentRev } }
+        synchronized(this) { vipStatusUnverified = true }
+        runCatching { vipInfo(priority = true) }
+            .onFailure { synchronized(this) { vipSyncedRevision = currentRev } }
+            .onSuccess { synchronized(this) { vipStatusUnverified = false } }
     }
 
     /** One tracker answer; [level] is the tier actually served, which may be lower than the one named. */

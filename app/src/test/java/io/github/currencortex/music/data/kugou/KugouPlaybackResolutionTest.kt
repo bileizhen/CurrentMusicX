@@ -216,11 +216,35 @@ class KugouPlaybackResolutionTest {
 
     @Test fun servedTierStandsWhenNoRungOfTheLadderIsPlayable() = runBlocking {
         server.enqueue(served("viper_atmos", ext = "flac"))
-        repeat(4) { server.enqueue(refused()) }
+        server.enqueue(refused())
         val source = repository().source(row(), AudioQuality.AUTO)
         assertEquals("kugou_viper_atmos", source.level)
         assertEquals(6, source.channelCount)
-        assertEquals(5, drain().size)
+        // The outside tier stands as soon as the best rung the row carries is refused.
+        assertEquals(2, drain().size)
+    }
+
+    @Test fun transientFailureWhileProbingKeepsTheServedUrl() = runBlocking {
+        server.enqueue(served("viper_atmos", ext = "flac"))
+        server.enqueue(MockResponse().setResponseCode(502))
+        val source = repository().source(row(), AudioQuality.AUTO)
+        assertEquals("kugou_viper_atmos", source.level)
+        assertEquals("http://fsandroid.tx.kugou.com/share/v3/file.flac", source.url)
+        assertEquals(2, drain().size)
+    }
+
+    @Test fun hashOnlyRowAsksTheTierItsHashBelongsTo() = runBlocking {
+        // The detail lookup fails, so the row keeps only the hashes it carried; the tier asked for
+        // must be the best one of those, not the ladder ceiling the row has no hash for.
+        server.enqueue(MockResponse().setResponseCode(502))
+        server.enqueue(MockResponse().setResponseCode(502))
+        server.enqueue(served("flac", ext = "flac", bitRate = 937_000))
+        val hashOnly = row(albumAudioId = 0)
+        assertEquals("lossless", repository().source(hashOnly, AudioQuality.AUTO).level)
+        val ask = drain().last()
+        assertEquals("v5/url", ask.path)
+        assertEquals("high", ask.quality)
+        assertEquals(high, ask.hash)
     }
 
     @Test fun rowCarryingOnlyAnIdIsAskedOnce() = runBlocking {
@@ -274,6 +298,16 @@ class KugouPlaybackResolutionTest {
         server.enqueue(MockResponse().setResponseCode(502))
         assertEquals("standard", repository(member).source(row(), AudioQuality.AUTO).level)
         assertEquals(3, drain().size)
+    }
+
+    @Test fun unknownMembershipStillGetsTheNoDemotionCheck() = runBlocking {
+        // The status refresh fails on the wire, so the cached vipType 0 is not trusted as a non-member.
+        server.enqueue(MockResponse().setResponseCode(502))
+        server.enqueue(served("128"))
+        server.enqueue(served(ext = "flac", bitRate = 3_611_000))
+        assertEquals("kugou_viper_clear", repository(member).source(row(), AudioQuality.AUTO).level)
+        assertEquals(listOf("viper_clear" to "1", "viper_clear" to null),
+            drain().filter { it.path == "v5/url" }.map { it.tier })
     }
 
     @Test fun memberGrantedTheCeilingNeedsNoSecondRequest() = runBlocking {
