@@ -2,9 +2,10 @@
 
 <img src=".github/img/icon.svg" width="88" height="88" alt="流声音乐图标">
 
-# 流声音乐（CurrentMusicX）
+# 流声音乐
+**CurrentMusicX**
 
-**在 Android 上听网易云音乐、QQ 音乐、酷狗音乐和自己的曲库**
+**流声音乐，让每一份热爱，都有回响。**
 
 **简体中文** · [English](README-en.md)
 
