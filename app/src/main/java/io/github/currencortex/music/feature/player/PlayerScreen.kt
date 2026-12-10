@@ -66,7 +66,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 
 private enum class PlayerContent { COVER, LYRICS }
-private data class SongLyricShare(val song: Song, val lines: List<String>)
+private data class SongLyricShare(val song: Song, val lines: List<String>, val closeSelection: () -> Unit)
 private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, SHARE, LYRIC_POSTER, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT, IMMERSION }
 internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePosition")
 
@@ -113,8 +113,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     LaunchedEffect(pager.settledPage) { content = PlayerContent.entries[pager.settledPage] }
     var overlay by rememberSaveable { mutableStateOf(PlayerOverlay.NONE) }
     var lyricShare by remember { mutableStateOf<SongLyricShare?>(null) }
-    val shareLyrics: (Song, List<String>) -> Unit = { song, lines ->
-        lyricShare = SongLyricShare(song, lines)
+    val shareLyrics: (Song, List<String>, () -> Unit) -> Unit = { song, lines, closeSelection ->
+        lyricShare = SongLyricShare(song, lines, closeSelection)
         overlay = PlayerOverlay.LYRIC_POSTER
     }
     // MV: 在本页把 MV 当静音背景播放；音频仍归 MusicService，歌词时钟不变。
@@ -718,7 +718,12 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             PlayerOverlay.BACKGROUND -> PlayerBackgroundDialog(vm.container, dismiss)
             PlayerOverlay.LYRICS_MANAGEMENT -> queue.current?.let { PlayerLyricsManagementDialog(vm.container, it, dismiss) }
             PlayerOverlay.SHARE -> queue.current?.let { SongShareDialog(it, dismiss) }
-            PlayerOverlay.LYRIC_POSTER -> lyricShare?.let { LyricPosterDialog(it.song, it.lines, dismiss) }
+            PlayerOverlay.LYRIC_POSTER -> lyricShare?.let { share ->
+                LyricPosterDialog(share.song, share.lines, onDismiss = dismiss, onShareLaunched = {
+                    share.closeSelection()
+                    dismiss()
+                })
+            }
             PlayerOverlay.COMMENTS -> PlayerCommentsDialog(comments, dismiss, { vm.loadComments() }, { vm.loadComments(more = true) },
                 commentComposer, vm::onCommentEdited, vm::replyTo, vm::sendComment,
                 vm::selectCommentSort, vm::loadCommentReplies, vm::likeComment, vm::deleteComment,
@@ -1045,7 +1050,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
 }
 
 @Composable private fun LyricsPanel(vm: PlayerViewModel, modifier: Modifier, active: Boolean = true, minimal: Boolean = false,
-    expandLyricsWindow: Boolean = false, prepare: Boolean = false, onShareLyrics: (Song, List<String>) -> Unit) {
+    expandLyricsWindow: Boolean = false, prepare: Boolean = false, onShareLyrics: (Song, List<String>, () -> Unit) -> Unit) {
     // The pager keeps its neighbouring header measured for shared-element endpoints.
     // Apple paragraphs are prepared in the settled player's idle interval; waiting for
     // the first horizontal drag would put shaping and raster work on that gesture frame.
@@ -1077,7 +1082,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             minimal = minimal, perspective = settings.lyricsDisplay.perspective, cover = player.song?.cover.orEmpty(),
             mediaDurationMs = player.durationMs, playbackRunning = active && player.playing && !player.loading,
             rhythmGlow = rhythmGlow, onShareLyrics = player.song?.let { song ->
-                { lines -> onShareLyrics(song, lines) }
+                { lines, closeSelection -> onShareLyrics(song, lines, closeSelection) }
             }, selectionActive = active)
     } else Box(modifier.testTag("lyrics_panel"), contentAlignment = Alignment.Center) {
         if (lyrics.loading) Column(Modifier.fillMaxWidth().padding(28.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {

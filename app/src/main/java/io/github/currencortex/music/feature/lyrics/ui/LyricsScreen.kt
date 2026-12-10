@@ -84,15 +84,17 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
     fontSize: Float = LyricsTypography.DEFAULT_SIZE, weightMode: LyricsWeight = LyricsWeight.CURRENT, lyricsOffsetMs: Long = 0,
     display: LyricsDisplayOptions = LyricsDisplayOptions(), minimal: Boolean = false, perspective: Boolean = false,
     cover: String = "", mediaDurationMs: Long = 0, playbackRunning: Boolean = true,
-    rhythmGlow: State<Float>? = null, onShareLyrics: ((List<String>) -> Unit)? = null,
+    rhythmGlow: State<Float>? = null, onShareLyrics: ((List<String>, () -> Unit) -> Unit)? = null,
     selectionActive: Boolean = true) {
     var actionLine by remember(document) { mutableStateOf<Int?>(null) }
     val openLineActions: (Int) -> Unit = { index ->
         if (document.lines.getOrNull(index)?.text?.isNotBlank() == true) actionLine = index
     }
     actionLine?.let { index ->
-        LyricInlineSelection(document, index, translation, modifier, selectionActive, onShareLyrics,
-            onClose = { actionLine = null })
+        val closeSelection = { actionLine = null }
+        LyricInlineSelection(document, index, translation, modifier, selectionActive, onShareLyrics?.let { share ->
+            { lines -> share(lines, closeSelection) }
+        }, onClose = closeSelection)
         return
     }
     // Resolve the quality once, then render with the reduced options; the saved preference is untouched.

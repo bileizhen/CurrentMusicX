@@ -27,7 +27,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-@Composable internal fun LyricPosterDialog(song: Song, lyrics: List<String>, onDismiss: () -> Unit) {
+@Composable internal fun LyricPosterDialog(song: Song, lyrics: List<String>,
+    onDismiss: () -> Unit, onShareLaunched: () -> Unit) {
     val context = LocalContext.current
     val documents = LocalDocumentRequests.current
     val scope = rememberCoroutineScope()
@@ -73,6 +74,7 @@ import kotlinx.coroutines.launch
                         if (poster != null) try {
                             context.startActivity(Intent.createChooser(
                                 SongShareFiles.shareIntent(context, poster, includeSongText = false), "分享歌词海报"))
+                            onShareLaunched()
                         } catch (_: ActivityNotFoundException) {
                             context.showMusicError("无法打开分享面板")
                         }
