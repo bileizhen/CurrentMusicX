@@ -640,6 +640,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val dockAudioLevel = DockAudioLevel()
     val autoSkip = AutoSkipPolicy { musicSettings.state.value.autoSkipShortOrFailed }
     val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope, autoSkip)
+    /** Owned here so the media notification and the home-screen widget read one favorite state. */
+    internal var notificationFavoriteChanged: (() -> Unit)? = null
+    internal val notificationFavorite by lazy {
+        io.github.currencortex.music.core.media.NotificationFavoriteController(this, appScope) {
+            notificationFavoriteChanged?.invoke()
+        }
+    }
     internal val mvCrop = MvCropPreloader(context.applicationContext)
 
     init {

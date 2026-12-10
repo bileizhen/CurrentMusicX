@@ -4,6 +4,26 @@
     <string name="lx_recover_confirm">The app will try reading the library again. If it is still unreadable, it will keep an encrypted copy before creating an empty library. You will need to import your LX sources again. Other settings are not affected.</string>
     <!-- The app is called CurrentMusic in English; the Chinese name stays 流声音乐. -->
     <string name="app_name">CurrentMusic</string>
+    <string name="widget_name">CurrentMusic Player</string>
+    <string name="widget_description">See what’s playing and control playback from your home screen</string>
+    <string name="widget_no_track">No track selected</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_queue">Playback queue</string>
+    <string name="widget_favorite">Favorite</string>
+    <string name="widget_unfavorite">Remove from favorites</string>
+    <string name="widget_platform_unavailable">Couldn’t access platform settings. Please try again.</string>
+    <string name="widget_choose_platform">Choose a music platform</string>
+    <string name="widget_source_action">Current track from %1$s. Choose a music platform</string>
+    <string name="widget_source_netease">NetEase Cloud Music</string>
+    <string name="widget_source_qq">QQ Music</string>
+    <string name="widget_source_kugou">KuGou Music</string>
+    <string name="widget_source_qishui">Qishui Music</string>
+    <string name="widget_source_navidrome">Navidrome</string>
+    <string name="widget_source_emby">Emby</string>
+    <string name="widget_source_local">On this device</string>
+    <string name="widget_source_apple">Apple Music</string>
+    <string name="widget_source_spotify">Spotify</string>
     <string name="playback_autoplay_on_launch">Autoplay on launch</string>
     <string name="playback_autoplay_on_launch_summary">Resume where you left off on a cold launch</string>
     <string name="playback_autoplay_requires_restore">Requires Restore playback queue</string>

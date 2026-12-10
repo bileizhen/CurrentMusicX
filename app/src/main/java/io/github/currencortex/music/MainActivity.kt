@@ -52,6 +52,12 @@ class MainActivity : ComponentActivity() {
     }
     private val desktopRequest = androidx.compose.runtime.mutableIntStateOf(0)
     private val recognitionRequest = androidx.compose.runtime.mutableIntStateOf(0)
+    private val queueRequest = androidx.compose.runtime.mutableIntStateOf(0)
+    private fun handleQueueRequest(request: Intent) {
+        if (!request.getBooleanExtra(ACTION_OPEN_QUEUE, false)) return
+        request.removeExtra(ACTION_OPEN_QUEUE)
+        queueRequest.intValue++
+    }
     private val webLinkRequest = androidx.compose.runtime.mutableStateOf<WebLinkRequest?>(null)
     private fun handleWebLink(request: android.content.Intent) {
         if (request.action != android.content.Intent.ACTION_VIEW) return
@@ -76,6 +82,7 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         handleWebLink(intent)
         handleRecognition(intent)
+        handleQueueRequest(intent)
         handleUpdateView(intent)
         if (intent.getBooleanExtra(io.github.currencortex.music.core.update.WorkManagerUpdateBackground.OPEN, false)) {
             (application as CurrentMusicApplication).container.updates.reopenDownload()
@@ -92,6 +99,7 @@ class MainActivity : ComponentActivity() {
         }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         handleRecognition(intent)
+        handleQueueRequest(intent)
         if (intent.getBooleanExtra(io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsHost.OPEN, false)) desktopRequest.intValue++
         val launchWindowReady = androidx.compose.runtime.mutableStateOf(android.os.Build.VERSION.SDK_INT < 31)
         if (android.os.Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener {
@@ -108,6 +116,7 @@ class MainActivity : ComponentActivity() {
         val animateLaunch = app.consumeLaunchAnimation() && savedInstanceState == null
         setContent { CurrentMusicApp(app.container, animateLaunch = animateLaunch, launchWindowReady = launchWindowReady.value,
             openDesktopRequest = desktopRequest.intValue, openRecognitionRequest = recognitionRequest.intValue,
+            openQueueRequest = queueRequest.intValue,
             webLinkRequest = webLinkRequest.value, onWebLinkConsumed = { id ->
                 if (webLinkRequest.value?.id == id) webLinkRequest.value = null
             }) }
@@ -160,5 +169,6 @@ class MainActivity : ComponentActivity() {
     companion object {
         internal const val ACTION_REQUEST_DESKTOP_LYRICS_OVERLAY =
             "currentmusic.desktopLyrics.requestOverlayPermission"
+        internal const val ACTION_OPEN_QUEUE = "currentmusic.openQueue"
     }
 }
