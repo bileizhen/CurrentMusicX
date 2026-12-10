@@ -27,9 +27,9 @@ internal object SongShareFiles {
         imageLoader: ImageLoader = SingletonImageLoader.get(context)): SongShareFile =
         createPoster(context, song, imageLoader) { content, cover -> SongSharePoster.render(content, cover, style) }
 
-    suspend fun createLyrics(context: Context, song: Song, lines: List<String>): SongShareFile =
+    suspend fun createLyrics(context: Context, song: Song, lines: List<String>, style: LyricPosterStyle): SongShareFile =
         createPoster(context, song, SingletonImageLoader.get(context)) { content, cover ->
-            LyricSharePoster.render(content, cover, lines)
+            LyricSharePoster.render(content, cover, lines, style)
         }
 
     private suspend fun createPoster(context: Context, song: Song, imageLoader: ImageLoader,
