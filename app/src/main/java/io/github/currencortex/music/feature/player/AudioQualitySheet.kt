@@ -57,7 +57,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     isQq: Boolean = song?.musicSource == MusicSource.QQ_MUSIC,
     isKugou: Boolean = song?.musicSource == MusicSource.KUGOU,
     isQishui: Boolean = song?.musicSource == MusicSource.QISHUI,
-    available: Collection<AudioQuality>? = null) {
+    available: Collection<AudioQuality>? = null, sourceSummary: String? = null) {
     var visible by remember { mutableStateOf(true) }
     var afterDismiss by remember { mutableStateOf<(() -> Unit)?>(null) }
     val dismiss by rememberUpdatedState(onDismiss)
@@ -96,6 +96,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         modifier = Modifier.testTag("audio_quality_sheet"),
         onDismissRequest = { visible = false },
         onDismissFinished = { dismiss(); afterDismiss?.invoke() }) {
+        sourceSummary?.let {
+            Text("播放来源 · $it", Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("current_playback_source"), fontSize = 13.sp)
+        }
         AudioQualityChoices(selected, { quality ->
             if (visible) {
                 if (quality != selected) onSelect(quality)
