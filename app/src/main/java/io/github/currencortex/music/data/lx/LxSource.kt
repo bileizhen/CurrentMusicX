@@ -10,17 +10,21 @@ import java.security.MessageDigest
 
 internal const val LX_MAX_SCRIPT_BYTES = 1024 * 1024
 internal const val LX_MAX_RESPONSE_BYTES = 2 * 1024 * 1024
-internal const val LX_CAPABILITY_VERSION = 4
+internal const val LX_CAPABILITY_VERSION = 5
 internal val lxQualities = listOf(
     "128k", "320k", "flac", "flac24bit", "hires",
     "atmos", "atmos_plus", "master", "nac", "dtsx", "dolby",
 )
-internal enum class LxPlatform(val key: String, val label: String) {
+internal enum class LxPlatform(val key: String, val label: String, val aliases: List<String> = emptyList()) {
     NETEASE("wy", "网易云"),
     QQ_MUSIC("tx", "QQ 音乐"),
     KUGOU("kg", "酷狗"),
-    // CurrentMusic extension: scripts declare a `qishui` source to serve Qishui tracks.
-    QISHUI("qishui", "汽水音乐");
+    // CurrentMusic extension. Community scripts use `qs`; accept `qishui` as an alias and echo
+    // whichever key the script declared back in the request.
+    QISHUI("qs", "汽水音乐", listOf("qishui"));
+
+    fun matches(value: String) = value == key || value in aliases
+    internal fun sourceKeys() = listOf(key) + aliases
 
     companion object {
         fun from(song: Song) = when (song.musicSource) {
@@ -31,7 +35,9 @@ internal enum class LxPlatform(val key: String, val label: String) {
         }
     }
 }
-internal val lxPlatforms = linkedMapOf("wy" to "网易云", "tx" to "QQ 音乐", "kg" to "酷狗", "qishui" to "汽水音乐")
+internal val lxPlatforms = linkedMapOf(
+    "wy" to "网易云", "tx" to "QQ 音乐", "kg" to "酷狗", "qs" to "汽水音乐", "qishui" to "汽水音乐",
+)
 
 private fun lxCanonicalQuality(quality: String) = when (quality) {
     "dts", "qq_dts_x" -> "dtsx"
@@ -89,7 +95,9 @@ internal fun lxQualityLabel(platform: LxPlatform, quality: String) = when (platf
         "flac" -> "无损"
         "flac24bit" -> "24bit 无损"
         "hires" -> "录音室"
-        "atmos", "atmos_plus", "dolby" -> "全景声"
+        "atmos" -> "全景声"
+        "atmos_plus" -> "沉浸环绕"
+        "dolby" -> "杜比全景声"
         "master" -> "母带"
         else -> quality
     }
@@ -137,11 +145,15 @@ internal fun lxQualityFormat(quality: String) = when (quality) {
 }
 
 private fun LxPlatform.declaredQualities(sources: List<LxCapability>): List<String> =
-    sources.asSequence().filter { it.platform == key }
+    sources.asSequence().filter { matches(it.platform) }
         .flatMap { it.qualities.asSequence() }
         .filter { lxCanonicalQuality(it) in lxQualities }
         .distinct()
         .toList()
+
+/** Keep the key the script actually declared so requests echo it back verbatim. */
+private fun LxPlatform.declaredKey(sources: List<LxCapability>): String =
+    sources.firstOrNull { matches(it.platform) }?.platform ?: key
 
 private fun LxPlatform.qualities(sources: List<LxCapability>): List<String> {
     val declared = declaredQualities(sources).map(::lxCanonicalQuality).toSet()
@@ -150,7 +162,7 @@ private fun LxPlatform.qualities(sources: List<LxCapability>): List<String> {
 
 internal fun lxPlatformCapabilities(sources: List<LxCapability>, platform: LxPlatform): List<LxCapability> {
     val qualities = platform.qualities(sources)
-    return if (qualities.isEmpty()) emptyList() else listOf(LxCapability(platform.key, qualities))
+    return if (qualities.isEmpty()) emptyList() else listOf(LxCapability(platform.declaredKey(sources), qualities))
 }
 
 internal fun lxNeteaseCapabilities(sources: List<LxCapability>): List<LxCapability> =
@@ -158,7 +170,9 @@ internal fun lxNeteaseCapabilities(sources: List<LxCapability>): List<LxCapabili
 
 internal fun lxNormalizeCapabilities(sources: List<LxCapability>): List<LxCapability> =
     LxPlatform.entries.mapNotNull { platform ->
-        platform.declaredQualities(sources).takeIf { it.isNotEmpty() }?.let { LxCapability(platform.key, it) }
+        platform.declaredQualities(sources).takeIf { it.isNotEmpty() }?.let {
+            LxCapability(platform.declaredKey(sources), it)
+        }
     }
 
 @Serializable data class LxCapability(val platform: String, val qualities: List<String>)
@@ -202,11 +216,14 @@ internal fun lxScriptInfo(script: String, origin: String = ""): LxSourceInfo {
 internal fun lxCapabilities(value: JsonObject): List<LxCapability> {
     val sources = value["sources"] as? JsonObject ?: throw LxSourceException("音源未声明支持的平台")
     val declared = LxPlatform.entries.mapNotNull { platform ->
-        val source = sources[platform.key] as? JsonObject ?: return@mapNotNull null
-        val actions = (source["actions"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-        if ((source["type"] as? JsonPrimitive)?.contentOrNull != "music" || "musicUrl" !in actions) return@mapNotNull null
-        val qualities = (source["qualitys"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-        LxCapability(platform.key, qualities)
+        platform.sourceKeys().firstNotNullOfOrNull { key ->
+            val source = sources[key] as? JsonObject ?: return@firstNotNullOfOrNull null
+            val actions = (source["actions"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            if ((source["type"] as? JsonPrimitive)?.contentOrNull != "music" || "musicUrl" !in actions)
+                return@firstNotNullOfOrNull null
+            val qualities = (source["qualitys"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            LxCapability(key, qualities)
+        }
     }
     return lxNormalizeCapabilities(declared).also {
         if (it.isEmpty()) throw LxSourceException("此音源没有声明网易云、QQ 音乐、酷狗或汽水播放接口")
@@ -217,12 +234,12 @@ internal data class LxTrackRequest(val platform: String, val quality: String, va
 private val lxQqMid = Regex("[a-zA-Z0-9]{1,64}")
 private val lxKugouHash = Regex("[a-fA-F0-9]{32}")
 
-private data class LxSongTarget(val id: String, val platform: LxPlatform,
+private data class LxSongTarget(val id: String, val platform: LxPlatform, val sourceKey: String,
     val supported: List<String>, val declared: List<String>)
 
 private fun lxSongTarget(song: Song, sources: List<LxCapability>): LxSongTarget {
     val platform = LxPlatform.from(song)
-    val supported = lxPlatformCapabilities(sources, platform).firstOrNull()?.qualities
+    val capability = lxPlatformCapabilities(sources, platform).firstOrNull()
         ?: throw LxSourceException("此音源没有声明${platform.label}播放接口，请切换音源")
     val declared = platform.declaredQualities(sources)
     val id = when (platform) {
@@ -235,7 +252,7 @@ private fun lxSongTarget(song: Song, sources: List<LxCapability>): LxSongTarget 
         LxPlatform.QISHUI -> song.qishui?.id?.takeIf(QishuiProtocol.MEDIA_ID::matches)
             ?: song.externalIds.qishuiId?.takeIf(QishuiProtocol.MEDIA_ID::matches)
     } ?: throw LxSourceException("歌曲缺少有效${platform.label} ID")
-    return LxSongTarget(id, platform, supported, declared)
+    return LxSongTarget(id, platform, capability.platform, capability.qualities, declared)
 }
 
 private val lxQualityPreferences: Map<AudioQuality, List<String>> = mapOf(
@@ -244,7 +261,6 @@ private val lxQualityPreferences: Map<AudioQuality, List<String>> = mapOf(
     AudioQuality.EXHIGH to listOf("320k", "128k"),
     AudioQuality.LOSSLESS to listOf("flac", "flac24bit", "hires"),
     AudioQuality.HIRES to listOf("hires", "flac24bit", "flac"),
-    AudioQuality.SKY to listOf("atmos_plus", "atmos", "dolby", "hires", "flac24bit", "flac"),
     AudioQuality.JYEFFECT to listOf("atmos", "hires", "flac24bit", "flac"),
     AudioQuality.VIVID to listOf("atmos_plus", "atmos", "hires", "flac24bit", "flac"),
     AudioQuality.DOLBY to listOf("dolby", "atmos_plus", "atmos", "hires", "flac24bit", "flac"),
@@ -290,12 +306,12 @@ private fun lxTrackRequest(song: Song, target: LxSongTarget, selected: String): 
     val albumMid = song.qqMusic?.albumMid?.takeIf(lxQqMid::matches)
     val songId = song.qqMusic?.songId?.takeIf { it > 0 }
     val kugouAlbumId = song.kugou?.albumId?.takeIf(String::isNotBlank)
-    return LxTrackRequest(target.platform.key, selected, buildJsonObject {
-        put("source", target.platform.key); put("action", "musicUrl")
+    return LxTrackRequest(target.sourceKey, selected, buildJsonObject {
+        put("source", target.sourceKey); put("action", "musicUrl")
         put("info", buildJsonObject {
             put("type", pluginQuality)
             put("musicInfo", buildJsonObject {
-                put("source", target.platform.key); put("songmid", target.id); put("name", song.name)
+                put("source", target.sourceKey); put("songmid", target.id); put("name", song.name)
                 put("singer", song.artists); put("albumName", song.album); put("img", song.cover)
                 put("interval", "%02d:%02d".format(java.util.Locale.ROOT, song.durationMs / 60000, song.durationMs / 1000 % 60))
                 put("_types", typeMap)
