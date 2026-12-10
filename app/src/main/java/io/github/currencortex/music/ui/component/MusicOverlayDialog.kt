@@ -41,6 +41,9 @@ fun MusicOverlayDialog(
     backgroundColor: Color? = null,
     matchPanelMotion: Boolean = true,
     edgeToEdgeContent: Boolean = false,
+    // A platform Dialog window sits above the root Scaffold; overlays inside one must render
+    // into a Scaffold within that window or they land behind it.
+    renderInRootScaffold: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val visible = remember { mutableStateOf(show) }
@@ -110,6 +113,7 @@ fun MusicOverlayDialog(
         }
     }
     DialogLayout(visible = visible, enterTransition = EnterTransition.None,
+        renderInRootScaffold = renderInRootScaffold,
         exitTransition = if (matchPanelMotion) slideOutVertically(tween(260,
             easing = CubicBezierEasing(.32f, 0f, .67f, .2f))) { fullHeight ->
                 (panelHeight.intValue + bottomGap).takeIf { panelHeight.intValue > 0 }?.coerceAtMost(fullHeight) ?: fullHeight
