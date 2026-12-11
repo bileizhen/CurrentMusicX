@@ -52,6 +52,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.R
 import io.github.currencortex.music.core.media.PlaybackMode
@@ -263,6 +265,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
     val qishuiLikes by vm.container.qishui.likedState.collectAsStateWithLifecycle()
     val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
+    val qishuiFavorites = vm.route == "qishui/likes"
+    if (qishuiFavorites) {
+        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+            if (qishuiAccount.loggedIn && (state.loaded || state.error != null)) vm.reload(force = true)
+        }
+    }
     val navidromeLikes by vm.container.navidrome.likes.collectAsStateWithLifecycle()
     val embyLikes by vm.container.emby.likes.collectAsStateWithLifecycle()
     val likeBusy by library.primaryLikeBusy.collectAsStateWithLifecycle()
@@ -418,7 +426,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val albumPage = vm.route.startsWith("lib/album/") || vm.route.startsWith("kugou/album/")
     val collectionKind = if (albumPage) "专辑" else "歌单"
     val title = state.title.ifBlank { sharedMotion?.title.orEmpty() }
-        .ifBlank { if (state.loading) "正在加载$collectionKind" else collectionKind }
+        .ifBlank {
+            when {
+                qishuiFavorites -> "我喜欢"
+                state.loading -> "正在加载$collectionKind"
+                else -> collectionKind
+            }
+        }
     val origin = when {
         albumPage -> state.description.lineSequence().firstOrNull { it.isNotBlank() } ?: "专辑"
         localMusic != null -> "本地曲库 · ${state.songs.size} 首歌曲"
@@ -426,7 +440,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         state.playlist?.source == "kugou" -> "酷狗音乐"
         state.playlist?.source == "qqmusic-liked" -> "QQ 音乐 · 我喜欢"
         state.playlist?.source == "qqmusic" -> "QQ 音乐"
-        state.playlist?.source == "qishui" && state.playlist.nativeLiked -> "汽水音乐 · 我喜欢"
+        qishuiFavorites || (state.playlist?.source == "qishui" && state.playlist.nativeLiked) -> "汽水音乐 · 我喜欢"
         state.playlist?.source == "qishui" -> "汽水音乐"
         state.playlist?.source == "ncm" -> "网易云音乐 · 同步歌单只读"
         state.playlist?.source == "netease" -> "网易云音乐"
@@ -624,7 +638,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     else if (vm.route.startsWith("kugou/") && !kugouAccount.loggedIn &&
                         (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
                         TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
-                    else if (vm.route == "qishui/likes" && !qishuiAccount.loggedIn)
+                    else if (qishuiFavorites && !qishuiAccount.loggedIn)
                         TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
                     else TextButton("重试", onClick = ::refresh)
                 } } }
@@ -635,6 +649,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
                         else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
                         else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
+                        else if (qishuiFavorites) "还没有收藏歌曲，点亮歌曲的爱心后会显示在这里"
                         else "这里还没有歌曲，可在搜索结果中加入歌单",
                         Modifier.fillMaxWidth().playlistPullSurface(pullMotion).padding(24.dp), fontSize = 14.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
                 }

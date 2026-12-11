@@ -35,19 +35,36 @@ fun coverRequestUrl(url: String, pixels: Int): String {
     return parsed.newBuilder().scheme("https").setQueryParameter("param", "${size}y$size").build().toString()
 }
 @Composable fun MusicCover(url: String, modifier: Modifier = Modifier, pixels: Int = 160,
-    cornerRadius: androidx.compose.ui.unit.Dp = 22.dp) {
+    cornerRadius: androidx.compose.ui.unit.Dp = 22.dp, contentDescription: String = "歌曲封面") {
     val context = LocalContext.current
+    val qishuiVariant = remember(url, pixels) { url.toHttpUrlOrNull()?.let { qishuiCoverAtSize(it, pixels) } }
+    var useOriginal by remember(url, pixels) { mutableStateOf(false) }
     var loading by remember(url, pixels) { mutableStateOf(url.isNotBlank()) }
     var failed by remember(url, pixels) { mutableStateOf(url.isBlank()) }
+    val request = remember(context, url, pixels, useOriginal) {
+        val requestUrl = if (useOriginal) url else qishuiVariant ?: coverRequestUrl(url, pixels)
+        ImageRequest.Builder(context).data(requestUrl).size(pixels).build()
+    }
     Box(modifier.squircleClip(cornerRadius)) {
-    if (loading) MusicPlaceholder(Modifier.matchParentSize(), shape = RoundedCornerShape(cornerRadius))
-    if (failed) Box(Modifier.matchParentSize().background(COUITheme.colorScheme.labelPrimary.copy(alpha = .06f)), contentAlignment = androidx.compose.ui.Alignment.Center) { Text("♪", fontSize = 20.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .3f)) }
-    AsyncImage(remember(context, url, pixels) { ImageRequest.Builder(context).data(coverRequestUrl(url, pixels)).size(pixels).build() },
-        contentDescription = "歌曲封面", contentScale = ContentScale.Crop,
-        onLoading = { loading = true; failed = false }, onSuccess = { loading = false; failed = false }, onError = { loading = false; failed = true },
-        modifier = Modifier.matchParentSize())
+        if (loading) MusicPlaceholder(Modifier.matchParentSize(), shape = RoundedCornerShape(cornerRadius))
+        if (failed) Box(Modifier.matchParentSize().background(COUITheme.colorScheme.labelPrimary.copy(alpha = .06f)),
+            contentAlignment = androidx.compose.ui.Alignment.Center) {
+            Text("♪", fontSize = 20.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .3f))
+        }
+        AsyncImage(request, contentDescription = contentDescription, contentScale = ContentScale.Crop,
+            onLoading = { loading = true; failed = false },
+            onSuccess = { loading = false; failed = false },
+            onError = {
+                if (!useOriginal && qishuiVariant != null && qishuiVariant != url) {
+                    useOriginal = true
+                } else {
+                    loading = false; failed = true
+                }
+            },
+            modifier = Modifier.matchParentSize())
     }
 }
+
 /**
  * [leading] reserves a fixed slot before the cover, used by ranked chart lists. It stays
  * before [extraActions] so existing trailing-lambda call sites keep binding to extraActions.
