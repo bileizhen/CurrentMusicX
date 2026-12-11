@@ -34,6 +34,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntSize
@@ -62,7 +63,8 @@ internal val PlayerSeekVisuals = SemanticsPropertyKey<PlayerSeekVisual>("PlayerS
 
 @Composable internal fun PlayerTransport(vm: PlayerViewModel, onToggle: () -> Unit,
     compact: Boolean = false, quality: (@Composable () -> Unit)? = null,
-    leadingAction: (@Composable () -> Unit)? = null, trailingAction: (@Composable () -> Unit)? = null) {
+    leadingAction: (@Composable () -> Unit)? = null, trailingAction: (@Composable () -> Unit)? = null,
+    sourceSummary: String? = null) {
     val state by vm.state.collectAsStateWithLifecycle()
     val queue by vm.queue.collectAsStateWithLifecycle()
     val seekTint by rememberPlayerSeekTint(queue.current?.cover.orEmpty())
@@ -116,9 +118,10 @@ internal val PlayerSeekVisuals = SemanticsPropertyKey<PlayerSeekVisual>("PlayerS
                 !state.canControlPlayback -> "播放由房主或管理员控制"
                 state.resolving -> "正在加载音源…"
                 state.loading -> "正在准备播放…"
-                else -> null
+                else -> sourceSummary
             }
-            message?.let { Text(it, fontSize = 11.sp, color = Color.White.copy(alpha = .55f), maxLines = 1) }
+            message?.let { Text(it, fontSize = 11.sp, color = Color.White.copy(alpha = .55f), maxLines = 1,
+                overflow = TextOverflow.Ellipsis) }
         }
     }
 }

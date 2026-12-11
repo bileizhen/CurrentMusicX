@@ -25,7 +25,7 @@ object MediaItemFactory {
             source?.let {
                 putString("cm.audio.info", io.github.currencortex.music.core.network.ApiJson.encodeToString(
                     AudioStreamInfo.serializer(), AudioStreamInfo.from(it)))
-                it.source.takeIf { value -> value.startsWith("lx:") }?.removePrefix("lx:")?.let { id -> putString("cm.lx.source", id) }
+                it.lxSourceId?.let { id -> putString("cm.lx.source", id) }
                 if (autoDolby) putBoolean("cm.audio.autoDolby", true)
                 if (autoVivid) putBoolean("cm.audio.autoVivid", true)
                 if (it.preview) {

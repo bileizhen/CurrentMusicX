@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -80,6 +81,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val requestedQuality = settings.qualityFor(queue.current?.musicSource, playbackNetworkStatus.kind)
     val displayedQuality = if (state.song?.privateLibrary == true) state.song?.originalQualityLabel.orEmpty()
         else state.audioInfo?.label ?: requestedQuality.qualityLabel(isQq)
+    val playbackSource = state.audioInfo?.takeIf { state.song == queue.current && !state.resolving && queue.current?.video == false }?.let { info ->
+        val platform = musicSourceLabelRes(state.song?.musicSource)?.let { stringResource(it) }
+        val provider = info.lxSourceId?.let { id ->
+            val sources by vm.container.lxSources.state.collectAsStateWithLifecycle()
+            sources.firstOrNull { it.id == id }?.name?.ifBlank { "落雪音源" } ?: "落雪音源"
+        } ?: info.provider?.label ?: "匹配音源".takeIf { info.matched }
+        listOfNotNull(platform, provider, info.resolveTimeMs?.let { "取链 $it ms" }).joinToString(" · ").ifBlank { null }
+    }
     val appearance by vm.container.settings.state.collectAsStateWithLifecycle()
     val backgroundImage = remember(appearance.playerBackground) { vm.container.playerBackgrounds.file(appearance.playerBackground) }
     val songActions by vm.actions.collectAsStateWithLifecycle()
@@ -565,7 +574,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                     snapAnimationSpec = tween(240, easing = LinearOutSlowInEasing))) { page ->
                                 Box(Modifier.fillMaxSize().then(if (pager.currentPage != page && !pager.isScrollInProgress)
                                     Modifier.clearAndSetSemantics {} else Modifier)) {
-                                    if (page == 0) WideControlsContent(vm, onToggle, functions, artistLink, albumLink)
+                                    if (page == 0) WideControlsContent(vm, onToggle, functions, artistLink, albumLink, playbackSource)
                                     else LyricsPanel(vm, Modifier.fillMaxSize()
                                         .onGloballyPositioned { lyricsCoordinates = it },
                                         // Rasterizing the lyric rail competes with the mini-cover flight.
@@ -651,7 +660,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                             overlay = PlayerOverlay.QUALITY
                                         }.padding(horizontal = 8.dp), color = Color.White.copy(alpha = .65f),
                                     fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }, leadingAction = { PlayerPlaybackModeButton(vm) }, trailingAction = { PlayerQueueButton(vm, openQueue) })
+                            }, leadingAction = { PlayerPlaybackModeButton(vm) }, trailingAction = { PlayerQueueButton(vm, openQueue) },
+                                sourceSummary = playbackSource)
                         }
                     }
                 }
@@ -751,7 +761,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             }
             PlayerOverlay.QUALITY -> AudioQualitySheet(requestedQuality, vm::quality, dismiss, state.mode == PlayerMode.LOCAL,
                 onNetwork = onNetwork, song = queue.current, insights = vm.container.musicRepository.insights,
-                audioInfo = state.audioInfo, onRefresh = if (state.mode == PlayerMode.LOCAL && !state.resolving &&
+                audioInfo = state.audioInfo, sourceSummary = playbackSource, onRefresh = if (state.mode == PlayerMode.LOCAL && !state.resolving &&
                     state.song?.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NETEASE,
                         io.github.currencortex.music.data.song.MusicSource.QISHUI))
                     ({ vm.container.playerController.refreshSource() }) else null, container = vm.container,
@@ -1015,7 +1025,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
 }
 
 @Composable private fun WideControlsContent(vm: PlayerViewModel, onToggle: () -> Unit,
-    functions: @Composable () -> Unit, artistLink: Modifier, albumLink: Modifier) {
+    functions: @Composable () -> Unit, artistLink: Modifier, albumLink: Modifier, sourceSummary: String?) {
     val queue by vm.queue.collectAsStateWithLifecycle()
     BoxWithConstraints(Modifier.fillMaxSize().testTag("player_wide_controls")) {
         val compact = maxHeight < 360.dp
@@ -1027,7 +1037,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 Text(queue.current?.artists.orEmpty(), Modifier.padding(top = 6.dp).then(artistLink),
                     color = Color.White.copy(alpha = .55f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            PlayerTransport(vm, onToggle, compact = compact)
+            PlayerTransport(vm, onToggle, compact = compact, sourceSummary = sourceSummary)
             functions()
         }
     }

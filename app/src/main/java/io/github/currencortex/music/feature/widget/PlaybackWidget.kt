@@ -27,6 +27,7 @@ import io.github.currencortex.music.core.media.notificationSongKey
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.coverRequestUrl
+import io.github.currencortex.music.ui.component.musicSourceLabelRes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,19 +78,6 @@ internal fun sourceMark(source: MusicSource?): Int = when (source) {
     MusicSource.QISHUI -> R.drawable.widget_mark_qishui
     MusicSource.SPOTIFY -> R.drawable.widget_mark_spotify
     else -> R.drawable.ic_lucide_audio_lines
-}
-
-internal fun sourceLabelRes(source: MusicSource?): Int? = when (source) {
-    MusicSource.NETEASE -> R.string.widget_source_netease
-    MusicSource.QQ_MUSIC -> R.string.widget_source_qq
-    MusicSource.KUGOU -> R.string.widget_source_kugou
-    MusicSource.QISHUI -> R.string.widget_source_qishui
-    MusicSource.NAVIDROME -> R.string.widget_source_navidrome
-    MusicSource.EMBY -> R.string.widget_source_emby
-    MusicSource.LOCAL -> R.string.widget_source_local
-    MusicSource.APPLE_MUSIC -> R.string.widget_source_apple
-    MusicSource.SPOTIFY -> R.string.widget_source_spotify
-    MusicSource.SERVICE, null -> null
 }
 
 internal data class PlaybackWidgetProgress(val elapsedSeconds: Long = 0, val durationSeconds: Long = 0) {
@@ -276,7 +264,7 @@ internal class PlaybackWidget(
             }
             setOnClickPendingIntent(R.id.widget_metadata, openApp())
 
-            val sourceLabel = sourceLabelRes(state.source)
+            val sourceLabel = musicSourceLabelRes(state.source)
             setViewVisibility(R.id.widget_source, if (state.source == null) View.GONE else View.VISIBLE)
             if (state.source != null) {
                 setImageViewResource(R.id.widget_source_mark, sourceMark(state.source))

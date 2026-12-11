@@ -192,8 +192,9 @@ class LxSourceStore(private val context: Context, private val vault: SecureToken
                             throw LxSourceException("落雪音源解析超时，请重试或更换音源")
                         }
                     } else resolveSource(song, quality, current)
-                    recordPerformance(current.info.id, platform, android.os.SystemClock.elapsedRealtime() - started)
-                    audio
+                    val elapsedMs = android.os.SystemClock.elapsedRealtime() - started
+                    recordPerformance(current.info.id, platform, elapsedMs)
+                    audio.copy(resolveTimeMs = elapsedMs)
                 } catch (cancelled: CancellationException) { throw cancelled }
                 catch (error: LxSourceException) {
                     recordPerformance(current.info.id, platform, null)
