@@ -149,7 +149,7 @@ data class QishuiSocialPage(
 
 data class QishuiCommentsPage(
     val comments: List<QishuiSocialComment> = emptyList(),
-    val total: Long = 0,
+    val total: Long? = null,
     val nextCursor: String = "",
     val hasMore: Boolean = false,
 )

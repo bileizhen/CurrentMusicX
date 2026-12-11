@@ -114,11 +114,15 @@ class QishuiClient(
     ): JsonObject {
         val normalized = path.trimStart('/')
         val signedTarget = "/$normalized"
-        return request(
-            appQuery(signedTarget, query, credentials.deviceId),
-            null,
-            QishuiProtocol.guardHeaders(credentials, normalized, signedTarget, mobileToken = true),
-        ).root
+        return try {
+            request(
+                appQuery(signedTarget, query, credentials.deviceId),
+                null,
+                QishuiProtocol.guardHeaders(credentials, normalized, signedTarget, mobileToken = true),
+            ).root
+        } catch (error: QishuiRejected) {
+            throw error.toApi()
+        }
     }
 
     private fun payload(body: JsonObject, account: QishuiCredentials?): JsonObject = JsonObject(

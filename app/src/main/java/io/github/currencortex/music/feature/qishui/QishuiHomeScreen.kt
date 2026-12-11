@@ -145,8 +145,11 @@ fun QishuiHomeScreen(
     var state by remember(initial) { mutableStateOf(initial.toState()) }
     var refresh by remember { mutableIntStateOf(0) }
     var loadedRevision by remember { mutableStateOf(qishuiAccount.revision) }
-    val localRecent = remember(qishuiAccount.userId, recentRevision) {
-        container.qishuiRecent.page(qishuiAccount.userId, limit = 100).songs
+    var localRecent by remember(qishuiAccount.userId, recentRevision) {
+        mutableStateOf(container.qishuiRecent.cachedSongs(qishuiAccount.userId, limit = 100))
+    }
+    LaunchedEffect(qishuiAccount.userId, recentRevision) {
+        localRecent = container.qishuiRecent.loadSongs(qishuiAccount.userId, limit = 100)
     }
     val recent = remember(state.recent, localRecent) { mergeQishuiRecent(localRecent, state.recent) }
 

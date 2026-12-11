@@ -118,6 +118,14 @@ fun QqMusicHomeScreen(
     val preferences by container.musicSettings.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val qqAccount by container.qqMusic.state.collectAsStateWithLifecycle()
+    val recentRevision by container.qqRecent.revision.collectAsStateWithLifecycle()
+    val recentOwner = qqAccount.uin
+    var recentlyPlayed by remember(recentOwner, recentRevision) {
+        mutableStateOf(container.qqRecent.cachedSongs(recentOwner))
+    }
+    LaunchedEffect(recentOwner, recentRevision) {
+        recentlyPlayed = container.qqRecent.loadSongs(recentOwner)
+    }
     val sessionRevision by container.accountRepository.sessionRevision.collectAsStateWithLifecycle()
     val avatarVersions by container.profileRepository.avatarVersions.collectAsStateWithLifecycle()
     val scales by container.profileRepository.scales.collectAsStateWithLifecycle()
@@ -422,8 +430,19 @@ fun QqMusicHomeScreen(
                                 EmptyHomeText(if (qqAccount.loggedIn) "把喜欢的 QQ 音乐收进自己的歌单" else "登录后查看自己的 QQ 音乐歌单")
                             }
                         }
+                        if (recentlyPlayed.isNotEmpty()) {
+                            item(key = "recently-played-header") {
+                                HomeSectionHeader("最近播放", "全部") { navigate("qq/recently-played") }
+                            }
+                            itemsIndexed(recentlyPlayed.take(3), key = { _, song -> "recently-played-${song.id}" }) { index, song ->
+                                SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
+                                    { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
+                                    LibrarySongActions(libraryVm, song, navigate)
+                                }
+                            }
+                        }
                         item(key = "recent-header") {
-                            HomeSectionHeader("本周常听", "全部") { navigate("qq/recent") }
+                            HomeSectionHeader("本周常听排行", "全部") { navigate("qq/recent") }
                         }
                         if (state.loading && state.recent.isEmpty() && qqAccount.loggedIn) {
                             item(key = "recent-loading") { LoadingSongList(2) }
@@ -440,7 +459,7 @@ fun QqMusicHomeScreen(
                         }
                         if (!state.loading && state.recent.isEmpty() && state.errors["本周常听"] == null) {
                             item(key = "recent-empty") {
-                                EmptyHomeText(if (qqAccount.loggedIn) "QQ 音乐本周的常听歌曲会出现在这里" else "登录后查看 QQ 音乐本周常听")
+                                EmptyHomeText(if (qqAccount.loggedIn) "近 7 天常听的 QQ 音乐会按播放次数显示在这里" else "登录后查看 QQ 音乐近 7 天常听排行")
                             }
                         }
                     }

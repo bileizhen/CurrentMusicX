@@ -649,7 +649,7 @@ class QishuiMusicRepository(
         val commentsStruct = jsonObjectAfter(html, "\"commentsStruct\":")
         val stats = jsonObjectAfter(html, "\"stats\":", html.indexOf("\"id\":\"$trackId\"").coerceAtLeast(0))
         val rows = commentsStruct?.get("comments") as? JsonArray
-        val comments = rows.orEmpty().mapNotNull(::parseComment)
+        val comments = rows.orEmpty().mapNotNull(QishuiParsing::comment)
         val commentCount = commentsStruct?.long("count")?.coerceAtLeast(0)
             ?: stats?.long("count_comment")?.coerceAtLeast(0) ?: comments.size.toLong()
         return QishuiSocialPage(
@@ -685,7 +685,7 @@ class QishuiMusicRepository(
             ),
             credentials,
         )
-        val page = parseComments(root["data"] as? JsonObject ?: root, cursor)
+        val page = QishuiParsing.commentsPage(root, cursor)
         requireRevision(expectedRevision)
         return page
     }
@@ -711,57 +711,9 @@ class QishuiMusicRepository(
             ),
             credentials,
         )
-        val page = parseComments(root["data"] as? JsonObject ?: root, cursor)
+        val page = QishuiParsing.commentsPage(root, cursor)
         requireRevision(expectedRevision)
         return page
-    }
-
-    private fun parseComments(data: JsonObject, requestedCursor: String): QishuiCommentsPage {
-        val rows = (data["comments"] ?: data["reply_infos"]) as? JsonArray
-            ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水评论列表缺失")
-        val comments = rows.mapNotNull(::parseComment)
-        val nextCursor = data.text("cursor")
-        val hasMore = data.bool("has_more") == true &&
-            nextCursor.isNotBlank() && nextCursor != requestedCursor
-        return QishuiCommentsPage(
-            comments = comments,
-            total = data.long("count")?.coerceAtLeast(0) ?: comments.size.toLong(),
-            nextCursor = nextCursor,
-            hasMore = hasMore,
-        )
-    }
-
-    private fun parseComment(raw: JsonElement): QishuiSocialComment? {
-        val row = raw as? JsonObject ?: return null
-        val id = row.text("id")
-        if (id.isBlank()) return null
-        val content = row.text("content").trim().ifBlank {
-            when {
-                row["audio"] != null -> "[语音评论]"
-                row["sticker"] != null -> "[贴纸评论]"
-                row["image_list"] != null -> "[图片评论]"
-                else -> ""
-            }
-        }
-        val user = QishuiParsing.obj(row["user"])
-        val replyTo = QishuiParsing.obj(row["reply_to"])
-        val replyUser = QishuiParsing.obj(replyTo["user"])
-        val timestamp = row.long("time_created")?.takeIf { it > 0 }?.let {
-            if (it < 1_000_000_000_000L) it * 1000 else it
-        } ?: 0L
-        return QishuiSocialComment(
-            id = id,
-            content = content.take(2000),
-            nickname = user.text("nickname", "public_name").take(120),
-            avatar = QishuiParsing.image(user["medium_avatar_url"] ?: user["thumb_avatar_url"]),
-            userId = user.text("id"),
-            createdAt = timestamp,
-            likedCount = row.long("count_digged")?.coerceAtLeast(0) ?: 0,
-            replyCount = row.int("count_reply")?.coerceAtLeast(0) ?: 0,
-            likedByMe = row.bool("user_digged") == true,
-            replyToContent = replyTo.text("content").trim().take(2000),
-            replyToNickname = replyUser.text("nickname", "public_name").take(120),
-        )
     }
 
     private fun jsonObjectAfter(textValue: String, marker: String, fromIndex: Int = 0): JsonObject? {

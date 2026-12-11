@@ -184,10 +184,10 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
                 route == "qq/foryou" -> QqPage("猜你喜欢", "沿着喜欢的旋律继续探索",
                     songs = if (account.loggedIn) repository.guessYouLike() else emptyList())
                 route == "qq/recent" -> if (account.loggedIn) repository.listeningRankPage().let {
-                    QqPage("本周常听", "本周播放次数最多的歌曲",
+                    QqPage("本周常听", "近 7 天按播放次数排序的 QQ 音乐",
                         songs = it.entries.map(QqListeningRankEntry::song),
                         rankCounts = it.entries.associate { entry -> entry.song.id to entry.listenCount })
-                } else QqPage("本周常听", "登录后查看本周常听")
+                } else QqPage("本周常听", "登录后查看近 7 天常听排行")
                 route in setOf("discover", "qq/charts") -> QqPage("QQ 音乐排行榜",
                     chartGroups = repository.chartGroups())
                 route == "me" || route == "qq/playlists" -> QqPage("我的 QQ 音乐歌单",

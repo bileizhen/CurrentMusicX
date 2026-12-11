@@ -11,7 +11,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -95,6 +98,96 @@ class KugouPlaybackResolutionTest {
     private fun refused() = MockResponse().setBody("""{"status":2,"priv_status":0,"fail_process":["pkg","buy"]}""")
 
     private fun membership() = MockResponse().setBody("""{"status":1,"error_code":0,"data":{"is_vip":1,"vip_type":6}}""")
+
+    @Test fun recentlyPlayedPaginatesAndHydratesSongIdsInPlaybackOrder() = runBlocking {
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":{"songs":[{"mxid":22,"ot":100}],"bp":"continue","has_more":1}}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":{"songs":[{"mxid":33,"ot":200},{"mxid":22,"ot":90}],"has_more":0}}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":[
+                [{"album_audio_id":22,"ori_audio_name":"早一些","audio_info":{"hash_128":"$base"}}],
+                [{"album_audio_id":33,"ori_audio_name":"刚播放","audio_info":{"hash_128":"$hq"}}]
+            ]}
+        """.trimIndent()))
+
+        val songs = repository(member).recentlyPlayed()
+        assertEquals(listOf(33L, 22L), songs.map(Song::id))
+        assertEquals(listOf("刚播放", "早一些"), songs.map(Song::name))
+        assertEquals(listOf(hq, base), songs.map { it.kugou?.hash })
+
+        val first = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        val second = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        val details = requireNotNull(server.takeRequest(1, TimeUnit.SECONDS))
+        assertEquals("/playhistory/v1/get_songs", first.requestUrl?.encodedPath)
+        val body = Json.parseToJsonElement(second.body.readUtf8()).jsonObject
+        assertEquals("continue", body["bp"]?.jsonPrimitive?.content)
+        assertEquals("/v3/album_audio/audio", details.requestUrl?.encodedPath)
+    }
+
+    @Test fun recentlyPlayedHydratesWhenMxidDiffersFromAlbumAudioIdAndHashOnlyRow() = runBlocking {
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":{"songs":[
+                {"mxid":22,"album_audio_id":99,"ot":300},
+                {"mxid":44,"ot":200},
+                {"hash":"$sq","ot":100}
+            ],"has_more":0}}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":[
+                [{"album_audio_id":99,"ori_audio_name":"显式专辑音频ID","audio_info":{"hash_128":"$base"}}],
+                [{"album_audio_id":555,"mixsongid":44,"ori_audio_name":"混音ID回填","audio_info":{"hash_128":"$hq"}}],
+                [{"album_audio_id":777,"ori_audio_name":"哈希补全","audio_info":{"hash_128":"$sq"}}]
+            ]}
+        """.trimIndent()))
+
+        val songs = repository(member).recentlyPlayed()
+        assertEquals(listOf("显式专辑音频ID", "混音ID回填", "哈希补全"), songs.map(Song::name))
+        assertEquals(listOf(99L, 555L, 777L), songs.map { it.kugou?.albumAudioId })
+        assertEquals(listOf(base, hq, sq), songs.map { it.kugou?.hash })
+
+        server.takeRequest(1, TimeUnit.SECONDS)
+        val kmrBody = Json.parseToJsonElement(
+            requireNotNull(server.takeRequest(1, TimeUnit.SECONDS)).body.readUtf8(),
+        ).jsonObject
+        val requested = kmrBody["data"].toString()
+        assertTrue(requested.contains("\"album_audio_id\":\"99\""))
+        assertTrue(requested.contains("\"album_audio_id\":\"44\""))
+        assertTrue(requested.contains("\"hash\":\"${sq.lowercase()}\""))
+    }
+
+    @Test fun recentlyPlayedHydratesPositionalSlotAndKeepsPlaceholderWhenKmrOmitsOrFails() = runBlocking {
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":{"songs":[
+                {"mxid":101,"ot":300},
+                {"mxid":102,"ot":200}
+            ],"has_more":0}}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":[
+                [{"album_audio_id":888,"ori_audio_name":"重定向歌曲","audio_info":{"hash_128":"$base"}}],
+                []
+            ]}
+        """.trimIndent()))
+
+        val partial = repository(member).recentlyPlayed()
+        assertEquals(listOf(101L, 102L), partial.map(Song::id))
+        assertEquals(listOf("重定向歌曲", "未知歌曲"), partial.map(Song::name))
+        assertEquals(888L, partial[0].kugou?.albumAudioId)
+        assertEquals(102L, partial[1].kugou?.albumAudioId)
+
+        // When KMR fails completely, history entries are retained as placeholders instead of dropped.
+        server.enqueue(MockResponse().setBody("""
+            {"status":1,"data":{"songs":[{"mxid":201,"ot":500}],"has_more":0}}
+        """.trimIndent()))
+        server.enqueue(MockResponse().setResponseCode(502))
+        val fallback = repository(member).recentlyPlayed()
+        assertEquals(listOf(201L), fallback.map(Song::id))
+        assertEquals(listOf("未知歌曲"), fallback.map(Song::name))
+        assertEquals(201L, fallback.single().kugou?.albumAudioId)
+    }
 
     @Test fun anonymousPlaybackIsOneTrackerRoundTrip() = runBlocking {
         server.enqueue(served("128"))

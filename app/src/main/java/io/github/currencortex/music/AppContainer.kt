@@ -27,6 +27,7 @@ import io.github.currencortex.music.data.effects.NeteaseEffectsAssetRepository
 import io.github.currencortex.music.data.effects.NeteaseEffectsInstallState
 import io.github.currencortex.music.data.song.MusicRepository
 import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.RecentPlaybackStore
 import io.github.currencortex.music.data.song.ServerAudioSourceOwner
 import io.github.currencortex.music.data.song.ServerAudioSources
 import io.github.currencortex.music.data.local.MusicDatabase
@@ -344,8 +345,32 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         apiHttpClient ?: ApiClient.defaultHttpClient(),
         log = { logger.info("Network", it) },
     )
-    val qishuiRecent = io.github.currencortex.music.data.qishui.QishuiRecentStore(
-        context.applicationContext, storageSuffix)
+    val qishuiRecent = RecentPlaybackStore(context, MusicSource.QISHUI,
+        RecentPlaybackStore.preferenceName(MusicSource.QISHUI, storageSuffix), appScope)
+    val qqRecent = RecentPlaybackStore(context, MusicSource.QQ_MUSIC,
+        RecentPlaybackStore.preferenceName(MusicSource.QQ_MUSIC, storageSuffix), appScope)
+    val kugouRecent = RecentPlaybackStore(context, MusicSource.KUGOU,
+        RecentPlaybackStore.preferenceName(MusicSource.KUGOU, storageSuffix), appScope)
+    init {
+        appScope.launch {
+            qqMusic.state.map { if (it.loggedIn) it.uin else "" }
+                .distinctUntilChanged()
+                .filter(String::isNotBlank)
+                .collect { owner -> qqRecent.mergeGuestInto(owner) }
+        }
+        appScope.launch {
+            kugou.state.map { if (it.loggedIn && it.userId > 0) it.userId.toString() else "" }
+                .distinctUntilChanged()
+                .filter(String::isNotBlank)
+                .collect { owner -> kugouRecent.mergeGuestInto(owner) }
+        }
+        appScope.launch {
+            qishui.state.map { if (it.loggedIn) it.userId else "" }
+                .distinctUntilChanged()
+                .filter(String::isNotBlank)
+                .collect { owner -> qishuiRecent.mergeGuestInto(owner) }
+        }
+    }
     val serverAudioSources = ServerAudioSources(apiClient)
     val musicRepository = MusicRepository(apiClient, audioSettings::access, navidrome = navidrome,
         lx = lxSources, emby = emby, qqMusic = qqMusic, kugou = kugou, qishui = qishui,

@@ -21,6 +21,7 @@ import io.github.currencortex.music.data.song.AudioSource
 import io.github.currencortex.music.data.song.KugouTrackRef
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.song.SongExternalIds
 import io.github.currencortex.music.feature.lyrics.data.LyricsFileCodec
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import kotlinx.coroutines.CancellationException
@@ -705,6 +706,192 @@ class KugouMusicRepository(
 
     // ---- song detail, qualities, playback, lyrics, MV ----
 
+    suspend fun recentlyPlayed(limit: Int = 100): List<Song> {
+        val expectedIdentity = audioIdentity
+        val (dev, creds) = requireCredentials()
+        val maxSongs = limit.coerceIn(1, 100)
+        val rows = mutableListOf<JsonObject>()
+        val cursors = mutableSetOf<String>()
+        var cursor = ""
+        while (cursors.size < 5 && cursors.add(cursor)) {
+            val body = buildJsonObject {
+                put("token", creds.token)
+                put("userid", creds.userId)
+                put("source_classify", "app")
+                put("to_subdivide_sr", 1)
+                if (cursor.isNotBlank()) put("bp", cursor)
+            }
+            val root = client.postJson(gatewayBase, "playhistory/v1/get_songs", body.toString(),
+                device = dev, credentials = creds, includeAuth = false)
+            if (audioIdentity != expectedIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+            val data = root.obj("data") ?: root
+            val page = data["songs"] as? JsonArray
+                ?: throw ApiException(ErrorKind.Parse, userMessage = "酷狗最近播放列表缺失")
+            rows += page.mapNotNull { it as? JsonObject }
+            cursor = data.text("bp")
+            if (rows.size >= maxSongs || cursor.isBlank() || data.text("has_more") in setOf("0", "false")) break
+        }
+        val history = rows.sortedByDescending { row ->
+            val timestamp = row.long("ot", "last_play_time")
+            if (timestamp in 1 until 10_000_000_000L) timestamp * 1000 else timestamp
+        }.mapNotNull(::historyEntry)
+            .distinctBy(Song::id)
+            .take(maxSongs)
+        val kmrItemByKey = mutableMapOf<String, JsonObject>()
+        val missing = history.filter { it.name.isBlank() }
+        missing.chunked(30).forEach { batch ->
+            val refs = batch.mapNotNull { song ->
+                val ref = song.kugou ?: return@mapNotNull null
+                kmrLookupKey(ref)?.let { key -> Triple(key, song, ref) }
+            }
+            if (refs.isEmpty()) return@forEach
+            val slots = try {
+                kmrTrackSlots(refs.map { it.third }, dev, creds, client.nowSeconds())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (audioIdentity != expectedIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+                emptyList()
+            }
+            if (audioIdentity != expectedIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+            val byAlbumAudioId = refs.filter { it.third.albumAudioId > 0 }.associateBy { it.third.albumAudioId }
+            val bySongId = refs.filter { it.second.id > 0 }.associateBy { it.second.id }
+            val byHash = refs.filter { it.third.hash.isNotBlank() }.associateBy { it.third.hash.uppercase() }
+            val matchedKeys = mutableSetOf<String>()
+            val matchedSlots = mutableSetOf<Int>()
+            slots.forEachIndexed { index, item ->
+                if (item == null) return@forEachIndexed
+                val target = item.long("album_audio_id").takeIf { it > 0 }?.let { byAlbumAudioId[it] ?: bySongId[it] }
+                    ?: item.long("mixsongid", "mxid", "MixSongID").takeIf { it > 0 }?.let { byAlbumAudioId[it] ?: bySongId[it] }
+                    ?: kmrItemHashes(item).firstNotNullOfOrNull { byHash[it] }
+                if (target != null) {
+                    kmrItemByKey[target.first] = item
+                    matchedKeys += target.first
+                    matchedSlots += index
+                }
+            }
+            if (slots.size == refs.size) {
+                slots.forEachIndexed { index, item ->
+                    if (item == null || index in matchedSlots) return@forEachIndexed
+                    val target = refs[index]
+                    if (target.first !in matchedKeys) {
+                        kmrItemByKey[target.first] = item
+                        matchedKeys += target.first
+                    }
+                }
+            }
+        }
+        if (audioIdentity != expectedIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+        return history.map { song ->
+            val item = kmrLookupKey(song.kugou)?.let { kmrItemByKey[it] }
+            val hydrated = if (item != null) KugouParsing.kmrSongDetail(song, item).first else song
+            if (hydrated.name.isNotBlank()) hydrated
+            else hydrated.copy(
+                name = "未知歌曲",
+                artists = hydrated.artists.ifBlank { "酷狗音乐" },
+            )
+        }.distinctBy(Song::id)
+    }
+
+    private fun historyEntry(row: JsonObject): Song? {
+        val mxid = row.long("mxid", "mixsongid")
+        val explicitAlbumAudioId = row.long("album_audio_id")
+        val albumAudioId = explicitAlbumAudioId.takeIf { it > 0 } ?: mxid
+        val hash = row.text("FileHash", "hash", "hash_128", "origin_hash")
+            .ifBlank { row.obj("audio_info").text("hash_128", "hash", "origin_hash") }
+            .uppercase()
+            .takeIf { it.matches(KUGOU_HASH) }.orEmpty()
+        val normalized = if (mxid > 0 && "MixSongID" !in row && "mixsongid" !in row) {
+            JsonObject(row + ("MixSongID" to JsonPrimitive(mxid)))
+        } else row
+        KugouParsing.song(normalized)?.let { parsed ->
+            return if (explicitAlbumAudioId > 0 && parsed.kugou != null && parsed.kugou.albumAudioId != explicitAlbumAudioId) {
+                parsed.copy(kugou = parsed.kugou.copy(albumAudioId = explicitAlbumAudioId))
+            } else parsed
+        }
+        val songId = mxid.takeIf { it > 0 }
+            ?: albumAudioId.takeIf { it > 0 }
+            ?: hash.takeIf(String::isNotBlank)?.take(15)?.toLong(16)
+            ?: return null
+        val fallbackName = row.text("OriSongName", "songname", "ori_audio_name", "audio_name", "SongName", "name").trim()
+        val fallbackArtists = row.text("SingerName", "author_name", "singername").trim()
+        return Song(
+            id = songId,
+            name = fallbackName,
+            artists = fallbackArtists,
+            musicSource = MusicSource.KUGOU,
+            externalIds = SongExternalIds(kugouId = hash.takeIf(String::isNotBlank)),
+            kugou = KugouTrackRef(hash = hash, albumAudioId = albumAudioId),
+        )
+    }
+
+    private fun kmrLookupKey(ref: KugouTrackRef?): String? = when {
+        ref == null -> null
+        ref.albumAudioId > 0 -> "id:${ref.albumAudioId}"
+        ref.hash.isNotBlank() -> "hash:${ref.hash.uppercase()}"
+        else -> null
+    }
+
+    private fun kmrItemHashes(item: JsonObject): Sequence<String> {
+        val audioInfo = item.obj("audio_info")
+        return sequenceOf(
+            audioInfo.text("hash_128"),
+            audioInfo.text("hash"),
+            audioInfo.text("hash_320"),
+            audioInfo.text("hash_flac"),
+            audioInfo.text("hash_high"),
+            item.text("hash"),
+            item.text("hash_128"),
+        ).map(String::uppercase).filter { it.matches(KUGOU_HASH) }
+    }
+
+    private suspend fun kmrTrackSlots(
+        refs: List<KugouTrackRef>,
+        device: KugouDevice,
+        credentials: KugouCredentials?,
+        time: Long,
+        priority: Boolean = false,
+    ): List<JsonObject?> {
+        val body = buildJsonObject {
+            put("appid", KugouProtocol.APP_ID)
+            put("clientver", KugouProtocol.CLIENT_VERSION)
+            put("mid", device.mid)
+            put("clienttime", time)
+            put("key", "")
+            put("dfid", device.dfid.ifBlank { "-" })
+            put("area_code", "1")
+            put("show_privilege", "1")
+            put("is_publish", "1")
+            put("show_album_info", "1")
+            put("data", buildJsonArray {
+                refs.forEach { ref ->
+                    add(buildJsonObject {
+                        if (ref.albumAudioId > 0) put("album_audio_id", ref.albumAudioId.toString())
+                        else put("hash", ref.hash.lowercase())
+                    })
+                }
+            })
+        }
+        val root = client.postJson(gatewayBase, "v3/album_audio/audio", body.toString(),
+            device = device, credentials = credentials, router = "kmr.service.kugou.com",
+            clientTimeSeconds = time, priority = priority)
+        return root.array("data").map { row ->
+            when (row) {
+                is JsonArray -> row.firstOrNull() as? JsonObject
+                is JsonObject -> row
+                else -> null
+            }
+        }
+    }
+
+    private suspend fun kmrTrackRows(
+        refs: List<KugouTrackRef>,
+        device: KugouDevice,
+        credentials: KugouCredentials?,
+        time: Long,
+        priority: Boolean = false,
+    ): List<JsonObject> = kmrTrackSlots(refs, device, credentials, time, priority).filterNotNull()
+
     /** @param priority playback is waiting on this lookup; see [KugouClient.call]. */
     private suspend fun fetchKmrDetail(song: Song, priority: Boolean = false): Pair<Song, Set<AudioQuality>> {
         val ref = song.kugou ?: return song to emptySet()
@@ -714,32 +901,7 @@ class KugouMusicRepository(
         val (dev, creds) = snapshot()
         val ts = client.nowSeconds()
         val kmrSong = runCatching {
-            val body = buildJsonObject {
-                put("appid", KugouProtocol.APP_ID)
-                put("clientver", KugouProtocol.CLIENT_VERSION)
-                put("mid", dev.mid)
-                put("clienttime", ts)
-                put("key", "")
-                put("dfid", dev.dfid.ifBlank { "-" })
-                put("area_code", "1")
-                put("show_privilege", "1")
-                put("is_publish", "1")
-                put("show_album_info", "1")
-                put("data", buildJsonArray {
-                    add(buildJsonObject {
-                        if (ref.albumAudioId > 0) put("album_audio_id", ref.albumAudioId.toString())
-                        else put("hash", ref.hash.lowercase())
-                    })
-                })
-            }
-            val root = gatewayPostJson("v3/album_audio/audio", body, router = "kmr.service.kugou.com", clientTimeSeconds = ts,
-                priority = priority)
-            val firstRow = root.array("data").firstOrNull()
-            val item = when (firstRow) {
-                is JsonArray -> firstRow.firstOrNull() as? JsonObject
-                is JsonObject -> firstRow
-                else -> null
-            }
+            val item = kmrTrackRows(listOf(ref), dev, creds, ts, priority).firstOrNull()
             if (item != null) KugouParsing.kmrSongDetail(song, item).first else song
         }.getOrDefault(song)
 
@@ -2393,6 +2555,7 @@ class KugouMusicRepository(
         const val UNAVAILABLE = "酷狗未提供完整播放地址，VIP 歌曲请先在“我的”页面登录酷狗账号"
         /** The one tier the tracker refuses, rather than demotes, when a song has no such file. */
         const val REFUSED_WITHOUT_DEMOTION = "super"
+        val KUGOU_HASH = Regex("[0-9A-F]{32}")
         val PRIVILEGE_QUALITIES = listOf(
             "128", "320", "flac", "high", "dolby", "dolby2_448k", "dolby2_1500k",
             "viper_atmos", "viper_tape", "viper_clear",
