@@ -100,10 +100,13 @@ class ArtistViewModel(
         val epoch = ++generation
         state.update { it.copy(loading = true, error = null, songsLoading = false, albumsLoading = false,
             songsError = null, albumsError = null) }
+        if (qishui) {
+            loadQishuiPage(epoch)
+            return
+        }
         tasks["main"] = viewModelScope.launch {
             when (val result = appResult {
                 when {
-                    qishui -> null to mapQishuiArtist(container.qishui.artist(artistKey))
                     kugou -> container.kugou.artist(artistKey).let { it to mapKugouArtist(it) }
                     else -> null to container.libraryRepository.artist(id)
                 }
@@ -122,7 +125,6 @@ class ArtistViewModel(
                 is AppResult.Failure -> if (epoch == generation) state.update { it.copy(loading = false, error = failureMessage(result)) }
             }
         }
-        if (qishui) return
         if (kugou) loadKugouBioAndProfile()
         else {
             loadBiography(fresh = true)
@@ -135,6 +137,33 @@ class ArtistViewModel(
             when (val result = appResult { container.libraryRepository.artistFans(id) }) {
                 is AppResult.Success -> if (epoch == generation) state.update { it.copy(fans = result.value) }
                 is AppResult.Failure -> Unit // Optional public counts; never replace unknown data with zero.
+            }
+        }
+    }
+
+    private fun loadQishuiPage(epoch: Int) {
+        state.update { it.copy(profileLoading = true, profileError = null) }
+        tasks["profile"] = viewModelScope.launch {
+            val result = appResult { container.qishui.artistProfile(artistKey) }
+            if (epoch != generation) return@launch
+            when (result) {
+                is AppResult.Success -> state.update { old ->
+                    val artist = mapQishuiArtist(result.value)
+                    old.copy(artist = artist.copy(cover = artist.cover.ifBlank { old.artist?.cover.orEmpty() }),
+                        profileLoading = false)
+                }
+                is AppResult.Failure -> state.update { it.copy(profileLoading = false, profileError = failureMessage(result)) }
+            }
+        }
+        tasks["main"] = viewModelScope.launch {
+            val result = appResult { container.qishui.artistSongs(artistKey) }
+            if (epoch != generation) return@launch
+            when (result) {
+                is AppResult.Success -> state.update {
+                    val first = result.value
+                    it.copy(loading = false, songs = first.songs, songOffset = first.songs.size, moreSongs = first.hasMore)
+                }
+                is AppResult.Failure -> state.update { it.copy(loading = false, error = failureMessage(result)) }
             }
         }
     }
@@ -192,16 +221,18 @@ class ArtistViewModel(
         state.update { it.copy(songsLoading = true, songsError = null) }
         tasks["songs"] = viewModelScope.launch {
             when (val result = appResult {
-                when {
-                    qishui -> mapQishuiArtist(container.qishui.artist(artistKey, before.songOffset))
-                    kugou -> mapKugouArtist(container.kugou.artist(artistKey, before.songOffset))
-                    else -> container.libraryRepository.artist(id, before.songOffset)
+                if (qishui) container.qishui.artistSongs(artistKey, before.songOffset).let { it.songs to it.hasMore }
+                else {
+                    val artist = if (kugou) mapKugouArtist(container.kugou.artist(artistKey, before.songOffset))
+                        else container.libraryRepository.artist(id, before.songOffset)
+                    artist.songs to artist.more
                 }
             }) {
                 is AppResult.Success -> if (epoch == generation) state.update {
-                    val songs = (before.songs + result.value.songs).distinctBy(::songKey)
-                    it.copy(songs = songs, songOffset = before.songOffset + result.value.songs.size, songsLoading = false,
-                        moreSongs = result.value.more && result.value.songs.isNotEmpty() && songs.size > before.songs.size)
+                    val (page, hasMore) = result.value
+                    val songs = (before.songs + page).distinctBy(::songKey)
+                    it.copy(songs = songs, songOffset = before.songOffset + page.size, songsLoading = false,
+                        moreSongs = hasMore && page.isNotEmpty() && songs.size > before.songs.size)
                 }
                 is AppResult.Failure -> if (epoch == generation) state.update { it.copy(songsLoading = false, songsError = failureMessage(result)) }
             }

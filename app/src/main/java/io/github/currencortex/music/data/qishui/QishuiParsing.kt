@@ -114,11 +114,11 @@ object QishuiParsing {
 
     fun requiredTrack(raw: JsonElement?): Song = track(raw) ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水返回了无效歌曲")
 
-    fun collection(raw: JsonElement?, type: String = "playlist"): QishuiCatalogEntry? {
+    fun collection(raw: JsonElement?, type: String = "playlist", fallbackId: String = ""): QishuiCatalogEntry? {
         val item = obj(raw)
         val playlist = obj(item["playlist"].takeIf { it is JsonObject } ?: item)
         val base = obj(playlist["base_info"]).takeIf { it.isNotEmpty() } ?: playlist
-        val id = base.text("id")
+        val id = base.text("id").ifBlank { fallbackId }
         if (id.isBlank()) return null
         val owner = obj(playlist["relation_info"])["owner"].let(::obj)
         val count = playlist.long("resource_cnt")?.toInt()
@@ -126,7 +126,9 @@ object QishuiParsing {
             ?: base.int("track_count") ?: 0
         return QishuiCatalogEntry(
             id = id, name = base.text("title", "name").ifBlank { if (type == "artist") "汽水音乐人" else "汽水歌单" },
-            cover = image(if (type == "artist") base["url_avatar"] else obj(playlist["display_info"])["url_cover"]),
+            cover = if (type == "artist") {
+                image(base["url_avatar"]).ifBlank { image(playlist["url_avatar"]) }
+            } else image(obj(playlist["display_info"])["url_cover"]),
             subtitle = base.text("desc", "intro"), type = type, count = count,
             ownerId = base.text("owner_id").ifBlank { owner.text("id") },
             isOwned = item.bool("isOwned") ?: false,
