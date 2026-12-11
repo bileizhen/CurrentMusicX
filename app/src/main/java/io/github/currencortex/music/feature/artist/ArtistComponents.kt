@@ -80,6 +80,38 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
     }
 }
 
+@Composable internal fun QishuiArtistHeader(state: ArtistUiState) {
+    val artist = state.displayArtist
+    val colors = COUITheme.colorScheme
+    val avatarSize = 100.dp
+    val avatarRadius = 24.dp
+    Row(
+        Modifier.fillMaxWidth().testTag("artist_hero").padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (artist == null && state.profileLoading) {
+            MusicPlaceholder(Modifier.size(avatarSize), shape = RoundedCornerShape(avatarRadius))
+        } else {
+            MusicCover(artist?.cover.orEmpty(), Modifier.size(avatarSize), pixels = 320,
+                cornerRadius = avatarRadius, contentDescription = "音乐人头像")
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(artist?.name ?: "汽水音乐人", Modifier.testTag("artist_name"),
+                fontSize = 26.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold,
+                color = colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val count = artist?.songTotal?.takeIf { it > 0 }
+            val subtitle = when {
+                count != null -> "$count 首歌曲"
+                state.songs.isNotEmpty() && state.moreSongs -> "已加载 ${state.songs.size} 首"
+                state.songs.isNotEmpty() -> "${state.songs.size} 首歌曲"
+                else -> null
+            }
+            subtitle?.let { Text(it, fontSize = 13.sp, color = colors.labelSecondaryVariant) }
+        }
+    }
+}
+
 @Composable internal fun ArtistSectionTitle(title: String, action: String? = null, onClick: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
