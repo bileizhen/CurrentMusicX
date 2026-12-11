@@ -57,7 +57,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     isQq: Boolean = song?.musicSource == MusicSource.QQ_MUSIC,
     isKugou: Boolean = song?.musicSource == MusicSource.KUGOU,
     isQishui: Boolean = song?.musicSource == MusicSource.QISHUI,
-    available: Collection<AudioQuality>? = null) {
+    available: Collection<AudioQuality>? = null, sourceSummary: String? = null) {
     var visible by remember { mutableStateOf(true) }
     var afterDismiss by remember { mutableStateOf<(() -> Unit)?>(null) }
     val dismiss by rememberUpdatedState(onDismiss)
@@ -102,7 +102,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 visible = false
             }
         }, enabled, onNetwork?.let { action -> { afterDismiss = action; visible = false } },
-            available = effectiveAvailable, isQq = isQq, isKugou = isKugou, isQishui = isQishui, extraContent = {
+            available = effectiveAvailable, isQq = isQq, isKugou = isKugou, isQishui = isQishui, sourceSummary = sourceSummary, extraContent = {
             if (isQq && onEffects != null) {
                 Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     MusicTextAction("搭配音效 ›", {
@@ -251,7 +251,7 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
 @Composable internal fun AudioQualityChoices(selected: AudioQuality, onSelect: (AudioQuality) -> Unit,
     enabled: Boolean = true, onNetwork: (() -> Unit)? = null, modifier: Modifier = Modifier,
     available: Collection<AudioQuality>? = null, isQq: Boolean = false, isKugou: Boolean = false,
-    isQishui: Boolean = false, extraContent: @Composable () -> Unit = {}) {
+    isQishui: Boolean = false, sourceSummary: String? = null, extraContent: @Composable () -> Unit = {}) {
     val colors = COUITheme.colorScheme
     val regularOptions = (available ?: listOf(AudioQuality.VIVID, AudioQuality.DOLBY, AudioQuality.JYEFFECT,
         AudioQuality.HIRES, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.HIGHER, AudioQuality.STANDARD))
@@ -279,6 +279,10 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
                     .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = action)
                     .padding(horizontal = 8.dp, vertical = 14.dp), fontSize = 12.sp, color = colors.primary) }
             }
+        }
+        sourceSummary?.let {
+            Text("播放来源 · $it", Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                .testTag("current_playback_source"), fontSize = 13.sp, color = colors.labelSecondaryVariant)
         }
         if (available == null) run {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {

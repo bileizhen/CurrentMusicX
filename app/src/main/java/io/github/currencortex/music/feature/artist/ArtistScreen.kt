@@ -55,27 +55,40 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
     LaunchedEffect(filter, state.albumOrder) { albumsScroll.scrollToItem(0) }
     BackHandler(encyclopedia) { encyclopedia = false }
-    PreloadMusicCovers(if (tab == "albums") albums.take(10).map { it.cover } else state.songs.take(12).map { it.cover })
+    if (!vm.qishui) {
+        PreloadMusicCovers(if (tab == "albums") albums.take(10).map { it.cover } else state.songs.take(12).map { it.cover })
+    }
     if (encyclopedia) {
         ArtistEncyclopedia(state, { encyclopedia = false }, { vm.loadBiography() }, vm::loadProfile)
         return
     }
-    MusicSubpage(state.displayArtist?.name?.ifBlank { "艺人主页" } ?: "艺人主页", "artist_page", onBack, backTag = "artist_back") { topInset ->
+    val defaultTitle = if (vm.qishui) "汽水音乐人" else "艺人主页"
+    val showArtistTitle = !vm.qishui || tab != "home" || scroll.firstVisibleItemIndex > 0
+    val pageTitle = state.displayArtist?.name?.takeIf { showArtistTitle && it.isNotBlank() } ?: defaultTitle
+    MusicSubpage(pageTitle, "artist_page", onBack, backTag = "artist_back") { topInset ->
         MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize().padding(top = topInset)) {
             SpringLazyColumn(Modifier.fillMaxSize().testTag("artist_home"), state = scroll,
                 contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
-                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                verticalArrangement = Arrangement.spacedBy(if (vm.qishui) 6.dp else 16.dp)) {
                 if (tab == "home") item("hero") {
-                    ArtistHero(state.displayArtist, state.fans, if (vm.qishui) null else ({ encyclopedia = true }))
+                    if (vm.qishui) QishuiArtistHeader(state)
+                    else ArtistHero(state.displayArtist, state.fans) { encyclopedia = true }
                 }
                 stickyHeader("tabs") {
                     MusicCategoryTabs(
-                        if (vm.qishui) listOf("home" to "音乐", "songs" to "歌曲")
+                        if (vm.qishui) listOf("home" to "主页", "songs" to "歌曲")
                         else listOf("home" to "音乐", "songs" to "歌曲", "albums" to "专辑", "mvs" to "MV"),
                         tab, { tab = it }, "artist_tab", Modifier.background(COUITheme.colorScheme.background))
                 }
-                state.error?.let { error -> item("main_error") { ArtistSectionError(error, "重试艺人主页", vm::reload, state.loading) } }
-                if (state.loading && state.artist == null) item("loading") { LoadingSongList(4) }
+                state.error?.let { error -> item("main_error") {
+                    ArtistSectionError(error, if (vm.qishui) "重试歌曲" else "重试艺人主页", vm::reload, state.loading)
+                } }
+                if (vm.qishui && tab == "home" && state.error == null) state.profileError?.let { error ->
+                    item("profile_error") { ArtistSectionError(error, "重新加载", vm::reload, state.profileLoading) }
+                }
+                if (state.loading && (if (vm.qishui) playingSongs.isEmpty() else state.artist == null)) {
+                    item("loading") { LoadingSongList(4) }
+                }
                 if (tab == "home" || tab == "songs") {
                     if (playingSongs.isNotEmpty()) item("play") {
                         ArtistPlayHeader(if (tab == "home") "播放热门歌曲" else "播放已加载歌曲", playingSongs.size,
@@ -104,8 +117,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         }
                     } else {
                         if (state.songs.isNotEmpty()) item("all_songs") {
-                            MusicTextAction("全部 ${maxOf(state.displayArtist?.songTotal ?: 0, state.songs.size)} 首歌曲 ›",
-                                { tab = "songs" }, Modifier.fillMaxWidth().testTag("artist_all_songs"))
+                            val label = if (vm.qishui) "查看全部歌曲 ›"
+                                else "全部 ${maxOf(state.displayArtist?.songTotal ?: 0, state.songs.size)} 首歌曲 ›"
+                            MusicTextAction(label, { tab = "songs" }, Modifier.fillMaxWidth().testTag("artist_all_songs"))
                         }
                         if (!vm.qishui) item("albums_preview") {
                             ArtistSectionTitle("专辑", "查看全部") { tab = "albums" }

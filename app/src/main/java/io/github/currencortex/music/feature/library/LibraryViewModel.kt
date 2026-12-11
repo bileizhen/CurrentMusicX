@@ -580,7 +580,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     init {
         // LocalMusicScreen owns MediaStore scanning/permission state and uses the same
         // playlist renderer. Cloud account/library revisions must not trigger a lookup.
-        if (kind != "local") viewModelScope.launch {
+        if (kind != "local" && !qishuiLikedSongs) viewModelScope.launch {
             container.sessionRestored.await()
             var identity: List<Any?>? = null
             combine(container.accountRepository.state.map { it.account?.id }.distinctUntilChanged(),
@@ -615,6 +615,25 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     reload()
                 }
         }
+        if (qishuiLikedSongs) viewModelScope.launch {
+            container.sessionRestored.await()
+            var ownerRevision: Long? = null
+            combine(
+                container.qishui.state.map { it.revision }.distinctUntilChanged(),
+                container.qishui.likedPlaylistRevision,
+            ) { owner, likes -> owner to likes }.collectLatest { (owner, _) ->
+                val ownerChanged = ownerRevision != owner
+                if (ownerChanged) {
+                    task?.cancel()
+                    state.value = LibraryDetailState()
+                    ownerRevision = owner
+                } else {
+                    // A foreground refresh can replace the task while this collector is waiting.
+                    while (task?.isActive == true) task?.join()
+                }
+                reload(force = ownerChanged)
+            }
+        }
     }
     init {
         recentStore?.let { store ->
@@ -631,10 +650,13 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         }
     }
 
+    private var qishuiLikesRefreshingFromServer = false
+
     fun reload(more: Boolean = false, force: Boolean = false) {
-        // Repeated pulls share the in-flight request; refresh only this resource's cache.
-        if (force && task?.isActive == true) return
+        // An explicit refresh can replace a cache-only update, while repeated pulls share a network fetch.
+        if (force && task?.isActive == true && (!qishuiLikedSongs || qishuiLikesRefreshingFromServer)) return
         task?.cancel()
+        qishuiLikesRefreshingFromServer = qishuiLikedSongs && force
         val expectedQqIdentity = if (qqNative) container.qqMusic.audioIdentity else null
         val expectedKugouIdentity = if (kugouNative) container.kugou.audioIdentity else null
         val expectedQishuiIdentity = if (qishuiNative) container.qishui.audioIdentity else null
@@ -931,7 +953,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     if (expectedQqIdentity != null && expectedQqIdentity != container.qqMusic.audioIdentity) return@launch
                     if (expectedKugouIdentity != null && expectedKugouIdentity != container.kugou.audioIdentity) return@launch
                     if (expectedQishuiIdentity != null && expectedQishuiIdentity != container.qishui.audioIdentity) return@launch
-                    val errMsg = if (kugouNative) result.message else result.kind.message
+                    val errMsg = if (kugouNative || qishuiLikedSongs) result.message else result.kind.message
                     state.update { it.copy(loading = false, refreshing = false,
                         error = errMsg.takeUnless { previous.loaded },
                         refreshError = errMsg.takeIf { previous.loaded }) }

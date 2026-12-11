@@ -98,7 +98,9 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
     val matchSource: String = "", val bitrate: Long = 0, val bits: Int = 0, val size: Long = 0,
     val durationMs: Long = 0, val expectedDurationMs: Long = 0,
     val gainDb: Float? = null, val peak: Float? = null,
-    val preview: Boolean = false, val clipStartMs: Long = 0) {
+    val preview: Boolean = false, val clipStartMs: Long = 0,
+    val provider: io.github.currencortex.music.data.settings.AudioProvider? = null, val resolveTimeMs: Long? = null) {
+    val lxSourceId get() = source.takeIf { it.startsWith("lx:") }?.removePrefix("lx:")
     val matched get() = level == "matched" || source == "netease-match"
     val qualityLabel get() = if (matched) "匹配音源" else when (level) {
         "flac24bit" -> "24bit"
