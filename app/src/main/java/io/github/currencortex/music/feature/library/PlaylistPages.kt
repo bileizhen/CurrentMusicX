@@ -438,6 +438,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         localMusic != null -> "本地曲库 · ${state.songs.size} 首歌曲"
         state.playlist?.source == "kugou" && state.playlist.nativeLiked -> "酷狗音乐 · 我喜欢"
         state.playlist?.source == "kugou" -> "酷狗音乐"
+        vm.route == "qq/recent" -> "QQ 音乐 · 本周常听"
         state.playlist?.source == "qqmusic-liked" -> "QQ 音乐 · 我喜欢"
         state.playlist?.source == "qqmusic" -> "QQ 音乐"
         qishuiFavorites || (state.playlist?.source == "qishui" && state.playlist.nativeLiked) -> "汽水音乐 · 我喜欢"

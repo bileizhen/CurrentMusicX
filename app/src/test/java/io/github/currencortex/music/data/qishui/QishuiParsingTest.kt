@@ -113,6 +113,19 @@ class QishuiParsingTest {
     }
 
     @Test
+    fun `first comments page with missing cursor finishes cleanly without throwing`() {
+        val response = json("""
+            {"data":{"comments":[{"id":"10","content":"第一页热评"}],"has_more":true,"total_count":1}}
+        """)
+        val page = QishuiParsing.commentsPage(response, "")
+
+        assertEquals(listOf("10"), page.comments.map { it.id })
+        assertEquals("", page.nextCursor)
+        assertEquals(1L, page.total)
+        assertFalse(page.hasMore)
+    }
+
+    @Test
     fun `a stalled comments cursor is a retryable load failure`() {
         val response = json("""{"comments":[],"cursor":"same","has_more":true}""")
         val error = assertThrows(ApiException::class.java) { QishuiParsing.commentsPage(response, "same") }

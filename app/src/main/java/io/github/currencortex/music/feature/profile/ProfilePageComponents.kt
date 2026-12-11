@@ -111,7 +111,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 val (description, route) = when {
                     qishui -> "汽水音乐最近听过的歌曲" to "qishui/recent"
                     kugou -> "最近听过的酷狗歌曲" to "kugou/recent"
-                    qq -> "最近听过的 QQ 音乐" to "qq/recently-played"
+                    qq -> "按最近播放时间记录的 QQ 音乐" to "qq/recently-played"
                     else -> "回顾听过的歌曲" to "lib/recent"
                 }
                 ProfileDestination("最近播放", description, COUIIcons.Recent, "open_recent", iconColor = colors.green) {
@@ -130,7 +130,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
             } else if (qq) item {
-                ProfileDestination("本周常听", "本周播放次数最多的歌曲", COUIIcons.Recent, "open_qq_listening_rank", iconColor = colors.green) {
+                ProfileDestination("本周常听", "近 7 天按播放次数排序的 QQ 音乐", COUIIcons.Play, "open_qq_listening_rank", iconColor = colors.orange) {
                     navigate("qq/recent")
                 }
             } else if (!qishui) item {

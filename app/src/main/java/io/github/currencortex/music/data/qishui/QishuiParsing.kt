@@ -50,14 +50,14 @@ object QishuiParsing {
         val nextCursor = sequenceOf("next_cursor", "cursor").map { data.text(it) }
             .firstOrNull { it.isNotBlank() && it != requestedCursor }.orEmpty()
         val hasMore = (data.bool("has_more") ?: data.int("has_more")?.let { it == 1 }) == true
-        if (hasMore && nextCursor.isBlank()) {
+        if (hasMore && nextCursor.isBlank() && requestedCursor.isNotBlank()) {
             throw ApiException(ErrorKind.Parse, userMessage = "汽水评论分页游标没有前进")
         }
         return QishuiCommentsPage(
             comments = comments,
             total = data.long("total_count", "count")?.coerceAtLeast(comments.size.toLong()),
             nextCursor = nextCursor,
-            hasMore = hasMore,
+            hasMore = hasMore && nextCursor.isNotBlank(),
         )
     }
 

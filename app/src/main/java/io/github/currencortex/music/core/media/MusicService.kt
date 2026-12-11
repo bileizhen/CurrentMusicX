@@ -222,10 +222,10 @@ class MusicService : MediaSessionService() {
     private var lxRetryJob: Job? = null
     private var lxRetryExhausted = false
     private val listening = ListeningTracker()
+    private val recentPlayback = RecentPlaybackTracker(::recordRecentPlayback)
     private var trackedSong: Song? = null
     private var trackedSession = RequestSession("", null)
     private var recorded = false
-    private var recentPlaybackRecorded = false
     private var lastFlush = 0L
     private var videoView: PlayerView? = null
     private val readyForPreload = MutableStateFlow(false)
@@ -277,6 +277,14 @@ class MusicService : MediaSessionService() {
         if (trackedSong?.video == false && ms > 0) container.todayListening.add(ms, song = trackedSong)
         trackedSong?.takeIf { recorded && ms > 0 && !it.video }?.let { container.listeningReports.report(it, trackedSession, ms) }
     }
+    private fun recordRecentPlayback(song: Song) {
+        when (song.musicSource) {
+            MusicSource.QQ_MUSIC -> container.qqRecent.add(song, container.qqMusic.state.value.uin)
+            MusicSource.KUGOU -> container.kugouRecent.add(song,
+                container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty())
+            else -> Unit
+        }
+    }
     private fun updateListening(isPlaying: Boolean) {
         val song = trackedSong
         val owner = currentSession(song)
@@ -284,18 +292,9 @@ class MusicService : MediaSessionService() {
             flushListening()
             trackedSession = owner
             recorded = false
-            recentPlaybackRecorded = false
         }
         listening.update(SystemClock.elapsedRealtime(), isPlaying)
-        if (isPlaying && !recentPlaybackRecorded && song != null && !song.video) {
-            when (song.musicSource) {
-                MusicSource.QQ_MUSIC -> container.qqRecent.add(song, container.qqMusic.state.value.uin)
-                MusicSource.KUGOU -> container.kugouRecent.add(song,
-                    container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty())
-                else -> Unit
-            }
-            recentPlaybackRecorded = true
-        }
+        recentPlayback.onPlaybackUpdate(song, owner, isPlaying)
         if (isPlaying && !recorded && song != null && !song.video &&
             (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.accepts(song)
             else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.accepts(song)
@@ -837,7 +836,8 @@ class MusicService : MediaSessionService() {
         container.audioDiagnostics.resetTrack()
         playerSlots[incoming]?.formats?.publish(container.audioDiagnostics)
         flushListening()
-        trackedSong = song; trackedSession = currentSession(song); recorded = false; recentPlaybackRecorded = false
+        trackedSong = song; trackedSession = currentSession(song); recorded = false
+        recentPlayback.reset(song, trackedSession)
         container.playbackQueue.next(automatic = true)
         container.playbackQueue.state.value = container.playbackQueue.state.value.copy(positionMs = incoming.currentPosition)
         audioFocus.replace(incoming)
@@ -1172,8 +1172,9 @@ class MusicService : MediaSessionService() {
         failedStagedSpatial = null
         if (newPlayback || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
             trackedSong?.video != song.video || trackedSession != currentSession(song)) {
-            flushListening(); trackedSong = song; trackedSession = currentSession(); recorded = false; recentPlaybackRecorded = false
+            flushListening(); trackedSong = song; trackedSession = currentSession(); recorded = false
         }
+        recentPlayback.onTrackPrepared(song, trackedSession, forceReset = newPlayback)
         container.playerController.state.value = PlayerState(song = song, loading = true, resolving = true,
             playRequested = play, positionMs = position, durationMs = song.durationMs)
         if (song.video && player.currentMediaItem != null) {
@@ -1404,12 +1405,14 @@ class MusicService : MediaSessionService() {
                     loading?.cancel(); transitions.cancel(); player.pause(); resetPauseFade()
                     // Removing a prepared last item can emit STATE_ENDED unless stopped first.
                     player.stop(); player.clearMediaItems(); player.setPlaybackSpeed(1f)
-                    flushListening(); trackedSong = null
+                    flushListening(); trackedSong = null; recentPlayback.reset()
                 }
                 ROOM_TRACK -> if (container.playerController.state.value.mode == PlayerMode.ROOM) {
                     val song = ApiJson.decodeFromString<Song>(args.getString("song") ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE))
                     val url = args.getString("url") ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE)
-                    loading?.cancel(); transitions.cancel(); player.pause(); resetPauseFade(); flushListening(); trackedSong = song; trackedSession = currentSession(song); recorded = false; recentPlaybackRecorded = false
+                    loading?.cancel(); transitions.cancel(); player.pause(); resetPauseFade(); flushListening()
+                    trackedSong = song; trackedSession = currentSession(song); recorded = false
+                    recentPlayback.reset(song, trackedSession)
                     player.setPlaybackSpeed(1f); handOff(MediaItemFactory.create(song, url), args.getLong("position"), args.getBoolean("play"))
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false)
                     player.playWhenReady = args.getBoolean("play")
@@ -1564,7 +1567,7 @@ class MusicService : MediaSessionService() {
         runCatching { appOpsManager.stopWatchingMode(overlayPermissionListener) }
         desktopLyrics?.close(); desktopLyrics = null
         listening.update(SystemClock.elapsedRealtime(), false)
-        flushListening(); trackedSong = null; videoView?.player = null; videoView = null
+        flushListening(); trackedSong = null; recentPlayback.reset(); videoView?.player = null; videoView = null
         loading?.cancel()
         scope.cancel()
         container.notificationFavoriteChanged = null
