@@ -84,7 +84,19 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
     fontSize: Float = LyricsTypography.DEFAULT_SIZE, weightMode: LyricsWeight = LyricsWeight.CURRENT, lyricsOffsetMs: Long = 0,
     display: LyricsDisplayOptions = LyricsDisplayOptions(), minimal: Boolean = false, perspective: Boolean = false,
     cover: String = "", mediaDurationMs: Long = 0, playbackRunning: Boolean = true,
-    rhythmGlow: State<Float>? = null) {
+    rhythmGlow: State<Float>? = null, onShareLyrics: ((List<String>, () -> Unit) -> Unit)? = null,
+    selectionActive: Boolean = true) {
+    var actionLine by remember(document) { mutableStateOf<Int?>(null) }
+    val openLineActions: (Int) -> Unit = { index ->
+        if (document.lines.getOrNull(index)?.text?.isNotBlank() == true) actionLine = index
+    }
+    actionLine?.let { index ->
+        val closeSelection = { actionLine = null }
+        LyricInlineSelection(document, index, translation, modifier, selectionActive, onShareLyrics?.let { share ->
+            { lines -> share(lines, closeSelection) }
+        }, onClose = closeSelection)
+        return
+    }
     // Resolve the quality once, then render with the reduced options; the saved preference is untouched.
     val context = LocalContext.current
     val lowRam = remember(context) {
@@ -102,7 +114,7 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
     if (renderDisplay.style == io.github.currencortex.music.data.settings.LyricsStyle.APPLE_MUSIC) {
         AppleMusicLyrics(renderedDocument, position, onSeek, modifier, canSeek, translation, romanization,
             wordAnimation, renderEffects, LyricsTypography.normalize(fontSize), weightMode,
-            lyricsOffsetMs, renderDisplay, mediaDurationMs, playbackRunning)
+            lyricsOffsetMs, renderDisplay, mediaDurationMs, playbackRunning, openLineActions)
         return
     }
     // The saved mode picks the stage: flipping it to power saver must not move the lyrics layout.
@@ -129,7 +141,7 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
         },
             modifier = modifier, canSeek = canSeek, translation = translation, romanization = romanization,
             fontSize = size, weightMode = weightMode, display = renderDisplay.normalized(), colors = smokeColors,
-            particles = renderDisplay.particles)
+            particles = renderDisplay.particles, onLineAction = openLineActions)
         return
     }
     var followRequest by remember(document) { mutableIntStateOf(0) }
@@ -150,7 +162,7 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
                     }
                 }, translation, romanization, wordAnimation, renderEffects, size, weightMode, renderDisplay, monetTone = tone,
                 rhythmGlow = rhythmGlow,
-                browsing = browsing)
+                browsing = browsing, onLineAction = { openLineActions(index) })
         }
         if (!minimal && interlude != null && browseAnchor == null)
             LyricsInterludeView(interlude!!, effectivePosition, Modifier.align(Alignment.TopStart).padding(16.dp))

@@ -1,7 +1,6 @@
 package io.github.currencortex.music.feature.lyrics.ui
 
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -30,7 +29,7 @@ private data class SmokeFlight(val from: Int, val topFraction: Float)
 @Composable internal fun SmokeLyricsStage(document: LyricsDocument, target: Int, position: State<Long>,
     onSeek: (Long) -> Unit, modifier: Modifier, canSeek: Boolean, translation: Boolean, romanization: Boolean,
     fontSize: Float, weightMode: LyricsWeight, display: LyricsDisplayOptions, colors: LyricsSmokeColors?,
-    particles: Boolean = false) {
+    particles: Boolean = false, onLineAction: (Int) -> Unit) {
     val line = document.lines.getOrNull(target) ?: return
     val next = document.lines.getOrNull(target + 1)
     val geometry = remember(document, particles) { SmokeStageGeometry() }
@@ -58,7 +57,7 @@ private data class SmokeFlight(val from: Int, val topFraction: Float)
         Box(Modifier.fillMaxWidth()) { key(target) {
             KaraokeText(line, position, display.wordAnimation,
                 Modifier.fillMaxWidth().testTag("lyric_line_$target").semantics { selected = focused }
-                    .clickable(enabled = canSeek, role = Role.Button) { onSeek(line.startTimeMs) },
+                    .lyricLineActions(canSeek, { onSeek(line.startTimeMs) }) { onLineAction(target) },
                 fontSize = fontSize, fontWeight = weight, reservedFontWeight = auxiliaryWeight,
                 textAlign = TextAlign.Center, smokeColors = colors.takeUnless { particles },
                 particleColors = colors.takeIf { particles },
@@ -82,7 +81,7 @@ private data class SmokeFlight(val from: Int, val topFraction: Float)
             // makes the preview smaller without rewrapping it during promotion.
             KaraokeText(next, position, false,
                 Modifier.fillMaxWidth().testTag("smoke_next_line")
-                    .clickable(enabled = canSeek, role = Role.Button) { onSeek(next.startTimeMs) },
+                    .lyricLineActions(canSeek, { onSeek(next.startTimeMs) }) { onLineAction(target + 1) },
                 fontSize = fontSize, fontWeight = weight, reservedFontWeight = auxiliaryWeight,
                 textAlign = TextAlign.Center)
         } }
