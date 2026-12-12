@@ -159,7 +159,8 @@ object QishuiParsing {
             durationMs = (base.long("duration_ms") ?: base.long("duration") ?: 0L).coerceAtLeast(0L),
             musicSource = MusicSource.QISHUI,
             artistIds = artistIds.map(::localId),
-            externalIds = SongExternalIds(qishuiId = id), qishui = QishuiTrackRef(id, artistIds = artistIds),
+            externalIds = SongExternalIds(qishuiId = id), qishui = QishuiTrackRef(id, artistIds = artistIds,
+                albumId = album.text("id").takeIf(QishuiProtocol.MEDIA_ID::matches).orEmpty()),
         )
     }
 

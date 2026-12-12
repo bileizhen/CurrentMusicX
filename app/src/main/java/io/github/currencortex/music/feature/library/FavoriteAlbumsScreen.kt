@@ -1,0 +1,122 @@
+package io.github.currencortex.music.feature.library
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.data.library.FavoriteAlbum
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.ui.component.MusicCover
+import io.github.currencortex.music.ui.component.MusicDestinationRow
+import io.github.currencortex.music.ui.component.SongRow
+import io.github.currencortex.music.ui.component.SongRowUi
+import io.github.currencortex.music.ui.component.musicScrollPadding
+import io.github.currencortex.music.ui.component.nativeui.MusicSubpage
+import io.github.suqi8.coui.kmp.basic.Text
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+@Composable
+internal fun FavoriteAlbumAction(
+    container: AppContainer,
+    album: FavoriteAlbum?,
+    removeOnly: Boolean = false,
+) {
+    if (album == null) return
+    val albums by container.favoriteAlbums.items.collectAsStateWithLifecycle(emptyList())
+    val saved = albums.firstOrNull { it.key == album.key }
+    val addTrack = album.tracks.any { song -> saved?.tracks?.none { it.qishui?.id == song.qishui?.id } == true }
+    val remove = removeOnly || (saved != null && !addTrack)
+    val scope = rememberCoroutineScope()
+    var busy by remember(album.key) { mutableStateOf(false) }
+    MusicDestinationRow(
+        when {
+            remove -> "移出本机收藏"
+            addTrack -> "把这首歌加入本机专辑"
+            else -> "收藏专辑到本机"
+        }, onClick = {
+            busy = true
+            scope.launch {
+                try {
+                    if (remove) container.favoriteAlbums.remove(album) else container.favoriteAlbums.save(album)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    container.errorNotices.show("更新专辑收藏失败，请重试")
+                } finally {
+                    busy = false
+                }
+            }
+        }, enabled = !busy, chevron = false, modifier = Modifier.testTag("favorite_album_action"),
+    )
+}
+
+@Composable
+internal fun FavoriteAlbumsScreen(
+    container: AppContainer,
+    savedId: String,
+    onBack: () -> Unit,
+    navigate: (String) -> Unit,
+    play: (List<Song>, Int) -> Unit,
+) {
+    val albums by container.favoriteAlbums.items.collectAsStateWithLifecycle(emptyList())
+    val qqAccount by container.qqMusic.state.collectAsStateWithLifecycle()
+    val savedAlbum = albums.firstOrNull { it.source == MusicSource.QISHUI && it.id == savedId }
+    MusicSubpage(savedAlbum?.title ?: "收藏专辑", "favorite_albums_page", onBack) { top ->
+        LazyColumn(
+            Modifier.fillMaxSize(),
+            contentPadding = musicScrollPadding(PaddingValues(16.dp, top + 8.dp, 16.dp, 24.dp)),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (savedId.isNotEmpty()) {
+                val tracks = savedAlbum?.tracks.orEmpty()
+                item { Text(if (savedAlbum == null) "此专辑已移出收藏" else "汽水音乐 · 本机收藏的曲目") }
+                if (tracks.isNotEmpty()) item { MusicDestinationRow("播放全部", { play(tracks, 0) }) }
+                itemsIndexed(tracks, key = { _, song -> song.qishui?.id ?: song.id.toString() }) { index, song ->
+                    SongRow(SongRowUi(song), { play(tracks, index) },
+                        { container.playerController.add(song, true) }, { container.playerController.add(song) })
+                }
+                if (savedAlbum != null) item { FavoriteAlbumAction(container, savedAlbum, removeOnly = true) }
+            } else {
+                if (qqAccount.loggedIn) item {
+                    MusicDestinationRow("QQ 音乐账号收藏", { navigate("qq/favorite-albums") })
+                }
+                item {
+                    Text(if (albums.isEmpty()) "还没有本机收藏。可在专辑操作或播放页的歌曲详情中添加。"
+                        else "本机收藏", Modifier.padding(vertical = 8.dp))
+                }
+                items(albums, key = { it.key }) { album ->
+                    val platform = when (album.source) {
+                        MusicSource.NETEASE -> "网易云音乐"
+                        MusicSource.QQ_MUSIC -> "QQ 音乐"
+                        MusicSource.KUGOU -> "酷狗音乐"
+                        else -> "汽水音乐"
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MusicCover(album.cover, Modifier.size(52.dp), cornerRadius = 10.dp)
+                        MusicDestinationRow(album.title, { navigate(album.route) }, Modifier.weight(1f),
+                            summary = listOf(platform, album.artist).filter(String::isNotBlank).joinToString(" · "))
+                    }
+                }
+            }
+        }
+    }
+}

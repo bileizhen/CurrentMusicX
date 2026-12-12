@@ -35,7 +35,7 @@ import kotlinx.serialization.SerialName
     val viperMasterHash: String = "", val viperClearHash: String = "", val viperAtmosHash: String = "")
 /** Qishui media IDs exceed Long, so the exact protocol ID lives here and Song.id is only a local key. */
 @Serializable data class QishuiTrackRef(val id: String, val previewClipStartMs: Long = 0,
-    val artistIds: List<String> = emptyList())
+    val artistIds: List<String> = emptyList(), val albumId: String = "")
 @Serializable data class NavidromeTrackRef(val id: String, val identity: String, val format: String = "",
     val sampleRate: Int = 0, val channels: Int = 0,
     val trackGainDb: Float? = null, val albumGainDb: Float? = null,

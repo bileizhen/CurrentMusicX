@@ -36,6 +36,8 @@ import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.qqmusic.QqAlbumDetail
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.library.FavoriteAlbum
+import io.github.currencortex.music.feature.library.FavoriteAlbumAction
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.feature.library.PlaylistPageLayout
 import io.github.currencortex.music.feature.library.PlaylistTrack
@@ -450,6 +452,11 @@ fun QqAlbumScreen(
         }
     }
     if (menuOpen) MusicChoiceDialog("专辑操作", onDismiss = { menuOpen = false }) {
+        FavoriteAlbumAction(vm.container, detail?.takeIf { it.mid.isNotBlank() }?.let {
+            FavoriteAlbum(
+                MusicSource.QQ_MUSIC, it.mid, it.title, it.singerNames, cover,
+            )
+        })
         MusicDestinationRow("刷新专辑", {
             menuOpen = false
             vm.reload()

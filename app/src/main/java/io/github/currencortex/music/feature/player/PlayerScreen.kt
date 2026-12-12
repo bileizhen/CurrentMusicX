@@ -481,7 +481,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         }) },
                         onListening = { sidePage.close(); onAiNavigate("user/listening") },
                         onDialogActive = { sideDialog = it })
-                    else PlayerSidePageContent(queue.current, songNavigation,
+                    else PlayerSidePageContent(queue.current, songNavigation, vm.container,
                         aiEnabled = io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(queue.current) != null,
                         onAi = {
                             vm.openAi()

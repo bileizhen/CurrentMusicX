@@ -1237,6 +1237,11 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             route == "lib/playlists" -> PlaylistIndexScreen(libraryVm, ::navigateLibrary,
                                 play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
                                 onBack = ::navigateBack)
+                            route == "lib/favorite-albums" || route.startsWith("lib/favorite-album/") ->
+                                FavoriteAlbumsScreen(container, route.substringAfter("lib/favorite-album/", ""),
+                                    ::navigateBack, ::navigateLibrary) { songs, index ->
+                                    playWithPermission { container.playerController.playList(songs, index) }
+                                }
                             route == "lib/local" -> {
                                 val detailVm: LibraryDetailViewModel = viewModel(key = route, factory = viewModelFactory { LibraryDetailViewModel(container, route) })
                                 LocalMusicScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary) { songs, index ->
