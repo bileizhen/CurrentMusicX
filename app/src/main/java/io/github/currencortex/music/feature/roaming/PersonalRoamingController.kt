@@ -82,6 +82,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     val state = MutableStateFlow(RoamingState(catalog = initialCatalog,
         choice = initialCatalog.modes.firstOrNull { it.key == "DEFAULT" } ?: initialCatalog.modes.first()))
     private var generation = 0L
+    private val startTokens = RoamingStartToken()
     private var job: Job? = null
     private var catalogJob: Job? = null
     private var directJob: Job? = null
@@ -149,10 +150,18 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         return state.first { it.ready }
     }
 
+    /** Invalidates a start that has not reached the player yet, e.g. when another roaming entry takes over. */
+    fun cancelPendingDirect() {
+        directJob?.cancel()
+        directJob = null
+        startTokens.invalidate()
+        if (!state.value.active) state.update { it.copy(loading = false) }
+    }
+
     /** Starts the remembered (or explicitly requested) choice directly without opening the picker first. */
     fun startDirect(code: String? = null, scene: Boolean = false, onError: (String?) -> Unit = {}) {
         val requestedKey = code?.let { if (scene) "scene:$it" else it }
-        directJob?.cancel()
+        cancelPendingDirect()
         directJob = scope.launch {
             val readyState = awaitReady()
             if (player.state.value.mode != PlayerMode.LOCAL) {
@@ -194,8 +203,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     }
 
     fun start(choice: RoamingChoice) {
-        directJob?.cancel()
-        directJob = null
+        cancelPendingDirect()
         launchStart(choice)
     }
 
@@ -204,6 +212,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         if (player.state.value.mode != PlayerMode.LOCAL) {
             state.update { it.copy(error = "请先退出一起听，再开启私人漫游") }; return null
         }
+        val token = startTokens.begin()
         val epoch = ++generation
         job?.cancel(); waitingRevision = null; failedChoice = null
         val revision = sessions.snapshot.revision
@@ -216,7 +225,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
             try {
                 val songs = repository.songs(choice)
                 ensureActive()
-                if (epoch != generation || revision != sessions.snapshot.revision || source != sourceIdentity.value ||
+                if (!startTokens.isCurrent(token) || epoch != generation || revision != sessions.snapshot.revision || source != sourceIdentity.value ||
                     player.state.value.mode != PlayerMode.LOCAL || commands != player.commandRevision ||
                     player.queue.state.value.copy(positionMs = previousQueue.positionMs) != previousQueue) {
                     if (epoch == generation) state.update { it.copy(loading = false) }
@@ -237,7 +246,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 preferences.save(sessions.snapshot.ownerId, updatedSettings)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
-                if (epoch == generation) { failedChoice = choice; state.update { it.copy(loading = false, error = error.message ?: "获取漫游推荐失败") } }
+                if (startTokens.isCurrent(token) && epoch == generation) { failedChoice = choice; state.update { it.copy(loading = false, error = error.message ?: "获取漫游推荐失败") } }
             }
         }
         job = started

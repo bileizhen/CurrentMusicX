@@ -64,6 +64,8 @@ internal suspend fun openRoamingEntry(
     openPlayer: () -> Unit,
     openDialog: (String) -> Unit,
 ) {
+    // A route opened while another station is still fetching recommendations must win the player.
+    container.cancelPendingRoamingStarts()
     val provider = route.substringBefore('/')
     val station = when (provider) {
         "qq" -> container.qqMusicPersonalRoaming

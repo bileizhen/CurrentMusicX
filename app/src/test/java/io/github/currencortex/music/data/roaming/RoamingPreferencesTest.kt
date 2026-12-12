@@ -48,7 +48,7 @@ class RoamingPreferencesTest {
     }
 
     @Test
-    fun legacySavedChoiceIsTreatedAsRemembered() = runTest {
+    fun legacyNonDefaultChoiceIsTreatedAsRemembered() = runTest {
         val store = PreferenceDataStoreFactory.create(
             scope = backgroundScope,
             produceFile = { File(tempFolder.root, "legacy.preferences_pb") },
@@ -58,5 +58,18 @@ class RoamingPreferencesTest {
         assertEquals("EXPLORE", loaded.selection)
         assertTrue(loaded.remembered)
         assertTrue(loaded.directPlay)
+    }
+
+    @Test
+    fun legacyDefaultChoiceAloneIsNotEvidenceOfAChoice() = runTest {
+        val store = PreferenceDataStoreFactory.create(
+            scope = backgroundScope,
+            produceFile = { File(tempFolder.root, "legacy-default.preferences_pb") },
+        )
+        // updateSettings persists the current selection, so an untouched user may have DEFAULT saved.
+        store.edit { it[stringPreferencesKey("roaming.99.choice")] = "DEFAULT" }
+        val loaded = RoamingPreferences(store).load(99L)
+        assertEquals("DEFAULT", loaded.selection)
+        assertFalse(loaded.remembered)
     }
 }
