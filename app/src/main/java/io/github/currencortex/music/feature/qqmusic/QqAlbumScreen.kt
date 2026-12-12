@@ -456,7 +456,7 @@ fun QqAlbumScreen(
             FavoriteAlbum(
                 MusicSource.QQ_MUSIC, it.mid, it.title, it.singerNames, cover,
             )
-        })
+        }, onSuccess = { menuOpen = false })
         MusicDestinationRow("刷新专辑", {
             menuOpen = false
             vm.reload()

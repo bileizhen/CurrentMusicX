@@ -11,7 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
-import io.github.currencortex.music.data.library.FavoriteAlbum
+import io.github.currencortex.music.data.library.favoriteAlbumFromRoute
 import io.github.currencortex.music.data.library.Playlist
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -731,11 +731,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     }
     if (menuOpen) MusicChoiceDialog("${collectionKind}操作", onDismiss = { menuOpen = false }) {
         if (albumPage && state.loaded && state.title.isNotBlank()) {
-            val source = if (vm.route.startsWith("kugou/")) MusicSource.KUGOU else MusicSource.NETEASE
-            FavoriteAlbumAction(vm.container, FavoriteAlbum(
-                source, android.net.Uri.decode(vm.route.substringAfterLast('/')), state.title,
-                state.description.lineSequence().firstOrNull().orEmpty(), cover,
-            ))
+            val album = favoriteAlbumFromRoute(
+                vm.route, state.title, state.description.lineSequence().firstOrNull().orEmpty(), cover,
+            )
+            FavoriteAlbumAction(vm.container, album, onSuccess = { menuOpen = false })
         }
         MusicDestinationRow("CD 唱片架", {
             menuOpen = false
