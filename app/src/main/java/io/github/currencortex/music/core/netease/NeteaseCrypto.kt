@@ -10,7 +10,7 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /** Native JCE implementation of NetEase's web/desktop request encoding.
- * Protocol reference: NeteaseCloudMusicApiEnhanced/api-enhanced (MIT, Binaryify).
+ * Protocol behavior documented by the community; this is a native implementation.
  * No credentials, request payloads or encrypted responses are logged.
  */
 internal object NeteaseCrypto {
