@@ -446,7 +446,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     enabled = headerEnabled)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (roaming.active) Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
-                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
+                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
+                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
                         "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
                         Modifier.testTag("open_roaming_modes")
                             .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }

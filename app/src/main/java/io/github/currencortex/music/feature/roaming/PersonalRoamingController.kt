@@ -84,6 +84,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     private var generation = 0L
     private var job: Job? = null
     private var catalogJob: Job? = null
+    private var directJob: Job? = null
     private var station: String? = null
     private var original: QueueSnapshot? = null
     private var waitingRevision: Long? = null
@@ -143,6 +144,49 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         if (target != null) state.update { if (it.shortcut === target) it.copy(shortcut = null) else it }
     }
 
+    internal suspend fun awaitReady(): RoamingState {
+        sessions.ready.await()
+        return state.first { it.ready }
+    }
+
+    /** Starts the remembered (or explicitly requested) choice directly without opening the picker first. */
+    fun startDirect(code: String? = null, scene: Boolean = false, onError: (String?) -> Unit = {}) {
+        val requestedKey = code?.let { if (scene) "scene:$it" else it }
+        directJob?.cancel()
+        directJob = scope.launch {
+            val readyState = awaitReady()
+            if (player.state.value.mode != PlayerMode.LOCAL) {
+                val message = "请先退出一起听，再开启私人漫游"
+                state.update { it.copy(error = message) }
+                onError(message)
+                return@launch
+            }
+            val desiredKey = requestedKey ?: readyState.settings.selection
+            var target = state.value.catalog.choices.find { it.key == desiredKey }
+            if (target == null) {
+                loadCatalog()
+                catalogJob?.join()
+                target = state.value.catalog.choices.find { it.key == desiredKey }
+            }
+            if (target == null && requestedKey == null && state.value.catalogError == null) {
+                target = state.value.catalog.modes.firstOrNull { it.key == "DEFAULT" }
+                    ?: state.value.catalog.modes.firstOrNull()
+            }
+            if (target == null) {
+                state.update { it.copy(shortcut = RoamingShortcut(desiredKey)) }
+                onError(state.value.catalogError)
+                return@launch
+            }
+            if (state.value.active && state.value.choice.key == target.key && state.value.error == null) {
+                dismissShortcut(state.value.shortcut)
+                return@launch
+            }
+            val started = launchStart(target)
+            started?.join()
+            if (state.value.error != null) onError(state.value.error)
+        }
+    }
+
     private fun start() {
         val current = state.value
         val choice = if (current.shortcut == null) current.choice else current.pendingChoice ?: return
@@ -150,9 +194,15 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     }
 
     fun start(choice: RoamingChoice) {
-        if (!state.value.ready) return
+        directJob?.cancel()
+        directJob = null
+        launchStart(choice)
+    }
+
+    private fun launchStart(choice: RoamingChoice): Job? {
+        if (!state.value.ready) return null
         if (player.state.value.mode != PlayerMode.LOCAL) {
-            state.update { it.copy(error = "请先退出一起听，再开启私人漫游") }; return
+            state.update { it.copy(error = "请先退出一起听，再开启私人漫游") }; return null
         }
         val epoch = ++generation
         job?.cancel(); waitingRevision = null; failedChoice = null
@@ -162,7 +212,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         val previousQueue = player.queue.state.value
         val requestedAtStart = state.value.shortcut
         state.update { it.copy(loading = true, waiting = false, error = null) }
-        job = scope.launch {
+        val started = scope.launch {
             try {
                 val songs = repository.songs(choice)
                 ensureActive()
@@ -178,17 +228,20 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 val session = UUID.randomUUID().toString()
                 waitingRevision = null
                 station = session; seen.clear(); seen.addAll(songs.map { it.id })
+                val updatedSettings = state.value.settings.copy(selection = choice.key, remembered = true)
                 state.update { it.copy(choice = choice, active = true, loading = false, waiting = false,
                     shortcut = it.shortcut?.takeUnless { target -> target === requestedAtStart },
-                    settings = it.settings.copy(selection = choice.key)) }
+                    settings = updatedSettings) }
                 player.queue.startRadio(songs, session)
                 player.load()
-                preferences.save(sessions.snapshot.ownerId, state.value.settings)
+                preferences.save(sessions.snapshot.ownerId, updatedSettings)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
                 if (epoch == generation) { failedChoice = choice; state.update { it.copy(loading = false, error = error.message ?: "获取漫游推荐失败") } }
             }
         }
+        job = started
+        return started
     }
     private fun refill() {
         val session = station ?: return
@@ -243,7 +296,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         scope.launch { preferences.save(uid, settings) }
     }
     fun stop(restore: Boolean = state.value.settings.restoreQueue) {
-        ++generation; job?.cancel(); job = null; waitingRevision = null; failedChoice = null
+        ++generation; directJob?.cancel(); directJob = null; job?.cancel(); job = null; waitingRevision = null; failedChoice = null
         val owned = station != null && player.queue.state.value.radioSession == station && player.state.value.mode == PlayerMode.LOCAL
         station = null
         state.update { it.copy(active = false, loading = false, waiting = false) }
