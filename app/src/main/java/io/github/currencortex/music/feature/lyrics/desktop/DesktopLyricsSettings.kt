@@ -88,8 +88,8 @@ data class DesktopPlacement(val x: Int, val y: Int, val width: Int, val height: 
 internal fun desktopIslandSurfaceHeight(density: Float, fontScale: Float, safeHeight: Int): Int =
     ((112f + 96f * fontScale.coerceAtLeast(1f)) * density).toInt().coerceIn(1, safeHeight.coerceAtLeast(1))
 
-internal fun desktopLyricsGlowActive(options: DesktopLyricsSettings): Boolean =
-    options.effect == DesktopEffect.STAGE && options.glowEnabled && options.glowStrength > 0f
+internal fun desktopIslandBackgroundGlowActive(options: DesktopLyricsSettings): Boolean =
+    options.effect == DesktopEffect.STAGE
 
 internal fun desktopWindowAlpha(opacity: Float, locked: Boolean, maximum: Float): Float =
     opacity.finite(.85f).coerceIn(.35f, 1f).let { if (locked) minOf(it, (maximum - .01f).coerceIn(0f, 1f)) else it }
