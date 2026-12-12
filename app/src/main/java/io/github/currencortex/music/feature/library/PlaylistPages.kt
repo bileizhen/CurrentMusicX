@@ -11,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.onGloballyPositioned
+import io.github.currencortex.music.data.library.favoriteAlbumFromRoute
 import io.github.currencortex.music.data.library.Playlist
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
@@ -58,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.R
 import io.github.currencortex.music.core.media.PlaybackMode
 import io.github.currencortex.music.core.media.PlayerMode
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.style.StyleArtwork
 import io.github.currencortex.music.feature.style.rememberStyleTint
@@ -139,6 +141,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             LazyVerticalGrid(GridCells.Adaptive(148.dp), Modifier.fillMaxSize().testTag("playlist_index").springChain(chain), state = grid,
                 contentPadding = musicScrollPadding(PaddingValues(16.dp, topInset + 8.dp, 16.dp, 32.dp)),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                val albumsRow = fullSpanRow()
+                item(key = "favorite_albums", span = { GridItemSpan(maxLineSpan) }) {
+                    Box(Modifier.springChainItem(chain, albumsRow)) {
+                        MusicDestinationRow("收藏专辑", { navigate("lib/favorite-albums") },
+                            modifier = Modifier.testTag("open_favorite_albums"))
+                    }
+                }
                 val categoriesRow = fullSpanRow()
                 item(key = "categories", span = { GridItemSpan(maxLineSpan) }) {
                     Box(Modifier.springChainItem(chain, categoriesRow)) {
@@ -721,6 +730,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
     }
     if (menuOpen) MusicChoiceDialog("${collectionKind}操作", onDismiss = { menuOpen = false }) {
+        if (albumPage && state.loaded && state.title.isNotBlank()) {
+            val album = favoriteAlbumFromRoute(
+                vm.route, state.title, state.description.lineSequence().firstOrNull().orEmpty(), cover,
+            )
+            FavoriteAlbumAction(vm.container, album, onSuccess = { menuOpen = false })
+        }
         MusicDestinationRow("CD 唱片架", {
             menuOpen = false
             scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }

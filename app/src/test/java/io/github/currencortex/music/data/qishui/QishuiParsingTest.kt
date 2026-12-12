@@ -83,6 +83,19 @@ class QishuiParsingTest {
     }
 
     @Test
+    fun `track reads album id and title from its album link`() {
+        val track = QishuiParsing.track(json("""
+            {"track_entity":{
+              "base_info":{"id":"7000000000000000001","name":"Track"},
+              "related_info":{"album_link":{"id":7000000000000000002,"name":"Album"}}
+            }}
+        """))
+
+        assertEquals("Album", track?.album)
+        assertEquals("7000000000000000002", track?.qishui?.albumId)
+    }
+
+    @Test
     fun `comments read next cursor and numeric pagination flag`() {
         val response = json("""
             {"data":{"comments":[{"id":"10","content":"一条热评"},{"id":"10"}],

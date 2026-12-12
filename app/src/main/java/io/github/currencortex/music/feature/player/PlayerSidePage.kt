@@ -35,7 +35,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Velocity
+import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.data.library.favoriteAlbum
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.feature.library.FavoriteAlbumAction
 import io.github.currencortex.music.ui.component.MusicCover
 import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.nativeui.LocalGlassBackdrop
@@ -246,7 +249,7 @@ internal class PlayerSidePageState(private val scope: CoroutineScope) {
 }
 
 @Composable internal fun PlayerSidePageContent(song: Song?, navigation: PlayerSongNavigation,
-    aiEnabled: Boolean, onAi: () -> Unit) {
+    container: AppContainer, aiEnabled: Boolean, onAi: () -> Unit) {
     val colors = COUITheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize()) {
         SpringLazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
@@ -273,6 +276,7 @@ internal class PlayerSidePageState(private val scope: CoroutineScope) {
                 MusicDestinationRow("专辑", navigation.openAlbum,
                     summary = if (navigation.albumLoading) "正在查找专辑…" else song.album.ifBlank { "暂无专辑信息" },
                     enabled = navigation.albumEnabled && !navigation.albumLoading, modifier = Modifier.testTag("side_open_album"))
+                FavoriteAlbumAction(container, song.favoriteAlbum())
             } } }
             if (song != null) item { Card { Column {
                 MusicDestinationRow("歌曲 AI 解读", onAi, enabled = aiEnabled,
