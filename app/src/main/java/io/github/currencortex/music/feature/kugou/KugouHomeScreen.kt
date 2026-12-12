@@ -106,6 +106,14 @@ fun KugouHomeScreen(
     val account by container.accountRepository.state.collectAsStateWithLifecycle()
     val preferences by container.musicSettings.state.collectAsStateWithLifecycle()
     val kugouAccount by container.kugou.state.collectAsStateWithLifecycle()
+    val recentRevision by container.kugouRecent.revision.collectAsStateWithLifecycle()
+    val recentOwner = kugouAccount.userId.takeIf { it > 0 }?.toString().orEmpty()
+    var recentlyPlayed by remember(recentOwner, recentRevision) {
+        mutableStateOf(container.kugouRecent.cachedSongs(recentOwner))
+    }
+    LaunchedEffect(recentOwner, recentRevision) {
+        recentlyPlayed = container.kugouRecent.loadSongs(recentOwner)
+    }
     val avatarVersions by container.profileRepository.avatarVersions.collectAsStateWithLifecycle()
     val scales by container.profileRepository.scales.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
@@ -302,6 +310,17 @@ fun KugouHomeScreen(
                                             Modifier.width(cardWidth).testTag("kugou_home_user_playlist_${playlist.id}"),
                                         )
                                     }
+                                }
+                            }
+                        }
+                        if (recentlyPlayed.isNotEmpty()) {
+                            item(key = "recently-played-header") {
+                                HomeSectionHeader("最近播放", "全部") { navigate("kugou/recent") }
+                            }
+                            itemsIndexed(recentlyPlayed.take(3), key = { _, song -> "recently-played-${song.id}" }) { index, song ->
+                                SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
+                                    { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
+                                    LibrarySongActions(libraryVm, song, navigate)
                                 }
                             }
                         }

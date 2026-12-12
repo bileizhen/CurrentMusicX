@@ -57,6 +57,7 @@ class QqDirectMusicClient(
         const val CGI = "https://u.y.qq.com/cgi-bin/musicu.fcg"
         const val APP_VERSION = 7658
         const val ANDROID_APP_VERSION = 14_090_008
+        const val RECENTLY_PLAYED_LIMIT = 100
         const val PROACTIVE_REFRESH_INTERVAL_SECONDS = 6 * 60 * 60L
         const val FALLBACK_QIMEI36 = "6c9d3cd110abca9b16311cee10001e717614"
         const val DEFAULT_GUID = "abcdef1234567890abcdef1234567890"
@@ -379,7 +380,9 @@ class QqDirectMusicClient(
                 route == "user/radio-preference" -> radioPreference(requireNotNull(credential))
                 route == "user/radio-preference/save" -> saveRadioPreference(requireNotNull(credential), body ?: JsonObject(emptyMap()))
                 route == "user/daily-songs" -> dailySongs(requireNotNull(credential))
-                route == "user/listening-rank" -> recentListening(requireNotNull(credential))
+                route == "user/listening-rank" -> recentListening(requireNotNull(credential), weeklyOnly = true)
+                route == "user/recently-played" -> recentListening(requireNotNull(credential), weeklyOnly = false,
+                    limit = query["limit"]?.toIntOrNull())
                 route == "recommend/toplists" -> topLists()
                 route == "recommend/toplist" -> topList(query)
                 route == "comment/new" -> comments(query, credential)
@@ -2723,7 +2726,7 @@ class QqDirectMusicClient(
         })
     }
 
-    private fun recentListening(credential: DirectCredential): JsonObject {
+    private fun recentListening(credential: DirectCredential, weeklyOnly: Boolean, limit: Int? = null): JsonObject {
         val data = cgi("music.musicasset.PlayRecentlyRead", "GetPlayRecentlyInfo", buildJsonObject {
             put("requestCnt", 500)
             put("type", 2)
@@ -2738,6 +2741,19 @@ class QqDirectMusicClient(
             val raw = row.firstLong("lastTime")
             val millis = if (raw > 10_000_000_000L) raw else raw * 1000L
             Triple(track, millis, row.firstLong("listenCnt", "playCount"))
+        }
+        if (!weeklyOnly) {
+            val maxSongs = (limit ?: RECENTLY_PLAYED_LIMIT).coerceIn(1, RECENTLY_PLAYED_LIMIT)
+            val recent = allRows
+                .sortedByDescending { it.second }
+                .distinctBy { row ->
+                    row.first.firstText("mid", "songmid", "id", "songid").ifBlank { row.first.toString() }
+                }
+                .take(maxSongs)
+                .map { it.first }
+            return wrapped(buildJsonObject {
+                put("songs", JsonArray(recent))
+            })
         }
         val weekly = allRows.filter { it.second >= cutoff }
         val selected = (weekly.ifEmpty { allRows }).take(100)

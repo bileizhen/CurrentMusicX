@@ -8,7 +8,6 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.library.*
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.data.song.Song
-import io.github.currencortex.music.data.qishui.mergeQishuiRecent
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.time.LocalDate
@@ -454,9 +453,9 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     private var task: Job? = null
     private var kugouUserPlaylistPage = 0
     private var kugouPagedOffset = 0
-    private val kind = route.split('/')[1]
+    private val kind = if (route == "qq/recently-played") "recent" else route.split('/')[1]
     val id = route.substringAfterLast('/').toLongOrNull() ?: 0
-    private val qqPlaylist = route in setOf("qq/foryou", "qq/likes", "qq/recent") || kind == "playlist" && route.startsWith("qq/")
+    private val qqPlaylist = route in setOf("qq/foryou", "qq/likes", "qq/recent", "qq/recently-played") || kind == "playlist" && route.startsWith("qq/")
     private val qqDaily = route == "qq/daily"
     private val qqChart = kind == "chart" && route.startsWith("qq/")
     private val qqMv = kind == "mv" && route.startsWith("qq/")
@@ -464,7 +463,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     private val qqLikedSongs = route == "qq/likes"
     private val kugouNative = route.startsWith("kugou/") && (
         kind in setOf("playlist", "user-playlist", "rank", "album", "mv") ||
-            route in setOf("kugou/daily", "kugou/new", "kugou/likes")
+            route in setOf("kugou/daily", "kugou/new", "kugou/likes", "kugou/recent")
         )
     private val kugouLikedSongs = route == "kugou/likes"
     private val qishuiNative = route.startsWith("qishui/") && (
@@ -563,6 +562,20 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         else if (playlist.source == "netease") container.neteaseLibrary.remove(id, song)
         else container.libraryRepository.remove(id, song)
     }
+    private val recentStore = when (route) {
+        "qq/recently-played" -> container.qqRecent
+        "kugou/recent" -> container.kugouRecent
+        "qishui/recent" -> container.qishuiRecent
+        else -> null
+    }
+    private fun recentOwner() = when (route) {
+        "qq/recently-played" -> container.qqMusic.state.value.uin
+        "kugou/recent" -> container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty()
+        "qishui/recent" -> container.qishui.state.value.userId
+        else -> ""
+    }
+    private val recentFeed = RecentPlaybackFeed()
+
     init {
         // LocalMusicScreen owns MediaStore scanning/permission state and uses the same
         // playlist renderer. Cloud account/library revisions must not trigger a lookup.
@@ -572,15 +585,15 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
             combine(container.accountRepository.state.map { it.account?.id }.distinctUntilChanged(),
                 container.musicSettings.state.map { it.server }.distinctUntilChanged(), container.libraryRepository.revision,
                 container.primaryLibrary.identity, container.neteaseLibrary.revision,
-                container.qqMusic.state.map { if (qqNative) it.revision else 0L }.distinctUntilChanged(),
+                container.qqMusic.state.map { if (qqNative) it.revision to it.uin else 0L to "" }.distinctUntilChanged(),
                 container.accountRepository.sessionRevision,
                 // Native heart changes update the row icons directly. They do not change
                 // a CurrentMusic playlist's membership, including during bulk imports.
                 container.neteaseSongActions.revision.map { if (kind == "playlist") 0L else it }.distinctUntilChanged()) { keys -> keys.toList() }
                 .combine(container.neteaseSessions.state.map { it.profile?.uid }.distinctUntilChanged()) { keys, uid -> keys + uid }
-                .combine(container.kugou.state.map { if (kugouNative) it.revision else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
+                .combine(container.kugou.state.map { if (kugouNative) it.revision to it.userId else 0L to 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .combine(container.kugou.playlistRevision.map { if (kugouNative) it else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
-                .combine(container.qishui.state.map { if (qishuiNative) it.revision else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
+                .combine(container.qishui.state.map { if (qishuiNative) it.revision to it.userId else 0L to "" }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .combine(container.qishui.playlistRevision.map { if (qishuiNative) it else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .collectLatest { keys ->
                     val nextIdentity = when {
@@ -594,8 +607,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                         kugouUserPlaylistPage = 0
                         kugouPagedOffset = 0
                         state.value = LibraryDetailState()
-                        qishuiRemoteRecent = emptyList()
-                        qishuiRecentOwner = null
+                        recentFeed.reset()
                     }
                     identity = nextIdentity
                     reload()
@@ -621,17 +633,17 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
             }
         }
     }
-    private var qishuiRemoteRecent = emptyList<Song>()
-    private var qishuiRecentOwner: String? = null
-
     init {
-        if (route == "qishui/recent") viewModelScope.launch {
-            container.qishuiRecent.revision.collect {
-                val account = container.qishui.state.value
-                val local = container.qishuiRecent.page(account.userId, limit = 200).songs
-                if (state.value.loaded && qishuiRecentOwner == account.userId) state.update { current ->
-                    current.copy(songs = mergeQishuiRecent(local, qishuiRemoteRecent))
-                } else if (task?.isActive != true && local.isNotEmpty()) reload()
+        recentStore?.let { store ->
+            viewModelScope.launch {
+                store.revision.collect {
+                    val owner = recentOwner()
+                    val local = store.loadSongs(owner)
+                    val merged = if (state.value.loaded) recentFeed.mergeIfCurrent(owner, local) else null
+                    if (merged != null) {
+                        state.update { it.copy(songs = merged, cover = merged.firstOrNull { song -> song.cover.isNotBlank() }?.cover.orEmpty()) }
+                    } else if (task?.isActive != true && local.isNotEmpty()) reload()
+                }
             }
         }
     }
@@ -651,7 +663,8 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
             refreshing = previous.loaded && !more, error = null, refreshError = null)
         var completedKugouUserPlaylistPage: Int? = null
         var completedKugouOffset: Int? = null
-        var completedQishuiRecent: List<Song>? = null
+        var completedRemoteRecent: List<Song>? = null
+        val expectedRecentOwner = recentOwner()
         task = viewModelScope.launch {
             when (val result = appResult {
                 when (kind) {
@@ -726,32 +739,46 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     "likes" -> container.primaryLibrary.likedPlaylist(force)?.let {
                         previous.copy(title = it.name, description = it.description, cover = it.cover, songs = it.songs, playlist = it)
                     } ?: throw ApiException(ErrorKind.NeteaseBindingRequired)
+                    "recent" if recentStore != null -> {
+                        if (expectedRecentOwner.isNotBlank()) {
+                            recentStore.mergeGuestInto(expectedRecentOwner)
+                        }
+                        val local = recentStore.loadSongs(expectedRecentOwner)
+                        val fallback = recentFeed.fallbackRemote(expectedRecentOwner)
+                        val remote = try {
+                            when {
+                                route == "qq/recently-played" && container.qqMusic.state.value.loggedIn ->
+                                    container.qqMusic.recentlyPlayed()
+                                route == "kugou/recent" && container.kugou.state.value.loggedIn ->
+                                    container.kugou.recentlyPlayed()
+                                route == "qishui/recent" && container.qishui.state.value.loggedIn ->
+                                    container.qishui.recent(limit = 100).songs
+                                else -> emptyList()
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            if (local.isEmpty() && fallback.isEmpty()) throw failure
+                            fallback
+                        }
+                        completedRemoteRecent = remote
+                        val description = when (route) {
+                            "kugou/recent" -> "最近播放过的酷狗歌曲"
+                            "qishui/recent" -> "汽水音乐最近听过的歌曲"
+                            else -> "按最近播放时间排序的 QQ 音乐"
+                        }
+                        previous.copy(title = "最近播放", description = description, more = false)
+                    }
                     "recent" if route == "qq/recent" -> {
                         val songs = if (container.qqMusic.state.value.loggedIn)
                             container.qqMusic.listeningRankPage().entries.map { it.song }
                         else emptyList()
                         val playlist = io.github.currencortex.music.data.library.Playlist(
-                            0L, "本周常听", "本周播放次数最多的歌曲", "", "qqmusic", 0, songs.size, songs,
+                            0L, "本周常听", "近 7 天按播放次数排序的 QQ 音乐", "", "qqmusic", 0, songs.size, songs,
                             nativeOwned = true, nativeLiked = true)
                         previous.copy(title = playlist.name, description = playlist.description,
                             cover = songs.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty(),
                             songs = songs, playlist = playlist)
-                    }
-                    "recent" if route == "qishui/recent" -> {
-                        val ownerId = container.qishui.state.value.userId
-                        val local = container.qishuiRecent.page(ownerId, limit = 200).songs
-                        val remote = if (!container.qishui.state.value.loggedIn) emptyList() else try {
-                            container.qishui.recent(limit = 100).songs
-                        } catch (cancelled: CancellationException) { throw cancelled }
-                        catch (failure: Exception) {
-                            if (local.isEmpty() && qishuiRemoteRecent.isEmpty()) throw failure
-                            qishuiRemoteRecent
-                        }
-                        completedQishuiRecent = remote
-                        val songs = mergeQishuiRecent(local, remote)
-                        previous.copy(title = "最近播放", description = "汽水音乐最近听过的歌曲",
-                            cover = songs.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty(),
-                            songs = songs, more = false)
                     }
                     "explore" if route == "qishui/explore" -> {
                         val fetched = container.qishui.personalFm(queue = "explore", first = !more, limit = 100)
@@ -914,14 +941,15 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     if (expectedQishuiIdentity != null && expectedQishuiIdentity != container.qishui.audioIdentity) return@launch
                     completedKugouUserPlaylistPage?.let { kugouUserPlaylistPage = it }
                     completedKugouOffset?.let { kugouPagedOffset = it }
-                    completedQishuiRecent?.let { remote ->
-                        qishuiRemoteRecent = remote
-                        qishuiRecentOwner = container.qishui.state.value.userId
-                    }
-                    val refreshed = completedQishuiRecent?.let {
-                        val local = container.qishuiRecent.page(container.qishui.state.value.userId, limit = 200).songs
-                        merged.copy(songs = mergeQishuiRecent(local, it))
-                    } ?: merged
+                    val refreshed = if (recentStore != null && completedRemoteRecent != null) {
+                        if (recentOwner() != expectedRecentOwner) return@launch
+                        val songs = recentFeed.commit(
+                            expectedRecentOwner,
+                            recentStore.loadSongs(expectedRecentOwner),
+                            completedRemoteRecent.orEmpty(),
+                        )
+                        merged.copy(songs = songs, cover = songs.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty())
+                    } else merged
                     state.value = refreshed.copy(loading = false, loaded = true, refreshing = false, error = null, refreshError = null)
                 }
                 is AppResult.Failure -> {
