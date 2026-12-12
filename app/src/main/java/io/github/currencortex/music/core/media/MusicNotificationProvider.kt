@@ -503,7 +503,7 @@ internal class MusicNotificationProvider(
     private class PendingArtworkCallback(
         private val artworkKey: ArtworkKey,
         private val onLoaded: (Bitmap) -> Unit,
-    ) : FutureCallback<Bitmap> {
+    ) : FutureCallback<Bitmap?> {
         private var discarded = false
         fun discard() { discarded = true }
         override fun onSuccess(result: Bitmap?) {

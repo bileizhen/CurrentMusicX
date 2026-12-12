@@ -217,6 +217,9 @@ dependencies {
     implementation("androidx.media3:media3-transformer:1.11.1")
     implementation("androidx.media3:media3-effect:1.11.1")
     implementation("androidx.media3:media3-inspector-frame:1.11.1")
+    // Resolves CVE-2026-102554 (GHSA-xxph-c9ww-hj94) and CVE-2026-118042 (GHSA-v5x9-67m3-7m56)
+    // in the Guava 33.3.1-android transitive dependency pulled by media3-common.
+    implementation("com.google.guava:guava:33.8.0-android")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     implementation("androidx.core:core-ktx:1.17.0")
