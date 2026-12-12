@@ -84,6 +84,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
     private var generation = 0L
     private val startTokens = RoamingStartToken()
     private var job: Job? = null
+    private var pendingStart: Job? = null
     private var catalogJob: Job? = null
     private var directJob: Job? = null
     private var station: String? = null
@@ -155,7 +156,17 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         directJob?.cancel()
         directJob = null
         startTokens.invalidate()
-        if (!state.value.active) state.update { it.copy(loading = false) }
+        val pending = pendingStart
+        pendingStart = null
+        // The canceled start still owns `loading`. Left set, it stops the active station's queue collector
+        // and boundary handler from refilling, so playback would end when the queue ran out.
+        if (pending?.isActive == true || !state.value.active) releaseLoading()
+    }
+
+    /** Gives the active station its `loading` slot back and resumes a boundary that waited through a start. */
+    private fun releaseLoading() {
+        state.update { it.copy(loading = false) }
+        if (state.value.active && state.value.waiting && ownsRadio(player.queue.state.value.radioSession)) refill()
     }
 
     /** Starts the remembered (or explicitly requested) choice directly without opening the picker first. */
@@ -228,7 +239,8 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 if (!startTokens.isCurrent(token) || epoch != generation || revision != sessions.snapshot.revision || source != sourceIdentity.value ||
                     player.state.value.mode != PlayerMode.LOCAL || commands != player.commandRevision ||
                     player.queue.state.value.copy(positionMs = previousQueue.positionMs) != previousQueue) {
-                    if (epoch == generation) state.update { it.copy(loading = false) }
+                    // An invalidated start already handed `loading` back, so only clear it for a genuinely failed attempt.
+                    if (epoch == generation && startTokens.isCurrent(token)) releaseLoading()
                     return@launch
                 }
                 if (songs.isEmpty()) { failedChoice = choice; state.update { it.copy(loading = false, error = "这个模式暂时没有可播放的推荐，试试其他模式") }; return@launch }
@@ -237,6 +249,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
                 val session = UUID.randomUUID().toString()
                 waitingRevision = null
                 station = session; seen.clear(); seen.addAll(songs.map { it.id })
+                pendingStart = null
                 val updatedSettings = state.value.settings.copy(selection = choice.key, remembered = true)
                 state.update { it.copy(choice = choice, active = true, loading = false, waiting = false,
                     shortcut = it.shortcut?.takeUnless { target -> target === requestedAtStart },
@@ -250,6 +263,7 @@ class PersonalRoamingController(private val repository: RoamingRepository,
             }
         }
         job = started
+        pendingStart = started
         return started
     }
     private fun refill() {
@@ -305,7 +319,8 @@ class PersonalRoamingController(private val repository: RoamingRepository,
         scope.launch { preferences.save(uid, settings) }
     }
     fun stop(restore: Boolean = state.value.settings.restoreQueue) {
-        ++generation; directJob?.cancel(); directJob = null; job?.cancel(); job = null; waitingRevision = null; failedChoice = null
+        ++generation; directJob?.cancel(); directJob = null; job?.cancel(); job = null; pendingStart = null
+        waitingRevision = null; failedChoice = null
         val owned = station != null && player.queue.state.value.radioSession == station && player.state.value.mode == PlayerMode.LOCAL
         station = null
         state.update { it.copy(active = false, loading = false, waiting = false) }
