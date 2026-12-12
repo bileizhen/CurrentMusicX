@@ -20,7 +20,11 @@ class RoamingPreferences(private val store: DataStore<Preferences>) {
             selection = savedChoice ?: "DEFAULT",
             preload = p[booleanPreferencesKey(key(uid, "preload"))] ?: true,
             restoreQueue = p[booleanPreferencesKey(key(uid, "restore"))] ?: true,
-            remembered = p[booleanPreferencesKey(key(uid, "remembered"))] ?: (savedChoice != null),
+            // A persisted "DEFAULT" is not evidence of a choice: updateSettings also writes the
+            // current selection, so someone who only toggled preload/queue restore has it too.
+            // Any other persisted key can only come from a completed start.
+            remembered = p[booleanPreferencesKey(key(uid, "remembered"))]
+                ?: (savedChoice != null && savedChoice != "DEFAULT"),
             directPlay = p[booleanPreferencesKey(key(uid, "direct_play"))] ?: true,
         )
     }

@@ -69,8 +69,7 @@ class RoamingNavigationTest {
     }
 
     @Test
-    fun recognizesAllRoamingEntryRoutes() {
-        assertTrue(isRoamingEntryRoute("lib/roaming"))
+    fun recognizesAllRoamingEntryRoutes() {        assertTrue(isRoamingEntryRoute("lib/roaming"))
         assertTrue(isRoamingEntryRoute("qq/roaming"))
         assertTrue(isRoamingEntryRoute("kugou/roaming"))
         assertTrue(isRoamingEntryRoute("qishui/roaming"))
@@ -80,5 +79,24 @@ class RoamingNavigationTest {
         assertFalse(isRoamingEntryRoute("lib/daily"))
         assertFalse(isRoamingEntryRoute("qq/daily"))
         assertFalse(isRoamingEntryRoute("kugou/daily"))
+    }
+
+    @Test
+    fun onlyTheNewestStartMayApply() {
+        val tokens = RoamingStartToken()
+        val first = tokens.begin()
+        val second = tokens.begin()
+        assertFalse(tokens.isCurrent(first))
+        assertTrue(tokens.isCurrent(second))
+    }
+
+    @Test
+    fun anotherEntryInvalidatesAnOutstandingFetch() {
+        val tokens = RoamingStartToken()
+        val pending = tokens.begin()
+        tokens.invalidate()
+        assertFalse(tokens.isCurrent(pending))
+        val next = tokens.begin()
+        assertTrue(tokens.isCurrent(next))
     }
 }
