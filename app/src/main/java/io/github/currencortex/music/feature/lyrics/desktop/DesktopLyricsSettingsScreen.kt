@@ -121,7 +121,7 @@ import kotlinx.coroutines.launch
             item("style") { SettingsSection("显示样式") {
                 SettingsOptionsRow("动画效果", options.effect.label, DesktopEffect.entries.map { mode ->
                     SettingsOption("desktop_effect_${mode.name}", mode.label, options.effect == mode,
-                        summary = if (mode == DesktopEffect.PRECISE) "轻柔切换 · 细腻辉光" else "延音辉光 · 上提归位",
+                        summary = if (mode == DesktopEffect.PRECISE) "轻柔切换 · 无辉光" else "延音辉光 · 上提归位",
                         onSelect = { edit { it.copy(effect = mode) } })
                 }, Modifier.testTag("desktop_effect"))
                 SettingsDivider()
@@ -141,28 +141,30 @@ import kotlinx.coroutines.launch
                 if (options.enabled && status.alpha > 0 && options.displayOpacity > status.alpha + .005f)
                     SettingsHint("触摸穿透时，实际不透明度上限为 ${(status.alpha * 100).roundToInt()}%。")
             } }
-            item("glow") { SettingsSection("辉光") {
-                SettingsSwitch("歌词辉光", options.glowEnabled, { value -> edit { it.copy(glowEnabled = value) } },
-                    Modifier.testTag("desktop_glow_enabled"), summary = "整句柔光，逐字延音与强调处增强")
-                AnimatedVisibility(options.glowEnabled) { Column {
-                    SettingsDivider()
-                    SettingsPreference("调节辉光", "强度 ${(glowStrength * 100).roundToInt()}% · 范围 ${(glowSpread * 100).roundToInt()}%",
-                        Modifier.testTag("desktop_glow_details").semantics { stateDescription = if (glowOpen) "已展开" else "已收起" },
-                        onClick = { glowOpen = !glowOpen }, trailing = {
-                            Icon(MusicIcons.Forward, null, Modifier.size(18.dp).rotate(glowArrow))
-                        })
-                    AnimatedVisibility(glowOpen) { Column {
-                        DesktopSlider("强度", "${(glowStrength * 100).roundToInt()}%", glowStrength, 0f..2f, "desktop_glow_strength",
-                            { glowStrength = (it * 100).roundToInt() / 100f }, { saveGlowStrength(glowStrength) },
-                            { value -> glowStrength = value; saveGlowStrength(value) })
-                        DesktopSlider("范围", "${(glowSpread * 100).roundToInt()}%", glowSpread, .5f..2f, "desktop_glow_spread",
-                            { glowSpread = (it * 10).roundToInt() / 10f }, { saveGlowSpread(glowSpread) },
-                            { value -> glowSpread = (value * 10).roundToInt() / 10f; saveGlowSpread(glowSpread) })
-                        DesktopLyricsColorControl("辉光颜色", options.glowColor, "desktop_glow_color",
-                            defaultColor = DESKTOP_DEFAULT_GLOW_COLOR) { value -> edit { it.copy(glowColor = value) } }
+            if (options.effect == DesktopEffect.STAGE) {
+                item("glow") { SettingsSection("辉光") {
+                    SettingsSwitch("歌词辉光", options.glowEnabled, { value -> edit { it.copy(glowEnabled = value) } },
+                        Modifier.testTag("desktop_glow_enabled"), summary = "整句柔光，逐字延音与强调处增强")
+                    AnimatedVisibility(options.glowEnabled) { Column {
+                        SettingsDivider()
+                        SettingsPreference("调节辉光", "强度 ${(glowStrength * 100).roundToInt()}% · 范围 ${(glowSpread * 100).roundToInt()}%",
+                            Modifier.testTag("desktop_glow_details").semantics { stateDescription = if (glowOpen) "已展开" else "已收起" },
+                            onClick = { glowOpen = !glowOpen }, trailing = {
+                                Icon(MusicIcons.Forward, null, Modifier.size(18.dp).rotate(glowArrow))
+                            })
+                        AnimatedVisibility(glowOpen) { Column {
+                            DesktopSlider("强度", "${(glowStrength * 100).roundToInt()}%", glowStrength, 0f..2f, "desktop_glow_strength",
+                                { glowStrength = (it * 100).roundToInt() / 100f }, { saveGlowStrength(glowStrength) },
+                                { value -> glowStrength = value; saveGlowStrength(value) })
+                            DesktopSlider("范围", "${(glowSpread * 100).roundToInt()}%", glowSpread, .5f..2f, "desktop_glow_spread",
+                                { glowSpread = (it * 10).roundToInt() / 10f }, { saveGlowSpread(glowSpread) },
+                                { value -> glowSpread = (value * 10).roundToInt() / 10f; saveGlowSpread(glowSpread) })
+                            DesktopLyricsColorControl("辉光颜色", options.glowColor, "desktop_glow_color",
+                                defaultColor = DESKTOP_DEFAULT_GLOW_COLOR) { value -> edit { it.copy(glowColor = value) } }
+                        } }
                     } }
                 } }
-            } }
+            }
             item("window") { SettingsSection("窗口位置") {
                 DesktopSlider("高度", "${(islandHeight * 100).roundToInt()}%", islandHeight, 0f..1f, "desktop_island_height",
                     { islandHeight = it }, { saveIslandHeight(islandHeight) }, { value -> islandHeight = value; saveIslandHeight(value) },

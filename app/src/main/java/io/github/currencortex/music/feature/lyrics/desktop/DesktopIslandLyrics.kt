@@ -22,8 +22,9 @@ import io.github.currencortex.music.feature.lyrics.ui.*
     val font = options.displayFontSize
     val padding = desktopEffectPadding()
     val stage = options.effect == DesktopEffect.STAGE
+    val glowActive = desktopLyricsGlowActive(options)
     val color = Color(options.textColor.toInt())
-    val opacity = remember(stage, options.glowStrength) { mutableFloatStateOf(options.glowStrength * if (stage) 1f else .5f) }
+    val opacity = remember(options.glowStrength) { mutableFloatStateOf(options.glowStrength) }
     val base = remember(stage) { mutableFloatStateOf(if (stage) .35f else .55f) }
     val style = TextStyle(fontFamily = currentLyricsFontFamily(), fontWeight = FontWeight.Medium,
         fontSynthesis = lyricsFontSynthesis(FontWeight.Medium), fontSize = font.sp,
@@ -38,11 +39,11 @@ import io.github.currencortex.music.feature.lyrics.ui.*
             KaraokeText(line, position, animateWords = line.words.isNotEmpty(), modifier = Modifier.fillMaxWidth(),
                 fontSize = font, fontWeight = FontWeight.Medium, reservedFontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center, singleLine = true, effectPadding = padding, prepareDrawResources = true,
-                forceLineAnimation = false, glow = motion && options.glowEnabled && options.glowStrength > 0f,
+                forceLineAnimation = false, glow = motion && glowActive,
                 wordLift = motion && stage, wordLiftReturns = stage, accurateWordLift = true, glowOpacity = opacity, baseOpacity = base,
                 color = color, glowColor = Color(options.glowColor.toInt()),
                 glowRadiusScale = desktopGlowSpread(options.glowSpread),
-                untimedLineGlow = options.glowEnabled && options.glowStrength > 0f)
+                untimedLineGlow = glowActive)
         }
         if (options.translation && !line.translation.isNullOrBlank()) {
             val translation = remember(line.translation) { islandSingleLine(line.translation) }
