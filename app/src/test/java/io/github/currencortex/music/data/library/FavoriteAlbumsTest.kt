@@ -99,7 +99,7 @@ class FavoriteAlbumsTest {
         val albums = FavoriteAlbums(storage)
         val first = Song(1, "First", album = " The   Album ", artists = "Artist",
             musicSource = MusicSource.QISHUI, qishui = QishuiTrackRef("one"))
-        val second = first.copy(id = 2, name = "Second", album = "the album", artists = "Guest",
+        val second = first.copy(id = 2, name = "Second", album = "the album", artists = "  ARTIST ",
             qishui = QishuiTrackRef("two"))
         val known = second.copy(qishui = QishuiTrackRef("two", albumId = "42"))
         val fallback = requireNotNull(first.favoriteAlbum())
@@ -107,9 +107,13 @@ class FavoriteAlbumsTest {
         val canonical = requireNotNull(known.favoriteAlbum())
 
         assertEquals(fallback.key, second.favoriteAlbum()?.key)
-        storage.edit { it[stringPreferencesKey("library.favoriteAlbums")] = ApiJson.encodeToString(listOf(legacy)) }
+        val preference = stringPreferencesKey("library.favoriteAlbums")
+        storage.edit { it[preference] = ApiJson.encodeToString(listOf(legacy)) }
         albums.save(canonical)
-        assertEquals(canonical.copy(tracks = listOf(first, known)), albums.items.first().single())
+        val migrated = canonical.copy(tracks = listOf(first, known))
+        assertEquals(migrated, albums.items.first().single())
+        assertEquals(listOf(canonical.key),
+            ApiJson.decodeFromString<List<FavoriteAlbum>>(requireNotNull(storage.data.first()[preference])).map { it.key })
 
         albums.remove(canonical)
         albums.save(canonical)
@@ -122,7 +126,7 @@ class FavoriteAlbumsTest {
             folder.root.resolve("favorite.preferences_pb")
         })
         val first = FavoriteAlbum(MusicSource.QISHUI, "42", "Same title", "Artist One", "")
-        val second = first.copy(id = "43", artist = "Artist Two")
+        val second = first.copy(id = "43")
         val fallback = first.copy(id = "title-hash")
 
         albums.save(first)
@@ -130,5 +134,56 @@ class FavoriteAlbumsTest {
         albums.save(fallback)
 
         assertEquals(listOf(fallback, second, first), albums.items.first())
+    }
+
+    @Test fun removingSameTitleFallbackLeavesTheOtherArtistsAlbumInEitherSaveOrder() = runTest {
+        val albums = FavoriteAlbums(PreferenceDataStoreFactory.create(scope = backgroundScope) {
+            folder.root.resolve("favorite.preferences_pb")
+        })
+        val original = Song(1, "Original", album = "精选", artists = "Artist One", musicSource = MusicSource.QISHUI,
+            qishui = QishuiTrackRef("one", albumId = "42"))
+        val cover = original.copy(id = 2, name = "Cover", artists = "Artist Two", qishui = QishuiTrackRef("two"))
+        val known = requireNotNull(original.favoriteAlbum())
+        val fallback = requireNotNull(cover.favoriteAlbum())
+
+        for ((first, second) in listOf(known to fallback, fallback to known)) {
+            albums.save(first)
+            albums.save(second)
+            assertEquals(setOf(known, fallback), albums.items.first().toSet())
+            albums.remove(fallback)
+            assertEquals(listOf(known), albums.items.first())
+            albums.remove(known)
+        }
+    }
+
+    @Test fun sameTitleFallbacksHaveSeparateKeysWhenCreditsDiffer() {
+        val first = Song(1, "First", album = "精选", artists = "Artist A", musicSource = MusicSource.QISHUI,
+            qishui = QishuiTrackRef("one"))
+        val second = first.copy(id = 2, name = "Second", artists = "Artist B", qishui = QishuiTrackRef("two"))
+        val firstAlbum = requireNotNull(first.favoriteAlbum())
+        val secondAlbum = requireNotNull(second.favoriteAlbum())
+        assertEquals(2, setOf(firstAlbum.key, secondAlbum.key).size)
+        assertEquals(emptyList<FavoriteAlbum>(), listOf(firstAlbum).matchingEntries(secondAlbum))
+    }
+
+    @Test fun sameTrackCanUpgradeToAnAlbumIdWhenArtistMetadataChanges() {
+        val song = Song(1, "Song", album = "精选", artists = "汽水音乐", musicSource = MusicSource.QISHUI,
+            qishui = QishuiTrackRef("one"))
+        val fallback = requireNotNull(song.favoriteAlbum())
+        val known = requireNotNull(song.copy(artists = "Artist One",
+            qishui = QishuiTrackRef("one", albumId = "42")).favoriteAlbum())
+        val other = requireNotNull(song.copy(id = 2, qishui = QishuiTrackRef("two")).favoriteAlbum())
+
+        assertEquals(listOf(fallback), listOf(fallback, other).matchingEntries(known))
+    }
+
+    @Test fun oldTitleOnlyEntryWithMixedCreditsIsNotAutomaticallyMerged() {
+        val one = Song(1, "One", album = "精选", artists = "Artist One", musicSource = MusicSource.QISHUI,
+            qishui = QishuiTrackRef("one"))
+        val two = one.copy(id = 2, name = "Two", artists = "Artist Two", qishui = QishuiTrackRef("two"))
+        val legacy = requireNotNull(one.favoriteAlbum()).copy(id = "old-title-hash", tracks = listOf(one, two))
+        val known = requireNotNull(one.copy(qishui = QishuiTrackRef("one", albumId = "42")).favoriteAlbum())
+
+        assertEquals(emptyList<FavoriteAlbum>(), listOf(legacy).matchingEntries(known))
     }
 }

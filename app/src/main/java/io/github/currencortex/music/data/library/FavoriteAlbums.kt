@@ -40,10 +40,8 @@ internal fun Song.favoriteAlbum(): FavoriteAlbum? {
         MusicSource.QQ_MUSIC -> qqMusic?.albumMid?.takeIf { it.isNotBlank() && it != "0" }
         MusicSource.KUGOU -> kugou?.albumId?.takeIf { it.isNotBlank() && it != "0" }
         MusicSource.QISHUI -> qishui?.let { ref ->
-            ref.albumId.ifBlank {
-                MessageDigest.getInstance("SHA-256").digest(album.normalizedAlbumTitle().toByteArray(Charsets.UTF_8))
-                    .joinToString("") { "%02x".format(it.toInt() and 255) }
-            }
+            ref.albumId.takeIf(QishuiProtocol.MEDIA_ID::matches)?.takeUnless { it == "0" }
+                ?: qishuiFallbackAlbumId(album, artists, ref.id)
         }
         else -> null
     } ?: return null
@@ -62,21 +60,47 @@ internal fun favoriteAlbumFromRoute(route: String, title: String, artist: String
     return FavoriteAlbum(source, id, title, artist, cover)
 }
 
-private val albumTitleWhitespace = Regex("\\s+")
-private fun String.normalizedAlbumTitle(): String = trim().replace(albumTitleWhitespace, " ").lowercase(Locale.ROOT)
+private val albumWhitespace = Regex("\\s+")
+private val artistSeparators = Regex("[,，、]|\\s+/\\s+")
 
-private fun FavoriteAlbum.hasQishuiAlbumId(): Boolean = QishuiProtocol.MEDIA_ID.matches(id)
+private fun String.normalizedAlbumText(): String = trim().replace(albumWhitespace, " ").lowercase(Locale.ROOT)
+
+private fun String.normalizedQishuiArtists(): String = split(artistSeparators)
+    .map(String::normalizedAlbumText)
+    .filter { it.isNotEmpty() && it != "汽水音乐" }
+    .distinct().sorted().joinToString("\u0000")
+
+private fun qishuiFallbackAlbumId(title: String, artists: String, trackId: String): String {
+    val credit = artists.normalizedQishuiArtists()
+    val evidence = if (credit.isEmpty()) "track\u0000$trackId" else "artists\u0000$credit"
+    val identity = "${title.normalizedAlbumText()}\u0000$evidence"
+    return MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 255) }
+}
+
+private fun FavoriteAlbum.hasQishuiAlbumId(): Boolean = id != "0" && QishuiProtocol.MEDIA_ID.matches(id)
 
 internal fun List<FavoriteAlbum>.matchingEntries(album: FavoriteAlbum): List<FavoriteAlbum> {
     val exact = filter { it.key == album.key }
     if (album.source != MusicSource.QISHUI) return exact
 
-    val title = album.title.normalizedAlbumTitle()
-    val sameTitle = filter { it.source == MusicSource.QISHUI && it.title.normalizedAlbumTitle() == title }
-    val knownIds = (sameTitle + album).filter { it.hasQishuiAlbumId() }.map { it.id }.toSet()
-    // Different explicit IDs can share a title. Keep the fallback separate when the title is ambiguous.
+    val title = album.title.normalizedAlbumText()
+    val credit = album.artist.normalizedQishuiArtists()
+    val trackIds = album.tracks.mapNotNull { it.qishui?.id }.toSet()
+    val compatible = filter { candidate ->
+        if (candidate.source != MusicSource.QISHUI || candidate.title.normalizedAlbumText() != title) return@filter false
+        val candidateCredit = candidate.artist.normalizedQishuiArtists()
+        // A title-only entry may already contain tracks from different albums.
+        if (!candidate.hasQishuiAlbumId() && candidate.tracks.any {
+                val trackCredit = it.artists.normalizedQishuiArtists()
+                trackCredit.isNotEmpty() && trackCredit != candidateCredit
+            }) return@filter false
+        (credit.isNotEmpty() && credit == candidateCredit) || candidate.tracks.any { it.qishui?.id in trackIds }
+    }
+    val knownIds = (compatible + album).filter { it.hasQishuiAlbumId() }.map { it.id }.toSet()
+    // Keep a fallback separate when its metadata matches multiple explicit album IDs.
     if (knownIds.size > 1) return exact
-    return (exact + sameTitle).distinctBy(FavoriteAlbum::key)
+    return (exact + compatible).distinctBy(FavoriteAlbum::key)
 }
 
 internal class FavoriteAlbums(private val storage: DataStore<Preferences>) {
