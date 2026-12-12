@@ -76,7 +76,7 @@ import androidx.compose.ui.graphics.Color
                     listenTogether = playback.listenTogether,
                     backgroundEffect = if (playback.song != null) rememberDesktopIslandGlow(
                         playback.song?.cover.orEmpty(), songKey, playback.playing, container.dockAudioLevel, motion,
-                        playbackRate = playback.playbackSpeed) else Modifier,
+                        active = desktopIslandBackgroundGlowActive(options), playbackRate = playback.playbackSpeed) else Modifier,
                     onCoverTap = { if (playback.song != null && playback.canControlPlayback) container.playerController.toggle() }) {
                     DesktopIslandDisplay(fpsMode, motion, lyrics = {
                         if (line != null) {
