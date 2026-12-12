@@ -731,6 +731,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name),
         initialCatalog = io.github.currencortex.music.data.roaming.QishuiRoamingRepository.initialCatalog,
         followOwnerInsteadOfTicket = true)
+    /** Abandons roaming starts that have not touched the player yet so the newest entry owns the next queue. */
+    fun cancelPendingRoamingStarts() {
+        roamingStations.forEach { it.cancelPendingDirect() }
+    }
+    private val roamingStations =
+        listOf(personalRoaming, qqMusicPersonalRoaming, kugouPersonalRoaming, qishuiPersonalRoaming)
     val activePersonalRoaming
         get() = when {
             musicSettings.state.value.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QISHUI ->
@@ -756,16 +762,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val activePersonalRoamingIsKugou: Boolean get() = activePersonalRoaming === kugouPersonalRoaming
     val activePersonalRoamingIsQishui: Boolean get() = activePersonalRoaming === qishuiPersonalRoaming
     init {
-        val stations = listOf(personalRoaming, qqMusicPersonalRoaming, kugouPersonalRoaming, qishuiPersonalRoaming)
-        stations.forEach { controller ->
+        roamingStations.forEach { controller ->
             controller.inheritedRadioQueue = { session ->
-                stations.firstOrNull { it.ownsRadio(session) }?.queueBeforeRadio(session)
+                roamingStations.firstOrNull { it.ownsRadio(session) }?.queueBeforeRadio(session)
             }
         }
         // One shared dispatcher: all stations publish boundaries on the same player.
         playerController.onRadioBoundary = {
             val session = playbackQueue.state.value.radioSession
-            val owner = stations.firstOrNull { it.ownsRadio(session) }
+            val owner = roamingStations.firstOrNull { it.ownsRadio(session) }
             owner?.awaitNext()
         }
     }
