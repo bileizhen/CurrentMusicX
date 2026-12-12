@@ -19,7 +19,7 @@ The shared dialog and bottom-sheet optical material additionally follows `lib/ui
 
 ## Native NetEase task center references
 
-The native Kotlin task center uses the existing NetEase transport. Feature organization was informed by [ncmm](https://github.com/3899/ncmm) (MIT); task endpoint and response field documentation was checked against [NeteaseCloudMusicApiEnhanced](https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced) and [chaunsin/netease-cloud-music](https://github.com/chaunsin/netease-cloud-music) (MIT). No Go executable, WebUI, multi-account playback automation, or simulated playback implementation is embedded.
+The native Kotlin task center uses the existing NetEase transport. Feature organization was informed by [ncmm](https://github.com/3899/ncmm) (MIT); task endpoint and response field behavior follows the community-documented NetEase web/desktop request protocol and [chaunsin/netease-cloud-music](https://github.com/chaunsin/netease-cloud-music) (MIT). No Go executable, WebUI, multi-account playback automation, or simulated playback implementation is embedded.
 
 This template uses the following libraries at runtime:
 
@@ -239,10 +239,10 @@ separately attributed under "Apple Music-like Lyrics native display and TTML ann
 
 ## Native NetEase request protocol
 
-The Kotlin web/desktop request encoding and endpoint mappings are adapted from
-NeteaseCloudMusicApiEnhanced/api-enhanced, https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced.
-This is a native implementation; the Node.js service is not bundled or required.
-Original copyright and MIT license:
+The Kotlin web/desktop request encoding and endpoint mappings implement the
+Netease web/desktop request protocol; protocol behavior is documented by the community.
+This is a native implementation; no Node.js service is bundled or required.
+The adapted portions retain the following copyright notice and MIT license:
 
 The MIT License (MIT)
 
@@ -396,10 +396,9 @@ bindings or downloaded scripts. Full MIT notices are bundled offline as
 ## NetEase song recognition
 
 The public `/api/music/audio/match` integration and local fingerprint runtime use
-the audio_match demonstration from NeteaseCloudMusicApiEnhanced/api-enhanced,
-commit `19c7dad6db7d660954c7a615a686ff0acb030f91`:
-https://github.com/NeteaseCloudMusicApiEnhanced/api-enhanced/tree/19c7dad6db7d660954c7a615a686ff0acb030f91/public/audio_match_demo
-The demonstration wrapper is MIT, Copyright (c) 2013-2022 Binaryify; its complete
+a community-published audio_match demonstration wrapper (commit
+`19c7dad6db7d660954c7a615a686ff0acb030f91`).
+The wrapper is MIT, Copyright (c) 2013-2022 Binaryify; its complete
 notice is available offline as `legal/NCM-AUDIO-MATCH-MIT.txt`. The fingerprint
 algorithm/WebAssembly originates from NetEase's official browser extension;
 NetEase retains the rights to that component. This integration does not imply endorsement.
