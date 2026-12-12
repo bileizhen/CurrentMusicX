@@ -220,7 +220,7 @@ dependencies {
     // Resolves CVE-2026-102554 (GHSA-xxph-c9ww-hj94) and CVE-2026-118042 (GHSA-v5x9-67m3-7m56)
     // in the Guava 33.3.1-android transitive dependency pulled by media3-common.
     implementation("com.google.guava:guava:33.8.0-android")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.activity:activity-compose:1.12.1")
@@ -251,7 +251,7 @@ dependencies {
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     implementation("net.jthink:jaudiotagger:3.0.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.1")
     implementation("org.eclipse.paho:org.eclipse.paho.mqttv5.client:1.2.5")
