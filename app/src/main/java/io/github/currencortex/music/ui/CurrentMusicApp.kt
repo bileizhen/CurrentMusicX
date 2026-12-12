@@ -382,8 +382,15 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         var playerEffectsPresented by remember { mutableStateOf(false) }
         val linkedPostViews: LinkedPostViewModels = viewModel()
         var directRoamingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-        fun navigateBack() {
+        // A direct start returns from openRoamingEntry as soon as the controller launches its fetch,
+        // so cancelling the navigation coroutine alone leaves that fetch able to start playback later.
+        fun cancelPendingRoamingStart() {
             directRoamingJob?.cancel()
+            directRoamingJob = null
+            container.cancelPendingRoamingStarts()
+        }
+        fun navigateBack() {
+            cancelPendingRoamingStart()
             if (roomDialogOpen || playerDialogOpen || miniQueueOpen || songMenu != null) return
             if (backStack.size > 1) {
                 val route = backStack.last()
@@ -395,7 +402,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             }
         }
         fun navigateTo(route: Int, fromRoaming: Boolean = false) {
-            if (!fromRoaming) directRoamingJob?.cancel()
+            if (!fromRoaming) cancelPendingRoamingStart()
             if (backStack.last() == route.toString()) return
             if (route == PLAYER) {
                 if (playerExpansion.value <= .0001f) {
@@ -422,7 +429,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 searchFocusManager.clearFocus()
                 searchKeyboard?.hide()
             }
-            directRoamingJob?.cancel()
+            cancelPendingRoamingStart()
             if (io.github.currencortex.music.feature.roaming.isRoamingEntryRoute(route)) {
                 directRoamingJob = scope.launch {
                     io.github.currencortex.music.feature.roaming.openRoamingEntry(
@@ -507,7 +514,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             try {
                 when (val target = webLinkResolver.resolve(request.url)) {
                     io.github.currencortex.music.core.links.MusicWebLink.Home -> {
-                        directRoamingJob?.cancel()
+                        cancelPendingRoamingStart()
                         playerSheetMotion = PlayerSheetMotion.NONE
                         backStack = listOf(ROOT.toString())
                         selected = HOME_TAB
@@ -597,7 +604,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val icons = listOf(Icons.Default.Home, Icons.Default.Star, Icons.Default.Person, Icons.Default.Settings)
         fun selectTab(index: Int) {
             if (selected == index) return
-            directRoamingJob?.cancel()
+            cancelPendingRoamingStart()
             when {
                 selected == HOME_TAB && index == ME_TAB && account.account != null -> avatarFlight.beginFromHome()
                 selected == ME_TAB && index == HOME_TAB && account.account != null -> avatarFlight.beginFromProfile()
