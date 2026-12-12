@@ -89,6 +89,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }) {
         SettingsSwitch("提前补充推荐", state.settings.preload,
             { station.updateSettings(state.settings.copy(preload = it)) }, Modifier.testTag("roaming_preload"))
+        SettingsSwitch("记住上次风格并直接播放", state.settings.directPlay,
+            { station.updateSettings(state.settings.copy(directPlay = it)) }, Modifier.testTag("roaming_direct_play"))
+        Text(if (state.settings.directPlay) "再次点击推荐或漫游入口时，直接按上次选择播放；可在播放器顶部或菜单中切换风格。"
+            else "每次打开推荐或漫游入口时，先选择模式或风格。",
+            fontSize = 12.sp, color = colors.labelSecondaryVariant)
         SettingsSwitch("结束时恢复原队列", state.settings.restoreQueue,
             { station.updateSettings(state.settings.copy(restoreQueue = it)) }, Modifier.testTag("roaming_restore_queue"))
         Text(if (state.settings.restoreQueue) "结束后恢复之前的队列与进度，保持暂停。" else "结束后保留当前歌曲与队列。",
