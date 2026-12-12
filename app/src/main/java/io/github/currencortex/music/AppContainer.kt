@@ -720,8 +720,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         io.github.currencortex.music.feature.roaming.KugouRoamingSessionStore(kugou.state), playerController,
         io.github.currencortex.music.data.roaming.RoamingPreferences(settingsStore), playerScope,
         musicSettings.state.map { it.musicPlatform.name }.distinctUntilChanged()
-            .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name),
-        initialCatalog = io.github.currencortex.music.data.kugou.KugouParsing.defaultRoamingCatalog())
+            .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name))
     val qishuiPersonalRoaming = io.github.currencortex.music.feature.roaming.PersonalRoamingController(
         io.github.currencortex.music.data.roaming.QishuiRoamingRepository(qishui),
         io.github.currencortex.music.feature.roaming.QishuiRoamingSessionStore(qishui.state), playerController,

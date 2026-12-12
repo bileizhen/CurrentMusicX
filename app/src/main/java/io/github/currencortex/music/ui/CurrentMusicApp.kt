@@ -410,30 +410,25 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             if (route == SEARCH) { searchSheet.source = searchBounds; searchFocus = true }
             backStack = backStack + route.toString()
         }
-        val scope = androidx.compose.runtime.rememberCoroutineScope()
         var roamingRequest by rememberSaveable { mutableIntStateOf(0) }
         var roamingProvider by rememberSaveable { mutableStateOf<String?>(null) }
-        var directRoamingJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
         fun navigateLibrary(route: String) {
             if (backStack.last() == SEARCH.toString()) {
                 searchFocus = false
                 searchFocusManager.clearFocus()
                 searchKeyboard?.hide()
             }
-            if (io.github.currencortex.music.feature.roaming.isRoamingEntryRoute(route)) {
-                directRoamingJob?.cancel()
-                directRoamingJob = scope.launch {
-                    io.github.currencortex.music.feature.roaming.openRoamingEntry(
-                        container = container,
-                        route = route,
-                        openPlayer = { navigateTo(PLAYER) },
-                        openDialog = { provider ->
-                            roamingProvider = provider
-                            roamingRequest++
-                            navigateTo(PLAYER)
-                        },
-                    )
-                }
+            when {
+                route == "qishui/foryou" -> container.qishuiPersonalRoaming.requestChoice("FAMILIAR")
+                route == "qishui/explore" -> container.qishuiPersonalRoaming.requestChoice("EXPLORE")
+                route.startsWith("qishui/scene/") -> container.qishuiPersonalRoaming.requestChoice(
+                    route.substringAfterLast('/'), scene = true)
+            }
+            if (route in setOf("lib/roaming", "qq/roaming", "kugou/roaming", "qishui/roaming") ||
+                route in setOf("qishui/foryou", "qishui/explore") || route.startsWith("qishui/scene/")) {
+                roamingProvider = route.substringBefore('/')
+                roamingRequest++
+                navigateTo(PLAYER)
                 return
             }
             if (backStack.last() != route) { playerSheetMotion = PlayerSheetMotion.NONE; backStack = backStack + route }
@@ -453,6 +448,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         var memberFocus by remember { mutableStateOf<MemberFocus?>(null) }
         var shownMember by remember { mutableStateOf<MemberFocus?>(null) }
         LaunchedEffect(memberFocus) { memberFocus?.let { shownMember = it } }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
         val context = androidx.compose.ui.platform.LocalContext.current
         val requestedPredictiveBack = Build.VERSION.SDK_INT >= 34 && settings.predictiveBack
         var previousPredictiveBack by remember { mutableStateOf(requestedPredictiveBack) }
