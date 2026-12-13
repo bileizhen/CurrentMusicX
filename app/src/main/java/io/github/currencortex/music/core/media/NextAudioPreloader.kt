@@ -28,7 +28,11 @@ internal class NextAudioPreloader(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 onFailure(e)
-                val retryable = if (e is ApiException) e.kind == ErrorKind.Server || e.kind == ErrorKind.RateLimited else e is IOException
+                val retryable = if (e is ApiException) {
+                    e.kind in setOf(ErrorKind.Server, ErrorKind.RateLimited, ErrorKind.Network, ErrorKind.Timeout)
+                } else {
+                    e is IOException
+                }
                 // A next-track optimization must not poll a broken endpoint for the rest of a
                 // long playing track. A new playback/settings/network plan can start a new run.
                 if (!retryable || failures >= maxTransientRetries) return
