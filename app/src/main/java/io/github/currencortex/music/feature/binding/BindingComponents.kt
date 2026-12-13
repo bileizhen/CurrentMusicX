@@ -1,156 +1,75 @@
 package io.github.currencortex.music.feature.binding
 
-import android.graphics.Bitmap
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
+import io.github.currencortex.music.R
 import io.github.currencortex.music.data.binding.BindingState
-import io.github.currencortex.music.data.binding.NeteaseMembershipTier
-import io.github.currencortex.music.ui.component.nativeui.*
-import io.github.suqi8.coui.kmp.basic.*
+import io.github.currencortex.music.data.settings.MusicPlatform
+import io.github.currencortex.music.feature.account.AccountProfileCard
+import io.github.currencortex.music.feature.account.AccountTools
+import io.github.currencortex.music.ui.component.nativeui.GlassActionButton
+import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-@Composable internal fun BindingAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
-    enabled: Boolean = true, icon: ImageVector? = null, destructive: Boolean = false, fillWidth: Boolean = false) {
-    GlassActionButton(label, onClick, modifier, enabled = enabled, destructive = destructive,
-        fillWidth = fillWidth)
-
-}
-
-@Composable internal fun BindingNotice(text: String, modifier: Modifier = Modifier, busy: Boolean = false) {
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-        .background(COUITheme.colorScheme.primary.copy(alpha = .06f)).padding(14.dp)
-        .semantics { liveRegion = LiveRegionMode.Polite },
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (busy) CircularProgressIndicator(Modifier.size(18.dp))
-        else Icon(Icons.Default.Info, null, Modifier.size(18.dp), tint = COUITheme.colorScheme.primary)
-        Text(text, Modifier.weight(1f), fontSize = 13.sp, lineHeight = 20.sp,
-            color = COUITheme.colorScheme.labelPrimary.copy(alpha = .7f))
-    }
-}
-
-@Composable internal fun BindingAccountCard(binding: BindingState, busy: Boolean,
-    onSync: () -> Unit, onLive: () -> Unit, onRefresh: () -> Unit, onRelogin: () -> Unit, onUnbind: () -> Unit,
-    mainLibrary: Boolean = false, membership: BindingMembershipState = BindingMembershipState(), onMembershipRetry: () -> Unit = {}) {
-    SettingsGroup(Modifier.fillMaxWidth().testTag("binding_account_card")) {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                val avatar = binding.profile?.avatar.orEmpty()
-                if (avatar.isNotBlank()) AsyncImage(avatar, "网易云头像", Modifier.size(48.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                else Box(Modifier.size(48.dp).clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = .08f)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Person, null, Modifier.size(26.dp), tint = COUITheme.colorScheme.primary)
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(binding.profile?.nickname?.takeIf { it.isNotBlank() } ?: "网易云音乐", fontSize = 21.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("网易云音乐账号", fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                }
-                Text(if (binding.stale) "需登录" else "已绑定", Modifier.clip(CircleShape)
-                    .background(COUITheme.colorScheme.primary.copy(alpha = .08f)).padding(horizontal = 10.dp, vertical = 6.dp),
-                    fontSize = 11.sp, color = COUITheme.colorScheme.primary)
-            }
-            if (!binding.stale && membership.ownerId == binding.profile?.uid) {
-                val member = membership.value
-                when {
-                    membership.loading -> Text("正在读取会员信息…", fontSize = 12.sp,
-                        color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                    member != null -> {
-                        val tint = when (member.tier) {
-                            NeteaseMembershipTier.SVIP -> Color(0xFF9A7529)
-                            NeteaseMembershipTier.VIP -> Color(0xFFC34965)
-                            else -> COUITheme.colorScheme.labelPrimary.copy(alpha = .6f)
-                        }
-                        Text(member.label, Modifier.testTag("binding_membership").clip(RoundedCornerShape(8.dp))
-                            .background(tint.copy(alpha = .10f)).padding(horizontal = 10.dp, vertical = 5.dp),
-                            fontSize = 12.sp, fontWeight = FontWeight.Medium, color = tint)
-                    }
-                    membership.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(membership.error, Modifier.weight(1f), fontSize = 12.sp,
-                            color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                        BindingAction("重试", onMembershipRetry, Modifier.testTag("binding_membership_retry"))
-                    }
-                }
-            }
-            if (binding.stale) BindingNotice("网易云登录已失效，请重新登录网易云后继续使用音乐库。")
-            else if (mainLibrary) Text("已直接连接网易云我喜欢与歌单", fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-            else if (binding.lastSync > 0) {
-                val date = remember(binding.lastSync) { SimpleDateFormat("MM月dd日 HH:mm", Locale.getDefault()).format(Date(binding.lastSync * 1000)) }
-                Text("已同步 ${binding.lastSyncCount} 个歌单 · $date", fontSize = 12.sp,
-                    color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-            } else Text("连接已完成，可以同步你的网易云歌单。", fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-            GlassActionButton(if (mainLibrary) "刷新网易云音乐库" else "同步网易云歌单", onSync,
-                Modifier.fillMaxWidth().testTag("sync_binding"), primary = true, enabled = !busy)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                BindingAction("检查登录态", onLive, Modifier.weight(1f), !busy, Icons.Default.Check, fillWidth = true)
-                BindingAction("刷新登录态", onRefresh, Modifier.weight(1f), !busy, Icons.Default.Refresh, fillWidth = true)
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(COUITheme.colorScheme.labelPrimary.copy(alpha = .05f)))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                BindingAction("重新登录", onRelogin, Modifier.weight(1f).testTag("relogin_binding"), !busy, fillWidth = true)
-                BindingAction("解绑", onUnbind, Modifier.weight(1f).testTag("unbind_binding"), !busy, destructive = true, fillWidth = true)
+@Composable
+internal fun BindingAccountCard(
+    binding: BindingState,
+    busy: Boolean,
+    local: Boolean,
+    membership: BindingMembershipState,
+    onRelogin: () -> Unit,
+    onUnbind: () -> Unit,
+    onMembershipRetry: () -> Unit,
+) {
+    val member = membership.takeIf { !binding.stale && it.ownerId == binding.profile?.uid }
+    AccountProfileCard(
+        name = binding.profile?.nickname?.takeIf(String::isNotBlank) ?: MusicPlatform.NETEASE.label,
+        avatar = binding.profile?.avatar,
+        identifier = binding.profile?.uid?.takeIf { it > 0 }?.let { "UID $it" }.orEmpty(),
+        membership = member?.value?.label, membershipModifier = Modifier.testTag("binding_membership"),
+        busy = busy, expired = binding.stale, unlink = !local,
+        onRelogin = onRelogin, onLogout = onUnbind, reloginTag = "relogin_binding", logoutTag = "unbind_binding",
+        modifier = Modifier.testTag("binding_account_card"),
+    ) {
+        when {
+            binding.stale -> Text(stringResource(R.string.music_account_relogin_required),
+                fontSize = 13.sp, color = COUITheme.colorScheme.error)
+            member?.loading == true -> Text("正在读取会员信息…", fontSize = 12.sp,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
+            member?.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(member.error, Modifier.weight(1f), fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                GlassActionButton(stringResource(R.string.music_account_retry), onMembershipRetry,
+                    Modifier.testTag("binding_membership_retry"), fillWidth = false)
             }
         }
     }
 }
 
-@Composable internal fun BindingMethods(qr: Boolean, enabled: Boolean, onSelect: (Boolean) -> Unit) {
-    SettingsSegmentedControl(listOf("扫码登录", "手机验证码"), if (qr) 0 else 1,
-        { onSelect(it == 0) }, enabled = enabled, tag = "binding_method")
-
-}
-
-@Composable internal fun BindingQrContent(bitmap: Bitmap?, state: BindingUiState, busy: Boolean, onRefresh: () -> Unit) {
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("用网易云音乐扫一扫", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Text("扫描二维码 · 确认授权 · 连接音乐库", fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-        Box(Modifier.size(216.dp).clip(RoundedCornerShape(22.dp)).background(Color.White)
-            .border(1.dp, Color.Black.copy(alpha = .05f), RoundedCornerShape(22.dp)).padding(8.dp), contentAlignment = Alignment.Center) {
-            if (bitmap != null) Image(bitmap.asImageBitmap(), "网易云登录二维码", Modifier.fillMaxSize().testTag("binding_qr"))
-            else if (state.qrUrl != null || state.qrMessage.isBlank() || state.qrMessage.contains("正在生成")) CircularProgressIndicator(Modifier.size(28.dp))
-            else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(if (state.qrMessage.contains("已过期")) Icons.Default.Refresh else Icons.Default.Info, null,
-                    Modifier.size(36.dp), tint = Color(0xFF747C89))
-                Text(if (state.qrMessage.contains("已过期")) "二维码已过期" else if (state.qrMessage == "绑定成功") "已完成授权" else "二维码暂不可用",
-                    color = Color(0xFF535D6B), fontSize = 13.sp)
+@Composable
+internal fun BindingTools(vm: BindingViewModel, binding: BindingState, busy: Boolean, mainLibrary: Boolean) {
+    val summary = when {
+        mainLibrary -> "我喜欢与歌单"
+        binding.lastSync > 0 -> {
+            val date = remember(binding.lastSync) {
+                SimpleDateFormat("MM月dd日 HH:mm", Locale.getDefault()).format(Date(binding.lastSync * 1000))
             }
+            "已同步 ${binding.lastSyncCount} 个歌单 · $date"
         }
-        Text(state.qrMessage.ifBlank { "正在准备二维码…" }, Modifier.testTag("binding_qr_status").semantics { liveRegion = LiveRegionMode.Polite },
-            fontSize = 13.sp, lineHeight = 20.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .65f))
-        BindingAction("刷新二维码", onRefresh, Modifier.testTag("refresh_binding_qr"), !busy, Icons.Default.Refresh)
-        Text("授权后返回此页即可，切换应用不会刷新当前二维码。", fontSize = 12.sp, lineHeight = 19.sp,
-            color = COUITheme.colorScheme.labelPrimary.copy(alpha = .45f))
+        else -> null
     }
+    AccountTools(
+        busy, onCheck = vm::live, onRenew = vm::refresh,
+        libraryAction = stringResource(if (mainLibrary) R.string.music_account_sync_library else R.string.music_account_sync_playlists),
+        librarySummary = summary, libraryModifier = Modifier.testTag("sync_binding"),
+        onLibrary = { if (mainLibrary) vm.reloadMusic() else vm.sync() },
+    )
 }

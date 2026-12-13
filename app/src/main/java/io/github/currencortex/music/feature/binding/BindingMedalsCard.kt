@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
+import io.github.currencortex.music.ui.component.nativeui.GlassActionButton
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -31,7 +32,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 state.error != null -> Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(state.error, Modifier.weight(1f), fontSize = 13.sp,
                         color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                    BindingAction("重试", onRetry, Modifier.testTag("binding_medals_retry"))
+                    GlassActionButton("重试", onRetry, Modifier.testTag("binding_medals_retry"), fillWidth = false)
                 }
                 state.value != null -> if (state.value.medals.isEmpty()) {
                     Text("还没有获得勋章", Modifier.padding(horizontal = 16.dp).testTag("binding_medals_empty"), fontSize = 13.sp,

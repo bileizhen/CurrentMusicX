@@ -6,18 +6,19 @@ import androidx.lifecycle.viewModelScope
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.binding.*
+import io.github.currencortex.music.feature.account.ScanPhase
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-data class BindingUiState(val loading: Boolean = false, val binding: BindingState? = null, val error: String? = null,
+internal data class BindingUiState(val loading: Boolean = false, val binding: BindingState? = null, val error: String? = null,
     val qrUrl: String? = null, val qrMessage: String = "", val codeUntil: Long = 0,
-    val codeFailed: Boolean = false, val phoneBoundRevision: Int = 0)
+    val codeFailed: Boolean = false, val loginRevision: Int = 0, val phase: ScanPhase = ScanPhase.Loading)
 data class BindingMembershipState(val ownerId: Long = 0, val loading: Boolean = false,
     val value: NeteaseMembership? = null, val error: String? = null)
 data class BindingMedalsState(val ownerId: Long = 0, val loading: Boolean = false,
     val value: NeteaseMedals? = null, val error: String? = null)
 class BindingViewModel(val container: AppContainer) : ViewModel() {
-    val state = MutableStateFlow(BindingUiState())
+    internal val state = MutableStateFlow(BindingUiState())
     val busy = MutableStateFlow(false)
     val message = MutableStateFlow<String?>(null)
     val membership = MutableStateFlow(BindingMembershipState())
@@ -42,8 +43,19 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
     init {
         viewModelScope.launch {
             container.neteaseSessions.ready.await()
-            container.neteaseSessions.state.map { it.revision }.distinctUntilChanged().collect {
-                reloadMembership(); reloadMedals()
+            var previous = container.neteaseSessions.state.value
+            container.neteaseSessions.state.distinctUntilChangedBy { it.revision }.collect { current ->
+                // Local sign-in is committed before the optional cloud sync finishes.
+                // A canceled poll or a failed cloud read must never leave the previous profile actionable.
+                if (current.loggedIn) {
+                    state.update { it.copy(binding = BindingState(true, current.stale, current.profile), error = null) }
+                } else if (previous.loggedIn) {
+                    state.update { it.copy(binding = null) }
+                    reload()
+                }
+                previous = current
+                reloadMembership()
+                reloadMedals()
             }
         }
         viewModelScope.launch {
@@ -163,7 +175,9 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
     }
     fun unbind() = action { expected ->
         val local = container.apiClient.hasLocalNeteaseLogin
-        container.bindingRepository.unbind(expected); clearQr()
+        container.bindingRepository.unbind(expected)
+        state.update { it.copy(binding = null) }
+        clearQr()
         if (local) "本机网易云账号已退出，云端绑定保留" else "网易云已解绑，已导入歌单保留为快照" }
     fun code(phone: String, country: String, alternate: Boolean = false) {
         if (SystemClock.elapsedRealtime() < state.value.codeUntil) return
@@ -184,7 +198,7 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
         requireCurrentMusicAccount()
         container.bindingRepository.bindPhone(phone, captcha, country, expected)
         if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
-        state.update { it.copy(phoneBoundRevision = it.phoneBoundRevision + 1) }
+        state.update { it.copy(loginRevision = it.loginRevision + 1) }
         afterBinding(expected)
     }
     suspend fun qrSession() {
@@ -196,16 +210,16 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
         val generation = qrGeneration
         fun valid() = expected == session() && generation == qrGeneration
         if (qrKey == null) {
-            state.update { it.copy(qrUrl = null, qrMessage = "正在生成二维码…") }
+            state.update { it.copy(qrUrl = null, qrMessage = "", phase = ScanPhase.Loading) }
             when (val key = appResult { container.bindingRepository.qrKey(expected) }) {
                 is AppResult.Failure -> {
-                    if (valid()) state.update { it.copy(qrMessage = failureMessage(key, "二维码生成")) }
+                    if (valid()) state.update { it.copy(phase = ScanPhase.Unavailable, qrMessage = failureMessage(key, "二维码生成")) }
                     return
                 }
                 is AppResult.Success -> {
                     if (!valid()) return
                     qrKey = key.value
-                    state.update { it.copy(qrUrl = container.bindingRepository.qrUrl(key.value), qrMessage = "等待扫码…") }
+                    state.update { it.copy(qrUrl = container.bindingRepository.qrUrl(key.value), phase = ScanPhase.Waiting, qrMessage = "") }
                 }
             }
         }
@@ -218,7 +232,7 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
                     if (!valid()) return
                     if (status.kind in listOf(ErrorKind.Unauthorized, ErrorKind.Forbidden, ErrorKind.NotFound)) {
                         qrTerminal = true
-                        state.update { it.copy(qrUrl = null, qrMessage = failureMessage(status, "扫码状态查询")) }
+                        state.update { it.copy(qrUrl = null, phase = ScanPhase.Unavailable, qrMessage = failureMessage(status, "扫码状态查询")) }
                         return
                     }
                     state.update { it.copy(qrMessage = failureMessage(status, "扫码状态查询") + " 正在重试，二维码保持不变。") }
@@ -230,17 +244,17 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
                     when (status.value.code) {
                         800 -> {
                             qrTerminal = true
-                            state.update { it.copy(qrMessage = "二维码已过期，请刷新", qrUrl = null) }
+                            state.update { it.copy(phase = ScanPhase.Unavailable, qrMessage = "二维码已过期，请刷新", qrUrl = null) }
                             return
                         }
-                        802 -> state.update { it.copy(qrMessage = "已扫码，请在网易云音乐确认授权…") }
+                        802 -> state.update { it.copy(phase = ScanPhase.Scanned, qrMessage = "") }
                         803 -> {
                             qrTerminal = true
-                            state.update { it.copy(qrUrl = null, qrMessage = "绑定成功") }
+                            state.update { it.copy(qrUrl = null, phase = ScanPhase.Confirmed, qrMessage = "", loginRevision = it.loginRevision + 1) }
                             action("音乐库更新") { afterBinding(expected) }
                             return
                         }
-                        801 -> state.update { it.copy(qrMessage = "等待扫码…") }
+                        801 -> state.update { it.copy(phase = ScanPhase.Waiting, qrMessage = "") }
                         else -> state.update { it.copy(qrMessage = "扫码状态暂时不可用，正在重试，二维码保持不变。") }
                     }
                 }
@@ -250,7 +264,7 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
     }
     fun clearQr() {
         qrGeneration++; qrKey = null; qrOwner = null; qrTerminal = false
-        state.update { it.copy(qrUrl = null, qrMessage = "") }
+        state.update { it.copy(qrUrl = null, phase = ScanPhase.Loading, qrMessage = "") }
     }
     override fun onCleared() { task?.cancel() }
 }

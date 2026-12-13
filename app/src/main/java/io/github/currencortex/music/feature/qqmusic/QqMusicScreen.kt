@@ -82,10 +82,6 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
 @Composable fun QqMusicScreen(container: AppContainer, route: String = "home", onBack: (() -> Unit)? = null,
     navigate: (String) -> Unit, play: (List<Song>, Int) -> Unit,
     libraryVm: io.github.currencortex.music.feature.library.LibraryViewModel) {
-    if (route == "qq/account") {
-        QqAccountScreen(container, onBack ?: {}, navigate)
-        return
-    }
     if (route.startsWith("qq/comments/")) {
         QqCommentsScreen(container, routeId(route), onBack ?: {})
         return
