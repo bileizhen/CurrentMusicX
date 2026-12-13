@@ -138,7 +138,8 @@ import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.song.Song
 import java.net.URLDecoder
 import io.github.currencortex.music.feature.profile.*
-import io.github.currencortex.music.feature.binding.*
+import io.github.currencortex.music.feature.account.MusicAccountScreen
+import io.github.currencortex.music.feature.account.musicAccountRoutes
 import io.github.currencortex.music.feature.room.*
 
 private fun isPlaylistRoute(route: String) = route == "lib/local" ||
@@ -395,11 +396,13 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             directRoamingJob = null
             container.cancelPendingRoamingStarts()
         }
+        val accountBackOverride = remember { mutableStateOf<(() -> Unit)?>(null) }
         fun navigateBack() {
             cancelPendingRoamingStart()
             if (roomDialogOpen || playerDialogOpen || miniQueueOpen || songMenu != null) return
             if (backStack.size > 1) {
                 val route = backStack.last()
+                if (route in musicAccountRoutes) accountBackOverride.value?.let { it(); return }
                 if (linkedPostViews[route]?.state?.value?.busy == true) return
                 if (backStack.last() == SEARCH.toString()) { searchFocusManager.clearFocus(); searchKeyboard?.hide() }
                 playerSheetMotion = if (backStack.last() == PLAYER.toString()) PlayerSheetMotion.CLOSE else PlayerSheetMotion.NONE
@@ -1060,7 +1063,15 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         }
                     }
                 }
-                backStack.filter { it.startsWith("user/") }.distinct().forEach { route ->
+                backStack.filter { it in musicAccountRoutes }.distinct().forEach { route ->
+                    entry(route) {
+                        MusicAccountScreen(container, musicAccountRoutes.getValue(route), ::navigateBack, accountBackOverride) {
+                            authVm.begin()
+                            navigateLibrary("user/login")
+                        }
+                    }
+                }
+                backStack.filter { it.startsWith("user/") && it !in musicAccountRoutes }.distinct().forEach { route ->
                     entry(route) {
                         Box(Modifier.fillMaxSize()) {
                             when {
@@ -1078,7 +1089,10 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     io.github.currencortex.music.feature.announcement.AnnouncementArchiveScreen(vm, ::navigateBack)
                                 }
                                 route == "user/account" -> io.github.currencortex.music.feature.profile.AccountHubScreen(
-                                    container, ::navigateLibrary, ::navigateBack)
+                                    container, { target ->
+                                        if (target == "user/login") authVm.begin()
+                                        navigateLibrary(target)
+                                    }, ::navigateBack)
                                 route == "user/security" -> AccountSecurityScreen(profileVm, authVm, add = {
                                     authVm.begin(); navigateLibrary("user/login")
                                 }, onBack = ::navigateBack)
@@ -1103,10 +1117,6 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 route == "user/decorations" -> {
                                     val vm: DecorationViewModel = viewModel(key = route, factory = viewModelFactory { DecorationViewModel(container) })
                                     DecorationScreen(vm, ::navigateBack)
-                                }
-                                route == "user/binding" -> {
-                                    val vm: BindingViewModel = viewModel(key = route, factory = viewModelFactory { BindingViewModel(container) })
-                                    BindingScreen(vm, ::navigateBack) { authVm.begin(); navigateLibrary("user/login") }
                                 }
                                 route == "user/netease-tasks" -> {
                                     val vm: io.github.currencortex.music.feature.tasks.NeteaseTasksViewModel = viewModel(key = route,
@@ -1161,7 +1171,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         }
                     }
                 }
-                backStack.filter { it.startsWith("qq/") }.distinct().forEach { route ->
+                backStack.filter { it.startsWith("qq/") && it !in musicAccountRoutes }.distinct().forEach { route ->
                     entry(route) {
                         when (route) {
                             "qq/community" -> DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary,
@@ -1190,7 +1200,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         }
                     }
                 }
-                backStack.filter { it.startsWith("kugou/") }.distinct().forEach { route ->
+                backStack.filter { it.startsWith("kugou/") && it !in musicAccountRoutes }.distinct().forEach { route ->
                     entry(route) {
                         when {
                             route.startsWith("kugou/artist/") && route.endsWith("/bio") -> {
@@ -1240,11 +1250,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         }
                     }
                 }
-                backStack.filter { it.startsWith("qishui/") }.distinct().forEach { route ->
+                backStack.filter { it.startsWith("qishui/") && it !in musicAccountRoutes }.distinct().forEach { route ->
                     entry(route) {
                         when {
-                            route == "qishui/account" -> io.github.currencortex.music.feature.qishui.QishuiAccountScreen(
-                                container, ::navigateBack)
                             route in setOf("qishui/scenes", "qishui/playlists") ||
                                 route == "qishui/roaming" -> io.github.currencortex.music.feature.qishui.QishuiScreen(
                                 container = container,

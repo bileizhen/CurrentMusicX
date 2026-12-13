@@ -47,6 +47,7 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.auth.AuthViewModel
 import io.github.currencortex.music.feature.auth.LoginScreen
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.feature.account.musicAccounts
 import io.github.currencortex.music.ui.component.*
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.basic.Card
@@ -169,7 +170,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         } }
         item("library") { ProfileLibrarySection(navigate) }
         item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
-            navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured) }
+            navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
+            service = musicAccounts(container).first { it.platform == MusicPlatform.NETEASE }) }
         if (account.profile != null) item("account") { ProfileAccountSection(navigate, native = true) }
     }
     }
@@ -195,9 +197,6 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
     val tasksEnabled by vm.container.neteaseTasksEnabled.collectAsStateWithLifecycle()
     val navidromeAccount by vm.container.navidrome.state.collectAsStateWithLifecycle()
     val embyAccount by vm.container.emby.state.collectAsStateWithLifecycle()
-    val qqAccount by vm.container.qqMusic.state.collectAsStateWithLifecycle()
-    val kugouAccount by vm.container.kugou.state.collectAsStateWithLifecycle()
-    val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val bannerDraft by vm.bannerDraft.collectAsStateWithLifecycle()
     val bannerStatus by vm.bannerStatus.collectAsStateWithLifecycle()
@@ -360,8 +359,7 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                 item("library") { ProfileLibrarySection(navigate, platform, showLikes = !privateOwnProfile) }
                 item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
                     navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
-                    platform = platform, qqBound = qqAccount.loggedIn, kugouBound = kugouAccount.loggedIn,
-                    qishuiBound = qishuiAccount.loggedIn) }
+                    service = musicAccounts(vm.container).first { it.platform == platform }) }
                 item("account") { ProfileAccountSection(navigate) }
             }
             if (platform == MusicPlatform.NETEASE || !privateOwnProfile) {

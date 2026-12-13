@@ -1,0 +1,12 @@
+<resources>
+    <string name="account_sms_country">Prefix</string>
+    <string name="account_sms_phone">Phone</string>
+    <string name="account_sms_code">Code</string>
+    <string name="account_sms_send">Send code</string>
+    <string name="account_sms_send_short">Send</string>
+    <string name="account_sms_retry">Retry in %1$ds</string>
+    <string name="account_sms_retry_short">%1$ds</string>
+    <string name="account_sms_bind">Confirm binding</string>
+    <string name="account_sms_login">Sign in with code</string>
+    <string name="account_sms_login_qq">Sign in to QQ Music</string>
+</resources>

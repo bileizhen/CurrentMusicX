@@ -185,10 +185,6 @@ fun QishuiScreen(
     play: (List<Song>, Int) -> Unit,
     libraryVm: LibraryViewModel? = null,
 ) {
-    if (route == "qishui/account") {
-        QishuiAccountScreen(container, onBack)
-        return
-    }
     if (route == "qishui/playlists" && libraryVm != null) {
         QishuiPlaylistIndexScreen(container, libraryVm, route, onBack, navigate, play)
         return
