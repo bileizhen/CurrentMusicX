@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.profile.ProfileStats
 import io.github.currencortex.music.data.profile.listeningDuration
 import io.github.currencortex.music.data.settings.MusicPlatform
+import io.github.currencortex.music.feature.account.MusicAccount
+import io.github.currencortex.music.feature.account.accountRoute
 import io.github.currencortex.music.ui.component.rememberPageNavigationSource
 import io.github.currencortex.music.ui.component.LocalRootTabSwipe
 import io.github.currencortex.music.ui.component.MusicIcons
@@ -153,38 +155,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 /** Native and CurrentMusic accounts share destinations and the same list geometry. */
-/** Account rows live on the account page opened from settings; services stay here. */
 @Composable internal fun ProfileServicesSection(navigate: (String) -> Unit, tasks: Boolean,
     navidromeConfigured: Boolean = false, embyConfigured: Boolean = false,
-    platform: MusicPlatform = MusicPlatform.NETEASE, qqBound: Boolean = false, kugouBound: Boolean = false,
-    qishuiBound: Boolean = false) {
+    service: MusicAccount) {
+    val platform = service.platform
     val colors = COUITheme.colorScheme
     ProfileCardGroup("音乐服务") {
         CardListGroup {
-            if (platform == MusicPlatform.KUGOU) {
-                item {
-                    ProfileDestination(if (kugouBound) "酷狗音乐账号" else "登录酷狗音乐",
-                        if (kugouBound) "已连接，管理个人歌单、喜欢与 VIP 权益" else "登录后访问云歌单、我喜欢与 VIP 曲库",
-                        COUIIcons.ContactsCircle, "open_kugou_binding", iconColor = colors.blue) { navigate("kugou/account") }
-                }
+            item {
+                ServiceRow(service, fromProfile = true) { navigate(platform.accountRoute) }
             }
             if (platform == MusicPlatform.QQ_MUSIC) {
-                item {
-                    ProfileDestination(if (qqBound) "QQ 音乐账号" else "登录 QQ 音乐",
-                        if (qqBound) "已连接，管理个人收藏、歌单与推荐" else "扫码登录后访问个人音乐库与推荐",
-                        COUIIcons.ContactsCircle, "open_qq_binding", iconColor = colors.green) { navigate("qq/account") }
-                }
                 item {
                     ProfileDestination("收藏的专辑", "管理 QQ 音乐收藏专辑", COUIIcons.Album, "open_qq_albums", iconColor = colors.orange) {
                         navigate("qq/albums")
                     }
-                }
-            }
-            if (platform == MusicPlatform.QISHUI) {
-                item {
-                    ProfileDestination(if (qishuiBound) "汽水音乐账号" else "登录汽水音乐",
-                        if (qishuiBound) "已连接，管理汽水喜欢、最近播放与个人歌单" else "抖音扫码登录后访问个人音乐库与推荐",
-                        COUIIcons.ContactsCircle, "open_qishui_binding", iconColor = colors.blue) { navigate("qishui/account") }
                 }
             }
             if (tasks && platform == MusicPlatform.NETEASE) item {

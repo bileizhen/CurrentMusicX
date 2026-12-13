@@ -18,6 +18,8 @@ import io.github.currencortex.music.data.qishui.QishuiParsing.text
 import io.github.currencortex.music.feature.lyrics.data.LyricsFileCodec
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -150,9 +152,12 @@ class QishuiMusicRepository(
         val qr = data.text("qrcode")
         if (token.isBlank() || qr.isBlank()) throw ApiException(ErrorKind.Parse, userMessage = "汽水没有返回登录二维码")
         val key = UUID.randomUUID().toString().replace("-", "")
+        currentCoroutineContext().ensureActive()
         pending[key] = PendingQr(token, System.currentTimeMillis() + 5 * 60_000)
         QishuiQrSession(key, "data:image/png;base64,$qr")
     }
+
+    internal fun cancelLogin(key: String) { pending.remove(key) }
 
     suspend fun pollLogin(key: String): QishuiQrResult {
         val value = pending[key]
@@ -183,6 +188,7 @@ class QishuiMusicRepository(
         val user = user(issued)
         val next = issued.withProfile(user)
         val accepted = loginLock.withLock {
+            currentCoroutineContext().ensureActive()
             if (revision != expectedRevision || pending[key] !== value) false
             else {
                 pending.remove(key, value)
@@ -195,6 +201,9 @@ class QishuiMusicRepository(
     }
 
     suspend fun loginStatus(): QishuiAccountState = loginLock.withLock {
+        // Returning from Douyin can trigger a foreground refresh of the old account.
+        // Do not rotate its revision while the new authorization is being confirmed.
+        if (pending.values.any { it.expiresAt > System.currentTimeMillis() }) return@withLock state.value
         val (old, expectedRevision) = synchronized(this) { credentials to revision }
         if (old == null) return@withLock state.value
         try {

@@ -155,10 +155,6 @@ fun KugouScreen(
     play: (List<Song>, Int) -> Unit,
     libraryVm: LibraryViewModel? = null,
 ) {
-    if (route == "kugou/account") {
-        KugouAccountScreen(container, onBack)
-        return
-    }
     if (route.startsWith("kugou/comments/")) {
         val id = route.substringAfterLast('/').toLongOrNull() ?: 0L
         KugouCommentsScreen(container, id, onBack ?: {})

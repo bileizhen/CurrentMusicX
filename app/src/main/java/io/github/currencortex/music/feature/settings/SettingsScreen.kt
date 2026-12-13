@@ -30,9 +30,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.R
 import io.github.currencortex.music.feature.update.UpdatePageOrigin
 import io.github.currencortex.music.ui.component.DecoratedAvatar
 import io.github.currencortex.music.ui.component.LocalPageContainerSource
@@ -151,7 +153,7 @@ fun SettingsScreen(
         "查看版本和更新说明" else "查看下载进度、切换来源或安装"
     val displayAccountName = accountName?.takeIf { it.isNotBlank() } ?: "登录账号"
     val destinations = listOf(
-        SettingsDestination("account", displayAccountName, "网易云账号与账号安全", COUIIcons.Contacts,
+        SettingsDestination("account", displayAccountName, stringResource(R.string.music_account_settings), COUIIcons.Contacts,
             colors.blue, onAccount),
         SettingsDestination("comment_blocks", "评论黑名单", "管理已拉黑的帖子评论用户", COUIIcons.Contacts,
             colors.blue, onCommentBlocks),
@@ -521,7 +523,7 @@ private fun SettingsAccountCard(
         item {
             ArrowPreference(
                 title = name,
-                summary = "网易云账号与账号安全",
+                summary = stringResource(R.string.music_account_settings),
                 startAction = {
                     DecoratedAvatar(
                         avatarUrl = avatarUrl,

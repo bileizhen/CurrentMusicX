@@ -25,6 +25,8 @@ import io.github.currencortex.music.data.song.SongExternalIds
 import io.github.currencortex.music.feature.lyrics.data.LyricsFileCodec
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -362,6 +364,7 @@ class KugouMusicRepository(
                     vipType = data.long("vip_type", "m_type").toInt(),
                     appId = KugouProtocol.APP_ID,
                 )
+                currentCoroutineContext().ensureActive()
                 saveCredentials(creds)
                 KugouQrResult(KugouQrStatus.CONFIRMED, creds)
             }
