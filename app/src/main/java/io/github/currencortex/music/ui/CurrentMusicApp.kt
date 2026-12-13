@@ -130,6 +130,9 @@ import io.github.currencortex.music.feature.settings.MusicSettingsScreen
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.currencortex.music.feature.library.*
+import io.github.currencortex.music.core.links.MusicWebLink
+import io.github.currencortex.music.core.links.MusicWebLinkResolver
+import io.github.currencortex.music.core.links.WebLinkRequest
 import io.github.currencortex.music.data.song.Song
 import java.net.URLDecoder
 import io.github.currencortex.music.feature.profile.*
@@ -179,7 +182,7 @@ private val NavigationStackSaver = androidx.compose.runtime.saveable.listSaver<L
 
 @Composable
 fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, launchWindowReady: Boolean = true, openDesktopRequest: Int = 0, openRecognitionRequest: Int = 0, openQueueRequest: Int = 0,
-    webLinkRequest: io.github.currencortex.music.core.links.WebLinkRequest? = null, onWebLinkConsumed: (String) -> Unit = {}) {
+    webLinkRequest: WebLinkRequest? = null, onWebLinkConsumed: (String) -> Unit = {}) {
     val documentRequests = rememberDocumentRequests(container)
     var embyNavigation by remember { mutableStateOf<io.github.currencortex.music.feature.emby.EmbyNavigation?>(null) }
     var launchFinished by rememberSaveable { mutableStateOf(!animateLaunch) }
@@ -501,7 +504,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 pendingPlay = action
             else action()
         }
-        val webLinkResolver = remember { io.github.currencortex.music.core.links.MusicWebLinkResolver() }
+        val webLinkResolver = remember { MusicWebLinkResolver() }
         LaunchedEffect(webLinkRequest?.id, launchFinished, startupRouted) {
             val request = webLinkRequest ?: return@LaunchedEffect
             if (!launchFinished || !startupRouted) return@LaunchedEffect
@@ -512,28 +515,40 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             // Startup routing must finish first, so a cold link cannot be overwritten by restoration.
             container.sessionRestored.await()
             try {
-                when (val target = webLinkResolver.resolve(request.url)) {
-                    io.github.currencortex.music.core.links.MusicWebLink.Home -> {
+                val target = webLinkResolver.resolve(request.url)
+                if (request.songsOnly && target !is MusicWebLink.SongTarget) {
+                    onWebLinkConsumed(request.id)
+                    return@LaunchedEffect
+                }
+                when (target) {
+                    MusicWebLink.Home -> {
                         cancelPendingRoamingStart()
                         playerSheetMotion = PlayerSheetMotion.NONE
                         backStack = listOf(ROOT.toString())
                         selected = HOME_TAB
                     }
-                    is io.github.currencortex.music.core.links.MusicWebLink.Page -> navigateLibrary(target.route)
-                    is io.github.currencortex.music.core.links.MusicWebLink.Post -> {
+                    is MusicWebLink.Page -> navigateLibrary(target.route)
+                    is MusicWebLink.Post -> {
                         if (CurrentMusicServer.builtIn(container.projectSession().server)) {
                             val route = "user/post/${target.id}"
                             linkedPostViews.open(container, route, target.id, request.id)
                             navigateLibrary(route)
                         } else openExternalLink(context, target.webUrl.toString(), excludeCurrentApp = true)
                     }
-                    is io.github.currencortex.music.core.links.MusicWebLink.ListenTogether -> {
+                    is MusicWebLink.ListenTogether -> {
                         listenInvitationUrl = target.invitation.shareUrl()
                         listenInvitationId = request.id
                         navigateLibrary("room/invitation")
                     }
-                    is io.github.currencortex.music.core.links.MusicWebLink.Song -> {
-                        val song = container.musicRepository.detail(target.id)
+                    is MusicWebLink.SongTarget -> {
+                        val song = when (target) {
+                            is MusicWebLink.Song -> container.musicRepository.detail(target.id)
+                            is MusicWebLink.QqSong -> container.qqMusic.detail(target.mid)
+                            is MusicWebLink.QishuiSong -> container.qishui.detailById(target.id)
+                            is MusicWebLink.KugouSong -> container.kugou.detailById(target.id)
+                            is MusicWebLink.KugouHashSong -> container.kugou.detailByHash(target.hash)
+                        }
+                        check(song.name.isNotBlank())
                         if (container.playerController.state.value.mode != PlayerMode.LOCAL) {
                             libraryVm.message.value = "请先退出一起听，再打开歌曲链接"
                         } else {

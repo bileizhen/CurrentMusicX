@@ -341,9 +341,10 @@ class QishuiMusicRepository(
         return rows to null
     }
 
-    suspend fun songDetail(song: Song): Song {
+    suspend fun songDetail(song: Song): Song = detailById(mediaId(song))
+
+    internal suspend fun detailById(id: String): Song {
         val expectedRevision = revision
-        val id = mediaId(song)
         val raw = trackRaw(id)
         rememberPlayerInfo(raw, expectedRevision)
         val track = QishuiParsing.trackEntity(raw)

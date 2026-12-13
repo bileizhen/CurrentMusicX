@@ -964,6 +964,16 @@ class KugouMusicRepository(
         return fetchKmrDetail(placeholder).first
     }
 
+    internal suspend fun detailByHash(hash: String): Song {
+        val normalized = hash.uppercase()
+        require(normalized.matches(KUGOU_HASH))
+        val placeholder = Song(
+            id = normalized.take(15).toLong(16), name = "", musicSource = MusicSource.KUGOU,
+            kugou = KugouTrackRef(hash = normalized),
+        )
+        return fetchKmrDetail(placeholder).first
+    }
+
     suspend fun qualities(song: Song): Set<AudioQuality> {
         val ref = song.kugou ?: return emptySet()
         return runCatching { fetchKmrDetail(song).second }.getOrDefault(defaultQualities(ref))

@@ -6,7 +6,13 @@ import io.github.currencortex.music.data.netease.listen.ListenTogetherInvitation
 
 sealed interface MusicWebLink {
     data object Home : MusicWebLink
-    data class Song(val id: Long) : MusicWebLink
+    sealed interface SongTarget : MusicWebLink
+    data class Song(val id: Long) : SongTarget
+    data class QqSong(val mid: String) : SongTarget
+    data class QishuiSong(val id: String) : SongTarget
+    data class KugouSong(val id: Long) : SongTarget
+    data class KugouHashSong(val hash: String) : SongTarget
+    data class KugouSongPage(val url: HttpUrl, val code: String) : MusicWebLink
     data class Post(val id: Long, val webUrl: HttpUrl) : MusicWebLink
     data class Page(val route: String) : MusicWebLink
     data class ShortLink(val url: HttpUrl) : MusicWebLink
@@ -16,15 +22,21 @@ sealed interface MusicWebLink {
         private val projectHosts = setOf("music.20110208.xyz", "cm.bileizhen.top",
             "currentmusic.geekertao.com", "music.ctcehs.com")
         private val neteaseHosts = setOf("music.163.com", "y.music.163.com")
+        private val qqMid = Regex("[A-Za-z0-9]{1,64}")
+        private val qishuiId = Regex("[0-9]{1,30}")
+        private val kugouHash = Regex("[A-Fa-f0-9]{32}")
+        private val kugouSongCode = Regex("[a-z0-9]{1,32}")
+        private val kugouShortHost = Regex("t[1-9]\\.kugou\\.com")
+        private val shortCode = Regex("/[A-Za-z0-9_-]{1,128}/?")
         private val sharedUrl = Regex("""(?<![\p{L}\p{N}_])https?://[^\s<>"“”‘’「」『』【】《》（）。，！？；、]+""",
             RegexOption.IGNORE_CASE)
 
-        /** Accept only direct song links, including a URL embedded in shared song text. */
+        /** Recognize known song routes or official short links embedded in shared text. */
         internal fun findCopiedSong(text: CharSequence): String? {
             if (text.length > 8192) return null
             return sharedUrl.findAll(text)
                 .map { it.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}') }
-                .firstOrNull { parse(it) is Song }
+                .firstOrNull { url -> parse(url).let { it is SongTarget || it is ShortLink || it is KugouSongPage } }
         }
 
         /** Only public content routes are accepted; URLs cannot change servers or account state. */
@@ -33,7 +45,7 @@ sealed interface MusicWebLink {
             val url = raw.trim().toHttpUrlOrNull() ?: return null
             if (url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.port != HttpUrl.defaultPort(url.scheme)) return null
-            if (url.host == "163cn.tv") return ShortLink(url.newBuilder().scheme("https").build())
+            if (isShortLink(url)) return ShortLink(url.newBuilder().scheme("https").build())
             if (url.host == "st.music.163.com") {
                 if (url.encodedPath != "/listen-together/share/index.html") return null
                 return ListenTogetherInvitation.parse(url.toString())?.let(::ListenTogether)
@@ -53,6 +65,15 @@ sealed interface MusicWebLink {
                 }
                 return target(parts[1], id, project = true)
             }
+            when (url.host) {
+                "y.qq.com", "i.y.qq.com" -> return qqSong(url)
+                "music.douyin.com", "qishui.douyin.com" -> {
+                    if (url.encodedPath.trimEnd('/') != "/qishui/share/track") return null
+                    return url.queryParameterValues("track_id").singleOrNull()
+                        ?.takeIf(qishuiId::matches)?.let(::QishuiSong)
+                }
+                "www.kugou.com", "m.kugou.com", "kugou.com" -> return kugouSong(url)
+            }
             if (url.host !in neteaseHosts) return null
             // Desktop hash routes, mobile /m/ routes and ordinary query-string links.
             val content = url.encodedFragment?.takeIf { it.startsWith('/') || it.startsWith("!/") }
@@ -63,6 +84,45 @@ sealed interface MusicWebLink {
             if (ids.size != 1) return null
             val id = positiveId(ids.single().orEmpty()) ?: return null
             return target(route, id, project = false)
+        }
+
+        private fun isShortLink(url: HttpUrl): Boolean = when {
+            url.host == "163cn.tv" -> true // Also used by existing non-song app links.
+            url.host == "c6.y.qq.com" -> url.encodedPath == "/base/fcgi-bin/u" &&
+                url.queryParameterValues("__").singleOrNull()?.matches(qqMid) == true
+            url.host == "qishui.douyin.com" -> url.encodedPath.startsWith("/s/") &&
+                shortCode.matches(url.encodedPath.removePrefix("/s"))
+            kugouShortHost.matches(url.host) -> shortCode.matches(url.encodedPath)
+            else -> false
+        }
+
+        private fun qqSong(url: HttpUrl): QqSong? {
+            val path = url.encodedPath.trimEnd('/')
+            val mid = when {
+                path.startsWith("/n/ryqq/songDetail/") -> path.removePrefix("/n/ryqq/songDetail/")
+                path.startsWith("/n/yqq/song/") && path.endsWith(".html") ->
+                    path.removePrefix("/n/yqq/song/").removeSuffix(".html")
+                path == "/v8/playsong.html" -> url.queryParameterValues("songmid").singleOrNull()
+                else -> null
+            }
+            return mid?.takeIf(qqMid::matches)?.let(::QqSong)
+        }
+
+        private fun kugouSong(url: HttpUrl): MusicWebLink? {
+            val path = url.encodedPath.trimEnd('/')
+            if (path.startsWith("/mixsong/") && path.endsWith(".html")) {
+                val id = path.removePrefix("/mixsong/").removeSuffix(".html")
+                return positiveId(id)?.let(::KugouSong)
+                    ?: id.takeIf(kugouSongCode::matches)?.let {
+                        KugouSongPage(url.newBuilder().scheme("https").query(null).fragment(null).build(), it)
+                    }
+            }
+            if (path != "/song") return null
+            val content = url.encodedFragment?.let {
+                url.newBuilder().encodedQuery(it).fragment(null).build()
+            } ?: url
+            return content.queryParameterValues("hash").singleOrNull()
+                ?.takeIf(kugouHash::matches)?.let(::KugouHashSong)
         }
 
         private fun positiveId(value: String): Long? = value.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }

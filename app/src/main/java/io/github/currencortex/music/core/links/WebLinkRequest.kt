@@ -1,3 +1,3 @@
 package io.github.currencortex.music.core.links
 
-data class WebLinkRequest(val id: String, val url: String)
+data class WebLinkRequest(val id: String, val url: String, val songsOnly: Boolean = false)

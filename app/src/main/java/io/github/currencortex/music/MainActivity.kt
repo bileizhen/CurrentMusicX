@@ -82,7 +82,7 @@ class MainActivity : ComponentActivity() {
         val url = MusicWebLink.findCopiedSong(text) ?: return
         clipboardPreferences.edit().putLong("last_opened_clip", timestamp).apply()
         launchAutoplayJob?.cancel()
-        webLinkRequest.value = WebLinkRequest(UUID.randomUUID().toString(), url)
+        webLinkRequest.value = WebLinkRequest(UUID.randomUUID().toString(), url, songsOnly = true)
     }
 
     private fun Intent.isLauncherIntent() = action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER)
@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
         webLinkRequest.value?.let {
             outState.putString("webLinkId", it.id)
             outState.putString("webLinkUrl", it.url)
+            outState.putBoolean("webLinkSongsOnly", it.songsOnly)
         }
         super.onSaveInstanceState(outState)
     }
@@ -140,7 +141,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleWebLink(intent)
         else savedInstanceState.getString("webLinkUrl")?.let {
-            webLinkRequest.value = WebLinkRequest(savedInstanceState.getString("webLinkId") ?: UUID.randomUUID().toString(), it)
+            webLinkRequest.value = WebLinkRequest(
+                savedInstanceState.getString("webLinkId") ?: UUID.randomUUID().toString(), it,
+                songsOnly = savedInstanceState.getBoolean("webLinkSongsOnly"),
+            )
         }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         handleRecognition(intent)
