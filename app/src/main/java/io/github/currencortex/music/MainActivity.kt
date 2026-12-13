@@ -18,6 +18,8 @@ import io.github.currencortex.music.core.links.WebLinkRequest
 import io.github.currencortex.music.feature.lyrics.desktop.DesktopWindowStatus
 import io.github.currencortex.music.feature.share.SongShareContent
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -26,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     private val clipboardPreferences by lazy { getSharedPreferences("song_clipboard", MODE_PRIVATE) }
     private var clipboardListening = false
+    private var retryClipOnResume: Long? = null
     private val copiedSongLinkReader = CopiedSongLinkReader()
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener { openCopiedSong() }
     private val desktopLyricsOverlayPermissionLauncher =
@@ -46,6 +49,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        retryClipOnResume?.let(copiedSongLinkReader::retry)
+        retryClipOnResume = null
         clipboard?.addPrimaryClipChangedListener(clipboardListener)
         clipboardListening = true
         openCopiedSong()
@@ -65,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     private fun openCopiedSong() {
         if (!clipboardListening || !hasWindowFocus() || webLinkRequest.value != null) return
+        if (!(application as CurrentMusicApplication).container.musicSettings.state.value.openCopiedSongLinks) return
         val manager = clipboard ?: return
         val description = manager.primaryClipDescription ?: return
         val timestamp = description.timestamp
@@ -77,9 +83,10 @@ class MainActivity : ComponentActivity() {
             manager.primaryClip?.takeIf { it.description.timestamp == timestamp && it.itemCount > 0 }
                 ?.getItemAt(0)?.text
         } ?: return
-        clipboardPreferences.edit().putLong("last_opened_clip", timestamp).apply()
         launchAutoplayJob?.cancel()
-        webLinkRequest.value = WebLinkRequest(UUID.randomUUID().toString(), url, songsOnly = true)
+        webLinkRequest.value = WebLinkRequest(
+            UUID.randomUUID().toString(), url, songsOnly = true, clipboardTimestamp = timestamp,
+        )
     }
 
     private fun Intent.isLauncherIntent() = action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER)
@@ -110,6 +117,7 @@ class MainActivity : ComponentActivity() {
             outState.putString("webLinkId", it.id)
             outState.putString("webLinkUrl", it.url)
             outState.putBoolean("webLinkSongsOnly", it.songsOnly)
+            it.clipboardTimestamp?.let { timestamp -> outState.putLong("webLinkClipboardTimestamp", timestamp) }
         }
         super.onSaveInstanceState(outState)
     }
@@ -141,12 +149,18 @@ class MainActivity : ComponentActivity() {
             webLinkRequest.value = WebLinkRequest(
                 savedInstanceState.getString("webLinkId") ?: UUID.randomUUID().toString(), it,
                 songsOnly = savedInstanceState.getBoolean("webLinkSongsOnly"),
+                clipboardTimestamp = savedInstanceState.getLong("webLinkClipboardTimestamp", -1L).takeIf { it >= 0 },
             )
         }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         handleRecognition(intent)
         handleQueueRequest(intent)
         if (intent.getBooleanExtra(io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsHost.OPEN, false)) desktopRequest.intValue++
+        val app = application as CurrentMusicApplication
+        lifecycleScope.launch {
+            app.container.musicSettings.state.map { it.openCopiedSongLinks }.distinctUntilChanged()
+                .collect { if (it) openCopiedSong() }
+        }
         val launchWindowReady = androidx.compose.runtime.mutableStateOf(android.os.Build.VERSION.SDK_INT < 31)
         if (android.os.Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener {
             it.remove()
@@ -154,7 +168,6 @@ class MainActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         if (android.os.Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
-        val app = application as CurrentMusicApplication
         if (intent.getBooleanExtra(io.github.currencortex.music.core.update.WorkManagerUpdateBackground.OPEN, false)) {
             app.container.updates.reopenDownload()
             intent.removeExtra(io.github.currencortex.music.core.update.WorkManagerUpdateBackground.OPEN)
@@ -163,8 +176,14 @@ class MainActivity : ComponentActivity() {
         setContent { CurrentMusicApp(app.container, animateLaunch = animateLaunch, launchWindowReady = launchWindowReady.value,
             openDesktopRequest = desktopRequest.intValue, openRecognitionRequest = recognitionRequest.intValue,
             openQueueRequest = queueRequest.intValue,
-            webLinkRequest = webLinkRequest.value, onWebLinkConsumed = { id ->
-                if (webLinkRequest.value?.id == id) webLinkRequest.value = null
+            webLinkRequest = webLinkRequest.value, onWebLinkConsumed = { id, retry ->
+                webLinkRequest.value?.takeIf { it.id == id }?.let { request ->
+                    request.clipboardTimestamp?.let { timestamp ->
+                        if (retry) retryClipOnResume = timestamp
+                        else clipboardPreferences.edit().putLong("last_opened_clip", timestamp).apply()
+                    }
+                    webLinkRequest.value = null
+                }
             }) }
         handleUpdateView(intent)
         if (savedInstanceState == null) handleDesktopLyricsOverlayRequest(intent)

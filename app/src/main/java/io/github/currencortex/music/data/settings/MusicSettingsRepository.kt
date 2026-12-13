@@ -58,7 +58,8 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val playerKeepScreenOn: Boolean = false,
                          val qishuiMobileQuality: AudioQuality = AudioQuality.AUTO,
                          val qishuiWirelessQuality: AudioQuality = AudioQuality.AUTO,
-                         val qishuiDownloadQuality: AudioQuality = AudioQuality.AUTO) {
+                         val qishuiDownloadQuality: AudioQuality = AudioQuality.AUTO,
+                         val openCopiedSongLinks: Boolean = false) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
@@ -249,6 +250,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val concurrentPlayback = booleanPreferencesKey("music.allowConcurrentPlayback")
     private val transition = stringPreferencesKey("music.transitionMode")
     private val crossfadeSeconds = intPreferencesKey("music.crossfadeSeconds")
+    private val openCopiedSongLinks = booleanPreferencesKey("playback.openCopiedSongLinks")
     private val volumeNormalizationEnabled = booleanPreferencesKey("playback.volumeNormalization")
     private val volumeNormalizationTarget = stringPreferencesKey("playback.volumeNormalizationTarget")
     private val volumeNormalizationAdaptive = booleanPreferencesKey("playback.volumeNormalizationAdaptive")
@@ -330,7 +332,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             playerKeepScreenOn = p[playerKeepScreenOn] ?: false,
             qishuiMobileQuality = (p[qishuiMobileQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
             qishuiWirelessQuality = (p[qishuiWirelessQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
-            qishuiDownloadQuality = (p[qishuiDownloadQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO)
+            qishuiDownloadQuality = (p[qishuiDownloadQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
+            openCopiedSongLinks = p[openCopiedSongLinks] ?: false)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
     val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
@@ -412,6 +415,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setLyriconStatusBar(value: Boolean) { store.edit { it[lyriconStatusBar] = value } }
     suspend fun setDownloadLyricsFile(value: Boolean) { store.edit { it[downloadLyricsFile] = value } }
     suspend fun setDownloadCoverFile(value: Boolean) { store.edit { it[downloadCoverFile] = value } }
+    suspend fun setOpenCopiedSongLinks(value: Boolean) { store.edit { it[openCopiedSongLinks] = value } }
     suspend fun setVolumeNormalizationEnabled(value: Boolean) { store.edit { it[volumeNormalizationEnabled] = value } }
     suspend fun setVolumeNormalizationTarget(value: VolumeNormalizationTarget) { store.edit { it[volumeNormalizationTarget] = value.name } }
     suspend fun setVolumeNormalizationAdaptive(value: Boolean) { store.edit { it[volumeNormalizationAdaptive] = value } }

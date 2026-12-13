@@ -47,6 +47,7 @@ class MusicWebLinkResolver(client: OkHttpClient = OkHttpClient()) {
                 })
             }
             val next = response.use {
+                if (response.code in 500..599 || response.code == 429) throw ApiException(ErrorKind.Server, response.code)
                 val page = target as? MusicWebLink.KugouSongPage
                 if (page != null) {
                     if (response.code == 404 || response.code == 410) throw ApiException(ErrorKind.NotFound)
@@ -65,10 +66,11 @@ class MusicWebLinkResolver(client: OkHttpClient = OkHttpClient()) {
 
     internal suspend fun resolve(request: WebLinkRequest): MusicWebLink? {
         val target = resolve(request.url)
-        if (request.songsOnly && target == null) throw ApiException(
-            ErrorKind.Parse, userMessage = "无法识别此歌曲链接，请重新复制分享链接",
+        if (request.songsOnly && target !is MusicWebLink.SongTarget) throw ApiException(
+            ErrorKind.Parse,
+            userMessage = if (target == null) "无法识别此歌曲链接，请重新复制分享链接" else "只支持打开单曲链接",
         )
-        return target.takeIf { !request.songsOnly || it is MusicWebLink.SongTarget }
+        return target
     }
 
     companion object {

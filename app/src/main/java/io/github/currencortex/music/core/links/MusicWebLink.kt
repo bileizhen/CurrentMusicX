@@ -28,7 +28,7 @@ sealed interface MusicWebLink {
         private val kugouSongCode = Regex("[a-z0-9]{1,32}")
         private val kugouShortHost = Regex("t[1-9]\\.kugou\\.com")
         private val shortCode = Regex("/[A-Za-z0-9_-]{1,128}/?")
-        private val sharedUrl = Regex("""(?<![\p{L}\p{N}_])https?://[^\s<>"“”‘’「」『』【】《》（）。，！？；、]+""",
+        private val sharedUrl = Regex("""(?<![A-Za-z0-9_])https?://[^\s<>"“”‘’「」『』【】《》（）。，！？；、]+""",
             RegexOption.IGNORE_CASE)
 
         /** Recognize known song routes or official short links embedded in shared text. */
@@ -114,7 +114,8 @@ sealed interface MusicWebLink {
                 val id = path.removePrefix("/mixsong/").removeSuffix(".html")
                 return positiveId(id)?.let(::KugouSong)
                     ?: id.takeIf(kugouSongCode::matches)?.let {
-                        KugouSongPage(url.newBuilder().scheme("https").query(null).fragment(null).build(), it)
+                        KugouSongPage(url.newBuilder().scheme("https").host("www.kugou.com")
+                            .query(null).fragment(null).build(), it)
                     }
             }
             if (path != "/song") return null

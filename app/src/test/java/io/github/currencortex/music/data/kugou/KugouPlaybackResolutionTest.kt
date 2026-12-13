@@ -189,6 +189,15 @@ class KugouPlaybackResolutionTest {
         assertEquals(201L, fallback.single().kugou?.albumAudioId)
     }
 
+    @Test fun sharedSongIdWithoutMetadataFailsBeforeRequestingPlayback() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"status":1,"data":[[]]}"""))
+        val failure = runCatching {
+            repository().detailById(321_006_050L, requireMetadata = true)
+        }.exceptionOrNull() as ApiException
+        assertEquals(ErrorKind.NotFound, failure.kind)
+        assertEquals(listOf("v3/album_audio/audio"), drain().map(Sent::path))
+    }
+
     @Test fun anonymousPlaybackIsOneTrackerRoundTrip() = runBlocking {
         server.enqueue(served("128"))
         val source = repository().source(row(), AudioQuality.AUTO)

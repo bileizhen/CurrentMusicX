@@ -3,6 +3,10 @@ package io.github.currencortex.music.core.links
 internal class CopiedSongLinkReader {
     private var lastInspectedClip: Long? = null
 
+    fun retry(timestamp: Long) {
+        if (lastInspectedClip == timestamp) lastInspectedClip = null
+    }
+
     fun read(
         timestamp: Long,
         lastOpenedClip: Long,

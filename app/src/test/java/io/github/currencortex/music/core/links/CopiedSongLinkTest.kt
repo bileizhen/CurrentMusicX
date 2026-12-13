@@ -23,6 +23,8 @@ class CopiedSongLinkTest {
         ))
         val netease = "https://music.163.com/song?id=449818741"
         assertEquals(netease, MusicWebLink.findCopiedSong("歌曲 [$netease]"))
+        assertEquals(netease, MusicWebLink.findCopiedSong("点开听$netease"))
+        assertNull(MusicWebLink.findCopiedSong("x$netease"))
     }
 
     @Test
@@ -103,6 +105,8 @@ class CopiedSongLinkTest {
         assertNull(read(3))
         assertNull(reader.read(4, -1, true) { null })
         assertEquals(song, read(4))
+        reader.retry(4)
+        assertEquals(song, read(4))
     }
 
     @Test
@@ -110,17 +114,24 @@ class CopiedSongLinkTest {
         val html = """var dataFromSmarty = [{"mixsongid":1002152417,"encode_album_audio_id":"gknlr512"}];"""
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
-            val code = if (request.url.encodedPath.endsWith("/missing.html")) 404 else 200
+            assertEquals("www.kugou.com", request.url.host)
+            val code = when {
+                request.url.encodedPath.endsWith("/missing.html") -> 404
+                request.url.encodedPath.endsWith("/offline.html") -> 503
+                else -> 200
+            }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                 .code(code).message("Test").body(html.toResponseBody()).build()
         }.build()
         val resolver = MusicWebLinkResolver(client)
-        fun copied(code: String) = WebLinkRequest("test", "https://www.kugou.com/mixsong/$code.html", songsOnly = true)
+        fun copied(code: String) = WebLinkRequest("test", "https://m.kugou.com/mixsong/$code.html", songsOnly = true)
         assertEquals(MusicWebLink.KugouSong(1002152417), resolver.resolve(copied("gknlr512")))
         val badPage = runCatching { resolver.resolve(copied("changed")) }.exceptionOrNull() as ApiException
         assertEquals(ErrorKind.Parse, badPage.kind)
         val missing = runCatching { resolver.resolve(copied("missing")) }.exceptionOrNull() as ApiException
         assertEquals(ErrorKind.NotFound, missing.kind)
+        val unavailable = runCatching { resolver.resolve(copied("offline")) }.exceptionOrNull() as ApiException
+        assertEquals(ErrorKind.Server, unavailable.kind)
     }
 
     @Test
@@ -142,7 +153,10 @@ class CopiedSongLinkTest {
         val resolver = MusicWebLinkResolver(client)
         val album = "https://163cn.tv/album"
         assertEquals(MusicWebLink.Page("lib/album/1"), resolver.resolve(WebLinkRequest("1", album)))
-        assertNull(resolver.resolve(WebLinkRequest("2", album, songsOnly = true)))
+        val unsupported = runCatching {
+            resolver.resolve(WebLinkRequest("2", album, songsOnly = true))
+        }.exceptionOrNull() as ApiException
+        assertEquals("只支持打开单曲链接", unsupported.userMessage)
         assertNull(resolver.resolve("https://163cn.tv/port"))
         assertNull(resolver.resolve("https://163cn.tv/0"))
         assertEquals(listOf("/album", "/album", "/port", "/0", "/1", "/2", "/3", "/4"), requests)
