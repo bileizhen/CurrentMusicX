@@ -59,7 +59,22 @@ import io.github.suqi8.coui.kmp.overlay.OverlayCascadingListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.theme.darkColorScheme
+import io.github.suqi8.coui.kmp.blur.Backdrop
+import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
+import io.github.suqi8.coui.kmp.blur.TopBarMaterialTier
+import io.github.suqi8.coui.kmp.blur.ViewBlurDefaults
+import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
+import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
+import io.github.suqi8.coui.kmp.blur.couiViewBlur
+import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalMaterialBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
+import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
+import io.github.suqi8.coui.kmp.effect.MaterialBlurBlendMode
+import io.github.suqi8.coui.kmp.effect.MaterialBlurProvider
 import io.github.currencortex.music.ui.component.liquid.rememberCombinedBackdrop
 
 private val pageWhite = Color(0xFFF7F4FF)
@@ -178,10 +193,18 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
     val heroBackdrop = rememberUpdateBackdrop()
     val glassBackdrop = if(sceneBackdrop!=null&&heroBackdrop!=null)
         rememberCombinedBackdrop(sceneBackdrop,heroBackdrop)else sceneBackdrop
+    val blurBackdrop = glassBackdrop?.takeIf { LocalGlassBlurEnabled.current && isRuntimeShaderSupported() }
+    val popupMaterialBlur = rememberCouiPopupMaterialBlur(blurBackdrop)
+    val buttonMaterialBackdrop = rememberCouiMaterialBackdrop(blurBackdrop)
     val colors = remember { darkColorScheme(primary = Color(0xFF0A84FF), labelPrimary = pageWhite,
         background = Color(0xFF100D29), surface = Color(0xFF201C35), surfaceContainerHighest = Color(0xFF29253F)) }
     COUITheme(colors = colors) {
-    CompositionLocalProvider(LocalContentColor provides pageWhite, LocalGlassBackdrop provides glassBackdrop) {
+    CompositionLocalProvider(
+        LocalContentColor provides pageWhite,
+        LocalGlassBackdrop provides glassBackdrop,
+        LocalPopupMaterialBlur provides popupMaterialBlur,
+        LocalMaterialBackdrop provides buttonMaterialBackdrop,
+    ) {
     Box(Modifier.fillMaxSize().testTag("update_page").background(Color(0xFF0A0A0A))) {
         Box(Modifier.matchParentSize()) {
         // Controls read a sibling capture; including a control in its own backdrop creates
@@ -228,12 +251,24 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                 }
                 val statusShape = RoundedCornerShape((36f - 10f * settled).dp)
                 val bottomSpace = (32f - 12f * settled).dp
+                val statusSurface = if (blurBackdrop != null) {
+                    Modifier
+                        .couiMaterialBlur(
+                            backdrop = blurBackdrop,
+                            style = MaterialBlurDefaults.dialog(isDark = true),
+                            shape = statusShape,
+                        )
+                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), statusShape)
+                } else {
+                    Modifier
+                        .clip(statusShape)
+                        .background(androidx.compose.ui.graphics.lerp(Color(0xE017151F), Color(0xD91E1B2A), settled))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.14f), statusShape)
+                }
                 Box(Modifier.align(Alignment.TopCenter).padding(horizontal = (16f + 4f * settled).dp)
                     .offset(y = top).widthIn(max = 620.dp).fillMaxWidth()
                     .height((height - top - bottomSpace).coerceAtLeast(56.dp))
-                    .glassSurface(glassBackdrop, statusShape,
-                        tint = androidx.compose.ui.graphics.lerp(Color(0xE017151F), Color(0xD91E1B2A), settled),
-                        frost = { 10f })
+                    .then(statusSurface)
                     .testTag("update_status_card")) {
                     Column(Modifier.fillMaxSize().padding(horizontal = (22f - 4f * settled).dp,
                         vertical = (16f + 2f * settled).dp)
@@ -421,6 +456,16 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                 ))))
             }
         }
+        val topBarButtonModifier = if (blurBackdrop != null) {
+            Modifier.couiViewBlur(
+                backdrop = blurBackdrop,
+                style = ViewBlurDefaults.topBar(TopBarMaterialTier.Immersive, isDark = true),
+                shape = CircleShape,
+            )
+        } else {
+            Modifier
+        }
+        val topBarButtonBackground = if (blurBackdrop != null) Color.Transparent else Color(0x66201C35)
         SmallTopAppBar(
                 title = if(expanded) "更新说明" else "软件更新",
                 color = Color.Transparent,
@@ -430,7 +475,8 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                         onClick = {
                             if (menu) menu = false else if (expanded) expanded = false else onDismiss()
                         },
-                        modifier = Modifier.testTag("update_back"),
+                        modifier = topBarButtonModifier.testTag("update_back"),
+                        backgroundColor = topBarButtonBackground,
                         minWidth = 44.dp,
                         minHeight = 44.dp,
                         cornerRadius = 22.dp,
@@ -444,7 +490,8 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                     Box {
                         IconButton(
                             onClick = { menu = !menu },
-                            modifier = Modifier.testTag("update_menu"),
+                            modifier = topBarButtonModifier.testTag("update_menu"),
+                            backgroundColor = topBarButtonBackground,
                             minWidth = 44.dp,
                             minHeight = 44.dp,
                             cornerRadius = 22.dp,
@@ -537,6 +584,50 @@ private val UpdateSourceGlyphSize = 32.dp
     state.message?.let { Text(it, fontSize = 12.sp, color = pageMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
 
+@Composable
+private fun rememberCouiPopupMaterialBlur(backdrop: Backdrop?): MaterialBlurProvider? =
+    remember(backdrop) {
+        backdrop?.let { target ->
+            MaterialBlurProvider { spec, shape ->
+                Modifier.couiMaterialBlur(
+                    backdrop = target,
+                    style = MaterialBlurStyle(
+                        blurRadiusPx = spec.blurRadiusPx,
+                        mixColor = spec.mixColor,
+                        blendColor = spec.blendColor,
+                        blendMode = when (spec.blendMode) {
+                            MaterialBlurBlendMode.Overlay -> MaterialBlendMode.Overlay
+                            MaterialBlurBlendMode.ColorDodge -> MaterialBlendMode.ColorDodge
+                            MaterialBlurBlendMode.GlowOverlay -> MaterialBlendMode.GlowOverlay
+                            MaterialBlurBlendMode.GlowColorDodge -> MaterialBlendMode.GlowColorDodge
+                        },
+                    ),
+                    shape = shape,
+                )
+            }
+        }
+    }
+
+@Composable
+private fun rememberCouiMaterialBackdrop(backdrop: Backdrop?): MaterialBackdropProvider? =
+    remember(backdrop) {
+        backdrop?.let { target ->
+            MaterialBackdropProvider { spec, shape ->
+                Modifier.couiViewBlur(
+                    backdrop = target,
+                    style = ViewBlurStyle(
+                        blurRadiusPx = spec.blurRadiusPx,
+                        layer1 = spec.layer1,
+                        mode1 = spec.mode1,
+                        layer2 = spec.layer2,
+                        mode2 = spec.mode2,
+                    ),
+                    shape = shape,
+                )
+            }
+        }
+    }
+
 @Composable private fun PageButton(label: String, tag: String, primary: Boolean = true, enabled: Boolean = true, onClick: () -> Unit) {
     Button(
         onClick = onClick,
@@ -545,8 +636,10 @@ private val UpdateSourceGlyphSize = 32.dp
         colors = if (primary) ButtonDefaults.buttonColorsPrimary(
             color = Color(0xFFE9E9E9),
             contentColor = Color(0xFF17171A),
-        ) else ButtonDefaults.buttonColors(),
-        material = ButtonMaterial.Transparent,
+        ) else ButtonDefaults.buttonColorsTransparent(
+            contentColor = pageWhite,
+        ),
+        material = if (primary) ButtonMaterial.Primary else ButtonMaterial.Transparent,
         insideMargin = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Text(label, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
