@@ -130,6 +130,11 @@ import io.github.currencortex.music.feature.settings.MusicSettingsScreen
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.currencortex.music.feature.library.*
+import io.github.currencortex.music.core.links.MusicWebLink
+import io.github.currencortex.music.core.links.MusicWebLinkResolver
+import io.github.currencortex.music.core.links.WebLinkRequest
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.song.Song
 import java.net.URLDecoder
 import io.github.currencortex.music.feature.profile.*
@@ -179,7 +184,8 @@ private val NavigationStackSaver = androidx.compose.runtime.saveable.listSaver<L
 
 @Composable
 fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, launchWindowReady: Boolean = true, openDesktopRequest: Int = 0, openRecognitionRequest: Int = 0, openQueueRequest: Int = 0,
-    webLinkRequest: io.github.currencortex.music.core.links.WebLinkRequest? = null, onWebLinkConsumed: (String) -> Unit = {}) {
+    webLinkRequest: WebLinkRequest? = null, onWebLinkConsumed: (String) -> Unit = {},
+    onWebLinkRetry: (String) -> Unit = {}) {
     val documentRequests = rememberDocumentRequests(container)
     var embyNavigation by remember { mutableStateOf<io.github.currencortex.music.feature.emby.EmbyNavigation?>(null) }
     var launchFinished by rememberSaveable { mutableStateOf(!animateLaunch) }
@@ -501,46 +507,68 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 pendingPlay = action
             else action()
         }
-        val webLinkResolver = remember { io.github.currencortex.music.core.links.MusicWebLinkResolver() }
+        val webLinkResolver = remember { MusicWebLinkResolver() }
+        var failedWebLinkId by rememberSaveable { mutableStateOf<String?>(null) }
+        var failedWebLinkMessage by rememberSaveable { mutableStateOf("") }
         LaunchedEffect(webLinkRequest?.id, launchFinished, startupRouted) {
             val request = webLinkRequest ?: return@LaunchedEffect
-            if (!launchFinished || !startupRouted) return@LaunchedEffect
+            if (!launchFinished || !startupRouted || failedWebLinkId == request.id) return@LaunchedEffect
             if (pendingWebLinkId != null) {
                 pendingPlay = null
                 pendingWebLinkId = null
             }
             // Startup routing must finish first, so a cold link cannot be overwritten by restoration.
             container.sessionRestored.await()
+            fun reportFailure(message: String, retryable: Boolean) {
+                if (retryable && request.clipboardTimestamp != null) {
+                    failedWebLinkMessage = message
+                    failedWebLinkId = request.id
+                } else {
+                    libraryVm.message.value = message
+                    onWebLinkConsumed(request.id)
+                }
+            }
+            var songLinkResolved = false
             try {
-                when (val target = webLinkResolver.resolve(request.url)) {
-                    io.github.currencortex.music.core.links.MusicWebLink.Home -> {
+                val target = webLinkResolver.resolve(request)
+                when (target) {
+                    MusicWebLink.Home -> {
                         cancelPendingRoamingStart()
                         playerSheetMotion = PlayerSheetMotion.NONE
                         backStack = listOf(ROOT.toString())
                         selected = HOME_TAB
                     }
-                    is io.github.currencortex.music.core.links.MusicWebLink.Page -> navigateLibrary(target.route)
-                    is io.github.currencortex.music.core.links.MusicWebLink.Post -> {
+                    is MusicWebLink.Page -> navigateLibrary(target.route)
+                    is MusicWebLink.Post -> {
                         if (CurrentMusicServer.builtIn(container.projectSession().server)) {
                             val route = "user/post/${target.id}"
                             linkedPostViews.open(container, route, target.id, request.id)
                             navigateLibrary(route)
                         } else openExternalLink(context, target.webUrl.toString(), excludeCurrentApp = true)
                     }
-                    is io.github.currencortex.music.core.links.MusicWebLink.ListenTogether -> {
+                    is MusicWebLink.ListenTogether -> {
                         listenInvitationUrl = target.invitation.shareUrl()
                         listenInvitationId = request.id
                         navigateLibrary("room/invitation")
                     }
-                    is io.github.currencortex.music.core.links.MusicWebLink.Song -> {
-                        val song = container.musicRepository.detail(target.id)
+                    is MusicWebLink.SongTarget -> {
+                        songLinkResolved = true
+                        val song = when (target) {
+                            is MusicWebLink.Song -> container.musicRepository.detail(target.id)
+                            is MusicWebLink.QqSong -> container.qqMusic.detail(target.mid)
+                            is MusicWebLink.QishuiSong -> container.qishui.detailById(target.id)
+                            is MusicWebLink.KugouSong -> container.kugou.detailById(target.id, requireMetadata = true)
+                            is MusicWebLink.KugouHashSong -> container.kugou.detailByHash(target.hash)
+                        }
+                        if (song.name.isBlank()) throw ApiException(ErrorKind.NotFound)
                         if (container.playerController.state.value.mode != PlayerMode.LOCAL) {
                             libraryVm.message.value = "请先退出一起听，再打开歌曲链接"
                         } else {
                             pendingWebLinkId = request.id
                             playWithPermission {
                                 pendingWebLinkId = null
-                                if (container.playerController.state.value.mode == PlayerMode.LOCAL) {
+                                val local = container.playerController.state.value.mode == PlayerMode.LOCAL
+                                if (local) {
                                     container.playerController.playSong(song)
                                     navigateTo(PLAYER)
                                 } else libraryVm.message.value = "请先退出一起听，再打开歌曲链接"
@@ -554,8 +582,23 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
+            } catch (failure: ApiException) {
+                val message = when (failure.kind) {
+                    ErrorKind.NotFound -> "这首歌不存在或已下架"
+                    ErrorKind.RateLimited, ErrorKind.NeteaseRateLimited -> "请求过于频繁，请稍后再试"
+                    ErrorKind.Parse -> failure.userMessage ?: "歌曲信息暂时无法读取，请稍后重试"
+                    else -> "链接打开失败，请检查网络后重试"
+                }
+                val retryable = when (failure.kind) {
+                    ErrorKind.Network, ErrorKind.Timeout, ErrorKind.Server -> true
+                    ErrorKind.Parse -> songLinkResolved
+                    else -> false
+                }
+                reportFailure(message, retryable)
+                return@LaunchedEffect
             } catch (_: Exception) {
-                libraryVm.message.value = "链接打开失败，请检查网络后重试"
+                reportFailure("链接打开失败，请检查网络后重试", retryable = true)
+                return@LaunchedEffect
             }
             onWebLinkConsumed(request.id)
         }
@@ -1522,6 +1565,18 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             libraryMessage?.let {
                 container.errorNotices.showMessage(it)
                 libraryVm.message.value = null
+            }
+        }
+        webLinkRequest?.takeIf { it.id == failedWebLinkId }?.let { failed ->
+            MusicDialog("歌曲链接打开失败", onDismiss = {
+                failedWebLinkId = null
+                onWebLinkConsumed(failed.id)
+            }) {
+                Text(failedWebLinkMessage)
+                MusicDialogButton("重试", onClick = {
+                    failedWebLinkId = null
+                    onWebLinkRetry(failed.id)
+                })
             }
         }
         if (pendingPlay != null) MusicDialog("后台播放通知", onDismiss = {

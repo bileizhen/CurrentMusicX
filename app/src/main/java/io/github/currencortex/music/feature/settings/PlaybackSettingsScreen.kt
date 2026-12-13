@@ -75,6 +75,11 @@ import kotlin.math.roundToInt
                     summary = settings.downloadQualityFor(qualitySource).qualityLabel(isQq, isKugou, isQishui))
             }
         } }
+        item("copied_song_links") { SettingsSection("歌曲链接") {
+            SettingsSwitch("从剪贴板打开歌曲链接", settings.openCopiedSongLinks, vm::openCopiedSongLinks,
+                summary = "开启时会尝试打开已复制的单曲链接，仅在应用前台读取。Android 12 及以上可能显示剪贴板提示",
+                modifier = Modifier.testTag("open_copied_song_links"))
+        } }
         item("volume_normalization") { SettingsSection("音量均衡",
             footer = "平衡不同歌曲间的响度差异；支持内嵌响度标签、网易云/自建曲库元数据以及无标签歌曲实时自适应均衡。") {
             SettingsSwitch("开启音量均衡", settings.volumeNormalizationEnabled, vm::volumeNormalizationEnabled,
