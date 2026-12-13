@@ -6,6 +6,9 @@ import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.core.network.RequestSession
 import io.github.currencortex.music.data.song.AudioSource
+import io.github.currencortex.music.data.song.EmbyTrackRef
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.NavidromeTrackRef
 import io.github.currencortex.music.data.song.Song
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -258,5 +261,117 @@ class AudioSourceResolverTest {
         assertFalse(cacheInfo.fromDownload)
         assertTrue(cacheInfo.fromCache)
         assertNull(cacheInfo.resolveTimeMs)
+    }
+
+    @Test
+    fun `offline fallback rejects unsupported spatial renditions and selects compatible cached entry`() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val dolbyRequest = AudioRequest(
+            song.id, AudioQuality.AUTO, 7L, session, "server-source:main", song,
+            supportsDolby = true,
+        )
+        cache.putComplete(
+            dolbyRequest.key,
+            AudioSource("https://cdn.example/dolby.m4a", AudioQuality.DOLBY.value, 48000, 6, "m4a"),
+        )
+
+        val resolver = AudioSourceResolver(
+            cache = cache,
+            currentSession = { session },
+            currentProvider = { "server-source:main" },
+            load = { _, _, _ -> throw IOException("offline") },
+        )
+
+        // When supportsDolby is false and only Dolby is cached, offline fallback must reject it.
+        val noDolbyAuto = AudioRequest(
+            song.id, AudioQuality.AUTO, 7L, session, "server-source:main", song,
+            supportsDolby = false,
+        )
+        assertNull(resolver.resolveOfflineFallback(noDolbyAuto))
+        try {
+            resolver.resolve(noDolbyAuto)
+            fail("Unsupported Dolby cache must not be returned when supportsDolby is false")
+        } catch (_: IOException) {
+        }
+
+        val noDolbyLossless = AudioRequest(
+            song.id, AudioQuality.LOSSLESS, 7L, session, "server-source:main", song,
+            supportsDolby = false,
+        )
+        assertNull(resolver.resolveOfflineFallback(noDolbyLossless))
+
+        // Adding a compatible stereo cached entry allows offline fallback to pick it cleanly.
+        val exhighKey = AudioRequest(song.id, AudioQuality.EXHIGH, 7L, session, "server-source:main", song).key
+        cache.putComplete(exhighKey, AudioSource("https://cdn.example/exhigh.mp3", AudioQuality.EXHIGH.value, 44100, 2, "mp3"))
+        val fallback = resolver.resolve(noDolbyLossless)
+        assertEquals(AudioQuality.EXHIGH.value, fallback.source.level)
+        assertEquals(exhighKey, fallback.key)
+    }
+
+    @Test
+    fun `navidrome and emby original-quality downloads are reused even when explicit quality is selected`() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val networkCalls = AtomicInteger(0)
+        val navSong = Song(
+            id = 1001L,
+            name = "Private Track",
+            musicSource = MusicSource.NAVIDROME,
+            navidrome = NavidromeTrackRef("nd-1", "nav-id-1", "flac"),
+        )
+        val navDownload = DownloadedSongRecord(
+            uri = "content://media/external/downloads/501",
+            name = "Private Track [1001].flac",
+            qualityLabel = "Navidrome 原音质",
+            level = "Navidrome 原音质",
+            format = "flac",
+        ).toAudioSource()
+        val navSession = RequestSession("https://nav.example.test", "tok")
+        val navResolver = AudioSourceResolver(
+            cache = cache,
+            currentSession = { navSession },
+            currentProvider = { "navidrome:nav-id-1" },
+            validateRequest = { true },
+            lookupDownload = { navDownload },
+            load = { _, _, _ ->
+                networkCalls.incrementAndGet()
+                throw AssertionError("Network must not be called when Navidrome original download exists")
+            },
+        )
+        val navResolved = navResolver.resolve(
+            AudioRequest(navSong.id, AudioQuality.HIRES, 0L, navSession, "navidrome:nav-id-1", navSong),
+        )
+        assertEquals("content://media/external/downloads/501", navResolved.source.url)
+        assertEquals(0, networkCalls.get())
+
+        val embySong = Song(
+            id = 2002L,
+            name = "Emby Track",
+            musicSource = MusicSource.EMBY,
+            emby = EmbyTrackRef("emby-1", "emby-id-1", format = "mp3"),
+        )
+        val embyDownload = DownloadedSongRecord(
+            uri = "content://media/external/downloads/502",
+            name = "Emby Track [2002].mp3",
+            qualityLabel = "Emby 原音质",
+            level = "Emby 原音质",
+            format = "mp3",
+        ).toAudioSource()
+        val embySession = RequestSession("https://emby.example.test", "tok")
+        val embyResolver = AudioSourceResolver(
+            cache = cache,
+            currentSession = { embySession },
+            currentProvider = { "emby:emby-id-1" },
+            validateRequest = { true },
+            lookupDownload = { embyDownload },
+            load = { _, _, _ ->
+                networkCalls.incrementAndGet()
+                throw AssertionError("Network must not be called when Emby original download exists")
+            },
+        )
+        val embyResolved = embyResolver.resolve(
+            AudioRequest(embySong.id, AudioQuality.LOSSLESS, 0L, embySession, "emby:emby-id-1", embySong),
+        )
+        assertEquals("content://media/external/downloads/502", embyResolved.source.url)
+        assertEquals(0, networkCalls.get())
     }
 }

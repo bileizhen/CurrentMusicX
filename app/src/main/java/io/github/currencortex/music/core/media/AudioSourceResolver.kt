@@ -105,9 +105,10 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
     private fun completeCrossQualityOnline(request: AudioRequest): ResolvedAudio? {
         if (denied[request.key]?.request == request) return null
         val metered = isMeteredNetwork()
+        val privateLibrary = request.song?.privateLibrary == true
         val candidates = cache.completeSourcesForPrefix(request.songPrefix)
             .filter { (_, source) ->
-                request.accepts(source) && cachedSatisfiesOnlineRequest(source, request.quality, metered)
+                request.accepts(source) && cachedSatisfiesOnlineRequest(source, request.quality, metered, privateLibrary)
             }
         val best = candidates.maxWithOrNull(
             compareBy<Pair<String, AudioSource>> { it.second.level.equals(request.quality.value, ignoreCase = true) }
@@ -131,12 +132,19 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
         if (exact != null) return exact
 
         // Offline across qualities (e.g. cached on Wi-Fi lossless, restarted offline on mobile quality).
+        // Still enforce playback capability filters so unsupported spatial streams are never selected.
         val allCached = cache.completeSourcesForPrefix(request.songPrefix)
         val best = allCached
-            .filter { (_, source) -> !source.preview || qishuiRequest }
+            .filter { (_, source) ->
+                (!source.preview || qishuiRequest) &&
+                    request.accepts(source) &&
+                    (request.supportsDolby || request.quality == AudioQuality.DOLBY ||
+                        source.level != AudioQuality.DOLBY.value) &&
+                    (request.supportsVivid || request.quality == AudioQuality.VIVID ||
+                        source.level != AudioQuality.VIVID.value)
+            }
             .maxWithOrNull(
                 compareBy<Pair<String, AudioSource>> { !it.second.preview }
-                    .thenBy { request.accepts(it.second) }
                     .thenBy { !it.second.matched }
                     .thenBy { it.second.level.equals(request.quality.value, ignoreCase = true) }
                     .thenBy { audioQualityRank(it.second.level) }
@@ -198,7 +206,7 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
         val key = request.key
         if (!refresh) {
             runCatching { lookupDownload(request) }.getOrNull()
-                ?.takeIf { downloadSatisfiesRequest(it, request.quality) }
+                ?.takeIf { downloadSatisfiesRequest(it, request.quality, request.song?.privateLibrary == true) }
                 ?.let { downloaded ->
                     checkRequest(request)
                     return@withContext ResolvedAudio(downloaded, "", Long.MAX_VALUE)
@@ -286,8 +294,12 @@ internal fun isSpatialAudioLevel(level: String): Boolean =
         "sky", "vivid", "dolby", "qq_surround", "qq_dts_x", "kugou_viper_atmos",
     )
 
-internal fun downloadSatisfiesRequest(source: AudioSource, requested: AudioQuality): Boolean {
-    if (requested == AudioQuality.AUTO) return true
+internal fun isOriginalLibraryLevel(level: String): Boolean =
+    level == "Navidrome 原音质" || level == "Emby 原音质"
+
+internal fun downloadSatisfiesRequest(source: AudioSource, requested: AudioQuality,
+    privateLibrary: Boolean = false): Boolean {
+    if (requested == AudioQuality.AUTO || privateLibrary || isOriginalLibraryLevel(source.level)) return true
     if (source.level.equals(requested.value, ignoreCase = true)) return true
     if (source.level == "local" || source.level.isBlank()) return false
     if (isSpatialAudioLevel(requested.value) || isSpatialAudioLevel(source.level)) return false
@@ -296,8 +308,10 @@ internal fun downloadSatisfiesRequest(source: AudioSource, requested: AudioQuali
     return actualRank > 0 && requestedRank > 0 && actualRank >= requestedRank
 }
 
-internal fun cachedSatisfiesOnlineRequest(source: AudioSource, requested: AudioQuality, metered: Boolean = false): Boolean {
+internal fun cachedSatisfiesOnlineRequest(source: AudioSource, requested: AudioQuality, metered: Boolean = false,
+    privateLibrary: Boolean = false): Boolean {
     if (source.preview || source.matched) return false
+    if (privateLibrary || isOriginalLibraryLevel(source.level)) return true
     if (source.level.equals(requested.value, ignoreCase = true)) return true
     if (requested == AudioQuality.AUTO) {
         return metered && !isSpatialAudioLevel(source.level) &&

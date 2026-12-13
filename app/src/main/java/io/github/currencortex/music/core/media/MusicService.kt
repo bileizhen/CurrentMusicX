@@ -568,8 +568,9 @@ class MusicService : MediaSessionService() {
                 val playback = container.playerController.state.value
                 val currentInfo = playback.audioInfo
                 val alreadySatisfied = it != null && playback.audioFullyCached && currentInfo != null &&
-                    (currentInfo.fromDownload && (it == AudioQuality.AUTO ||
-                        audioQualityRank(currentInfo.level) >= audioQualityRank(it.value)) ||
+                    (song?.privateLibrary == true || isOriginalLibraryLevel(currentInfo.level) ||
+                        currentInfo.fromDownload && (it == AudioQuality.AUTO ||
+                            audioQualityRank(currentInfo.level) >= audioQualityRank(it.value)) ||
                         !currentInfo.fromDownload && it != AudioQuality.AUTO &&
                         !isSpatialAudioLevel(it.value) && !isSpatialAudioLevel(currentInfo.level) &&
                         audioQualityRank(currentInfo.level) >= audioQualityRank(it.value))
@@ -597,14 +598,25 @@ class MusicService : MediaSessionService() {
             )
         }
         scope.launch {
-            combine(activeCacheTarget, readyForPreload, container.playbackNetworkStatus, container.audioCache.clearing) { target, ready, network, clearing ->
-                if (target != null && ready && network.online && !clearing) target to network.metered else null
+            val activePlayback = container.playerController.state
+                .map { state ->
+                    if (state.mode == PlayerMode.LOCAL && state.playing && !state.resolving) state.song?.id else null
+                }
+                .distinctUntilChanged()
+            combine(activeCacheTarget, readyForPreload, activePlayback, container.playbackNetworkStatus, container.audioCache.clearing) { target, ready, playingSongId, network, clearing ->
+                if (target != null && ready && playingSongId == target.songId && network.online && !clearing) {
+                    target to network.metered
+                } else null
             }.distinctUntilChanged().collectLatest { entry ->
                 if (entry == null) return@collectLatest
                 val (target, metered) = entry
-                // Avoid downloading a whole track when the user is rapidly skipping through songs.
+                // Only cache after active playback continues past quick track-skipping.
                 delay(if (metered) 4_000L else 1_500L)
-                if (activeCacheTarget.value != target) return@collectLatest
+                val latestState = container.playerController.state.value
+                if (activeCacheTarget.value != target || latestState.mode != PlayerMode.LOCAL ||
+                    !latestState.playing || latestState.resolving || latestState.song?.id != target.songId) {
+                    return@collectLatest
+                }
                 val cached = try {
                     container.audioCache.cacheFullTrack(target.key, target.source)
                 } catch (e: CancellationException) {
