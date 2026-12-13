@@ -7,7 +7,9 @@ import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ApiJson
 import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.Cookie
@@ -52,6 +54,8 @@ class QqDirectMusicClient(
     private val cgiUrl: String = CGI,
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val defaultStreamOrigins: List<String> = DEFAULT_STREAM_ORIGINS,
+    private val playbackTimeoutMillis: Long = 12_000,
+    private val playbackCandidateTimeoutMillis: Long = 4_000,
 ) {
     private companion object {
         const val CGI = "https://u.y.qq.com/cgi-bin/musicu.fcg"
@@ -1565,7 +1569,10 @@ class QqDirectMusicClient(
         })
     }
 
-    private fun songUrl(query: Map<String, String>, credential: DirectCredential?): JsonObject {
+    private class PlaybackTimeout : RuntimeException()
+
+    private suspend fun songUrl(query: Map<String, String>, credential: DirectCredential?): JsonObject {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(playbackTimeoutMillis)
         val mid = query["id"].orEmpty()
         if (!mid.matches(Regex("[A-Za-z0-9]{1,64}"))) throw ApiException(ErrorKind.NotFound)
         val mediaMid = query["mediaMid"].orEmpty().takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) } ?: mid
@@ -1574,49 +1581,76 @@ class QqDirectMusicClient(
         var lastResult = 0L
         var rejected = false
         var hadAddress = false
-        for (candidate in candidates) {
-            val filename = candidate.filename(mid, mediaMid)
-            val resolved = playbackFile(filename, mid, credential)
-            if (resolved.result != 0L || lastResult == 0L) lastResult = resolved.result
-            if (resolved.url.isBlank()) {
-                log(
-                    "QQ direct vkey ${candidate.prefix} empty " +
-                        "(result=${resolved.result} retcode=${resolved.retcode} " +
-                        "subcode=${resolved.subcode} errtype=${resolved.errtype.ifBlank { "none" }} " +
-                        "sip=${resolved.sipCount})",
-                )
-                if (resolved.rejected) { rejected = true; break }
-                continue
-            }
-            hadAddress = true
-            resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential)?.let { url ->
-                return streamUrlResponse(candidate, requested, url, resolved.data)
-            }
-            if (!resolved.usedEvkey) {
-                val evkeyResolved = evkeyPlaybackFile(filename, mid, credential)
-                if (evkeyResolved.result != 0L && lastResult == 0L) lastResult = evkeyResolved.result
-                if (evkeyResolved.url.isNotBlank()) {
-                    hadAddress = true
-                    resolvePlayableStreamUrl(candidate, evkeyResolved.url, evkeyResolved.data, credential)?.let { url ->
-                        return streamUrlResponse(candidate, requested, url, evkeyResolved.data)
-                    }
-                } else {
-                    // Standard UrlGetVkey already accepted the session for this candidate, so an
-                    // EVkey-only 104009 refusal must not abort remaining standard-route encodings.
+        var timedOut = false
+        val candidateLimit = TimeUnit.MILLISECONDS.toNanos(playbackCandidateTimeoutMillis)
+        for ((index, candidate) in candidates.withIndex()) {
+            currentCoroutineContext().ensureActive()
+            val now = System.nanoTime()
+            val remaining = deadline - now
+            if (remaining <= 0) break
+            // Preserve a chance for each lower encoding without compressing the top candidate
+            // when the total budget is roomy; small total budgets split proportionally.
+            val candidateDeadline = now + qqPlaybackCandidateBudgetNanos(
+                remaining, candidateLimit, candidates.size - index,
+            )
+            try {
+                val filename = candidate.filename(mid, mediaMid)
+                val resolved = playbackFile(filename, mid, credential, candidateDeadline)
+                if (resolved.result != 0L || lastResult == 0L) lastResult = resolved.result
+                if (resolved.url.isBlank()) {
                     log(
-                        "QQ direct evkey ${candidate.prefix} empty " +
-                            "(result=${evkeyResolved.result} retcode=${evkeyResolved.retcode} " +
-                            "subcode=${evkeyResolved.subcode} errtype=${evkeyResolved.errtype.ifBlank { "none" }} " +
-                            "sip=${evkeyResolved.sipCount})",
+                        "QQ direct vkey ${candidate.prefix} empty " +
+                            "(result=${resolved.result} retcode=${resolved.retcode} " +
+                            "subcode=${resolved.subcode} errtype=${resolved.errtype.ifBlank { "none" }} " +
+                            "sip=${resolved.sipCount})",
                     )
+                    if (resolved.rejected) { rejected = true; break }
+                    continue
                 }
+                hadAddress = true
+                resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential, candidateDeadline)?.let { url ->
+                    return streamUrlResponse(candidate, requested, url, resolved.data)
+                }
+                if (!resolved.usedEvkey) {
+                    val evkeyResolved = evkeyPlaybackFile(filename, mid, credential, candidateDeadline)
+                    if (evkeyResolved.result != 0L && lastResult == 0L) lastResult = evkeyResolved.result
+                    if (evkeyResolved.url.isNotBlank()) {
+                        hadAddress = true
+                        resolvePlayableStreamUrl(candidate, evkeyResolved.url, evkeyResolved.data, credential, candidateDeadline)?.let { url ->
+                            return streamUrlResponse(candidate, requested, url, evkeyResolved.data)
+                        }
+                    } else {
+                        // Standard UrlGetVkey already accepted the session for this candidate, so an
+                        // EVkey-only 104009 refusal must not abort remaining standard-route encodings.
+                        log(
+                            "QQ direct evkey ${candidate.prefix} empty " +
+                                "(result=${evkeyResolved.result} retcode=${evkeyResolved.retcode} " +
+                                "subcode=${evkeyResolved.subcode} errtype=${evkeyResolved.errtype.ifBlank { "none" }} " +
+                                "sip=${evkeyResolved.sipCount})",
+                        )
+                    }
+                }
+                log("QQ direct stream ${candidate.prefix} unavailable")
+            } catch (_: PlaybackTimeout) {
+                timedOut = true
+                log("QQ direct stream ${candidate.prefix} reached its time limit")
             }
-            log("QQ direct stream ${candidate.prefix} unavailable")
         }
         // A rejected ticket fails for every quality, so it is reported as a session problem rather
         // than as "this song has no playable source". Server keeps the cached-audio fallback that a
         // forbidden-looking kind would suppress.
         if (rejected) throw ApiException(ErrorKind.Server, VKEY_SESSION_REJECTED, VKEY_REJECTED_MESSAGE)
+        val totalExpired = deadline - System.nanoTime() <= 0
+        if (timedOut || totalExpired) {
+            log("QQ direct playback time limit (totalExpired=$totalExpired result=$lastResult hadAddress=$hadAddress)")
+            if (lastResult == 0L) {
+                throw ApiException(
+                    ErrorKind.AudioUnavailable,
+                    userMessage = if (totalExpired) "QQ 音乐取址超时，请稍后重试"
+                    else "QQ 音乐部分音质取址超时，未找到可播放音源",
+                )
+            }
+        }
         throw ApiException(
             ErrorKind.AudioUnavailable,
             lastResult.toInt(),
@@ -1697,12 +1731,12 @@ class QqDirectMusicClient(
             normalizeOriginUrl(raw)?.let(::originString)
         }.distinct()
 
-    private fun cdnDispatchOrigins(credential: DirectCredential?): List<String> {
+    private fun cdnDispatchOrigins(credential: DirectCredential?, deadline: Long): List<String> {
         val cached = dispatchedStreamOrigins
         if (cached.isNotEmpty() && clockMillis() - dispatchedStreamOriginsAt < CDN_DISPATCH_TTL_MS) {
             return cached
         }
-        val data = runCatching {
+        val data = try {
             cgi(
                 "CDN.SrfCdnDispatchServer",
                 "GetCdnDispatch",
@@ -1714,9 +1748,10 @@ class QqDirectMusicClient(
                 credential,
                 extraComm = playbackComm(),
                 userAgent = "QQMusic 14090008(android 15)",
+                deadline = deadline,
             )
-        }.getOrElse {
-            log("QQ direct CDN dispatch skipped: ${it.javaClass.simpleName}")
+        } catch (failure: ApiException) {
+            log("QQ direct CDN dispatch skipped: ${failure.javaClass.simpleName}")
             return emptyList()
         }
         val origins = extractSipOrigins(data)
@@ -1738,14 +1773,16 @@ class QqDirectMusicClient(
      * [StreamProbeResult.Inconclusive] so a failing node can still be used as a best-effort last
      * resort without polluting [preferredStreamOrigin].
      */
-    private fun probeStream(url: String): StreamProbeOutcome {
+    private fun probeStream(url: String, deadline: Long): StreamProbeOutcome {
         val call = streamProbe.newCall(Request.Builder().url(url)
             .header("User-Agent", USER_AGENT)
             .header("Range", "bytes=0-1")
             .get().build())
         return try {
             call.timeout().timeout(6, TimeUnit.SECONDS)
+            call.applyPlaybackDeadline(deadline)
             call.execute().use { response ->
+                checkPlaybackDeadline(deadline)
                 log("QQ direct CDN host=${safeLogHost(url)} HTTP ${response.code}")
                 when {
                     response.isSuccessful ->
@@ -1757,6 +1794,7 @@ class QqDirectMusicClient(
                 }
             }
         } catch (failure: IOException) {
+            checkPlaybackDeadline(deadline)
             // Do not log the exception text: it may contain the signed URL or ticket.
             log("QQ direct CDN host=${safeLogHost(url)} network failure=${failure.javaClass.simpleName}")
             StreamProbeOutcome(StreamProbeResult.Inconclusive, 0)
@@ -1768,12 +1806,14 @@ class QqDirectMusicClient(
         rawPurl: String,
         data: JsonObject,
         credential: DirectCredential?,
+        deadline: Long,
     ): String? {
         val triedOrigins = mutableSetOf<String>()
         var firstInconclusiveFallback: String? = null
         var recoveredAfterFailure = false
         val relativePurl = if (rawPurl.startsWith("http://") || rawPurl.startsWith("https://")) {
-            val outcome = probeStream(rawPurl)
+            val parsed = rawPurl.toHttpUrlOrNull() ?: return null
+            val outcome = probeStream(rawPurl, deadline)
             when (outcome.result) {
                 StreamProbeResult.Available -> return rawPurl
                 StreamProbeResult.Rejected -> {
@@ -1785,8 +1825,7 @@ class QqDirectMusicClient(
                     firstInconclusiveFallback = rawPurl
                 }
             }
-            val parsed = rawPurl.toHttpUrlOrNull()
-            if (parsed == null || !parsed.host.endsWith(".qq.com", ignoreCase = true)) {
+            if (!parsed.host.endsWith(".qq.com", ignoreCase = true)) {
                 return firstInconclusiveFallback
             }
             triedOrigins += "${parsed.scheme}://${parsed.host}/"
@@ -1801,7 +1840,7 @@ class QqDirectMusicClient(
             preferredStreamOrigin?.takeIf { it !in triedOrigins }?.let(::add)
             responseSipOrigins.filter { it !in triedOrigins }.forEach(::add)
             if (responseSipOrigins.isEmpty()) {
-                cdnDispatchOrigins(credential)
+                cdnDispatchOrigins(credential, deadline)
                     .filter { it !in triedOrigins }
                     .take(MAX_CDN_DISPATCH_ORIGINS)
                     .forEach(::add)
@@ -1822,7 +1861,7 @@ class QqDirectMusicClient(
                 if (!triedOrigins.add(origin)) continue
                 val url = buildStreamUrl(origin, relativePurl) ?: continue
                 probesUsed++
-                val outcome = probeStream(url)
+                val outcome = probeStream(url, deadline)
                 when (outcome.result) {
                     StreamProbeResult.Available -> {
                         preferredStreamOrigin = origin
@@ -1849,7 +1888,7 @@ class QqDirectMusicClient(
         probeOriginList(primaryOrigins, limit = primaryLimit)?.let { return it }
 
         if (responseSipOrigins.isNotEmpty() && probesUsed < MAX_STREAM_ORIGINS_PER_CANDIDATE) {
-            val dispatchOrigins = cdnDispatchOrigins(credential)
+            val dispatchOrigins = cdnDispatchOrigins(credential, deadline)
                 .filter { it !in triedOrigins }
                 .take(MAX_CDN_DISPATCH_ORIGINS)
             probeOriginList(dispatchOrigins)?.let { return it }
@@ -1871,7 +1910,7 @@ class QqDirectMusicClient(
      * non-playable attempt falls through to the EVkey web route (trying a fresh guid first only
      * when `104009` rejected the ticket) so the same account's web authorization can resolve it.
      */
-    private fun playbackFile(filename: String, mid: String, credential: DirectCredential?): PlaybackFile {
+    private fun playbackFile(filename: String, mid: String, credential: DirectCredential?, deadline: Long): PlaybackFile {
         var last = PlaybackFile("", 0L, JsonObject(emptyMap()), rejected = false)
         var lastNonzeroResult = 0L
         var standardRejected = false
@@ -1879,9 +1918,9 @@ class QqDirectMusicClient(
             if (route == 1 && !standardRejected) continue
             val data = try {
                 when (route) {
-                    0 -> vkeyBatch(filename, mid, credential, playbackGuid)
-                    1 -> vkeyBatch(filename, mid, credential, randomGuid())
-                    else -> evkeyBatch(filename, mid, credential)
+                    0 -> vkeyBatch(filename, mid, credential, playbackGuid, deadline)
+                    1 -> vkeyBatch(filename, mid, credential, randomGuid(), deadline)
+                    else -> evkeyBatch(filename, mid, credential, deadline)
                 }
             } catch (failure: ApiException) {
                 val isKnownRefusal = failure.status in setOf(VKEY_NO_RIGHTS, VKEY_SESSION_REJECTED)
@@ -1938,9 +1977,9 @@ class QqDirectMusicClient(
         return if (last.result == 0L && lastNonzeroResult != 0L) last.copy(result = lastNonzeroResult) else last
     }
 
-    private fun evkeyPlaybackFile(filename: String, mid: String, credential: DirectCredential?): PlaybackFile {
+    private fun evkeyPlaybackFile(filename: String, mid: String, credential: DirectCredential?, deadline: Long): PlaybackFile {
         val data = try {
-            evkeyBatch(filename, mid, credential)
+            evkeyBatch(filename, mid, credential, deadline)
         } catch (failure: ApiException) {
             if (failure.kind == ErrorKind.Unauthorized) throw failure
             val status = failure.status.toLong()
@@ -1985,7 +2024,9 @@ class QqDirectMusicClient(
         )
     }
 
-    private fun vkeyBatch(filename: String, mid: String, credential: DirectCredential?, guid: String): JsonObject =
+    private fun vkeyBatch(
+        filename: String, mid: String, credential: DirectCredential?, guid: String, deadline: Long,
+    ): JsonObject =
         cgi("music.vkey.GetVkey", "UrlGetVkey", buildJsonObject {
             put("uin", credential?.stringMusicId ?: "0")
             put("filename", buildJsonArray { add(JsonPrimitive(filename)) })
@@ -1993,14 +2034,16 @@ class QqDirectMusicClient(
             put("songmid", buildJsonArray { add(JsonPrimitive(mid)) })
             put("songtype", buildJsonArray { add(JsonPrimitive(0)) })
             put("ctx", 0)
-        }, credential, extraComm = playbackComm(), userAgent = "QQMusic 14090008(android 15)")
+        }, credential, extraComm = playbackComm(), userAgent = "QQMusic 14090008(android 15)", deadline = deadline)
 
     /**
      * The `music.vkey.GetEVkey` route the web player uses. It accepts the same credential where
      * `UrlGetVkey` answers 104009, and is keyed by the `ct:24` / `cv:0` comm shape rather than the
      * Android client identity, so it builds its own comm instead of [playbackComm].
      */
-    private fun evkeyBatch(filename: String, mid: String, credential: DirectCredential?): JsonObject =
+    private fun evkeyBatch(
+        filename: String, mid: String, credential: DirectCredential?, deadline: Long,
+    ): JsonObject =
         cgi("music.vkey.GetEVkey", "CgiGetEVkey", buildJsonObject {
             put("filename", buildJsonArray { add(JsonPrimitive(filename)) })
             put("guid", playbackGuid)
@@ -2010,7 +2053,7 @@ class QqDirectMusicClient(
             put("loginflag", 1)
             put("platform", "20")
             put("xcdn", 1)
-        }, credential, commOverride = evkeyComm(credential))
+        }, credential, commOverride = evkeyComm(credential), deadline = deadline)
 
     private fun evkeyComm(credential: DirectCredential?): JsonObject = buildJsonObject {
         put("ct", 24)
@@ -3575,7 +3618,7 @@ class QqDirectMusicClient(
     private fun cgi(module: String, method: String, param: JsonObject,
         credential: DirectCredential?, extraComm: JsonObject = JsonObject(emptyMap()),
         client: OkHttpClient = cgiHttp, commOverride: JsonObject? = null,
-        userAgent: String = USER_AGENT): JsonObject {
+        userAgent: String = USER_AGENT, deadline: Long? = null): JsonObject {
         val (nodeCode, data) = cgiRawNode(
             module = module,
             method = method,
@@ -3585,6 +3628,7 @@ class QqDirectMusicClient(
             client = client,
             commOverride = commOverride,
             userAgent = userAgent,
+            deadline = deadline,
         )
         if (nodeCode != 0) {
             log("QQ direct $module/$method node code $nodeCode")
@@ -3602,6 +3646,7 @@ class QqDirectMusicClient(
         client: OkHttpClient = cgiHttp,
         commOverride: JsonObject? = null,
         userAgent: String = USER_AGENT,
+        deadline: Long? = null,
     ): Pair<Int, JsonObject> {
         val key = "$module.$method"
         val root = buildJsonObject {
@@ -3618,12 +3663,20 @@ class QqDirectMusicClient(
             .post(root.toString().toRequestBody(JSON))
             .apply { credential?.cookieHeader()?.let { header("Cookie", it) } }
             .build()
-        val response = execute(client, request)
-        val text = response.body?.string().orEmpty()
-        log("QQ direct POST $module/$method HTTP ${response.code}")
-        if (response.code !in 200..299)
-            throw ApiException(if (response.code == 401) ErrorKind.Unauthorized else ErrorKind.Server,
-                response.code, "QQ 音乐直连 HTTP ${response.code}")
+        val (status, text) = execute(client, request, deadline).use { response ->
+            val text = try {
+                response.body?.string().orEmpty()
+            } catch (failure: IOException) {
+                deadline?.let(::checkPlaybackDeadline)
+                throw failure
+            }
+            response.code to text
+        }
+        deadline?.let(::checkPlaybackDeadline)
+        log("QQ direct POST $module/$method HTTP $status")
+        if (status !in 200..299)
+            throw ApiException(if (status == 401) ErrorKind.Unauthorized else ErrorKind.Server,
+                status, "QQ 音乐直连 HTTP $status")
         val json = parseJson(text)
         val rootCode = json.firstLong("code", "ret").toInt()
         if (rootCode != 0) {
@@ -3653,10 +3706,23 @@ class QqDirectMusicClient(
         extra.forEach { (key, value) -> put(key, value) }
     }
 
-    private fun execute(client: OkHttpClient, request: Request): okhttp3.Response {
+    private fun checkPlaybackDeadline(deadline: Long) {
+        if (deadline - System.nanoTime() <= 0) throw PlaybackTimeout()
+    }
+
+    // Each candidate shares a deadline across VKey, EVKey, dispatch, and probes.
+    private fun okhttp3.Call.applyPlaybackDeadline(deadline: Long) {
+        checkPlaybackDeadline(deadline)
+        timeout().deadlineNanoTime(deadline)
+    }
+
+    private fun execute(client: OkHttpClient, request: Request, deadline: Long? = null): okhttp3.Response {
         val response = try {
-            client.newCall(request).execute()
+            val call = client.newCall(request)
+            if (deadline != null) call.applyPlaybackDeadline(deadline)
+            call.execute()
         } catch (failure: IOException) {
+            deadline?.let(::checkPlaybackDeadline)
             throw ApiException(ErrorKind.Network, userMessage = "QQ 音乐直连网络异常：${failure.message.orEmpty()}")
         }
         if (response.code in 500..599) {
@@ -3863,6 +3929,20 @@ private fun JsonElement?.groupItems(key: String): List<JsonElement> =
 
 private operator fun JsonObject.plus(other: JsonObject): JsonObject =
     JsonObject(toMutableMap().apply { putAll(other) })
+
+internal val QQ_PLAYBACK_PREFERRED_RESERVE_NANOS: Long = TimeUnit.MILLISECONDS.toNanos(700)
+
+internal fun qqPlaybackCandidateBudgetNanos(
+    remainingNanos: Long,
+    candidateLimitNanos: Long,
+    remainingCandidates: Int,
+    preferredReserveNanos: Long = QQ_PLAYBACK_PREFERRED_RESERVE_NANOS,
+): Long {
+    if (remainingNanos <= 0L) return 0L
+    if (remainingCandidates <= 1) return minOf(candidateLimitNanos, remainingNanos)
+    val reservePerCandidate = minOf(preferredReserveNanos, remainingNanos / remainingCandidates)
+    return minOf(candidateLimitNanos, remainingNanos - reservePerCandidate * (remainingCandidates - 1))
+}
 
 /**
  * Stable per-install playback guid for QQ Music vkey requests.
