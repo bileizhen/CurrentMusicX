@@ -105,8 +105,6 @@ class CopiedSongLinkTest {
         assertNull(read(3))
         assertNull(reader.read(4, -1, true) { null })
         assertEquals(song, read(4))
-        reader.retry(4)
-        assertEquals(song, read(4))
     }
 
     @Test
@@ -118,6 +116,7 @@ class CopiedSongLinkTest {
             val code = when {
                 request.url.encodedPath.endsWith("/missing.html") -> 404
                 request.url.encodedPath.endsWith("/offline.html") -> 503
+                request.url.encodedPath.endsWith("/limited.html") -> 429
                 else -> 200
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
@@ -132,6 +131,8 @@ class CopiedSongLinkTest {
         assertEquals(ErrorKind.NotFound, missing.kind)
         val unavailable = runCatching { resolver.resolve(copied("offline")) }.exceptionOrNull() as ApiException
         assertEquals(ErrorKind.Server, unavailable.kind)
+        val limited = runCatching { resolver.resolve(copied("limited")) }.exceptionOrNull() as ApiException
+        assertEquals(ErrorKind.RateLimited, limited.kind)
     }
 
     @Test

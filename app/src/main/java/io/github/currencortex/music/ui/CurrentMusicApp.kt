@@ -184,7 +184,8 @@ private val NavigationStackSaver = androidx.compose.runtime.saveable.listSaver<L
 
 @Composable
 fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, launchWindowReady: Boolean = true, openDesktopRequest: Int = 0, openRecognitionRequest: Int = 0, openQueueRequest: Int = 0,
-    webLinkRequest: WebLinkRequest? = null, onWebLinkConsumed: (String, Boolean) -> Unit = { _, _ -> }) {
+    webLinkRequest: WebLinkRequest? = null, onWebLinkConsumed: (String) -> Unit = {},
+    onWebLinkRetry: (String) -> Unit = {}) {
     val documentRequests = rememberDocumentRequests(container)
     var embyNavigation by remember { mutableStateOf<io.github.currencortex.music.feature.emby.EmbyNavigation?>(null) }
     var launchFinished by rememberSaveable { mutableStateOf(!animateLaunch) }
@@ -507,16 +508,26 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             else action()
         }
         val webLinkResolver = remember { MusicWebLinkResolver() }
+        var failedWebLinkId by rememberSaveable { mutableStateOf<String?>(null) }
+        var failedWebLinkMessage by rememberSaveable { mutableStateOf("") }
         LaunchedEffect(webLinkRequest?.id, launchFinished, startupRouted) {
             val request = webLinkRequest ?: return@LaunchedEffect
-            if (!launchFinished || !startupRouted) return@LaunchedEffect
+            if (!launchFinished || !startupRouted || failedWebLinkId == request.id) return@LaunchedEffect
             if (pendingWebLinkId != null) {
                 pendingPlay = null
                 pendingWebLinkId = null
             }
             // Startup routing must finish first, so a cold link cannot be overwritten by restoration.
             container.sessionRestored.await()
-            var retry = false
+            fun reportFailure(message: String, retryable: Boolean) {
+                if (retryable && request.clipboardTimestamp != null) {
+                    failedWebLinkMessage = message
+                    failedWebLinkId = request.id
+                } else {
+                    libraryVm.message.value = message
+                    onWebLinkConsumed(request.id)
+                }
+            }
             var songLinkResolved = false
             try {
                 val target = webLinkResolver.resolve(request)
@@ -551,7 +562,6 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         }
                         if (song.name.isBlank()) throw ApiException(ErrorKind.NotFound)
                         if (container.playerController.state.value.mode != PlayerMode.LOCAL) {
-                            retry = true
                             libraryVm.message.value = "请先退出一起听，再打开歌曲链接"
                         } else {
                             pendingWebLinkId = request.id
@@ -562,7 +572,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     container.playerController.playSong(song)
                                     navigateTo(PLAYER)
                                 } else libraryVm.message.value = "请先退出一起听，再打开歌曲链接"
-                                onWebLinkConsumed(request.id, !local)
+                                onWebLinkConsumed(request.id)
                             }
                             // Keep the request through recreation until the notification prompt is answered.
                             return@LaunchedEffect
@@ -573,18 +583,24 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (failure: ApiException) {
-                retry = failure.kind != ErrorKind.NotFound &&
-                    (failure.kind != ErrorKind.Parse || songLinkResolved)
-                libraryVm.message.value = when (failure.kind) {
+                val message = when (failure.kind) {
                     ErrorKind.NotFound -> "这首歌不存在或已下架"
+                    ErrorKind.RateLimited, ErrorKind.NeteaseRateLimited -> "请求过于频繁，请稍后再试"
                     ErrorKind.Parse -> failure.userMessage ?: "歌曲信息暂时无法读取，请稍后重试"
                     else -> "链接打开失败，请检查网络后重试"
                 }
+                val retryable = when (failure.kind) {
+                    ErrorKind.Network, ErrorKind.Timeout, ErrorKind.Server -> true
+                    ErrorKind.Parse -> songLinkResolved
+                    else -> false
+                }
+                reportFailure(message, retryable)
+                return@LaunchedEffect
             } catch (_: Exception) {
-                retry = true
-                libraryVm.message.value = "链接打开失败，请检查网络后重试"
+                reportFailure("链接打开失败，请检查网络后重试", retryable = true)
+                return@LaunchedEffect
             }
-            onWebLinkConsumed(request.id, retry)
+            onWebLinkConsumed(request.id)
         }
         fun requestSong(song: Song) {
             if (song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
@@ -1551,9 +1567,21 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 libraryVm.message.value = null
             }
         }
+        webLinkRequest?.takeIf { it.id == failedWebLinkId }?.let { failed ->
+            MusicDialog("歌曲链接打开失败", onDismiss = {
+                failedWebLinkId = null
+                onWebLinkConsumed(failed.id)
+            }) {
+                Text(failedWebLinkMessage)
+                MusicDialogButton("重试", onClick = {
+                    failedWebLinkId = null
+                    onWebLinkRetry(failed.id)
+                })
+            }
+        }
         if (pendingPlay != null) MusicDialog("后台播放通知", onDismiss = {
             pendingPlay = null
-            pendingWebLinkId?.let { onWebLinkConsumed(it, true) }
+            pendingWebLinkId?.let(onWebLinkConsumed)
             pendingWebLinkId = null
         }) {
             Text("允许通知后，可从通知栏控制播放；锁屏和蓝牙媒体控制也由播放服务提供。")

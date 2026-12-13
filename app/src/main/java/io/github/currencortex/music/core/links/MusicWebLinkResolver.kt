@@ -47,7 +47,8 @@ class MusicWebLinkResolver(client: OkHttpClient = OkHttpClient()) {
                 })
             }
             val next = response.use {
-                if (response.code in 500..599 || response.code == 429) throw ApiException(ErrorKind.Server, response.code)
+                if (response.code == 429) throw ApiException(ErrorKind.RateLimited, response.code)
+                if (response.code in 500..599) throw ApiException(ErrorKind.Server, response.code)
                 val page = target as? MusicWebLink.KugouSongPage
                 if (page != null) {
                     if (response.code == 404 || response.code == 410) throw ApiException(ErrorKind.NotFound)

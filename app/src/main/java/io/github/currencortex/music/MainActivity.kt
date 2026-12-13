@@ -28,7 +28,6 @@ class MainActivity : ComponentActivity() {
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     private val clipboardPreferences by lazy { getSharedPreferences("song_clipboard", MODE_PRIVATE) }
     private var clipboardListening = false
-    private var retryClipOnResume: Long? = null
     private val copiedSongLinkReader = CopiedSongLinkReader()
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener { openCopiedSong() }
     private val desktopLyricsOverlayPermissionLauncher =
@@ -49,8 +48,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        retryClipOnResume?.let(copiedSongLinkReader::retry)
-        retryClipOnResume = null
         clipboard?.addPrimaryClipChangedListener(clipboardListener)
         clipboardListening = true
         openCopiedSong()
@@ -176,13 +173,18 @@ class MainActivity : ComponentActivity() {
         setContent { CurrentMusicApp(app.container, animateLaunch = animateLaunch, launchWindowReady = launchWindowReady.value,
             openDesktopRequest = desktopRequest.intValue, openRecognitionRequest = recognitionRequest.intValue,
             openQueueRequest = queueRequest.intValue,
-            webLinkRequest = webLinkRequest.value, onWebLinkConsumed = { id, retry ->
+            webLinkRequest = webLinkRequest.value,
+            onWebLinkConsumed = { id ->
                 webLinkRequest.value?.takeIf { it.id == id }?.let { request ->
                     request.clipboardTimestamp?.let { timestamp ->
-                        if (retry) retryClipOnResume = timestamp
-                        else clipboardPreferences.edit().putLong("last_opened_clip", timestamp).apply()
+                        clipboardPreferences.edit().putLong("last_opened_clip", timestamp).apply()
                     }
                     webLinkRequest.value = null
+                }
+            },
+            onWebLinkRetry = { id ->
+                webLinkRequest.value?.takeIf { it.id == id }?.let {
+                    webLinkRequest.value = it.copy(id = UUID.randomUUID().toString())
                 }
             }) }
         handleUpdateView(intent)
