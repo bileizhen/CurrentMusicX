@@ -87,8 +87,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         isQishui -> qishuiLxQualities ?: if (qishuiLoggedIn) qishuiAudioQualities else setOf(AudioQuality.STANDARD)
         else -> null
     }
-    LaunchedEffect(effectiveAvailable, selected, isQq, isKugou, isQishui) {
-        if ((isQq || isKugou || isQishui) && effectiveAvailable != null &&
+    LaunchedEffect(effectiveAvailable, selected, isKugou, isQishui) {
+        if ((isKugou || isQishui) && effectiveAvailable != null &&
             selected != AudioQuality.AUTO && selected !in effectiveAvailable)
             onSelect(AudioQuality.AUTO)
     }
@@ -127,6 +127,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     info.level != selected.value) {
                     Text("本曲暂未提供所选音质，已自动播放当前最高可用档位。",
                         Modifier.padding(4.dp).testTag("qishui_quality_fallback"), fontSize = 12.sp)
+                }
+                if (isQq && info.requestedLevel == selected.value && selected != AudioQuality.AUTO &&
+                    info.level.isNotBlank() && info.level != selected.value &&
+                    !(selected == AudioQuality.HIGHER && info.level == AudioQuality.EXHIGH.value)) {
+                    Text("本曲暂未提供所选音质，已自动切换到可用档位。",
+                        Modifier.padding(4.dp).testTag("qq_quality_fallback"), fontSize = 12.sp)
                 }
                 if (info.matched) Text("官方音源暂不可用，正在播放匹配音源。音质与版本以实际文件为准。",
                     Modifier.padding(4.dp), fontSize = 12.sp)

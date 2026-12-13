@@ -40,8 +40,6 @@ internal enum class QqMusicStreamQuality(
          */
         private val HQ_CANDIDATES = listOf(HQ_MP3_320, HQ_OGG_320, HQ_AAC_192, HQ_OGG_192)
         private val REGULAR_FALLBACK = listOf("lossless", "exhigh", "standard")
-        private val AUTO_CANDIDATES = listOf(MASTER, STUDIO, HI_RES, LOSSLESS) +
-            HQ_CANDIDATES + listOf(STANDARD_MP3, STANDARD_AAC)
 
         fun fallbackLevels(level: String): List<String> =
             when (level) {
@@ -54,8 +52,9 @@ internal enum class QqMusicStreamQuality(
             }
 
         fun candidates(level: String, supportsDolby: Boolean, supportsDtsX: Boolean): List<QqMusicStreamQuality> {
-            if (level == "auto") return AUTO_CANDIDATES
-            return fallbackLevels(level).flatMap { tier ->
+            val tiers = if (level == "auto") listOf("qq_master", "qq_studio", "hires") + REGULAR_FALLBACK
+                else fallbackLevels(level)
+            return tiers.flatMap { tier ->
                 when (tier) {
                     "higher", "exhigh" -> HQ_CANDIDATES
                     "dolby" -> if (supportsDolby) listOf(DOLBY, DOLBY_COMPAT) else emptyList()

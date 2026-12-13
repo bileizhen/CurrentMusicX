@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.security.MessageDigest
 
 /**
@@ -605,9 +606,10 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         // Direct playback already tries the full ladder in a single resolution.
         if (direct != null) return resolveSource(song, requestedLevel, requestedLevel)
         val requestedLevels = QqMusicStreamQuality.fallbackLevels(requestedLevel)
+        val expectedAudio = audioSnapshot()
         for (level in requestedLevels) {
             try {
-                return resolveSource(song, level, requestedLevel)
+                return resolveSource(song, level, requestedLevel, expectedAudio)
             } catch (failure: ApiException) {
                 if (failure.kind != ErrorKind.AudioUnavailable || requestedLevels.last() == level) throw failure
             }
@@ -615,16 +617,17 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         throw ApiException(ErrorKind.AudioUnavailable)
     }
 
-    private suspend fun resolveSource(song: Song, level: String, requestedLevel: String): AudioSource {
+    private suspend fun resolveSource(
+        song: Song, level: String, requestedLevel: String, expectedAudio: AudioSnapshot? = null,
+    ): AudioSource {
         val raw = payload(call("song/url", buildMap {
             put("id", mid(song))
             put("level", level)
             song.qqMusic?.mediaMid?.takeIf(String::isNotBlank)?.let { put("mediaMid", it) }
-        }, requiresSession = true))
+        }, requiresSession = true, expectedAudio = expectedAudio))
         val url = raw.text("url")
-        if (url.isBlank()) throw ApiException(ErrorKind.AudioUnavailable, userMessage = "QQ 音乐未提供可用播放地址，请检查歌曲和账号权限")
-        if (!url.startsWith("https://") && !url.startsWith("http://"))
-            throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供完整播放地址，请检查歌曲和账号权限")
+        if (url.toHttpUrlOrNull() == null)
+            throw ApiException(ErrorKind.AudioUnavailable, userMessage = "QQ 音乐未提供可用播放地址，请检查歌曲和账号权限")
         return AudioSource(url, raw.text("level").ifBlank { level }, raw.number("sampleRate", "sr").toInt(), raw.number("channelCount", "ch").toInt(),
             format = raw.text("type", "format"), md5 = raw.text("md5"), validForSeconds = raw.number("expi").takeIf { it > 0 } ?: 30,
             source = "qqmusic", requestedLevel = requestedLevel, bitrate = raw.number("br", "bitrate"), bits = raw.number("bits").toInt(), size = raw.number("size"),
