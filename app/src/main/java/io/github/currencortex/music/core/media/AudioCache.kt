@@ -24,12 +24,22 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+interface AudioCacheStore {
+    fun validateLocalUri(uri: Uri)
+    fun rememberedSourceKey(requestKey: String): String?
+    fun completePreviewKey(requestKey: String): String?
+    fun rememberSelection(requestKey: String, sourceKey: String)
+    fun rememberSource(key: String, source: AudioSource)
+    fun completeSource(key: String): AudioSource?
+    fun completeSourcesForPrefix(songPrefix: String): List<Pair<String, AudioSource>>
+}
+
 /** One process owner, private disk storage, and no account headers on CDN requests. */
 @androidx.annotation.OptIn(UnstableApi::class)
 class AudioCache(context: Context, directory: File,
     client: OkHttpClient = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build(),
     initialMaxBytes: Long = DEFAULT_MAX_BYTES, initialCapacityReady: Boolean = true,
-    cencKeyProvider: (String) -> ByteArray? = { null }) : java.io.Closeable {
+    cencKeyProvider: (String) -> ByteArray? = { null }) : java.io.Closeable, AudioCacheStore {
     init { require(initialMaxBytes > 0) { "Audio cache capacity must be positive" } }
     // This is reclaimable playback cache, never the user's explicit downloads directory.
     // Defer accounting until outside SimpleCache's lock to avoid lock inversion on eviction.
@@ -43,6 +53,7 @@ class AudioCache(context: Context, directory: File,
     private val localAware = DefaultDataSource.Factory(context.applicationContext, upstream)
     private val writers = ConcurrentHashMap.newKeySet<CacheWriter>()
     private val writeLock = Mutex()
+    private val cacheTrackLock = Mutex()
     private val usageLock = Any()
     private var usageInitialized = false
     private val cachedKeys = mutableSetOf<String>()
@@ -52,11 +63,17 @@ class AudioCache(context: Context, directory: File,
     val entries = MutableStateFlow(0)
     val maxBytes = MutableStateFlow(initialMaxBytes)
     val clearing = MutableStateFlow(false)
-    private fun cachedFactory(block: Boolean = false) = CacheDataSource.Factory().setCache(cache)
-        .setUpstreamDataSourceFactory(upstream).setFlags(if (block) CacheDataSource.FLAG_BLOCK_ON_CACHE else CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    private fun cachedFactory(block: Boolean = false, cacheOnly: Boolean = false) = CacheDataSource.Factory()
+        .setCache(cache)
+        .setCacheWriteDataSinkFactory(
+            if (cacheOnly) null
+            else CacheDataSink.Factory().setCache(cache).setFragmentSize(CACHE_FRAGMENT_BYTES),
+        )
+        .setUpstreamDataSourceFactory(if (cacheOnly) null else upstream)
+        .setFlags(if (block) CacheDataSource.FLAG_BLOCK_ON_CACHE else CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /** Called on the resolver's IO dispatcher; the provider enforces current URI read access. */
-    internal fun validateLocalUri(uri: Uri) {
+    override fun validateLocalUri(uri: Uri) {
         require(uri.scheme == "content" && !uri.authority.isNullOrBlank()) { "本地音频地址无效" }
         if (uri.authority == "media") return
         require(android.provider.DocumentsContract.isDocumentUri(appContext, uri)) { "本地音频地址无效" }
@@ -72,12 +89,16 @@ class AudioCache(context: Context, directory: File,
         override fun addTransferListener(listener: TransferListener) { listeners += listener; delegate?.addTransferListener(listener) }
         override fun open(dataSpec: DataSpec): Long {
             activeKey = dataSpec.key?.takeIf { it.startsWith(PREFIX) }
-            val source = if (activeKey != null && capacityReady.isCompleted)
-                runCatching { cachedFactory().createDataSource() }.getOrElse { upstream.createDataSource() }
-                else localAware.createDataSource()
+            val cacheOnlyUri = dataSpec.uri.scheme == "cache"
+            if (activeKey != null && cacheOnlyUri && !capacityReady.isCompleted) awaitCapacityReady()
+            val source = if (activeKey != null && capacityReady.isCompleted) {
+                if (cacheOnlyUri) cachedFactory(cacheOnly = true).createDataSource()
+                else runCatching { cachedFactory().createDataSource() }.getOrElse { upstream.createDataSource() }
+            } else localAware.createDataSource()
             delegate = source; listeners.forEach(source::addTransferListener)
             return try { source.open(dataSpec) } catch (e: Cache.CacheException) {
                 runCatching { source.close() }
+                if (cacheOnlyUri) throw e
                 val fallback = upstream.createDataSource()
                 delegate = fallback; listeners.forEach(fallback::addTransferListener)
                 fallback.open(dataSpec)
@@ -134,37 +155,44 @@ class AudioCache(context: Context, directory: File,
             cache.getContentMetadata(key).get(SOURCE, "")?.takeIf { it.isNotBlank() }?.let { ApiJson.decodeFromString<AudioSource>(it) }
         }.getOrNull()
     }
-    fun rememberedSourceKey(requestKey: String): String? = runCatching {
+    override fun rememberedSourceKey(requestKey: String): String? = runCatching {
         awaitCapacityReady()
         cache.getContentMetadata(requestKey).get("cm.audio.matchedKey", "")
             ?.takeIf { it.startsWith("$requestKey:match:") || it.startsWith("$requestKey:preview:") }
     }.getOrNull()
-    internal fun completePreviewKey(requestKey: String): String? = runCatching {
+    override fun completePreviewKey(requestKey: String): String? = runCatching {
         awaitCapacityReady()
         cache.keys.asSequence().filter { it.startsWith("$requestKey:preview:") }
             .firstOrNull { completeSource(it)?.preview == true }
     }.getOrNull()
 
-    fun rememberSelection(requestKey: String, sourceKey: String) {
+    override fun rememberSelection(requestKey: String, sourceKey: String) {
         awaitCapacityReady()
         cache.applyContentMetadataMutations(requestKey, ContentMetadataMutations()
             .set("cm.audio.matchedKey", sourceKey.takeUnless { it == requestKey }.orEmpty()))
     }
-    fun rememberSource(key: String, source: AudioSource) {
+    override fun rememberSource(key: String, source: AudioSource) {
         awaitCapacityReady()
         val old = cachedSource(key)
         if (old != null && (old.level != source.level || old.sampleRate != source.sampleRate || old.channelCount != source.channelCount ||
-                old.format != source.format || old.md5 != source.md5)) cache.removeResource(key)
+                !old.format.equals(source.format, ignoreCase = true) || !old.md5.equals(source.md5, ignoreCase = true))) cache.removeResource(key)
         val metadata = ContentMetadataMutations().set(SOURCE, ApiJson.encodeToString(source.copy(url = "cache://audio/${key.substringAfter(PREFIX)}")))
         ContentMetadataMutations.setRedirectedUri(metadata, null)
         cache.applyContentMetadataMutations(key, metadata)
         updateUsage(key)
     }
-    fun completeSource(key: String): AudioSource? = runCatching {
+    override fun completeSource(key: String): AudioSource? = runCatching {
         awaitCapacityReady()
         val length = ContentMetadata.getContentLength(cache.getContentMetadata(key))
         if (length > 0 && cache.isCached(key, 0, length)) cachedSource(key) else null
     }.getOrNull()
+    override fun completeSourcesForPrefix(songPrefix: String): List<Pair<String, AudioSource>> = runCatching {
+        awaitCapacityReady()
+        cache.keys.asSequence()
+            .filter { it.startsWith(songPrefix) }
+            .mapNotNull { candidateKey -> completeSource(candidateKey)?.let { candidateKey to it } }
+            .toList()
+    }.getOrDefault(emptyList())
     fun cachedBytes(key: String, length: Long): Long {
         awaitCapacityReady()
         return cache.getCachedBytes(key, 0, length)
@@ -198,31 +226,108 @@ class AudioCache(context: Context, directory: File,
         }
     }
 
+    private suspend fun runCacheWriter(key: String, url: String, position: Long = 0L, length: Long = C.LENGTH_UNSET.toLong()) {
+        val spec = DataSpec.Builder().setUri(url).setKey(key).setPosition(position).setLength(length).build()
+        val writer = CacheWriter(cachedFactory(block = true).createDataSource(), spec, null, null)
+        writers += writer
+        try {
+            coroutineScope {
+                val task = async(Dispatchers.IO) {
+                    try { writer.cache() } catch (e: IOException) {
+                        // A cancelled blocking writer may report InterruptedIOException.
+                        currentCoroutineContext().ensureActive()
+                        throw e
+                    }
+                }
+                try { task.await() } finally {
+                    // await is cancellable even while the blocking CDN reader is still running.
+                    writer.cancel()
+                    withContext(NonCancellable) { task.join() }
+                }
+            }
+        } finally { writers -= writer; runCatching { forgetRedirect(key) }; updateUsage(key) }
+    }
+
+    /** Fill uncached ranges of the actively playing track so offline/replay playback works seamlessly. */
+    suspend fun cacheFullTrack(key: String, source: AudioSource): Boolean {
+        capacityReady.await()
+        if (clearing.value || !key.startsWith(PREFIX)) return false
+        if (source.preview || source.url.startsWith("cache://") ||
+            source.url.startsWith("content://") || source.url.startsWith("file://")) return false
+        if (completeSource(key) != null) return true
+        val initialLimit = maxBytes.value
+        if (initialLimit != UNLIMITED_BYTES && source.size > 0L && source.size > initialLimit) return false
+        return cacheTrackLock.withLock {
+            withContext(Dispatchers.IO) {
+                if (clearing.value) return@withContext false
+                if (completeSource(key) != null) return@withContext true
+                var contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                if (contentLength <= 0L) {
+                    delay(500)
+                    contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                }
+                if (contentLength <= 0L && source.size > 0L) contentLength = source.size
+                if (contentLength > 0L && maxBytes.value != UNLIMITED_BYTES && contentLength > maxBytes.value) {
+                    return@withContext false
+                }
+                if (contentLength <= 0L) {
+                    val probe = runCatching { cache.startReadWriteNonBlocking(key, 0L, 1L) }.getOrNull()
+                        ?: return@withContext false
+                    if (!probe.isCached) runCatching { cache.releaseHoleSpan(probe) }
+                    runCacheWriter(key, source.url, 0L, C.LENGTH_UNSET.toLong())
+                    return@withContext completeSource(key) != null
+                }
+                for (pass in 0 until 4) {
+                    currentCoroutineContext().ensureActive()
+                    if (clearing.value) return@withContext false
+                    if (completeSource(key) != null) return@withContext true
+                    var pos = 0L
+                    var sawLockedSpan = false
+                    while (pos < contentLength) {
+                        currentCoroutineContext().ensureActive()
+                        if (clearing.value) return@withContext false
+                        val cached = cache.getCachedLength(key, pos, contentLength - pos)
+                        if (cached > 0L) {
+                            pos += cached
+                            continue
+                        }
+                        val holeLen = (-cached).coerceAtLeast(1L).coerceAtMost(contentLength - pos)
+                        val holeEnd = pos + holeLen
+                        val probe = runCatching { cache.startReadWriteNonBlocking(key, pos, 1L) }.getOrNull()
+                        if (probe == null) {
+                            // Span is currently locked by foreground ExoPlayer; skip ahead and cache the rest.
+                            sawLockedSpan = true
+                            pos = minOf(holeEnd, pos + CACHE_FRAGMENT_BYTES)
+                            continue
+                        }
+                        if (probe.isCached) {
+                            pos += probe.length.coerceAtLeast(1L)
+                            continue
+                        }
+                        runCatching { cache.releaseHoleSpan(probe) }
+                        val writeLen = if (holeEnd == contentLength) C.LENGTH_UNSET.toLong() else holeEnd - pos
+                        runCacheWriter(key, source.url, pos, writeLen)
+                        val refreshedLen = ContentMetadata.getContentLength(cache.getContentMetadata(key))
+                        if (refreshedLen > 0L) contentLength = refreshedLen
+                        pos = holeEnd
+                    }
+                    if (completeSource(key) != null) return@withContext true
+                    if (!sawLockedSpan) break
+                    delay(2_500)
+                }
+                completeSource(key) != null
+            }
+        }
+    }
+
     /** Only the next track's opening bytes, not a background whole-library download. */
     suspend fun preload(key: String, source: AudioSource, limit: Long = PRELOAD_BYTES) {
         capacityReady.await()
         writeLock.withLock {
         withContext(Dispatchers.IO) {
             if (clearing.value) return@withContext
-            val writer = CacheWriter(cachedFactory(block = true).createDataSource(),
-                DataSpec.Builder().setUri(source.url).setKey(key).setLength(limit).build(), null, null)
-            writers += writer
-            try {
-                coroutineScope {
-                    val task = async(Dispatchers.IO) {
-                        try { writer.cache() } catch (e: IOException) {
-                            // A cancelled blocking writer may report InterruptedIOException.
-                            currentCoroutineContext().ensureActive()
-                            throw e
-                        }
-                    }
-                    try { task.await() } finally {
-                        // await is cancellable even while the blocking CDN reader is still running.
-                        writer.cancel()
-                        withContext(NonCancellable) { task.join() }
-                    }
-                }
-            } finally { writers -= writer; runCatching { forgetRedirect(key) }; updateUsage(key) }
+            if (source.url.startsWith("cache://") || source.url.startsWith("content://") || source.url.startsWith("file://")) return@withContext
+            runCacheWriter(key, source.url, 0L, limit)
         }
         }
     }
@@ -230,10 +335,16 @@ class AudioCache(context: Context, directory: File,
         capacityReady.await()
         clearing.value = true
         writers.forEach(CacheWriter::cancel)
-        try { writeLock.withLock { withContext(Dispatchers.IO) {
-            cache.keys.toList().forEach(cache::removeResource)
-            refreshUsage()
-        } } } finally { clearing.value = false }
+        try {
+            cacheTrackLock.withLock {
+                writeLock.withLock {
+                    withContext(Dispatchers.IO) {
+                        cache.keys.toList().forEach(cache::removeResource)
+                        refreshUsage()
+                    }
+                }
+            }
+        } finally { clearing.value = false }
     }
     override fun close() {
         writers.forEach(CacheWriter::cancel)
@@ -246,15 +357,19 @@ class AudioCache(context: Context, directory: File,
         const val DEFAULT_MAX_BYTES = 1024L * 1024 * 1024
         const val UNLIMITED_BYTES = Long.MAX_VALUE
         const val PRELOAD_BYTES = 2L * 1024 * 1024
+        internal const val CACHE_FRAGMENT_BYTES = 1024L * 1024
         private const val PREFIX = "cm-audio-v1:"
         private const val SOURCE = "cm.audio.source"
-        fun key(server: String, accountId: Long, songId: Long, quality: AudioQuality, providerIdentity: String = "netease",
-            supportsDolby: Boolean = false): String {
+        fun songKeyPrefix(server: String, accountId: Long, songId: Long, providerIdentity: String = "netease"): String {
             val provider = if (providerIdentity == "currentmusic") "" else "|$providerIdentity"
             val scope = MessageDigest.getInstance("SHA-256").digest("${server.trimEnd('/')}|$accountId$provider".toByteArray())
                 .joinToString("") { "%02x".format(it) }
+            return "$PREFIX$scope:$songId:"
+        }
+        fun key(server: String, accountId: Long, songId: Long, quality: AudioQuality, providerIdentity: String = "netease",
+            supportsDolby: Boolean = false): String {
             val preference = if (quality == AudioQuality.AUTO && supportsDolby) ":prefer-dolby" else ""
-            return "$PREFIX$scope:$songId:${quality.value}$preference"
+            return "${songKeyPrefix(server, accountId, songId, providerIdentity)}${quality.value}$preference"
         }
     }
 }

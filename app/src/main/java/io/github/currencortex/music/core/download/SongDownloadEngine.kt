@@ -24,7 +24,9 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 data class SongDownloadProgress(val phase: String, val received: Long = 0, val total: Long = -1)
-data class SongDownloadResult(val saved: SavedSongDownload, val warning: String, val quality: String)
+data class SongDownloadResult(val saved: SavedSongDownload, val warning: String, val quality: String,
+    val level: String = "", val format: String = "", val sampleRate: Int = 0, val channelCount: Int = 0,
+    val bitrate: Long = 0, val bits: Int = 0, val size: Long = 0, val durationMs: Long = 0)
 /** Lyrics and artwork are always embedded; these flags only control the companion files. */
 data class SongDownloadOptions(val lyricsFile: Boolean = true, val coverFile: Boolean = true)
 
@@ -93,7 +95,10 @@ class SongDownloadEngine(
             if (options.coverFile && cover != null) files += SongDownloadFile(File(folder, "cover.jpg").apply { writeBytes(cover.bytes) }, "image/jpeg")
             progress(SongDownloadProgress("保存到下载文件夹"))
             val saved = store.save(SongDownloadNames.base(info), files, tree)
-            SongDownloadResult(saved, warnings.joinToString("；"), source.qualityLabel)
+            SongDownloadResult(saved, warnings.joinToString("；"), source.qualityLabel,
+                level = source.level, format = audio.extension, sampleRate = source.sampleRate,
+                channelCount = source.channelCount, bitrate = source.bitrate, bits = source.bits,
+                size = audio.length(), durationMs = source.durationMs.takeIf { it > 0 } ?: info.durationMs)
         } finally {
             // Only this attempt's private directory, never the user's download folder.
             folder.deleteRecursively()

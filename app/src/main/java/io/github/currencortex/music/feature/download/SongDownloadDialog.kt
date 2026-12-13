@@ -124,7 +124,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     if (DocumentsContract.isDocumentUri(context, uri)) DocumentsContract.deleteDocument(context.contentResolver, uri)
                     else { context.contentResolver.delete(uri, null, null); true }
                 }.getOrDefault(false).not() } }
-                if (failed.isEmpty()) withContext(Dispatchers.IO) { manager.hideCompleted(completed.id) }
+                if (failed.isEmpty()) withContext(Dispatchers.IO) {
+                    manager.removeCompleted(song, owner, completed.id)
+                    container.audioSources.invalidate()
+                }
                 if (failed.isEmpty()) context.showMusicMessage("已删除下载文件", longDuration = true)
                 else context.showMusicError("部分文件删除失败，请重新尝试或到保存位置检查")
             } catch (cancelled: CancellationException) { throw cancelled }

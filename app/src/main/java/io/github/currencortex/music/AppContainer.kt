@@ -441,6 +441,18 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     }
     val announcements = io.github.currencortex.music.data.announcement.AnnouncementRepository(apiClient)
     val announcementPreferences = io.github.currencortex.music.data.announcement.AnnouncementPreferences(settingsStore)
+    internal fun downloadOwnerKey(song: io.github.currencortex.music.data.song.Song): String = when (song.musicSource) {
+        MusicSource.QISHUI -> songDownloads.ownerKey(song, 0L, "qishui://account",
+            qishuiAudioIdentity(), qishui.state.value.revision.toString())
+        MusicSource.QQ_MUSIC -> {
+            qqMusic.selectOwner()
+            songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
+                accountRepository.server, qqAudioIdentity(), qqMusic.state.value.revision.toString())
+        }
+        MusicSource.KUGOU -> songDownloads.ownerKey(song, 0L, "kugou://account",
+            kugouAudioIdentity(), kugou.state.value.revision.toString())
+        else -> ""
+    }
     val songDownloads = io.github.currencortex.music.core.download.SongDownloadManager(context.applicationContext, storageSuffix)
     val mvDownloads = io.github.currencortex.music.core.download.MvDownloadManager(context.applicationContext, songDownloads)
     val musicStyles = io.github.currencortex.music.data.style.MusicStyleRepository(apiClient) {
@@ -532,6 +544,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 supportsVivid = request.supportsVivid)
         } ?: musicRepository.source(request.songId, request.quality, request.session, request.refresh, request.supportsDolby,
             supportsVivid = request.supportsVivid) },
+        lookupDownload = { request ->
+            request.song?.let { song ->
+                songDownloads.findPlayable(song, downloadOwnerKey(song))
+                    ?.toAudioSource(requestedLevel = request.quality.value)
+            }
+        },
+        isMeteredNetwork = { playbackNetworkStatus.value.metered },
         load = { id, quality, session -> musicRepository.source(id, quality, session) })
     val libraryRepository = io.github.currencortex.music.data.library.LibraryRepository(apiClient,
         { accountRepository.state.value.account?.id ?: 0L }, { musicSession() })
