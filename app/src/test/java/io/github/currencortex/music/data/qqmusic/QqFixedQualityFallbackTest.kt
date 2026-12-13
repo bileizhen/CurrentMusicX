@@ -90,13 +90,48 @@ class QqFixedQualityFallbackTest {
         assertEquals(listOf("F000"), fixture.attempts.distinct())
     }
 
-    @Test fun autoUses640KbpsOggBeforeHqAndSharesOneDeadlineAcrossPlaybackCalls() = runBlocking {
+    @Test fun autoUses640KbpsOggBeforeHqWithASeparateDeadlinePerCandidate() = runBlocking {
         val fixture = PlaybackFixture().apply { playablePrefix = "O801" }
         val data = fixture.resolve("auto")
         assertEquals("qq_ogg_640", data.getValue("level").jsonPrimitive.content)
         assertEquals(listOf("AI00", "Q000", "RS01", "F000", "O801"), fixture.attempts.distinct())
-        assertEquals(1, fixture.deadlines.distinct().size)
+        val deadlines = fixture.deadlines.groupBy({ it.first }, { it.second })
+        assertTrue(deadlines.values.all { it.distinct().size == 1 })
+        assertTrue(deadlines.values.flatten().distinct().size > 1)
         assertTrue(fixture.deadlines.size > fixture.attempts.size) // Includes the CDN probe.
+    }
+
+    @Test fun aSlowCandidateLeavesTimeForTheNextQuality() = runBlocking {
+        val fixture = PlaybackFixture(totalTimeoutMillis = 2_000, stepTimeoutMillis = 200).apply {
+            stalledPrefix = "F000"
+            stallMillis = 260
+            playablePrefix = "O801"
+        }
+        val audio = fixture.resolve()
+        assertEquals("qq_ogg_640", audio.getValue("level").jsonPrimitive.content)
+        assertEquals(listOf("F000", "O801"), fixture.attempts.distinct())
+    }
+
+    @Test fun theTotalDeadlineStopsPlaybackAndReportsAudioUnavailable() = runBlocking {
+        val fixture = PlaybackFixture(totalTimeoutMillis = 240, stepTimeoutMillis = 1_500).apply {
+            stalledPrefix = "F000"
+            stallMillis = 320
+            playablePrefix = "O801"
+        }
+        val failure = runCatching { fixture.resolve() }.exceptionOrNull() as ApiException
+        assertEquals(ErrorKind.AudioUnavailable, failure.kind)
+        assertTrue(failure.userMessage.orEmpty().contains("超时"))
+        assertEquals(listOf("F000"), fixture.attempts.distinct())
+    }
+
+    @Test fun malformedAbsolutePlaybackAddressFallsThroughToTheNextEncoding() = runBlocking {
+        val fixture = PlaybackFixture().apply {
+            malformedPrefix = "F000"
+            playablePrefix = "O801"
+        }
+        val audio = fixture.resolve()
+        assertEquals("qq_ogg_640", audio.getValue("level").jsonPrimitive.content)
+        assertEquals(listOf("F000", "O801"), fixture.attempts.distinct())
     }
 
     @Test fun repositorySkipsInvalidAddressesButStopsOnOtherFailures() = runBlocking {
@@ -147,16 +182,22 @@ class QqFixedQualityFallbackTest {
         assertEquals(listOf("lossless"), levels)
     }
 
-    private class PlaybackFixture {
+    private class PlaybackFixture(
+        totalTimeoutMillis: Long = 12_000, stepTimeoutMillis: Long = 4_000,
+    ) {
         val attempts = mutableListOf<String>()
-        val deadlines = mutableListOf<Long>()
+        val deadlines = mutableListOf<Pair<String, Long>>()
         var playablePrefix: String? = null
+        var stalledPrefix: String? = null
+        var stallMillis = 0L
+        var malformedPrefix: String? = null
         var result = 104003
         private val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
-            deadlines += chain.call().timeout().deadlineNanoTime()
+            val deadline = chain.call().timeout().deadlineNanoTime()
             val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK")
             if (request.url.host == "stream.example.test") {
+                deadlines += request.url.encodedPath.removePrefix("/").take(4) to deadline
                 response.code(206).body("ok".toResponseBody()).build()
             } else {
                 val requestBody = Buffer().apply { requireNotNull(request.body).writeTo(this) }
@@ -166,16 +207,22 @@ class QqFixedQualityFallbackTest {
                     .jsonArray.single().jsonPrimitive.content
                 val prefix = filename.take(4)
                 attempts += prefix
-                val playable = prefix == playablePrefix
-                val purl = if (playable) "https://stream.example.test/$filename" else ""
-                val status = if (playable) 0 else result
+                deadlines += prefix to deadline
+                if (prefix == stalledPrefix) Thread.sleep(stallMillis)
+                val purl = when (prefix) {
+                    playablePrefix -> "https://stream.example.test/$filename"
+                    malformedPrefix -> "https://"
+                    else -> ""
+                }
+                val status = if (purl.isNotEmpty()) 0 else result
                 response.code(200).body(
                     """{"code":0,"$method":{"code":0,"data":{"midurlinfo":[{"result":$status,"purl":"$purl"}]}}}"""
                         .toResponseBody(),
                 ).build()
             }
         }.build()
-        private val direct = QqDirectMusicClient(http, cgiUrl = "https://cgi.example.test/musicu.fcg")
+        private val direct = QqDirectMusicClient(http, cgiUrl = "https://cgi.example.test/musicu.fcg",
+            playbackTimeoutMillis = totalTimeoutMillis, playbackCandidateTimeoutMillis = stepTimeoutMillis)
 
         suspend fun resolve(level: String = "lossless") = direct.call(
             "song/url",

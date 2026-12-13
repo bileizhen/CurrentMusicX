@@ -128,7 +128,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     Text("本曲暂未提供所选音质，已自动播放当前最高可用档位。",
                         Modifier.padding(4.dp).testTag("qishui_quality_fallback"), fontSize = 12.sp)
                 }
-                if (isQq && info.requestedLevel == selected.value && selected != AudioQuality.AUTO &&
+                if (isQq && !info.matched && info.requestedLevel == selected.value && selected != AudioQuality.AUTO &&
                     info.level.isNotBlank() && info.level != selected.value &&
                     !(selected == AudioQuality.HIGHER && info.level == AudioQuality.EXHIGH.value)) {
                     Text("本曲暂未提供所选音质，已自动切换到可用档位。",

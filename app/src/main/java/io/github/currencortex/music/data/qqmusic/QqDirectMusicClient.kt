@@ -54,6 +54,8 @@ class QqDirectMusicClient(
     private val cgiUrl: String = CGI,
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val defaultStreamOrigins: List<String> = DEFAULT_STREAM_ORIGINS,
+    private val playbackTimeoutMillis: Long = 12_000,
+    private val playbackCandidateTimeoutMillis: Long = 4_000,
 ) {
     private companion object {
         const val CGI = "https://u.y.qq.com/cgi-bin/musicu.fcg"
@@ -74,7 +76,6 @@ class QqDirectMusicClient(
         const val CDN_DISPATCH_TTL_MS = 30 * 60 * 1000L
         const val MAX_CDN_DISPATCH_ORIGINS = 2
         const val MAX_STREAM_ORIGINS_PER_CANDIDATE = 8
-        const val PLAYBACK_TIMEOUT_SECONDS = 12L
         const val VKEY_NO_RIGHTS = 104003
         /** QQ refuses vkey batches with `msg` "<ip>;invalidq;" when the playback ticket is rejected. */
         const val VKEY_SESSION_REJECTED = 104009
@@ -1571,10 +1572,11 @@ class QqDirectMusicClient(
     private class PlaybackTimeout : RuntimeException()
 
     private suspend fun songUrl(query: Map<String, String>, credential: DirectCredential?): JsonObject {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PLAYBACK_TIMEOUT_SECONDS)
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(playbackTimeoutMillis)
         return try {
             resolveSongUrl(query, credential, deadline)
         } catch (_: PlaybackTimeout) {
+            log("QQ direct playback exhausted the available timeout budget")
             throw ApiException(ErrorKind.AudioUnavailable, userMessage = "QQ 音乐取址超时，请稍后重试")
         }
     }
@@ -1592,50 +1594,63 @@ class QqDirectMusicClient(
         var lastResult = 0L
         var rejected = false
         var hadAddress = false
+        var timedOut = false
         for (candidate in candidates) {
             currentCoroutineContext().ensureActive()
-            val filename = candidate.filename(mid, mediaMid)
-            val resolved = playbackFile(filename, mid, credential, deadline)
-            if (resolved.result != 0L || lastResult == 0L) lastResult = resolved.result
-            if (resolved.url.isBlank()) {
-                log(
-                    "QQ direct vkey ${candidate.prefix} empty " +
-                        "(result=${resolved.result} retcode=${resolved.retcode} " +
-                        "subcode=${resolved.subcode} errtype=${resolved.errtype.ifBlank { "none" }} " +
-                        "sip=${resolved.sipCount})",
-                )
-                if (resolved.rejected) { rejected = true; break }
-                continue
-            }
-            hadAddress = true
-            resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential, deadline)?.let { url ->
-                return streamUrlResponse(candidate, requested, url, resolved.data)
-            }
-            if (!resolved.usedEvkey) {
-                val evkeyResolved = evkeyPlaybackFile(filename, mid, credential, deadline)
-                if (evkeyResolved.result != 0L && lastResult == 0L) lastResult = evkeyResolved.result
-                if (evkeyResolved.url.isNotBlank()) {
-                    hadAddress = true
-                    resolvePlayableStreamUrl(candidate, evkeyResolved.url, evkeyResolved.data, credential, deadline)?.let { url ->
-                        return streamUrlResponse(candidate, requested, url, evkeyResolved.data)
-                    }
-                } else {
-                    // Standard UrlGetVkey already accepted the session for this candidate, so an
-                    // EVkey-only 104009 refusal must not abort remaining standard-route encodings.
+            checkPlaybackDeadline(deadline)
+            val now = System.nanoTime()
+            val candidateDeadline = now + minOf(
+                deadline - now, TimeUnit.MILLISECONDS.toNanos(playbackCandidateTimeoutMillis),
+            )
+            try {
+                val filename = candidate.filename(mid, mediaMid)
+                val resolved = playbackFile(filename, mid, credential, candidateDeadline)
+                if (resolved.result != 0L || lastResult == 0L) lastResult = resolved.result
+                if (resolved.url.isBlank()) {
                     log(
-                        "QQ direct evkey ${candidate.prefix} empty " +
-                            "(result=${evkeyResolved.result} retcode=${evkeyResolved.retcode} " +
-                            "subcode=${evkeyResolved.subcode} errtype=${evkeyResolved.errtype.ifBlank { "none" }} " +
-                            "sip=${evkeyResolved.sipCount})",
+                        "QQ direct vkey ${candidate.prefix} empty " +
+                            "(result=${resolved.result} retcode=${resolved.retcode} " +
+                            "subcode=${resolved.subcode} errtype=${resolved.errtype.ifBlank { "none" }} " +
+                            "sip=${resolved.sipCount})",
                     )
+                    if (resolved.rejected) { rejected = true; break }
+                    continue
                 }
+                hadAddress = true
+                resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential, candidateDeadline)?.let { url ->
+                    return streamUrlResponse(candidate, requested, url, resolved.data)
+                }
+                if (!resolved.usedEvkey) {
+                    val evkeyResolved = evkeyPlaybackFile(filename, mid, credential, candidateDeadline)
+                    if (evkeyResolved.result != 0L && lastResult == 0L) lastResult = evkeyResolved.result
+                    if (evkeyResolved.url.isNotBlank()) {
+                        hadAddress = true
+                        resolvePlayableStreamUrl(candidate, evkeyResolved.url, evkeyResolved.data, credential, candidateDeadline)?.let { url ->
+                            return streamUrlResponse(candidate, requested, url, evkeyResolved.data)
+                        }
+                    } else {
+                        // Standard UrlGetVkey already accepted the session for this candidate, so an
+                        // EVkey-only 104009 refusal must not abort remaining standard-route encodings.
+                        log(
+                            "QQ direct evkey ${candidate.prefix} empty " +
+                                "(result=${evkeyResolved.result} retcode=${evkeyResolved.retcode} " +
+                                "subcode=${evkeyResolved.subcode} errtype=${evkeyResolved.errtype.ifBlank { "none" }} " +
+                                "sip=${evkeyResolved.sipCount})",
+                        )
+                    }
+                }
+                log("QQ direct stream ${candidate.prefix} unavailable")
+            } catch (_: PlaybackTimeout) {
+                timedOut = true
+                log("QQ direct stream ${candidate.prefix} reached its time limit")
+                checkPlaybackDeadline(deadline)
             }
-            log("QQ direct stream ${candidate.prefix} unavailable")
         }
         // A rejected ticket fails for every quality, so it is reported as a session problem rather
         // than as "this song has no playable source". Server keeps the cached-audio fallback that a
         // forbidden-looking kind would suppress.
         if (rejected) throw ApiException(ErrorKind.Server, VKEY_SESSION_REJECTED, VKEY_REJECTED_MESSAGE)
+        if (timedOut) throw PlaybackTimeout()
         throw ApiException(
             ErrorKind.AudioUnavailable,
             lastResult.toInt(),
@@ -3695,7 +3710,7 @@ class QqDirectMusicClient(
         if (deadline - System.nanoTime() <= 0) throw PlaybackTimeout()
     }
 
-    // VKey, EVKey, dispatch, and probes all consume the same monotonic deadline.
+    // Each candidate shares a deadline across VKey, EVKey, dispatch, and probes.
     private fun okhttp3.Call.applyPlaybackDeadline(deadline: Long) {
         checkPlaybackDeadline(deadline)
         timeout().deadlineNanoTime(deadline)

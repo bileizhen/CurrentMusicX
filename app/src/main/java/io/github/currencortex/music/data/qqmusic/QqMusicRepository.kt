@@ -603,10 +603,10 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             AudioQuality.QQ_DTS_X, AudioQuality.QQ_NAC, AudioQuality.DOLBY -> quality.value
             else -> "auto"
         }
-        // Direct playback already tries the full ladder in a single resolution.
-        if (direct != null) return resolveSource(song, requestedLevel, requestedLevel)
-        val requestedLevels = QqMusicStreamQuality.fallbackLevels(requestedLevel)
         val expectedAudio = audioSnapshot()
+        // The legacy server has no O801 tier. The direct client handles all wire encodings.
+        if (direct != null) return resolveSource(song, requestedLevel, requestedLevel, expectedAudio)
+        val requestedLevels = QqMusicStreamQuality.fallbackLevels(requestedLevel)
         for (level in requestedLevels) {
             try {
                 return resolveSource(song, level, requestedLevel, expectedAudio)
