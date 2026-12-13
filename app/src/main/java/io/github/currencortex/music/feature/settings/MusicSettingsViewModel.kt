@@ -188,6 +188,9 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     fun downloadCoverFile(value: Boolean) = saveSetting("downloadCoverFile", "下载文件设置保存失败，请重试") {
         container.musicSettings.setDownloadCoverFile(value)
     }
+    fun openCopiedSongLinks(value: Boolean) = saveSetting("openCopiedSongLinks", "剪贴板设置保存失败，请重试") {
+        container.musicSettings.setOpenCopiedSongLinks(value)
+    }
     fun volumeNormalizationEnabled(value: Boolean) = saveSetting("volumeNormalizationEnabled", "音量均衡设置保存失败，请重试") {
         container.musicSettings.setVolumeNormalizationEnabled(value)
     }

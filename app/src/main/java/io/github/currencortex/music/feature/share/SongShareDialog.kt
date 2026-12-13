@@ -92,7 +92,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 MusicDialogButton(if (SongShareContent.from(song).publicUrl == null) "复制歌曲信息" else "复制链接", onClick = {
                     val content = SongShareContent.from(song)
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(
-                        ClipData.newPlainText("歌曲分享", content.publicUrl ?: content.text))
+                        ClipData.newPlainText(SongShareContent.CLIPBOARD_LABEL, content.publicUrl ?: content.text))
                     message(if (content.publicUrl == null) "已复制歌曲信息" else "已复制链接")
                 }, modifier = Modifier.weight(1f).testTag("song_share_copy"))
                 if (result?.isFailure == true || poster?.coverLoaded == false) MusicDialogButton("重新生成", onClick = { attempt++ },

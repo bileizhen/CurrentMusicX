@@ -10,6 +10,8 @@ internal data class SongShareContent(val title: String, val artists: String, val
         .take(64).trim().ifBlank { "歌曲分享" } + ".png"
 
     companion object {
+        const val CLIPBOARD_LABEL = "歌曲分享"
+
         fun from(song: Song): SongShareContent {
             fun clean(value: String) = value.replace(Regex("[\\r\\n\\t]+"), " ").trim()
             // IDs from other sources and private Navidrome credentials are never public song URLs.
