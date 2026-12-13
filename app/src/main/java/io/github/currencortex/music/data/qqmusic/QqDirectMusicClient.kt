@@ -1573,19 +1573,6 @@ class QqDirectMusicClient(
 
     private suspend fun songUrl(query: Map<String, String>, credential: DirectCredential?): JsonObject {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(playbackTimeoutMillis)
-        return try {
-            resolveSongUrl(query, credential, deadline)
-        } catch (_: PlaybackTimeout) {
-            log("QQ direct playback exhausted the available timeout budget")
-            throw ApiException(ErrorKind.AudioUnavailable, userMessage = "QQ 音乐取址超时，请稍后重试")
-        }
-    }
-
-    private suspend fun resolveSongUrl(
-        query: Map<String, String>,
-        credential: DirectCredential?,
-        deadline: Long,
-    ): JsonObject {
         val mid = query["id"].orEmpty()
         if (!mid.matches(Regex("[A-Za-z0-9]{1,64}"))) throw ApiException(ErrorKind.NotFound)
         val mediaMid = query["mediaMid"].orEmpty().takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) } ?: mid
@@ -1595,12 +1582,19 @@ class QqDirectMusicClient(
         var rejected = false
         var hadAddress = false
         var timedOut = false
-        for (candidate in candidates) {
+        val candidateLimit = TimeUnit.MILLISECONDS.toNanos(playbackCandidateTimeoutMillis)
+        val preferredReserve = TimeUnit.SECONDS.toNanos(1)
+        for ((index, candidate) in candidates.withIndex()) {
             currentCoroutineContext().ensureActive()
-            checkPlaybackDeadline(deadline)
             val now = System.nanoTime()
+            val remaining = deadline - now
+            if (remaining <= 0) break
+            // Preserve a chance for each lower encoding. A fast rejection leaves unused time
+            // available to the remaining candidates, and small total budgets split proportionally.
+            val remainingCandidates = candidates.size - index
+            val reservePerCandidate = minOf(preferredReserve, remaining / remainingCandidates)
             val candidateDeadline = now + minOf(
-                deadline - now, TimeUnit.MILLISECONDS.toNanos(playbackCandidateTimeoutMillis),
+                candidateLimit, remaining - reservePerCandidate * (remainingCandidates - 1),
             )
             try {
                 val filename = candidate.filename(mid, mediaMid)
@@ -1643,14 +1637,23 @@ class QqDirectMusicClient(
             } catch (_: PlaybackTimeout) {
                 timedOut = true
                 log("QQ direct stream ${candidate.prefix} reached its time limit")
-                checkPlaybackDeadline(deadline)
             }
         }
         // A rejected ticket fails for every quality, so it is reported as a session problem rather
         // than as "this song has no playable source". Server keeps the cached-audio fallback that a
         // forbidden-looking kind would suppress.
         if (rejected) throw ApiException(ErrorKind.Server, VKEY_SESSION_REJECTED, VKEY_REJECTED_MESSAGE)
-        if (timedOut) throw PlaybackTimeout()
+        val totalExpired = deadline - System.nanoTime() <= 0
+        if (timedOut || totalExpired) {
+            log("QQ direct playback time limit (totalExpired=$totalExpired result=$lastResult hadAddress=$hadAddress)")
+            if (lastResult == 0L) {
+                throw ApiException(
+                    ErrorKind.AudioUnavailable,
+                    userMessage = if (totalExpired) "QQ 音乐取址超时，请稍后重试"
+                    else "QQ 音乐部分音质取址超时，未找到可播放音源",
+                )
+            }
+        }
         throw ApiException(
             ErrorKind.AudioUnavailable,
             lastResult.toInt(),
