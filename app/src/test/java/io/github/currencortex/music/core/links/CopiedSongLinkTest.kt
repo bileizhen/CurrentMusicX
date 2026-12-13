@@ -1,5 +1,7 @@
 package io.github.currencortex.music.core.links
 
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -86,6 +88,64 @@ class CopiedSongLinkTest {
         assertEquals(url, MusicWebLink.findCopiedSong(url))
         assertEquals(MusicWebLink.KugouSong(1002152417), MusicWebLinkResolver.parseKugouSongPage(html, page.code))
         assertNull(MusicWebLinkResolver.parseKugouSongPage(html, "different"))
+    }
+
+    @Test
+    fun clipboardReadsEachTimestampOnceAndRetriesAnUnavailableSnapshot() {
+        val reader = CopiedSongLinkReader()
+        fun read(timestamp: Long, saved: Long = -1, inspectable: Boolean = true) =
+            reader.read(timestamp, saved, inspectable) { song }
+
+        assertEquals(song, read(1))
+        assertNull(reader.read(1, -1, true) { error("Duplicate clipboard read") })
+        assertNull(reader.read(2, 2, true) { error("Previously opened clipboard read") })
+        assertNull(reader.read(3, -1, false) { error("In-app share clipboard read") })
+        assertNull(read(3))
+        assertNull(reader.read(4, -1, true) { null })
+        assertEquals(song, read(4))
+    }
+
+    @Test
+    fun resolvesKugouPageAndDistinguishesMissingMetadataFromAMissingPage() = runBlocking {
+        val html = """var dataFromSmarty = [{"mixsongid":1002152417,"encode_album_audio_id":"gknlr512"}];"""
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val code = if (request.url.encodedPath.endsWith("/missing.html")) 404 else 200
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(code).message("Test").body(html.toResponseBody()).build()
+        }.build()
+        val resolver = MusicWebLinkResolver(client)
+        fun copied(code: String) = WebLinkRequest("test", "https://www.kugou.com/mixsong/$code.html", songsOnly = true)
+        assertEquals(MusicWebLink.KugouSong(1002152417), resolver.resolve(copied("gknlr512")))
+        val badPage = runCatching { resolver.resolve(copied("changed")) }.exceptionOrNull() as ApiException
+        assertEquals(ErrorKind.Parse, badPage.kind)
+        val missing = runCatching { resolver.resolve(copied("missing")) }.exceptionOrNull() as ApiException
+        assertEquals(ErrorKind.NotFound, missing.kind)
+    }
+
+    @Test
+    fun copiedShortLinksOpenOnlySongsAndStopAtTheRedirectLimit() = runBlocking {
+        val requests = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            requests += path
+            val location = when (path) {
+                "/album" -> "https://music.163.com/album?id=1"
+                "/port" -> "https://163cn.tv:8443/again"
+                else -> "https://163cn.tv/" + (path.removePrefix("/").toInt() + 1)
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(302).message("Found").header("Location", location)
+                .body("".toResponseBody()).build()
+        }.build()
+        val resolver = MusicWebLinkResolver(client)
+        val album = "https://163cn.tv/album"
+        assertEquals(MusicWebLink.Page("lib/album/1"), resolver.resolve(WebLinkRequest("1", album)))
+        assertNull(resolver.resolve(WebLinkRequest("2", album, songsOnly = true)))
+        assertNull(resolver.resolve("https://163cn.tv/port"))
+        assertNull(resolver.resolve("https://163cn.tv/0"))
+        assertEquals(listOf("/album", "/album", "/port", "/0", "/1", "/2", "/3", "/4"), requests)
     }
 
     @Test

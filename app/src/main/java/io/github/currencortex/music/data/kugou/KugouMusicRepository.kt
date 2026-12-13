@@ -893,17 +893,23 @@ class KugouMusicRepository(
     ): List<JsonObject> = kmrTrackSlots(refs, device, credentials, time, priority).filterNotNull()
 
     /** @param priority playback is waiting on this lookup; see [KugouClient.call]. */
-    private suspend fun fetchKmrDetail(song: Song, priority: Boolean = false): Pair<Song, Set<AudioQuality>> {
+    private suspend fun fetchKmrDetail(
+        song: Song, priority: Boolean = false, requireMetadata: Boolean = false,
+    ): Pair<Song, Set<AudioQuality>> {
         val ref = song.kugou ?: return song to emptySet()
         val cacheKey = ref.albumAudioId.takeIf { it > 0 }?.toString() ?: ref.hash
-        synchronized(this) { detailCache[cacheKey] }?.let { return it }
+        synchronized(this) { detailCache[cacheKey] }
+            ?.takeIf { !requireMetadata || it.first.name.isNotBlank() }?.let { return it }
         if (ref.albumAudioId <= 0 && ref.hash.isBlank()) return song to emptySet()
         val (dev, creds) = snapshot()
         val ts = client.nowSeconds()
-        val kmrSong = runCatching {
+        suspend fun loadMetadata(): Song {
             val item = kmrTrackRows(listOf(ref), dev, creds, ts, priority).firstOrNull()
-            if (item != null) KugouParsing.kmrSongDetail(song, item).first else song
-        }.getOrDefault(song)
+            return if (item != null) KugouParsing.kmrSongDetail(song, item).first else song
+        }
+        val kmrSong = if (requireMetadata) {
+            loadMetadata().takeIf { it.name.isNotBlank() } ?: throw ApiException(ErrorKind.NotFound)
+        } else runCatching { loadMetadata() }.getOrDefault(song)
 
         val kmrRef = kmrSong.kugou ?: ref
         val result = if (kmrRef.hash.isNotBlank() || kmrRef.albumAudioId > 0) {
@@ -956,12 +962,12 @@ class KugouMusicRepository(
 
     suspend fun detail(song: Song): Song = runCatching { fetchKmrDetail(song).first }.getOrDefault(song)
 
-    suspend fun detailById(albumAudioId: Long): Song {
+    suspend fun detailById(albumAudioId: Long, requireMetadata: Boolean = false): Song {
         val placeholder = Song(
             id = albumAudioId, name = "", musicSource = MusicSource.KUGOU,
             kugou = KugouTrackRef(hash = "", albumAudioId = albumAudioId),
         )
-        return fetchKmrDetail(placeholder).first
+        return fetchKmrDetail(placeholder, requireMetadata = requireMetadata).first
     }
 
     internal suspend fun detailByHash(hash: String): Song {
@@ -971,7 +977,7 @@ class KugouMusicRepository(
             id = normalized.take(15).toLong(16), name = "", musicSource = MusicSource.KUGOU,
             kugou = KugouTrackRef(hash = normalized),
         )
-        return fetchKmrDetail(placeholder).first
+        return fetchKmrDetail(placeholder, requireMetadata = true).first
     }
 
     suspend fun qualities(song: Song): Set<AudioQuality> {

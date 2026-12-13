@@ -133,6 +133,8 @@ import io.github.currencortex.music.feature.library.*
 import io.github.currencortex.music.core.links.MusicWebLink
 import io.github.currencortex.music.core.links.MusicWebLinkResolver
 import io.github.currencortex.music.core.links.WebLinkRequest
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.song.Song
 import java.net.URLDecoder
 import io.github.currencortex.music.feature.profile.*
@@ -515,8 +517,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             // Startup routing must finish first, so a cold link cannot be overwritten by restoration.
             container.sessionRestored.await()
             try {
-                val target = webLinkResolver.resolve(request.url)
-                if (request.songsOnly && target !is MusicWebLink.SongTarget) {
+                val target = webLinkResolver.resolve(request)
+                if (request.songsOnly && target == null) {
                     onWebLinkConsumed(request.id)
                     return@LaunchedEffect
                 }
@@ -545,10 +547,10 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             is MusicWebLink.Song -> container.musicRepository.detail(target.id)
                             is MusicWebLink.QqSong -> container.qqMusic.detail(target.mid)
                             is MusicWebLink.QishuiSong -> container.qishui.detailById(target.id)
-                            is MusicWebLink.KugouSong -> container.kugou.detailById(target.id)
+                            is MusicWebLink.KugouSong -> container.kugou.detailById(target.id, requireMetadata = true)
                             is MusicWebLink.KugouHashSong -> container.kugou.detailByHash(target.hash)
                         }
-                        check(song.name.isNotBlank())
+                        if (song.name.isBlank()) throw ApiException(ErrorKind.NotFound)
                         if (container.playerController.state.value.mode != PlayerMode.LOCAL) {
                             libraryVm.message.value = "请先退出一起听，再打开歌曲链接"
                         } else {
@@ -569,6 +571,12 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
+            } catch (failure: ApiException) {
+                libraryVm.message.value = when (failure.kind) {
+                    ErrorKind.NotFound -> "这首歌不存在或已下架"
+                    ErrorKind.Parse -> failure.userMessage ?: "无法解析此链接，请重新复制分享链接"
+                    else -> "链接打开失败，请检查网络后重试"
+                }
             } catch (_: Exception) {
                 libraryVm.message.value = "链接打开失败，请检查网络后重试"
             }

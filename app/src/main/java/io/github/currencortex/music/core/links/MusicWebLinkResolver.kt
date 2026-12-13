@@ -1,5 +1,7 @@
 package io.github.currencortex.music.core.links
 
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -46,8 +48,11 @@ class MusicWebLinkResolver(client: OkHttpClient = OkHttpClient()) {
             }
             val next = response.use {
                 val page = target as? MusicWebLink.KugouSongPage
-                if (page != null && response.isSuccessful) {
-                    return parseKugouSongPage(response.peekBody(128L * 1024).string(), page.code)
+                if (page != null) {
+                    if (response.code == 404 || response.code == 410) throw ApiException(ErrorKind.NotFound)
+                    if (response.isSuccessful) {
+                        return parseKugouSongPage(response.peekBody(128L * 1024).string(), page.code)
+                    }
                 }
                 if (response.code !in setOf(301, 302, 303, 307, 308)) return null
                 response.header("Location")?.let(url::resolve)?.toString()
@@ -56,6 +61,14 @@ class MusicWebLinkResolver(client: OkHttpClient = OkHttpClient()) {
             target = MusicWebLink.parse(next)
         }
         return target.takeUnless { it is MusicWebLink.ShortLink || it is MusicWebLink.KugouSongPage }
+    }
+
+    internal suspend fun resolve(request: WebLinkRequest): MusicWebLink? {
+        val target = resolve(request.url)
+        if (request.songsOnly && target == null) throw ApiException(
+            ErrorKind.Parse, userMessage = "无法识别此歌曲链接，请重新复制分享链接",
+        )
+        return target.takeIf { !request.songsOnly || it is MusicWebLink.SongTarget }
     }
 
     companion object {

@@ -13,7 +13,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import io.github.currencortex.music.ui.CurrentMusicApp
 import io.github.currencortex.music.core.update.UpdateInstallAction
-import io.github.currencortex.music.core.links.MusicWebLink
+import io.github.currencortex.music.core.links.CopiedSongLinkReader
 import io.github.currencortex.music.core.links.WebLinkRequest
 import io.github.currencortex.music.feature.lyrics.desktop.DesktopWindowStatus
 import io.github.currencortex.music.feature.share.SongShareContent
@@ -26,7 +26,7 @@ class MainActivity : ComponentActivity() {
     private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
     private val clipboardPreferences by lazy { getSharedPreferences("song_clipboard", MODE_PRIVATE) }
     private var clipboardListening = false
-    private var lastInspectedClip: Long? = null
+    private val copiedSongLinkReader = CopiedSongLinkReader()
     private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener { openCopiedSong() }
     private val desktopLyricsOverlayPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -68,18 +68,15 @@ class MainActivity : ComponentActivity() {
         val manager = clipboard ?: return
         val description = manager.primaryClipDescription ?: return
         val timestamp = description.timestamp
-        if (timestamp == lastInspectedClip ||
-            timestamp == clipboardPreferences.getLong("last_opened_clip", -1L)) return
-        if (description.label?.toString() == SongShareContent.CLIPBOARD_LABEL ||
-            !description.hasMimeType("text/*")) {
-            lastInspectedClip = timestamp
-            return
-        }
-        val clip = manager.primaryClip ?: return
-        if (clip.description.timestamp != timestamp || clip.itemCount == 0) return
-        lastInspectedClip = timestamp
-        val text = clip.getItemAt(0).text ?: return
-        val url = MusicWebLink.findCopiedSong(text) ?: return
+        val url = copiedSongLinkReader.read(
+            timestamp,
+            clipboardPreferences.getLong("last_opened_clip", -1L),
+            inspectable = description.label?.toString() != SongShareContent.CLIPBOARD_LABEL &&
+                description.hasMimeType("text/*"),
+        ) {
+            manager.primaryClip?.takeIf { it.description.timestamp == timestamp && it.itemCount > 0 }
+                ?.getItemAt(0)?.text
+        } ?: return
         clipboardPreferences.edit().putLong("last_opened_clip", timestamp).apply()
         launchAutoplayJob?.cancel()
         webLinkRequest.value = WebLinkRequest(UUID.randomUUID().toString(), url, songsOnly = true)
