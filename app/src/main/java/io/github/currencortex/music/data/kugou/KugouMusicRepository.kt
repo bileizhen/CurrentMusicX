@@ -2079,9 +2079,7 @@ class KugouMusicRepository(
             song to ref
         }
         if (entries.isEmpty()) throw ApiException(ErrorKind.NotFound, userMessage = "缺少酷狗歌曲信息，无法添加到歌单")
-        val (listVer, baseSort) = synchronized(this) {
-            (playlistVersions[listId] ?: 0) to (userPlaylistMeta[listId]?.count ?: 0).coerceAtLeast(0)
-        }
+        val listVer = synchronized(this) { playlistVersions[listId] ?: 0 }
         val body = buildJsonObject {
             put("userid", creds.userId.toString())
             put("token", creds.token)
@@ -2091,7 +2089,7 @@ class KugouMusicRepository(
             put("slow_upload", 0)
             put("scene", "false;")
             put("data", buildJsonArray {
-                entries.forEachIndexed { index, (song, ref) ->
+                entries.forEach { (song, ref) ->
                     val displayName = listOf(song.artists, song.name)
                         .filter(String::isNotBlank)
                         .joinToString(" - ")
@@ -2101,7 +2099,8 @@ class KugouMusicRepository(
                         put("name", displayName)
                         put("hash", ref.hash.lowercase())
                         put("size", 0)
-                        put("sort", baseSort + index + 1)
+                        // Request insertion at the head, matching the local liked-song cache.
+                        put("sort", 0)
                         put("timelen", song.durationMs.coerceAtLeast(0L))
                         put("bitrate", 128)
                         put("album_id", ref.albumId.ifBlank { "0" })
