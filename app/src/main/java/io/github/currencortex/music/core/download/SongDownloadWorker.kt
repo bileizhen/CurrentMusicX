@@ -31,9 +31,47 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
                 setProgress(workDataOf("phase" to progress.phase, "received" to progress.received, "total" to progress.total))
                 setForeground(notification(song, progress))
             }
-            Result.success(workDataOf("uri" to result.saved.audioUri.toString(), "name" to result.saved.name,
-                "warning" to result.warning, "quality" to result.quality,
-                "files" to result.saved.files.map(Uri::toString).toTypedArray()))
+            val record = DownloadedSongRecord(
+                uri = result.saved.audioUri.toString(),
+                name = result.saved.name,
+                qualityLabel = result.quality,
+                level = result.level,
+                format = result.format,
+                sampleRate = result.sampleRate,
+                channelCount = result.channelCount,
+                bitrate = result.bitrate,
+                bits = result.bits,
+                size = result.size,
+                durationMs = result.durationMs,
+                workId = id.toString(),
+            )
+            runCatching {
+                val container = (applicationContext as? CurrentMusicApplication)?.awaitContainer() ?: return@runCatching
+                val owner = container.songDownloads.ownerKey(
+                    song = song,
+                    accountId = inputData.getLong("account", 0L),
+                    server = inputData.getString("server").orEmpty(),
+                    provider = inputData.getString("provider").orEmpty(),
+                    revision = inputData.getString("navidrome_revision").orEmpty(),
+                )
+                container.songDownloads.recordCompleted(song, owner, record)
+                container.audioSources.invalidate()
+            }
+            Result.success(workDataOf(
+                "uri" to record.uri,
+                "name" to record.name,
+                "warning" to result.warning,
+                "quality" to record.qualityLabel,
+                "level" to record.level,
+                "format" to record.format,
+                "sample_rate" to record.sampleRate,
+                "channels" to record.channelCount,
+                "bitrate" to record.bitrate,
+                "bits" to record.bits,
+                "size" to record.size,
+                "duration_ms" to record.durationMs,
+                "files" to result.saved.files.map(Uri::toString).toTypedArray(),
+            ))
         } catch (e: CancellationException) { throw e }
           catch (e: Exception) { Result.failure(workDataOf("error" to (e.message ?: "下载失败，请重试").take(300))) }
     }
