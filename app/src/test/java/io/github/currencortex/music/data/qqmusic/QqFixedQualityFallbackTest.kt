@@ -1,6 +1,7 @@
 package io.github.currencortex.music.data.qqmusic
 
 import io.github.currencortex.music.core.media.AudioQuality
+import io.github.currencortex.music.core.media.AudioStreamInfo
 import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
@@ -10,6 +11,7 @@ import io.github.currencortex.music.data.song.AudioSource
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongExternalIds
+import io.github.currencortex.music.feature.player.shouldShowQqQualityFallbackNotice
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -31,6 +33,7 @@ import java.security.MessageDigest
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -101,6 +104,7 @@ class QqFixedQualityFallbackTest {
 
     @Test fun autoUses640KbpsOggBeforeHqWithASeparateDeadlinePerCandidate() = runBlocking {
         val fixture = PlaybackFixture().apply { playablePrefix = "O801" }
+        val startedAt = System.nanoTime()
         val data = fixture.resolve("auto")
         assertEquals("qq_ogg_640", data.getValue("level").jsonPrimitive.content)
         assertEquals(listOf("AI00", "Q000", "RS01", "F000", "O801"), fixture.attempts.distinct())
@@ -108,10 +112,58 @@ class QqFixedQualityFallbackTest {
         assertTrue(deadlines.values.all { it.distinct().size == 1 })
         assertTrue(deadlines.values.flatten().distinct().size > 1)
         assertTrue(fixture.deadlines.size > fixture.attempts.size) // Includes the CDN probe.
+        val firstBudgetMs = TimeUnit.NANOSECONDS.toMillis(deadlines.getValue("AI00").first() - startedAt)
+        assertTrue("Expected first auto candidate to keep full ~4s budget, got ${firstBudgetMs}ms",
+            firstBudgetMs in 3_500..4_500)
+    }
+
+    @Test fun candidateBudgetKeepsFullLimitWhenRoomyAndSplitsTightBudgetsProportionally() {
+        fun ms(value: Long) = TimeUnit.MILLISECONDS.toNanos(value)
+        // Roomy default budget (12s total, 4s candidate limit) for auto (11 candidates):
+        // first candidate keeps the full 4s limit while subsequent candidates still retain 700ms each.
+        assertEquals(ms(4_000), qqPlaybackCandidateBudgetNanos(ms(12_000), ms(4_000), 11))
+        assertEquals(ms(1_700), qqPlaybackCandidateBudgetNanos(ms(8_000), ms(4_000), 10))
+        assertEquals(ms(700), qqPlaybackCandidateBudgetNanos(ms(6_300), ms(4_000), 9))
+        // Tight total budget smaller than remainingCandidates * preferredReserve splits proportionally.
+        assertEquals(ms(200), qqPlaybackCandidateBudgetNanos(ms(2_200), ms(4_000), 11))
+        assertEquals(ms(350), qqPlaybackCandidateBudgetNanos(ms(700), ms(1_500), 2))
+        // Last candidate uses up to candidateLimit of whatever remains.
+        assertEquals(ms(4_000), qqPlaybackCandidateBudgetNanos(ms(5_000), ms(4_000), 1))
+        assertEquals(ms(500), qqPlaybackCandidateBudgetNanos(ms(500), ms(4_000), 1))
+    }
+
+    @Test fun qqFallbackNoticeExcludesHigherToExhighAndMatchedSources() {
+        assertTrue(shouldShowQqQualityFallbackNotice(
+            isQq = true,
+            selected = AudioQuality.LOSSLESS,
+            info = AudioStreamInfo(label = "标准品质", level = "standard", requestedLevel = "lossless", matched = false),
+        ))
+        assertFalse(shouldShowQqQualityFallbackNotice(
+            isQq = true,
+            selected = AudioQuality.HIGHER,
+            info = AudioStreamInfo(label = "HQ 高品质", level = "exhigh", requestedLevel = "higher", matched = false),
+        ))
+        assertFalse(shouldShowQqQualityFallbackNotice(
+            isQq = true,
+            selected = AudioQuality.LOSSLESS,
+            info = AudioStreamInfo(label = "标准品质", level = "standard", requestedLevel = "lossless", matched = true),
+        ))
+        assertFalse(shouldShowQqQualityFallbackNotice(
+            isQq = true,
+            selected = AudioQuality.AUTO,
+            info = AudioStreamInfo(label = "标准品质", level = "standard", requestedLevel = "auto", matched = false),
+        ))
+        assertFalse(shouldShowQqQualityFallbackNotice(
+            isQq = true,
+            selected = AudioQuality.LOSSLESS,
+            info = AudioStreamInfo(label = "SQ 无损品质", level = "lossless", requestedLevel = "lossless", matched = false),
+        ))
     }
 
     @Test fun threeStalledHighQualityResponsesAreCancelledAndStandardStillPlays() = runBlocking {
-        PlaybackServer(totalTimeoutMillis = 2_700, stepTimeoutMillis = 1_600).use { fixture ->
+        // 3 * stepTimeout (9.6s) exceeds totalTimeout (8.5s), so reaching M500 requires reserving
+        // budget for lower tiers while keeping >= 700ms per non-stalled candidate to avoid CI jitter.
+        PlaybackServer(totalTimeoutMillis = 8_500, stepTimeoutMillis = 3_200, stallDelayMillis = 3_000).use { fixture ->
             fixture.stalledBodies = setOf("AI00", "Q000", "RS01")
             fixture.playablePrefix = "M500"
 
@@ -125,7 +177,7 @@ class QqFixedQualityFallbackTest {
     }
 
     @Test fun aStalledCdnProbeIsCancelledAndTheNextQualityPlays() = runBlocking {
-        PlaybackServer(totalTimeoutMillis = 2_500, stepTimeoutMillis = 300).use { fixture ->
+        PlaybackServer(totalTimeoutMillis = 6_000, stepTimeoutMillis = 600).use { fixture ->
             fixture.stalledProbe = "F000"
             fixture.playablePrefix = "O801"
 
@@ -138,7 +190,7 @@ class QqFixedQualityFallbackTest {
     }
 
     @Test fun confirmedUnavailableRetainsItsResultEvenAfterAStalledResponse() = runBlocking {
-        PlaybackServer(totalTimeoutMillis = 2_300, stepTimeoutMillis = 300).use { fixture ->
+        PlaybackServer(totalTimeoutMillis = 2_500, stepTimeoutMillis = 500).use { fixture ->
             fixture.stalledBodies = setOf("M500")
 
             val failure = runCatching { fixture.resolve("standard") }.exceptionOrNull() as ApiException
@@ -225,6 +277,7 @@ class QqFixedQualityFallbackTest {
     private class PlaybackServer(
         totalTimeoutMillis: Long,
         stepTimeoutMillis: Long,
+        private val stallDelayMillis: Long = 2_000,
     ) : AutoCloseable {
         val attempts = ConcurrentLinkedQueue<String>()
         val cancelled = ConcurrentLinkedQueue<String>()
@@ -238,7 +291,7 @@ class QqFixedQualityFallbackTest {
                     if (path.startsWith("/stream/")) {
                         val reply = MockResponse().setResponseCode(206).setBody("ok")
                         val prefix = path.substringAfterLast('/').take(4)
-                        return if (prefix == stalledProbe) reply.setHeadersDelay(2, TimeUnit.SECONDS) else reply
+                        return if (prefix == stalledProbe) reply.setHeadersDelay(stallDelayMillis, TimeUnit.MILLISECONDS) else reply
                     }
                     val cgi = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
                     val (method, node) = cgi.entries.single { it.key != "comm" }
@@ -252,7 +305,7 @@ class QqFixedQualityFallbackTest {
                     val response = MockResponse().setBody(
                         """{"code":0,"$method":{"code":0,"data":{"midurlinfo":[{"result":$result,"purl":"$purl"}]}}}""",
                     )
-                    return if (prefix in stalledBodies) response.setBodyDelay(2, TimeUnit.SECONDS) else response
+                    return if (prefix in stalledBodies) response.setBodyDelay(stallDelayMillis, TimeUnit.MILLISECONDS) else response
                 }
             }
             start()

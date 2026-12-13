@@ -1583,18 +1583,15 @@ class QqDirectMusicClient(
         var hadAddress = false
         var timedOut = false
         val candidateLimit = TimeUnit.MILLISECONDS.toNanos(playbackCandidateTimeoutMillis)
-        val preferredReserve = TimeUnit.SECONDS.toNanos(1)
         for ((index, candidate) in candidates.withIndex()) {
             currentCoroutineContext().ensureActive()
             val now = System.nanoTime()
             val remaining = deadline - now
             if (remaining <= 0) break
-            // Preserve a chance for each lower encoding. A fast rejection leaves unused time
-            // available to the remaining candidates, and small total budgets split proportionally.
-            val remainingCandidates = candidates.size - index
-            val reservePerCandidate = minOf(preferredReserve, remaining / remainingCandidates)
-            val candidateDeadline = now + minOf(
-                candidateLimit, remaining - reservePerCandidate * (remainingCandidates - 1),
+            // Preserve a chance for each lower encoding without compressing the top candidate
+            // when the total budget is roomy; small total budgets split proportionally.
+            val candidateDeadline = now + qqPlaybackCandidateBudgetNanos(
+                remaining, candidateLimit, candidates.size - index,
             )
             try {
                 val filename = candidate.filename(mid, mediaMid)
@@ -3932,6 +3929,20 @@ private fun JsonElement?.groupItems(key: String): List<JsonElement> =
 
 private operator fun JsonObject.plus(other: JsonObject): JsonObject =
     JsonObject(toMutableMap().apply { putAll(other) })
+
+internal val QQ_PLAYBACK_PREFERRED_RESERVE_NANOS: Long = TimeUnit.MILLISECONDS.toNanos(700)
+
+internal fun qqPlaybackCandidateBudgetNanos(
+    remainingNanos: Long,
+    candidateLimitNanos: Long,
+    remainingCandidates: Int,
+    preferredReserveNanos: Long = QQ_PLAYBACK_PREFERRED_RESERVE_NANOS,
+): Long {
+    if (remainingNanos <= 0L) return 0L
+    if (remainingCandidates <= 1) return minOf(candidateLimitNanos, remainingNanos)
+    val reservePerCandidate = minOf(preferredReserveNanos, remainingNanos / remainingCandidates)
+    return minOf(candidateLimitNanos, remainingNanos - reservePerCandidate * (remainingCandidates - 1))
+}
 
 /**
  * Stable per-install playback guid for QQ Music vkey requests.
