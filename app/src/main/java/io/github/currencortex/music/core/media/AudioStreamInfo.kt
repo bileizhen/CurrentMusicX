@@ -10,7 +10,8 @@ import kotlinx.serialization.Serializable
     val format: String = "", val bitrate: Long = 0, val sampleRate: Int = 0, val channels: Int = 0,
     val preview: Boolean = false, val clipStartMs: Long = 0,
     val requestedLevel: String = "", val level: String = "",
-    val provider: AudioProvider? = null, val lxSourceId: String? = null, val resolveTimeMs: Long? = null) {
+    val provider: AudioProvider? = null, val lxSourceId: String? = null, val resolveTimeMs: Long? = null,
+    val fromDownload: Boolean = false, val fromCache: Boolean = false) {
     val summary get() = listOfNotNull(label, format.uppercase().takeIf { it.isNotBlank() },
         bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
         sampleRate.takeIf { it > 0 }?.let { "$it Hz" }, channels.takeIf { it > 0 }?.let { "$it 声道" }).joinToString(" · ")
@@ -18,7 +19,10 @@ import kotlinx.serialization.Serializable
         fun from(source: AudioSource) = AudioStreamInfo(source.qualityLabel, source.matched,
             source.format, source.bitrate, source.sampleRate, source.channelCount,
             source.preview, source.clipStartMs.coerceAtLeast(0), source.requestedLevel, source.level,
-            source.provider, source.lxSourceId, source.resolveTimeMs?.takeUnless { source.url.startsWith("cache://audio/") })
+            source.provider, source.lxSourceId,
+            source.resolveTimeMs?.takeUnless { source.url.startsWith("cache://audio/") || source.source == "download" },
+            fromDownload = source.source == "download",
+            fromCache = source.url.startsWith("cache://audio/"))
         fun decode(value: String?): AudioStreamInfo? = value?.let {
             runCatching { ApiJson.decodeFromString(serializer(), it) }.getOrNull()
         }

@@ -21,4 +21,30 @@ class SongDownloadEngineTest {
 
         assertEquals("当前音源仅提供试听片段，暂不支持下载", error.message)
     }
+
+    @Test
+    fun `downloaded song record infers level from quality label and file extension`() {
+        val flacFromLabel = DownloadedSongRecord(
+            uri = "content://media/external/downloads/10",
+            name = "暧昧 - 薛之谦 [471385043].flac",
+            qualityLabel = "无损",
+        )
+        assertEquals("lossless", flacFromLabel.inferredLevel())
+        assertEquals("flac", flacFromLabel.inferredFormat())
+        assertEquals("无损", flacFromLabel.toAudioSource().qualityLabel)
+
+        val flacFromFolderScan = DownloadedSongRecord(
+            uri = "content://media/external/downloads/11",
+            name = "暧昧 - 薛之谦 [471385043].flac",
+        )
+        assertEquals("lossless", flacFromFolderScan.inferredLevel())
+
+        val mp3UnknownQuality = DownloadedSongRecord(
+            uri = "content://media/external/downloads/12",
+            name = "测试 [123].mp3",
+        )
+        assertEquals("", mp3UnknownQuality.inferredLevel())
+        assertEquals("local", mp3UnknownQuality.toAudioSource().level)
+        assertEquals("已下载", mp3UnknownQuality.toAudioSource().qualityLabel)
+    }
 }

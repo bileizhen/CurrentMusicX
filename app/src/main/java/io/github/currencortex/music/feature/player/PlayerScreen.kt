@@ -87,11 +87,12 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         else state.audioInfo?.label ?: requestedQuality.qualityLabel(isQq)
     val playbackSource = state.audioInfo?.takeIf { state.song == queue.current && !state.resolving && queue.current?.video == false }?.let { info ->
         val platform = musicSourceLabelRes(state.song?.musicSource)?.let { stringResource(it) }
-        val provider = info.lxSourceId?.let { id ->
+        val provider = if (info.fromDownload) "已下载" else info.lxSourceId?.let { id ->
             val sources by vm.container.lxSources.state.collectAsStateWithLifecycle()
             sources.firstOrNull { it.id == id }?.name?.ifBlank { "落雪音源" } ?: "落雪音源"
         } ?: info.provider?.label ?: "匹配音源".takeIf { info.matched }
-        listOfNotNull(platform, provider, info.resolveTimeMs?.let { "取链 $it ms" }).joinToString(" · ").ifBlank { null }
+        val cacheTag = "已缓存".takeIf { info.fromCache && !info.fromDownload }
+        listOfNotNull(platform, provider, cacheTag, info.resolveTimeMs?.let { "取链 $it ms" }).joinToString(" · ").ifBlank { null }
     }
     val appearance by vm.container.settings.state.collectAsStateWithLifecycle()
     val backgroundImage = remember(appearance.playerBackground) { vm.container.playerBackgrounds.file(appearance.playerBackground) }

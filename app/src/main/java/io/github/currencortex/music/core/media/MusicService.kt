@@ -221,6 +221,22 @@ class MusicService : MediaSessionService() {
     private val lxRetrySources = mutableSetOf<String>()
     private var lxRetryJob: Job? = null
     private var lxRetryExhausted = false
+    private data class ActiveCacheTarget(
+        val songId: Long,
+        val key: String,
+        val source: io.github.currencortex.music.data.song.AudioSource,
+        val request: AudioRequest,
+    )
+    private val activeCacheTarget = MutableStateFlow<ActiveCacheTarget?>(null)
+    private val resolvedTransitionCacheTargets = java.util.Collections.synchronizedMap(
+        object : java.util.LinkedHashMap<String, ActiveCacheTarget>(8, 0.75f, true) {
+            override fun removeEldestEntry(
+                eldest: MutableMap.MutableEntry<String, ActiveCacheTarget>?,
+            ): Boolean = size > 8
+        }
+    )
+    private var streamRecoveryLoadStartedAt = -1L
+    private var streamRecoveryJob: Job? = null
     private val listening = ListeningTracker()
     private val recentPlayback = RecentPlaybackTracker(::recordRecentPlayback)
     private var trackedSong: Song? = null
@@ -324,6 +340,15 @@ class MusicService : MediaSessionService() {
                 val resolved = container.audioSources.resolve(offer.request)
                 resolvedTransitionSongs[offer.next.id.toString()] = offer.next
                 resolvedTransitionSongs[trackLoudnessKey(offer.next, resolved.source)] = offer.next
+                val fullyLocal = resolved.source.url.startsWith("cache://audio/") ||
+                    resolved.source.source == io.github.currencortex.music.core.download.DownloadedSongRecord.DOWNLOAD_SOURCE_TAG ||
+                    resolved.source.level == "local"
+                if (!fullyLocal && !resolved.source.preview && resolved.key.isNotBlank()) {
+                    resolvedTransitionCacheTargets[offer.next.id.toString()] =
+                        ActiveCacheTarget(offer.next.id, resolved.key, resolved.source, offer.request)
+                } else {
+                    resolvedTransitionCacheTargets.remove(offer.next.id.toString())
+                }
                 val autoDolby = offer.request.selectedDolby(resolved.source)
                 if (autoDolby && !updateDolbySupport()) null
                 else resolved.toPlaybackItem(offer.next, autoDolby, offer.request.selectedVivid(resolved.source))
@@ -540,7 +565,16 @@ class MusicService : MediaSessionService() {
                     ?.let { settings.qualityFor(source, it) }
             }.distinctUntilChanged().drop(1).collect {
                 val song = container.playbackQueue.state.value.current
-                if (it != null && container.playerController.state.value.mode == PlayerMode.LOCAL &&
+                val playback = container.playerController.state.value
+                val currentInfo = playback.audioInfo
+                val alreadySatisfied = it != null && playback.audioFullyCached && currentInfo != null &&
+                    (song?.privateLibrary == true || isOriginalLibraryLevel(currentInfo.level) ||
+                        currentInfo.fromDownload && (it == AudioQuality.AUTO ||
+                            audioQualityRank(currentInfo.level) >= audioQualityRank(it.value)) ||
+                        !currentInfo.fromDownload && it != AudioQuality.AUTO &&
+                        !isSpatialAudioLevel(it.value) && !isSpatialAudioLevel(currentInfo.level) &&
+                        audioQualityRank(currentInfo.level) >= audioQualityRank(it.value))
+                if (it != null && !alreadySatisfied && playback.mode == PlayerMode.LOCAL &&
                     song?.video == false && song.musicSource != io.github.currencortex.music.data.song.MusicSource.LOCAL)
                     container.playerController.qualityChanged()
             }
@@ -562,6 +596,54 @@ class MusicService : MediaSessionService() {
                 },
                 onFailure = { error -> container.logger.warn("Player", "Queue checkpoint failed: ${error.javaClass.simpleName}") },
             )
+        }
+        scope.launch {
+            val activePlayback = container.playerController.state
+                .map { state ->
+                    if (state.mode == PlayerMode.LOCAL && state.playing && !state.resolving) state.song?.id else null
+                }
+                .distinctUntilChanged()
+            combine(activeCacheTarget, readyForPreload, activePlayback, container.playbackNetworkStatus, container.audioCache.clearing) { target, ready, playingSongId, network, clearing ->
+                if (target != null && ready && playingSongId == target.songId && network.online && !clearing) {
+                    target to network.metered
+                } else null
+            }.distinctUntilChanged().collectLatest { entry ->
+                if (entry == null) return@collectLatest
+                val (target, metered) = entry
+                // Only cache after active playback continues past quick track-skipping.
+                delay(if (metered) 4_000L else 1_500L)
+                val latestState = container.playerController.state.value
+                if (activeCacheTarget.value != target || latestState.mode != PlayerMode.LOCAL ||
+                    !latestState.playing || latestState.resolving || latestState.song?.id != target.songId) {
+                    return@collectLatest
+                }
+                val cached = try {
+                    container.audioCache.cacheFullTrack(target.key, target.source)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    if (container.playbackNetworkStatus.value.online && activeCacheTarget.value == target) {
+                        runCatching {
+                            val refreshed = container.audioSources.resolve(target.request, refresh = true)
+                            if (refreshed.key == target.key && !refreshed.source.url.startsWith("cache://audio/")) {
+                                container.audioCache.cacheFullTrack(refreshed.key, refreshed.source)
+                            } else {
+                                refreshed.source.url.startsWith("cache://audio/")
+                            }
+                        }.getOrDefault(false)
+                    } else false
+                }
+                if (cached && activeCacheTarget.value == target) {
+                    activeCacheTarget.value = null
+                    val item = player.currentMediaItem
+                    val state = container.playerController.state.value
+                    if (item?.localConfiguration?.customCacheKey == target.key &&
+                        item.mediaId == target.songId.toString() &&
+                        state.mode == PlayerMode.LOCAL && !state.resolving) {
+                        container.playerController.state.value = state.copy(audioFullyCached = true)
+                    }
+                }
+            }
         }
         scope.launch {
             val preloadBudget = AudioPreloadBudget()
@@ -598,18 +680,24 @@ class MusicService : MediaSessionService() {
                     NextAudioPreloader(
                         resolve = { refresh -> container.audioSources.resolve(plan.request, refresh) },
                         preload = { resolved ->
-                            container.audioCache.preload(resolved.key, resolved.source)
-                            if (plan.analyzeLoudness) {
-                                val rendition = resolved.preloadRendition()
-                                val next = plan.request.song
-                                if (next != null && attempted != rendition && preloadedLoudness?.rendition != rendition) {
-                                    attempted = rendition
-                                    measurePreloadedLoudness(next, resolved)?.let { lufs ->
-                                        preloadedLoudness = PreloadedLoudness(rendition, lufs)
+                            if (resolved.source.url.startsWith("cache://audio/") ||
+                                resolved.source.url.startsWith("content://") ||
+                                resolved.source.url.startsWith("file://")) {
+                                false
+                            } else {
+                                container.audioCache.preload(resolved.key, resolved.source)
+                                if (plan.analyzeLoudness) {
+                                    val rendition = resolved.preloadRendition()
+                                    val next = plan.request.song
+                                    if (next != null && attempted != rendition && preloadedLoudness?.rendition != rendition) {
+                                        attempted = rendition
+                                        measurePreloadedLoudness(next, resolved)?.let { lufs ->
+                                            preloadedLoudness = PreloadedLoudness(rendition, lufs)
+                                        }
                                     }
                                 }
+                                true
                             }
-                            true
                         },
                         onFailure = { container.logger.info("Player", "Next audio preload unavailable; foreground playback is unaffected") },
                     ).run()
@@ -773,6 +861,7 @@ class MusicService : MediaSessionService() {
                     }
                 }) return
                 if (retryFailedLxSource(source, error)) return
+                if (retryFromLocalOrRefreshStream(source, error)) return
                 if (AutoSkipPolicy.isTrackFailure(error.errorCode) && leaveFailedTrack()) return
                 if (container.audioOutput.state.value.mode.rawPcm)
                     CurrentMusicAudioDiagnostics.record("player.finalState=ERROR errorCode=${error.errorCode}")
@@ -846,9 +935,13 @@ class MusicService : MediaSessionService() {
         playerSlots[outgoing]?.equalizer?.attach(outgoing.audioSessionId)
         videoView?.player = incoming
         readyForPreload.value = incoming.playbackState == Player.STATE_READY
+        activeCacheTarget.value = resolvedTransitionCacheTargets.remove(song.id.toString())
+        val promotedInfo = AudioStreamInfo.decode(incoming.currentMediaItem?.mediaMetadata?.extras?.getString("cm.audio.info"))
         container.playerController.state.value = PlayerState(song = song, playing = incoming.isPlaying,
             playRequested = incoming.playWhenReady, positionMs = incoming.currentPosition,
             durationMs = incoming.duration.coerceAtLeast(0), bufferedPositionMs = incoming.bufferedPosition,
+            audioFullyCached = promotedInfo?.let { it.fromDownload || it.fromCache } == true,
+            audioInfo = promotedInfo,
             anchorRealtimeMs = SystemClock.elapsedRealtime())
         session?.setPlayer(sessionPlayer())
         // A staged sink can produce its first native PCM before becoming primary.
@@ -1127,9 +1220,15 @@ class MusicService : MediaSessionService() {
                 if (failedPlayer.currentMediaItem?.lxSourceId != failedId) return@launch
                 lxRetryExhausted = false
                 val resolved = container.audioSources.register(audioRequest(song, quality), fallback)
+                val fullyLocal = resolved.source.url.startsWith("cache://audio/") ||
+                    resolved.source.source == io.github.currencortex.music.core.download.DownloadedSongRecord.DOWNLOAD_SOURCE_TAG ||
+                    resolved.source.level == "local"
+                activeCacheTarget.value = if (!fullyLocal && !resolved.source.preview && resolved.key.isNotBlank()) {
+                    ActiveCacheTarget(song.id, resolved.key, resolved.source, audioRequest(song, quality))
+                } else null
                 container.playerController.state.value = container.playerController.state.value.copy(
                     playing = false, loading = false, resolving = false, error = null, playRequested = play,
-                    audioFullyCached = resolved.source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(resolved.source))
+                    audioFullyCached = fullyLocal, audioInfo = AudioStreamInfo.from(resolved.source))
                 handOff(resolved.toPlaybackItem(song, false, positionMs = position), position, play)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1151,6 +1250,97 @@ class MusicService : MediaSessionService() {
         job.invokeOnCompletion { if (lxRetryJob === job) lxRetryJob = null }
         return true
     }
+    private fun retryFromLocalOrRefreshStream(failedPlayer: ExoPlayer, error: PlaybackException): Boolean {
+        if (failedPlayer !== player || container.playerController.state.value.mode != PlayerMode.LOCAL) return false
+        if (streamRecoveryJob?.isActive == true) return true
+        if (streamRecoveryLoadStartedAt == loadStartedAt) return false
+        if (error.errorCode in setOf(
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
+                PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
+            )) return false
+        val song = container.playbackQueue.state.value.current ?: return false
+        if (song.video || song.musicSource == MusicSource.LOCAL) return false
+        val failedItem = player.currentMediaItem ?: return false
+        if (failedItem.mediaId != song.id.toString()) return false
+        val currentUri = failedItem.localConfiguration?.uri?.toString().orEmpty()
+        if (currentUri.startsWith("content://") || currentUri.startsWith("file://")) return false
+        val isIoError = error.errorCode in setOf(
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+            PlaybackException.ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+        )
+        if (!isIoError && !currentUri.startsWith("cache://audio/")) return false
+
+        streamRecoveryLoadStartedAt = loadStartedAt
+        val position = player.currentPosition.coerceAtLeast(0)
+        val play = player.playWhenReady && !pauseFade.pausedIntent
+        val online = container.playbackNetworkStatus.value.online
+        activeCacheTarget.value = null
+        player.pause()
+        resetPauseFade()
+        container.playerController.state.value = container.playerController.state.value.copy(
+            playing = false, loading = true, resolving = true, playRequested = play, positionMs = position, error = null,
+        )
+        container.logger.info("Player", "Attempting local/cache fallback or stream refresh after errorCode=${error.errorCode}")
+        val job = scope.launch {
+            try {
+                container.ready.await()
+                container.sessionRestored.await()
+                val quality = container.musicSettings.snapshot()
+                    .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
+                val request = audioRequest(song, quality,
+                    allowDolby = quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
+                    allowVivid = true)
+                val offline = runCatching { container.audioSources.resolveOfflineFallback(request) }.getOrNull()
+                    ?.takeUnless { currentUri.startsWith("cache://audio/") && it.source.url == currentUri }
+                val recovered = offline ?: if (online) {
+                    container.audioSources.resolve(request, refresh = true)
+                } else null
+                if (container.playbackQueue.state.value.current?.id != song.id ||
+                    container.playerController.state.value.mode != PlayerMode.LOCAL) return@launch
+                if (recovered != null) {
+                    val source = recovered.source
+                    val autoDolby = request.selectedDolby(source)
+                    val autoVivid = request.selectedVivid(source)
+                    val fullyLocal = source.url.startsWith("cache://audio/") ||
+                        source.source == io.github.currencortex.music.core.download.DownloadedSongRecord.DOWNLOAD_SOURCE_TAG ||
+                        source.level == "local"
+                    activeCacheTarget.value = if (!fullyLocal && !source.preview && recovered.key.isNotBlank()) {
+                        ActiveCacheTarget(song.id, recovered.key, source, request)
+                    } else null
+                    container.playerController.state.value = container.playerController.state.value.copy(
+                        playing = false, loading = false, resolving = false, error = null, playRequested = play,
+                        audioFullyCached = fullyLocal, audioInfo = AudioStreamInfo.from(source),
+                    )
+                    handOff(recovered.toPlaybackItem(song, autoDolby, autoVivid, position), position, play)
+                    return@launch
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            }
+            if (container.playbackQueue.state.value.current?.id != song.id ||
+                container.playerController.state.value.mode != PlayerMode.LOCAL) return@launch
+            player.playWhenReady = false
+            pauseFade.finishPause()
+            container.playerController.state.value = container.playerController.state.value.copy(
+                playing = false, playRequested = false, loading = false, resolving = false,
+                error = "音频播放失败，请重试或降低音质",
+            )
+        }
+        streamRecoveryJob = job
+        loading = job
+        job.invokeOnCompletion { if (streamRecoveryJob === job) streamRecoveryJob = null }
+        return true
+    }
     private fun prepareSong(play: Boolean, position: Long, newPlayback: Boolean = false, refreshSource: Boolean = false,
         retryWithoutDolby: Boolean = false, retryWithoutVivid: Boolean = false, direction: Int = SKIP_EXPLICIT) {
         if (container.playerController.state.value.mode != PlayerMode.LOCAL) return
@@ -1161,6 +1351,9 @@ class MusicService : MediaSessionService() {
         lxRetrySongId = null
         lxRetrySources.clear()
         lxRetryExhausted = false
+        streamRecoveryJob?.cancel()
+        streamRecoveryJob = null
+        activeCacheTarget.value = null
         musicHaptics.close()
         container.adaptiveAudioRuntime.value = AdaptiveAudioRuntime()
         container.volumeNormalizationRuntime.value = VolumeNormalizationRuntime()
@@ -1192,6 +1385,9 @@ class MusicService : MediaSessionService() {
         }
         loading = scope.launch {
             audioFocusReady.await()
+            container.ready.await()
+            container.sessionRestored.await()
+            var resolvedRequest: AudioRequest? = null
             when (val result = appResult {
                 if (song.video) {
                     val url = container.resolveMvVideo(song)
@@ -1211,11 +1407,13 @@ class MusicService : MediaSessionService() {
                                 )
                             } else candidate
                         }
+                    resolvedRequest = request
                     val resolved = container.audioSources.resolve(request, refresh = refreshSource)
                     val autoDolby = request.selectedDolby(resolved.source)
                     // The route can change during a CDN lookup or while the device is unplugged.
                     if (autoDolby && !updateDolbySupport()) {
                         val fallback = request.copy(supportsDolby = false)
+                        resolvedRequest = fallback
                         val retry = container.audioSources.resolve(fallback, refresh = refreshSource)
                         Triple(retry, false, fallback.selectedVivid(retry.source))
                     } else Triple(resolved, autoDolby, request.selectedVivid(resolved.source))
@@ -1236,8 +1434,14 @@ class MusicService : MediaSessionService() {
                     val current = container.playbackQueue.state.value.current
                     if (!isActive || current?.id != song.id || (song.video &&
                             (current?.video != true || current.mvRendition() != song.mvRendition()))) return@launch
+                    val fullyLocal = source.url.startsWith("cache://audio/") ||
+                        source.source == io.github.currencortex.music.core.download.DownloadedSongRecord.DOWNLOAD_SOURCE_TAG ||
+                        source.level == "local"
+                    activeCacheTarget.value = if (!song.video && !fullyLocal && !source.preview && resolved.key.isNotBlank()) {
+                        resolvedRequest?.let { ActiveCacheTarget(song.id, resolved.key, source, it) }
+                    } else null
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false, error = null,
-                        audioFullyCached = source.url.startsWith("cache://audio/"), audioInfo = AudioStreamInfo.from(source),
+                        audioFullyCached = fullyLocal, audioInfo = AudioStreamInfo.from(source),
                         mvCroppedAspectRatio = framing?.croppedAspectRatio ?: 0f)
                     handOff(item.withMvFraming(framing), position, play)
                 }
@@ -1402,7 +1606,8 @@ class MusicService : MediaSessionService() {
             audioFocusReady.await()
             when (command.customAction) {
                 QUIESCE -> {
-                    loading?.cancel(); transitions.cancel(); player.pause(); resetPauseFade()
+                    loading?.cancel(); streamRecoveryJob?.cancel(); streamRecoveryJob = null; activeCacheTarget.value = null
+                    transitions.cancel(); player.pause(); resetPauseFade()
                     // Removing a prepared last item can emit STATE_ENDED unless stopped first.
                     player.stop(); player.clearMediaItems(); player.setPlaybackSpeed(1f)
                     flushListening(); trackedSong = null; recentPlayback.reset()
@@ -1568,6 +1773,8 @@ class MusicService : MediaSessionService() {
         desktopLyrics?.close(); desktopLyrics = null
         listening.update(SystemClock.elapsedRealtime(), false)
         flushListening(); trackedSong = null; recentPlayback.reset(); videoView?.player = null; videoView = null
+        activeCacheTarget.value = null
+        streamRecoveryJob?.cancel()
         loading?.cancel()
         scope.cancel()
         container.notificationFavoriteChanged = null

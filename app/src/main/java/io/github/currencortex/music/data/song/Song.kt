@@ -104,6 +104,7 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
     val matched get() = level == "matched" || source == "netease-match"
     val qualityLabel get() = if (matched) "匹配音源" else when (level) {
         "flac24bit" -> "24bit"
+        "local" -> if (source == "download") "已下载" else "本地"
         else -> io.github.currencortex.music.core.media.AudioQuality.entries.firstOrNull { it.value == level }?.label ?: "未知音质"
     }
     // Without a file digest, two signed URLs may point to different recordings.
