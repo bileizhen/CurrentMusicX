@@ -21,7 +21,7 @@ internal enum class QqMusicStreamQuality(
     NAC("qq_nac", "TL01", "nac"),
     HI_RES("hires", "RS01", "flac"),
     LOSSLESS("lossless", "F000", "flac"),
-    LOSSLESS_OGG_640("lossless", "O801", "ogg", 640_000),
+    OGG_640("qq_ogg_640", "O801", "ogg", 640_000),
     HQ_OGG_320("exhigh", "O800", "ogg", 320_000),
     HQ_MP3_320("exhigh", "M800", "mp3", 320_000),
     HQ_OGG_192("exhigh", "O601", "ogg", 192_000),
@@ -39,20 +39,31 @@ internal enum class QqMusicStreamQuality(
          * missing 320 kbps file degrades within the tier instead of dropping to standard.
          */
         private val HQ_CANDIDATES = listOf(HQ_MP3_320, HQ_OGG_320, HQ_AAC_192, HQ_OGG_192)
-        fun candidates(level: String, supportsDolby: Boolean, supportsDtsX: Boolean): List<QqMusicStreamQuality> =
+        private val REGULAR_FALLBACK = listOf("lossless", "exhigh", "standard")
+        private val AUTO_CANDIDATES = listOf(MASTER, STUDIO, HI_RES, LOSSLESS) +
+            HQ_CANDIDATES + listOf(STANDARD_MP3, STANDARD_AAC)
+
+        fun fallbackLevels(level: String): List<String> =
             when (level) {
-                "auto" -> listOf(MASTER, STUDIO, HI_RES, LOSSLESS,
-                    HQ_MP3_320, HQ_OGG_320, HQ_AAC_192, HQ_OGG_192, STANDARD_MP3, STANDARD_AAC)
-                "higher", "exhigh" -> HQ_CANDIDATES
-                "qq_master" -> listOf(MASTER)
-                "qq_studio" -> listOf(STUDIO)
-                "qq_surround" -> listOf(SURROUND_51, SURROUND_714, SURROUND_916)
-                "dolby" -> if (supportsDolby) listOf(DOLBY, DOLBY_COMPAT) else emptyList()
-                "qq_dts_x" -> if (supportsDtsX) listOf(DTS_X) else emptyList()
-                "qq_nac" -> listOf(NAC)
-                "hires" -> listOf(HI_RES, LOSSLESS)
-                "lossless" -> listOf(LOSSLESS, LOSSLESS_OGG_640)
-                else -> entries.filter { it.level == level }
+                "qq_master" -> listOf("qq_master", "hires") + REGULAR_FALLBACK
+                "hires", "qq_studio", "qq_surround", "dolby", "qq_dts_x", "qq_nac" ->
+                    listOf(level) + REGULAR_FALLBACK
+                "lossless" -> REGULAR_FALLBACK
+                "higher", "exhigh" -> listOf(level, "standard")
+                else -> listOf(level)
             }
+
+        fun candidates(level: String, supportsDolby: Boolean, supportsDtsX: Boolean): List<QqMusicStreamQuality> {
+            if (level == "auto") return AUTO_CANDIDATES
+            return fallbackLevels(level).flatMap { tier ->
+                when (tier) {
+                    "higher", "exhigh" -> HQ_CANDIDATES
+                    "dolby" -> if (supportsDolby) listOf(DOLBY, DOLBY_COMPAT) else emptyList()
+                    "qq_dts_x" -> if (supportsDtsX) listOf(DTS_X) else emptyList()
+                    "lossless" -> listOf(LOSSLESS, OGG_640)
+                    else -> entries.filter { it.level == tier }
+                }
+            }
+        }
     }
 }

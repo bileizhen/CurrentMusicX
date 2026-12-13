@@ -7,7 +7,9 @@ import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ApiJson
 import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.Cookie
@@ -1565,7 +1567,7 @@ class QqDirectMusicClient(
         })
     }
 
-    private fun songUrl(query: Map<String, String>, credential: DirectCredential?): JsonObject {
+    private suspend fun songUrl(query: Map<String, String>, credential: DirectCredential?): JsonObject {
         val mid = query["id"].orEmpty()
         if (!mid.matches(Regex("[A-Za-z0-9]{1,64}"))) throw ApiException(ErrorKind.NotFound)
         val mediaMid = query["mediaMid"].orEmpty().takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) } ?: mid
@@ -1575,6 +1577,7 @@ class QqDirectMusicClient(
         var rejected = false
         var hadAddress = false
         for (candidate in candidates) {
+            currentCoroutineContext().ensureActive()
             val filename = candidate.filename(mid, mediaMid)
             val resolved = playbackFile(filename, mid, credential)
             if (resolved.result != 0L || lastResult == 0L) lastResult = resolved.result

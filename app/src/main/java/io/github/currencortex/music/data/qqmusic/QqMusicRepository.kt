@@ -602,37 +602,32 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             AudioQuality.QQ_DTS_X, AudioQuality.QQ_NAC, AudioQuality.DOLBY -> quality.value
             else -> "auto"
         }
-        val requestedLevels = when (quality) {
-            AudioQuality.DOLBY -> listOf("dolby", "auto")
-            AudioQuality.QQ_SURROUND -> listOf("qq_surround", "auto")
-            AudioQuality.QQ_STUDIO -> listOf("qq_studio", "lossless")
-            AudioQuality.QQ_MASTER -> listOf("qq_master", "hires", "lossless")
-            AudioQuality.QQ_DTS_X, AudioQuality.QQ_NAC -> listOf(requestedLevel)
-            else -> listOf(requestedLevel)
-        }
-        var lastFailure: ApiException? = null
+        // Direct playback already tries the full ladder in a single resolution.
+        if (direct != null) return resolveSource(song, requestedLevel, requestedLevel)
+        val requestedLevels = QqMusicStreamQuality.fallbackLevels(requestedLevel)
         for (level in requestedLevels) {
             try {
-                return resolveSource(song, level)
+                return resolveSource(song, level, requestedLevel)
             } catch (failure: ApiException) {
                 if (failure.kind != ErrorKind.AudioUnavailable || requestedLevels.last() == level) throw failure
-                lastFailure = failure
             }
         }
-        throw lastFailure ?: ApiException(ErrorKind.AudioUnavailable)
+        throw ApiException(ErrorKind.AudioUnavailable)
     }
 
-    private suspend fun resolveSource(song: Song, level: String): AudioSource {
+    private suspend fun resolveSource(song: Song, level: String, requestedLevel: String): AudioSource {
         val raw = payload(call("song/url", buildMap {
             put("id", mid(song))
             put("level", level)
             song.qqMusic?.mediaMid?.takeIf(String::isNotBlank)?.let { put("mediaMid", it) }
         }, requiresSession = true))
-        val url = raw.text("url").takeIf { it.startsWith("https://") || it.startsWith("http://") }
-            ?: throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供完整播放地址，请检查歌曲和账号权限")
+        val url = raw.text("url")
+        if (url.isBlank()) throw ApiException(ErrorKind.AudioUnavailable, userMessage = "QQ 音乐未提供可用播放地址，请检查歌曲和账号权限")
+        if (!url.startsWith("https://") && !url.startsWith("http://"))
+            throw ApiException(ErrorKind.NotFound, userMessage = "QQ 音乐未提供完整播放地址，请检查歌曲和账号权限")
         return AudioSource(url, raw.text("level").ifBlank { level }, raw.number("sampleRate", "sr").toInt(), raw.number("channelCount", "ch").toInt(),
             format = raw.text("type", "format"), md5 = raw.text("md5"), validForSeconds = raw.number("expi").takeIf { it > 0 } ?: 30,
-            source = "qqmusic", requestedLevel = level, bitrate = raw.number("br", "bitrate"), bits = raw.number("bits").toInt(), size = raw.number("size"),
+            source = "qqmusic", requestedLevel = requestedLevel, bitrate = raw.number("br", "bitrate"), bits = raw.number("bits").toInt(), size = raw.number("size"),
             durationMs = raw.number("durationMs"), expectedDurationMs = song.durationMs)
     }
     suspend fun lyrics(song: Song): LyricsDocument = LyricsParser.parse(call("lyric", mapOf("id" to mid(song))))
