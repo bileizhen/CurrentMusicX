@@ -1,5 +1,6 @@
 package io.github.currencortex.music
 
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -12,13 +13,21 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import io.github.currencortex.music.ui.CurrentMusicApp
 import io.github.currencortex.music.core.update.UpdateInstallAction
+import io.github.currencortex.music.core.links.MusicWebLink
 import io.github.currencortex.music.core.links.WebLinkRequest
 import io.github.currencortex.music.feature.lyrics.desktop.DesktopWindowStatus
+import io.github.currencortex.music.feature.share.SongShareContent
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
     private var launchAutoplayJob: Job? = null
+    private val clipboard by lazy { getSystemService(ClipboardManager::class.java) }
+    private val clipboardPreferences by lazy { getSharedPreferences("song_clipboard", MODE_PRIVATE) }
+    private var clipboardListening = false
+    private var lastInspectedClip: Long? = null
+    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener { openCopiedSong() }
     private val desktopLyricsOverlayPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             val app = application as CurrentMusicApplication
@@ -35,9 +44,45 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+    override fun onResume() {
+        super.onResume()
+        clipboard?.addPrimaryClipChangedListener(clipboardListener)
+        clipboardListening = true
+        openCopiedSong()
+    }
+
     override fun onPause() {
+        clipboardListening = false
+        clipboard?.removePrimaryClipChangedListener(clipboardListener)
         launchAutoplayJob?.cancel()
         super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) window.decorView.post { openCopiedSong() }
+    }
+
+    private fun openCopiedSong() {
+        if (!clipboardListening || !hasWindowFocus() || webLinkRequest.value != null) return
+        val manager = clipboard ?: return
+        val description = manager.primaryClipDescription ?: return
+        val timestamp = description.timestamp
+        if (timestamp == lastInspectedClip ||
+            timestamp == clipboardPreferences.getLong("last_opened_clip", -1L)) return
+        if (description.label?.toString() == SongShareContent.CLIPBOARD_LABEL ||
+            !description.hasMimeType("text/*")) {
+            lastInspectedClip = timestamp
+            return
+        }
+        val clip = manager.primaryClip ?: return
+        if (clip.description.timestamp != timestamp || clip.itemCount == 0) return
+        lastInspectedClip = timestamp
+        val text = clip.getItemAt(0).text ?: return
+        val url = MusicWebLink.findCopiedSong(text) ?: return
+        clipboardPreferences.edit().putLong("last_opened_clip", timestamp).apply()
+        launchAutoplayJob?.cancel()
+        webLinkRequest.value = WebLinkRequest(UUID.randomUUID().toString(), url)
     }
 
     private fun Intent.isLauncherIntent() = action == Intent.ACTION_MAIN && hasCategory(Intent.CATEGORY_LAUNCHER)
@@ -61,7 +106,7 @@ class MainActivity : ComponentActivity() {
     private val webLinkRequest = androidx.compose.runtime.mutableStateOf<WebLinkRequest?>(null)
     private fun handleWebLink(request: android.content.Intent) {
         if (request.action != android.content.Intent.ACTION_VIEW) return
-        request.dataString?.let { webLinkRequest.value = WebLinkRequest(java.util.UUID.randomUUID().toString(), it) }
+        request.dataString?.let { webLinkRequest.value = WebLinkRequest(UUID.randomUUID().toString(), it) }
     }
     override fun onSaveInstanceState(outState: Bundle) {
         webLinkRequest.value?.let {
@@ -95,7 +140,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handleWebLink(intent)
         else savedInstanceState.getString("webLinkUrl")?.let {
-            webLinkRequest.value = WebLinkRequest(savedInstanceState.getString("webLinkId") ?: java.util.UUID.randomUUID().toString(), it)
+            webLinkRequest.value = WebLinkRequest(savedInstanceState.getString("webLinkId") ?: UUID.randomUUID().toString(), it)
         }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         handleRecognition(intent)
@@ -126,7 +171,7 @@ class MainActivity : ComponentActivity() {
             (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) {
             launchAutoplayJob = lifecycleScope.launch {
                 lifecycle.withResumed { }
-                app.container.autoplayRestoredQueueOnLaunch()
+                if (webLinkRequest.value == null) app.container.autoplayRestoredQueueOnLaunch()
             }
         }
     }

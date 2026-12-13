@@ -16,6 +16,16 @@ sealed interface MusicWebLink {
         private val projectHosts = setOf("music.20110208.xyz", "cm.bileizhen.top",
             "currentmusic.geekertao.com", "music.ctcehs.com")
         private val neteaseHosts = setOf("music.163.com", "y.music.163.com")
+        private val sharedUrl = Regex("""(?<![\p{L}\p{N}_])https?://[^\s<>"“”‘’「」『』【】《》（）。，！？；、]+""",
+            RegexOption.IGNORE_CASE)
+
+        /** Accept only direct song links, including a URL embedded in shared song text. */
+        internal fun findCopiedSong(text: CharSequence): String? {
+            if (text.length > 8192) return null
+            return sharedUrl.findAll(text)
+                .map { it.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}') }
+                .firstOrNull { parse(it) is Song }
+        }
 
         /** Only public content routes are accepted; URLs cannot change servers or account state. */
         fun parse(raw: String): MusicWebLink? {
