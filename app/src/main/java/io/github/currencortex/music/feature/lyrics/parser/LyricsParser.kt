@@ -13,10 +13,32 @@ object LyricsParser {
         val obj = payload as? JsonObject ?: return LyricsDocument()
         val rawYrc = raw(obj["yrc"])
         val rawLrc = raw(obj["lrc"])
-        val lines = when {
-            rawYrc.isNotBlank() -> yrc(rawYrc).lines.ifEmpty { lrc(rawLrc).lines }
-            obj["lines"] is JsonArray -> normalized(obj["lines"] as JsonArray).lines
-            else -> lrc(rawLrc).lines
+        val (lines, detectedFormat) = when {
+            rawYrc.isNotBlank() -> {
+                val parsedYrc = yrc(rawYrc).lines
+                if (parsedYrc.isNotEmpty()) parsedYrc to "YRC"
+                else {
+                    val parsedLrc = lrc(rawLrc)
+                    parsedLrc.lines to parsedLrc.metadata.format.ifBlank { "LRC" }
+                }
+            }
+            obj["lines"] is JsonArray -> {
+                val parsedNorm = normalized(obj["lines"] as JsonArray)
+                val src = obj.string("source").lowercase()
+                val fmt = when {
+                    "ttml" in src -> "TTML"
+                    "qrc" in src -> "QRC"
+                    "krc" in src -> "KRC"
+                    "yrc" in src -> "YRC"
+                    parsedNorm.hasWordTiming -> "YRC"
+                    else -> "LRC"
+                }
+                parsedNorm.lines to fmt
+            }
+            else -> {
+                val parsedLrc = lrc(rawLrc)
+                parsedLrc.lines to parsedLrc.metadata.format.ifBlank { "LRC" }
+            }
         }
         val translations = lrc(raw(obj["ytlrc"]).ifBlank { raw(obj["tlyric"]) }).lines.associateBy { it.startTimeMs }
         val romanizations = lrc(raw(obj["yromalrc"]).ifBlank { raw(obj["romalrc"]) }).lines.associateBy { it.startTimeMs }
@@ -31,7 +53,8 @@ object LyricsParser {
             values = if (pure) mapOf("pureMusic" to listOf("true")) else emptyMap(),
             source = obj.string("source").ifBlank { "CurrentMusic" },
             wordLevel = (obj["wordLevel"] as? JsonPrimitive)?.booleanOrNull,
-            instrumental = if (pure) true else (obj["instrumental"] as? JsonPrimitive)?.booleanOrNull)
+            instrumental = if (pure) true else (obj["instrumental"] as? JsonPrimitive)?.booleanOrNull,
+            format = detectedFormat)
         return if (pure) LyricsDocument(merged.ifEmpty { listOf(LyricLine(0, 5000, "纯音乐，请欣赏")) },
             metadata) else LyricsDocument(merged, metadata)
     }
@@ -99,9 +122,9 @@ object LyricsParser {
             if (token.isEmpty() || length <= 0) null else LyricWord(token, from, from + length, offset, text.length)
         }.toList()
         LyricLine(start, start + duration, text.toString(), words)
-    }.toList())
+    }.toList(), format = "YRC")
 
-    private fun finish(lines: List<LyricLine>): LyricsDocument {
+    private fun finish(lines: List<LyricLine>, format: String = ""): LyricsDocument {
         val sorted = lines.map { it.withInlineTranslationBlocks() }.filter { it.text.isNotBlank() }
             .distinctBy { it.startTimeMs to it.text }.sortedBy { it.startTimeMs }
         val nextStarts = sorted.map { it.startTimeMs }.distinct().zipWithNext().toMap()
@@ -112,6 +135,7 @@ object LyricsParser {
             } }.orEmpty(),
             endTimeMs =
             line.endTimeMs.takeIf { it > line.startTimeMs }
-                ?: nextStarts[line.startTimeMs] ?: maxOf(line.startTimeMs + 5000, line.words.maxOfOrNull { it.endTimeMs } ?: 0)) })
+                ?: nextStarts[line.startTimeMs] ?: maxOf(line.startTimeMs + 5000, line.words.maxOfOrNull { it.endTimeMs } ?: 0)) },
+            metadata = LyricsMetadata(format = format))
     }
 }

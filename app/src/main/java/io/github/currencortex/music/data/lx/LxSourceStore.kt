@@ -203,6 +203,49 @@ class LxSourceStore(private val context: Context, private val vault: SecureToken
             }
         }
     }
+    internal suspend fun inspectCapabilitiesForProbe(id: String): LxSourceInfo {
+        ready.await()
+        val stored = lock.withLock {
+            entries.firstOrNull { it.info.id == id }
+                ?: throw LxSourceException("请先在音源与网络中选择落雪音源")
+        }
+        return resolveLock.withLock { refreshCapabilities(stored).info }
+    }
+
+    /**
+     * Manual exact-tier preflight for a single platform/quality pair. Never falls back to lower
+     * qualities, never switches sources, and never mutates health or playback performance metrics.
+     */
+    internal suspend fun probeQuality(id: String, song: Song, canonicalQuality: String, timeoutMs: Long = 10_000): LxQualityProbeOutcome {
+        ready.await()
+        val stored = lock.withLock {
+            entries.firstOrNull { it.info.id == id }
+                ?: return LxQualityProbeOutcome.Unavailable(LxFailureReason.FAILED)
+        }
+        return try {
+            withTimeout(timeoutMs) {
+                resolveLock.withLock {
+                    val selected = refreshCapabilities(stored)
+                    val request = lxExactTrackRequest(song, canonicalQuality, selected.info.capabilities)
+                        ?: return@withLock LxQualityProbeOutcome.NotDeclared
+                    runtime.resolve(selected.info, selected.script, request.data, keepAliveOnReject = true)
+                    LxQualityProbeOutcome.Available
+                }
+            }
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            LxQualityProbeOutcome.Unavailable(LxFailureReason.TIMEOUT)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: java.net.SocketTimeoutException) {
+            LxQualityProbeOutcome.Unavailable(LxFailureReason.TIMEOUT)
+        } catch (error: LxSourceException) {
+            LxQualityProbeOutcome.Unavailable(error.reason)
+        } catch (_: Exception) {
+            LxQualityProbeOutcome.Unavailable(LxFailureReason.FAILED)
+        }
+    }
+
     internal suspend fun reportPlaybackFailure(id: String, platform: LxPlatform = LxPlatform.NETEASE) =
         recordPerformance(id, platform, null)
     private suspend fun refreshCapabilities(source: LxStoredSource): LxStoredSource {

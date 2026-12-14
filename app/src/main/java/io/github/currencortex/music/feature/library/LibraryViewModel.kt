@@ -55,7 +55,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
             }
             launch {
                 combine(container.musicSettings.state.map { it.musicPlatform }.distinctUntilChanged(),
-                    container.qishui.state) { platform, account -> account.takeIf { platform == MusicPlatform.QISHUI && it.loggedIn } }
+                    container.qishui.state) { platform, account -> account.takeIf { platform == MusicPlatform.QISHUI && it.hasAccountSession } }
                     .distinctUntilChangedBy { it?.revision }
                     .collectLatest { account -> if (account != null) appResult { container.qishui.likedSongs() } }
             }
@@ -158,7 +158,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                 if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
                     val owner = container.qishui.audioIdentity
                     val result = appResult {
-                        if (!container.qishui.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
+                        if (!container.qishui.state.value.hasAccountSession) throw ApiException(ErrorKind.Unauthorized)
                         container.qishui.ownedPlaylists().filterNot { it.nativeLiked }
                     }
                     if (owner == container.qishui.audioIdentity && selectedSong.value == song) when (result) {
@@ -405,7 +405,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
         val kugou = songs.filter { it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU }
         if (kugou.isNotEmpty() && container.kugou.state.value.loggedIn) container.kugou.refreshLiked(kugou)
         val qishui = songs.filter { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI }
-        if (qishui.isNotEmpty() && container.qishui.state.value.loggedIn) container.qishui.refreshLiked(qishui)
+        if (qishui.isNotEmpty() && container.qishui.state.value.hasAccountSession) container.qishui.refreshLiked(qishui)
         val online = songs.filter { !it.privateLibrary && it.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE }
         if (online.isEmpty()) return@appResult
         if (container.primaryLibrary.resolveLikeNetease()) container.neteaseSongActions.likedIds()
@@ -549,7 +549,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     suspend fun remove(song: Song) {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
         if (playlist.source == "qishui") {
-            if (!container.qishui.state.value.loggedIn || !playlist.nativeOwned || playlist.nativeLiked)
+            if (!container.qishui.state.value.hasAccountSession || !playlist.nativeOwned || playlist.nativeLiked)
                 throw ApiException(ErrorKind.Forbidden)
             container.qishui.removeFromPlaylist(playlist.remoteId, listOf(song))
             return
@@ -571,7 +571,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     private fun recentOwner() = when (route) {
         "qq/recently-played" -> container.qqMusic.state.value.uin
         "kugou/recent" -> container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty()
-        "qishui/recent" -> container.qishui.state.value.userId
+        "qishui/recent" -> container.qishui.state.value.effectiveUserId
         else -> ""
     }
     private val recentFeed = RecentPlaybackFeed()
@@ -593,7 +593,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 .combine(container.neteaseSessions.state.map { it.profile?.uid }.distinctUntilChanged()) { keys, uid -> keys + uid }
                 .combine(container.kugou.state.map { if (kugouNative) it.revision to it.userId else 0L to 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .combine(container.kugou.playlistRevision.map { if (kugouNative) it else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
-                .combine(container.qishui.state.map { if (qishuiNative) it.revision to it.userId else 0L to "" }.distinctUntilChanged()) { keys, rev -> keys + rev }
+                .combine(container.qishui.state.map { if (qishuiNative) it.revision to it.effectiveUserId else 0L to "" }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .combine(container.qishui.playlistRevision.map { if (qishuiNative) it else 0L }.distinctUntilChanged()) { keys, rev -> keys + rev }
                 .collectLatest { keys ->
                     val nextIdentity = when {
@@ -726,7 +726,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                             songs = songs, playlist = playlist, more = false)
                     }
                     "likes" if qishuiLikedSongs -> {
-                        if (!container.qishui.state.value.loggedIn) {
+                        if (!container.qishui.state.value.hasAccountSession) {
                             throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
                         }
                         val songs = container.qishui.likedSongs(fresh = force)
@@ -751,7 +751,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                                     container.qqMusic.recentlyPlayed()
                                 route == "kugou/recent" && container.kugou.state.value.loggedIn ->
                                     container.kugou.recentlyPlayed()
-                                route == "qishui/recent" && container.qishui.state.value.loggedIn ->
+                                route == "qishui/recent" && container.qishui.state.value.hasAccountSession ->
                                     container.qishui.recent(limit = 100).songs
                                 else -> emptyList()
                             }

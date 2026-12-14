@@ -63,7 +63,8 @@ else lightColorScheme(primary = Color(0xFF3485FF), background = Color(0xFFF2F3F5
 }
 
 @Composable internal fun Modifier.musicDialogMaterial(backdrop: Backdrop? = LocalMusicDialogBackdrop.current,
-    shape: Shape = MusicDialogShape, drawFallback: Boolean = true, visibility: (() -> Float)? = null): Modifier {
+    shape: Shape = MusicDialogShape, drawFallback: Boolean = true, drawShadow: Boolean = true,
+    visibility: (() -> Float)? = null): Modifier {
     val dark = isInDarkTheme()
     val glass = LocalLiquidGlassEnabled.current && backdrop != null && Build.VERSION.SDK_INT >= 33
     val fadeContent = if (visibility != null) Modifier.graphicsLayer {
@@ -72,12 +73,12 @@ else lightColorScheme(primary = Color(0xFF3485FF), background = Color(0xFFF2F3F5
     if (glass) return then(Modifier
         // Keep the shadow outside the content's alpha layer: that offscreen layer clips
         // overflow while alpha < 1, making a shadow inside it pop in after the entrance.
-        .dropShadow(shape) {
+        .then(if (drawShadow) Modifier.dropShadow(shape) {
             radius = 29.dp.toPx()
             offset = Offset(0f, 8.dp.toPx())
             color = Color.Black
             alpha = (if (dark) .177f else .118f) * (visibility?.invoke()?.coerceIn(0f, 1f) ?: 1f)
-        }
+        } else Modifier)
         .then(fadeContent)
         .glassSurface(backdrop, shape, menu = true, frost = { 16f }, alert = true)
         .alertGlassRim(shape, dark))

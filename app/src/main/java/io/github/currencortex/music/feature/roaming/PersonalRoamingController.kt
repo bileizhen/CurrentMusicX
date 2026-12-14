@@ -38,12 +38,12 @@ class KugouRoamingSessionStore(private val store: StateFlow<io.github.currencort
 class QishuiRoamingSessionStore(private val store: StateFlow<io.github.currencortex.music.data.qishui.QishuiAccountState>) : RoamingSessionStore {
     override val ready = CompletableDeferred<Unit>().apply { complete(Unit) }
     override val state = store.map {
-        RoamingSessionState(it.loggedIn, false, it.revision,
-            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.userId.takeIf(String::isNotBlank) ?: "guest"))
+        RoamingSessionState(it.hasAccountSession, false, it.revision,
+            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.effectiveUserId.takeIf(String::isNotBlank) ?: "guest"))
     }
     override val snapshot get() = store.value.let {
-        RoamingSessionState(it.loggedIn, false, it.revision,
-            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.userId.takeIf(String::isNotBlank) ?: "guest"))
+        RoamingSessionState(it.hasAccountSession, false, it.revision,
+            io.github.currencortex.music.data.qishui.QishuiParsing.localId(it.effectiveUserId.takeIf(String::isNotBlank) ?: "guest"))
     }
 }
 

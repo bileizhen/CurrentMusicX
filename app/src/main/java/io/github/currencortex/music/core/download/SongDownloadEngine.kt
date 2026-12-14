@@ -28,7 +28,7 @@ data class SongDownloadResult(val saved: SavedSongDownload, val warning: String,
     val level: String = "", val format: String = "", val sampleRate: Int = 0, val channelCount: Int = 0,
     val bitrate: Long = 0, val bits: Int = 0, val size: Long = 0, val durationMs: Long = 0)
 /** Lyrics and artwork are always embedded; these flags only control the companion files. */
-data class SongDownloadOptions(val lyricsFile: Boolean = true, val coverFile: Boolean = true)
+data class SongDownloadOptions(val lyricsFile: Boolean = false, val coverFile: Boolean = false)
 
 internal fun requireDownloadableSource(source: AudioSource) {
     check(!source.preview) { "当前音源仅提供试听片段，暂不支持下载" }

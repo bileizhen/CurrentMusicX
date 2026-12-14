@@ -53,4 +53,22 @@ data class LyricAgent(val id: String, val type: String = "", val name: String = 
 data class LyricsMetadata(val values: Map<String, List<String>> = emptyMap(),
     val agents: List<LyricAgent> = emptyList(), val language: String? = null,
     val durationMs: Long? = null, val source: String = "CurrentMusic",
-    val wordLevel: Boolean? = null, val instrumental: Boolean? = null)
+    val wordLevel: Boolean? = null, val instrumental: Boolean? = null,
+    val format: String = "")
+
+fun LyricsDocument.displayFormatLabel(): String? {
+    metadata.format.trim().takeIf(String::isNotBlank)?.let { return it.uppercase() }
+    val source = metadata.source.trim().lowercase()
+    return when {
+        "ttml" in source -> "TTML"
+        "yrc" in source -> "YRC"
+        "qrc" in source -> "QRC"
+        "krc" in source -> "KRC"
+        "vtt" in source -> "VTT"
+        "fia" in source -> "FIA"
+        "elrc" in source -> "ELRC"
+        "lrc" in source -> "LRC"
+        lines.isNotEmpty() -> if (hasWordTiming) "YRC" else "LRC"
+        else -> null
+    }
+}

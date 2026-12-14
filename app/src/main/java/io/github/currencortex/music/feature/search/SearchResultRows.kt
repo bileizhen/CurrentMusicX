@@ -214,7 +214,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
             song.id !in qqKnownLikes
         val kugouStateUnknown = song.musicSource == MusicSource.KUGOU && kugouAccount.loggedIn &&
             song.id !in kugouKnownLikes
-        val qishuiStateUnknown = song.musicSource == MusicSource.QISHUI && qishuiAccount.loggedIn &&
+        val qishuiStateUnknown = song.musicSource == MusicSource.QISHUI && qishuiAccount.hasAccountSession &&
             song.id !in qishuiKnownLikes
         val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU,
             MusicSource.QISHUI, MusicSource.NETEASE) &&
