@@ -265,7 +265,7 @@ object BiliPlayback {
      *  - 没有音轨（部分视频/直播回放）就退到 durl 的 mp4
      * 新版视频的地址绑定会话（x-upsig），不带登录 Cookie 会 403，所以要逐个探测再返回。
      */
-    data class Resolved(val url: String?, val needsLogin: Boolean)
+    data class Resolved(val url: String?, val needsLogin: Boolean, val trackIdentity: String = "")
 
     /** 探测地址是否可读：带 Cookie 请求第一个字节 */
     private fun probe(url: String, cookie: String): Int = mediaRequest {
@@ -321,10 +321,15 @@ object BiliPlayback {
             val candidates = (tracks as? JsonArray).orEmpty().filterIsInstance<JsonObject>().flatMap { track ->
                 val primary = track["baseUrl"] ?: track["base_url"] ?: track["url"]
                 val backups = (track["backupUrl"] ?: track["backup_url"]) as? JsonArray
-                listOfNotNull((primary as? JsonPrimitive)?.contentOrNull) +
+                val urls = listOfNotNull((primary as? JsonPrimitive)?.contentOrNull) +
                     backups.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                // Mirrors and renewed CDN signatures serve the same representation.
+                val path = urls.firstOrNull { it.isNotBlank() }?.substringBefore('?')?.substringAfter("://")?.substringAfter('/')
+                val identity = listOf(bvid, cid, format, data["quality"], track["id"], track["codecs"],
+                    track["bandwidth"], track["size"], path).joinToString("|")
+                urls.map { it to identity }
             }
-            for (url in candidates.asSequence().filter { it.isNotBlank() && checked.add(it) }.take(4)) {
+            for ((url, identity) in candidates.asSequence().filter { (url, _) -> url.isNotBlank() && checked.add(url) }.take(4)) {
                 val status = try {
                     mediaRequest { checkUrl(url, cookie) }
                 } catch (error: ApiException) {
@@ -332,7 +337,7 @@ object BiliPlayback {
                     continue
                 }
                 when (status) {
-                    in 200..299 -> return Resolved(url, needsLogin = false)
+                    in 200..299 -> return Resolved(url, needsLogin = false, trackIdentity = identity)
                     401, 403 -> denied = true
                     408, 504 -> rememberFailure(ApiException(ErrorKind.Timeout, status))
                     in 100..599 -> rememberFailure(ApiException(ErrorKind.Server, status))

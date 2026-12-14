@@ -3,6 +3,8 @@ package io.github.currencortex.music.data.bilibili
 
 import io.github.currencortex.music.core.alt.BiliMediaApi
 import io.github.currencortex.music.core.alt.BiliPlayback
+import io.github.currencortex.music.core.media.sourceCacheKey
+import io.github.currencortex.music.data.song.AudioSource
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.coroutines.cancel
@@ -37,6 +39,35 @@ class BiliMediaTest {
         }
         assertEquals("b", result.url)
         assertEquals(listOf("/x/player/wbi/playurl:16"), calls)
+    }
+
+    @Test fun dashCacheSeparatesTracksButReusesMirrorsAndRenewedUrls() {
+        fun key(readable: String, ticket: String): String {
+            val media = BiliMediaApi { _, _, _ ->
+                """{"code":0,"data":{"dash":{"audio":[
+                    {"id":30280,"baseUrl":"https://a/high?t=$ticket","backupUrl":["https://b/high"]},
+                    {"id":30216,"baseUrl":"https://a/low"}
+                ]}}}"""
+            }
+            val result = BiliPlayback.resolveAudio("BVexample", "2", "", media) { url, _ ->
+                if (url.startsWith(readable)) 206 else 403
+            }
+            return sourceCacheKey("request", AudioSource(result.url!!, "standard", 44100, 2,
+                format = "aac", source = "bilibili", trackIdentity = result.trackIdentity))
+        }
+        val high = key("https://a/high", "first")
+        assertEquals(high, key("https://b/high", "second"))
+        assertNotEquals(high, key("https://a/low", "first"))
+        assertFalse(high.contains("first"))
+    }
+
+    @Test fun unknownHeartNeverRemovesAnExistingLike() {
+        val tap = biliLikeTarget(null)
+        assertTrue(tap)
+        assertTrue(biliLikeTarget(true, tap))
+        assertTrue(biliLikeTarget(false))
+        assertFalse(biliLikeTarget(true))
+        assertFalse(biliLikeTarget(null, false))
     }
 
     @Test fun everyFallbackKeepsIdentityAndSignedEndpoint() {

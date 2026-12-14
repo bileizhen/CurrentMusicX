@@ -52,6 +52,9 @@ fun Song.biliCreatorRoute(): String = "bili/creator/" + (artistIds.firstOrNull {
 data class BiliVideoState(val revision: Long, val liked: Boolean? = null, val favorite: Boolean? = null)
 data class BiliFolderSelection(val aid: Long, val folders: List<BiliFolder>)
 
+// Only an explicitly filled heart can request removal. A late refresh must not invert a tap.
+internal fun biliLikeTarget(displayed: Boolean?, desired: Boolean? = null) = desired ?: (displayed != true)
+
 internal suspend fun guardedBiliCommentWrite(
     revision: Long, currentRevision: () -> Long, lookupAid: () -> String, post: (String) -> Boolean,
 ): Boolean {
@@ -181,7 +184,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         }
     }
 
-    suspend fun toggleLike(song: Song, revision: Long): Boolean = withContext(Dispatchers.IO) {
+    suspend fun toggleLike(song: Song, revision: Long, desiredLiked: Boolean? = null): Boolean = withContext(Dispatchers.IO) {
         writes.withLock {
             requireLoggedIn()
             val cookie = session.cookieHeader()
@@ -189,13 +192,12 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             requireRevision(revision)
             val bvid = requireBvid(song)
             val before = videoStates.value[song.id]?.takeIf { it.revision == revision } ?: BiliVideoState(revision)
-            val liked = before.liked ?: BiliAuth.isLiked(cookie, bvid)
-                ?: throw ApiException(ErrorKind.Network, userMessage = "无法读取点赞状态，请重试")
+            val target = biliLikeTarget(before.liked, desiredLiked)
             requireRevision(revision)
-            if (!BiliAuth.setLiked(cookie, bvid, !liked, csrf))
+            if (!BiliAuth.setLiked(cookie, bvid, target, csrf))
                 throw ApiException(ErrorKind.Server, userMessage = "视频点赞操作失败，请重试")
-            publish(song, before.copy(liked = !liked))
-            !liked
+            publish(song, before.copy(liked = target))
+            target
         }
     }
 
@@ -467,7 +469,8 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             userMessage = if (resolved.needsLogin) "该视频需要登录哔哩哔哩后才能播放" else "哔哩哔哩暂时无法提供这条视频的音频")
         AudioSource(url, AudioQuality.STANDARD.value, 44100, 2,
             format = if (url.contains(".mp4", true)) "mp4" else "aac",
-            validForSeconds = 300, source = "bilibili", durationMs = song.durationMs)
+            validForSeconds = 300, source = "bilibili", durationMs = song.durationMs,
+            trackIdentity = digest(resolved.trackIdentity))
     }
 
     suspend fun lyrics(song: Song, preferCjk: Boolean): String? = withContext(Dispatchers.IO) {
