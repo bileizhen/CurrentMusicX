@@ -14,6 +14,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BiliMediaTest {
+    @Test fun subtitlesSurviveRestartWithoutMetadataOrNetwork() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-subtitles").toFile()
+        try {
+            val cache = BiliSubtitleCache(dir)
+            assertEquals("中文", cache.load("BV1", null, true, { "11" }) { "中文" })
+            assertEquals("part2", cache.load("BV1", "22", true, { error("explicit part") }) { "part2" })
+            val offline = BiliSubtitleCache(dir)
+            assertEquals("中文", offline.load("BV1", null, true, { error("offline") }) { error("offline") })
+            assertEquals("part2", offline.load("BV1", "22", true, { error("offline") }) { error("offline") })
+            assertNull(offline.load("BV1", null, false, { null }) { error("offline") })
+            assertNull(offline.load("BV2", null, true, { null }) { error("offline") })
+            assertNull(offline.load("BV1", "33", true, { error("explicit part") }) { null })
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun viewUsesSignedMetadataEndpoint() {
         val media = BiliMediaApi { path, params, cookie ->
             assertEquals("/x/web-interface/wbi/view", path)

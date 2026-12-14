@@ -72,8 +72,49 @@ internal suspend fun guardedBiliCommentWrite(
     return result
 }
 
+private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    .joinToString("") { "%02x".format(it.toInt() and 255) }
+
+internal class BiliSubtitleCache(private val directory: File) {
+    private fun index(bvid: String) = File(directory, digest(bvid) + ".cid")
+
+    private fun lyrics(bvid: String, cid: String, preferCjk: Boolean): File {
+        val key = "${bvid}_${cid}_${if (preferCjk) "cjk" else "latin"}"
+        return File(directory, digest(key) + ".lrc")
+    }
+
+    private fun read(file: File) = runCatching { file.readText().takeIf(String::isNotBlank) }.getOrNull()
+
+    private fun write(file: File, value: String) {
+        runCatching {
+            directory.mkdirs()
+            val temp = File.createTempFile("lyrics-", ".tmp", directory)
+            try {
+                temp.writeText(value)
+                temp.renameTo(file)
+            } finally { temp.delete() }
+        }
+    }
+
+    fun rememberDefault(bvid: String, cid: String) {
+        if ((cid.toLongOrNull() ?: 0L) > 0 && read(index(bvid)) != cid) write(index(bvid), cid)
+    }
+
+    suspend fun load(bvid: String, explicitCid: String?, preferCjk: Boolean,
+        lookupDefault: () -> String?, fetch: suspend (String) -> String?): String? {
+        val part = explicitCid?.takeIf(String::isNotBlank)
+        // An explicit part must never replace the default part of a multi-part video.
+        val known = part ?: read(index(bvid))?.takeIf { (it.toLongOrNull() ?: 0L) > 0 }
+        if (known != null) read(lyrics(bvid, known, preferCjk))?.let { return it }
+        val cid = part ?: lookupDefault()?.also { rememberDefault(bvid, it) } ?: return null
+        val file = lyrics(bvid, cid, preferCjk)
+        if (cid != known) read(file)?.let { return it }
+        return fetch(cid)?.takeIf(String::isNotBlank)?.also { write(file, it) }
+    }
+}
+
 class BilibiliRepository(context: Context, private val session: BiliSessionStore, storageSuffix: String = "") {
-    private val lyricsCache = File(context.applicationContext.cacheDir, "lyrics-bilibili$storageSuffix").apply { mkdirs() }
+    private val lyricsCache = BiliSubtitleCache(File(context.applicationContext.cacheDir, "lyrics-bilibili$storageSuffix"))
     private val http = okhttp3.OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
     private val videoStates = MutableStateFlow<Map<Long, BiliVideoState>>(emptyMap())
@@ -451,6 +492,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val revision = session.revision.value
         val info = BiliPlayback.videoInfo(bvid, session.cookieHeader()) ?: throw ApiException(ErrorKind.NotFound)
         requireRevision(revision)
+        lyricsCache.rememberDefault(bvid, info.cid)
         song.copy(name = info.title.ifBlank { song.name },
             artistIds = if (info.ownerMid > 0) listOf(info.ownerMid) else song.artistIds,
             artists = info.owner.ifBlank { "哔哩哔哩" },
@@ -462,7 +504,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val bvid = requireBvid(song)
         val cookie = session.cookieHeader()
         val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
-            ?: BiliPlayback.playbackCid(bvid, cookie)
+            ?: BiliPlayback.playbackCid(bvid, cookie).also { lyricsCache.rememberDefault(bvid, it) }
         val resolved = BiliPlayback.resolve(bvid, cid, cookie)
         // A rejected CDN URL can expire independently of access to the underlying video.
         val url = resolved.url ?: throw ApiException(ErrorKind.Server,
@@ -477,24 +519,13 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val revision = session.revision.value
         val bvid = requireBvid(song)
         val cookie = session.cookieHeader()
-        val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
-            ?: BiliPlayback.videoInfo(bvid, cookie)?.cid ?: return@withContext null
-        val key = "${bvid}_${cid}_${if (preferCjk) "cjk" else "latin"}"
-        val file = File(lyricsCache, digest(key) + ".lrc")
-        runCatching { file.readText(Charsets.UTF_8).takeIf(String::isNotBlank) }.getOrNull()?.let {
-            requireRevision(revision)
-            return@withContext it
-        }
-        val lrc = BiliAuth.subtitleLrc(cookie, bvid, cid, preferCjk)?.takeIf(String::isNotBlank)
-            ?: return@withContext null
+        val lrc = lyricsCache.load(bvid, song.externalIds.bilibiliCid, preferCjk,
+            lookupDefault = { BiliPlayback.videoInfo(bvid, cookie)?.cid },
+            fetch = { cid ->
+                requireRevision(revision)
+                BiliAuth.subtitleLrc(cookie, bvid, cid, preferCjk).also { requireRevision(revision) }
+            })
         requireRevision(revision)
-        runCatching {
-            val temporary = File.createTempFile("lyrics-", ".tmp", lyricsCache)
-            try {
-                temporary.writeText(lrc, Charsets.UTF_8)
-                if (!temporary.renameTo(file)) file.writeText(lrc, Charsets.UTF_8)
-            } finally { temporary.delete() }
-        }
         lrc
     }
 
@@ -594,9 +625,6 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
     private fun parseDuration(value: String): Int = value.split(':').fold(0) { total, part ->
         total * 60 + (part.substringBefore('.').toIntOrNull() ?: 0)
     }
-
-    private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-        .joinToString("") { "%02x".format(it.toInt() and 255) }
 
     companion object {
         private const val PAGE_SIZE = 30
