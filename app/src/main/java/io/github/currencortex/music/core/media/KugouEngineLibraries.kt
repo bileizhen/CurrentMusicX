@@ -30,7 +30,7 @@ import java.util.zip.ZipInputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Version-bound unmodified Kugou 20.9.2 arm64 DSP libraries installed on demand. */
+/** Unmodified Kugou arm64 DSP libraries downloaded on demand or imported from any compatible APK. */
 internal object KugouEngineLibraries {
     const val DOWNLOAD_SIZE = 4_555_544L
     private const val EFFECT0_NAME = "libeffect0.so"
@@ -108,6 +108,16 @@ internal object KugouEngineLibraries {
         RemoteFile(UI_DEFAULT_ICON_NAME, UI_DEFAULT_ICON_HASH, 1_368L, "res/f/e4s.webp"),
     )
 
+    private val requiredEngineFiles = setOf(EFFECT0_NAME, V4A_NAME, CREATIVE_CORE_NAME)
+    private val uiAssetNames = setOf(
+        UI_SVIP_BADGE_NAME,
+        UI_VIP_BADGE_NAME,
+        UI_DTS_BADGE_NAME,
+        UI_CARD_DOTS_BG_NAME,
+        UI_PANEL_BG_NAME,
+        UI_DEFAULT_ICON_NAME,
+    )
+
     private var context: Context? = null
     @Volatile private var loaded = false
     @Volatile private var dtsLoaded = false
@@ -131,8 +141,8 @@ internal object KugouEngineLibraries {
 
     private val liyinPlusLock = Any()
 
-    internal fun filesPresentAndVerified(folder: File): Boolean = remoteFiles.all { file ->
-        verified(File(folder, file.name), file.sha256)
+    internal fun filesPresentAndVerified(folder: File): Boolean = requiredEngineFiles.all { name ->
+        present(File(folder, name))
     }
 
     @Synchronized fun available(): Boolean {
@@ -164,42 +174,30 @@ internal object KugouEngineLibraries {
     @Synchronized fun speakerVpfBytes(): ByteArray? = runCatching {
         val owner = context ?: return null
         val file = File(directory(owner), VPF_NAME)
-        file.takeIf { verified(it, VPF_HASH) }?.readBytes()
+        file.takeIf { present(it) }?.readBytes()
     }.getOrNull()
 
     @Synchronized fun spatial3dLowerVpfBytes(): ByteArray? = runCatching {
         val owner = context ?: return null
         val file = File(directory(owner), SPATIAL_LOWER_VPF_NAME)
-        file.takeIf { verified(it, SPATIAL_LOWER_VPF_HASH) }?.readBytes()
+        file.takeIf { present(it) }?.readBytes()
     }.getOrNull()
 
     @Synchronized fun blackDiamondIrsFile(speaker: Boolean): File? = runCatching {
         val owner = context ?: return null
-        val (name, hash) = if (speaker) {
-            BLACK_DIAMOND_IRS_NAME to BLACK_DIAMOND_IRS_HASH
-        } else {
-            BLACK_DIAMOND_HEADSET_IRS_NAME to BLACK_DIAMOND_HEADSET_IRS_HASH
-        }
-        File(directory(owner), name).takeIf { verified(it, hash) }
+        val name = if (speaker) BLACK_DIAMOND_IRS_NAME else BLACK_DIAMOND_HEADSET_IRS_NAME
+        File(directory(owner), name).takeIf { present(it) }
     }.getOrNull()
 
     @Synchronized fun uiAssetFile(name: String): File? = runCatching {
         val owner = context ?: return null
-        val hash = when (name) {
-            UI_SVIP_BADGE_NAME -> UI_SVIP_BADGE_HASH
-            UI_VIP_BADGE_NAME -> UI_VIP_BADGE_HASH
-            UI_DTS_BADGE_NAME -> UI_DTS_BADGE_HASH
-            UI_CARD_DOTS_BG_NAME -> UI_CARD_DOTS_BG_HASH
-            UI_PANEL_BG_NAME -> UI_PANEL_BG_HASH
-            UI_DEFAULT_ICON_NAME -> UI_DEFAULT_ICON_HASH
-            else -> return null
-        }
-        File(directory(owner), name).takeIf { verified(it, hash) }
+        if (name !in uiAssetNames) return null
+        File(directory(owner), name).takeIf { present(it) }
     }.getOrNull()
 
     @Synchronized fun sAudioFile(): File? = runCatching {
         val owner = context ?: return null
-        File(directory(owner), SAUDIO_NAME).takeIf { verified(it, SAUDIO_HASH) }
+        File(directory(owner), SAUDIO_NAME).takeIf { present(it) }
     }.getOrNull()
 
     fun dtsAvailable(): Boolean = synchronized(dtsLock) { dtsLoaded }
@@ -387,11 +385,24 @@ internal object KugouEngineLibraries {
         }
     }
 
-    private fun verified(file: File, expected: String): Boolean =
-        file.isFile && file.length() in 1..MAX_REMOTE_FILE && digest(file.readBytes()) == expected
+    private fun present(file: File): Boolean =
+        file.isFile && file.length() in 1..MAX_REMOTE_FILE
+
+    private fun sameContent(file: File, bytes: ByteArray): Boolean =
+        file.isFile && file.length() == bytes.size.toLong() && digest(file.readBytes()) == digest(bytes)
+
+    internal fun isArm64Elf(bytes: ByteArray): Boolean =
+        bytes.size >= 20 &&
+            bytes[0] == 0x7F.toByte() &&
+            bytes[1] == 'E'.code.toByte() &&
+            bytes[2] == 'L'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[4] == 2.toByte() &&
+            bytes[5] == 1.toByte() &&
+            ((bytes[18].toInt() and 0xFF) or ((bytes[19].toInt() and 0xFF) shl 8)) == 183
 
     private fun verifiedMd5(file: File, expectedMd5: String): Boolean =
-        file.isFile && file.length() in 1..MAX_REMOTE_FILE && md5(file.readBytes()).equals(expectedMd5, ignoreCase = true)
+        present(file) && md5(file.readBytes()).equals(expectedMd5, ignoreCase = true)
 
     private fun writeReadOnly(file: File, bytes: ByteArray) {
         val temporary = File(file.parentFile, "${file.name}.downloading")
@@ -530,7 +541,7 @@ internal object KugouEngineLibraries {
         val info = try {
             context.packageManager.getApplicationInfo(KUGOU_PACKAGE, 0)
         } catch (_: Exception) {
-            throw IllegalArgumentException("请先安装兼容的酷狗音乐，或选择安装包导入")
+            throw IllegalArgumentException("请先安装酷狗音乐，或选择安装包导入")
         }
         val apks = (listOfNotNull(info.sourceDir) + info.splitSourceDirs.orEmpty()).distinct().map(::File)
         installFiles(context, apks)
@@ -553,7 +564,11 @@ internal object KugouEngineLibraries {
                         if (remote.name in found) continue
                         val entry = archive.getEntry(remote.apkEntry) ?: continue
                         require(entry.size in 1..MAX_REMOTE_FILE) { "酷狗音效文件大小无效：${remote.name}" }
-                        found[remote.name] = archive.getInputStream(entry).use { bounded(it, MAX_REMOTE_FILE.toInt()) }
+                        val bytes = archive.getInputStream(entry).use { bounded(it, MAX_REMOTE_FILE.toInt()) }
+                        if (remote.name.endsWith(".so")) {
+                            require(isArm64Elf(bytes)) { "酷狗音效引擎文件格式无效：${remote.name}" }
+                        }
+                        found[remote.name] = bytes
                     }
                 }
             }
@@ -562,31 +577,29 @@ internal object KugouEngineLibraries {
         } catch (_: Exception) {
             throw IOException("无法读取酷狗音乐安装包，请选择完整 APK 文件")
         }
-        if (found.size != remoteFiles.size) {
-            throw IllegalArgumentException("安装包不含兼容的 arm64 酷狗音效引擎或配置文件")
-        }
-        remoteFiles.forEach { remote ->
-            val bytes = found.getValue(remote.name)
-            require(digest(bytes) == remote.sha256) {
-                "目前兼容酷狗音乐 20.9.2 的 arm64 音效引擎，此安装包版本尚未适配"
-            }
+        if (requiredEngineFiles.any { it !in found }) {
+            throw IllegalArgumentException("安装包不含兼容的 arm64 酷狗音效引擎")
         }
         writeVerifiedFiles(directory, found)
     }
 
     @Synchronized private fun writeVerifiedFiles(folder: File, files: Map<String, ByteArray>) {
-        remoteFiles.forEach { remote ->
-            val target = File(folder, remote.name)
-            if (!verified(target, remote.sha256)) {
-                writeReadOnly(target, files.getValue(remote.name))
+        files.forEach { (name, bytes) ->
+            val target = File(folder, name)
+            if (!sameContent(target, bytes)) {
+                writeReadOnly(target, bytes)
             }
         }
     }
 
     @Synchronized private fun activateAfterInstall(context: Context) {
         configure(context)
+        val wasLoaded = loaded
         attempted = false
-        check(available()) { "当前系统未能加载酷狗音效引擎，已保留本机音效" }
+        if (!available()) {
+            if (!wasLoaded) directory(context).deleteRecursively()
+            error("当前系统未能加载酷狗音效引擎，已保留本机音效")
+        }
     }
 
     private fun bounded(input: InputStream, maximum: Int): ByteArray {
