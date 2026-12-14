@@ -3,6 +3,11 @@ package io.github.currencortex.music.data.bilibili
 
 import io.github.currencortex.music.core.alt.BiliMediaApi
 import io.github.currencortex.music.core.alt.BiliPlayback
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,7 +21,9 @@ class BiliMediaTest {
         }
         val view = requireNotNull(media.view("BVexample", "account"))
         assertTrue(view.keys.containsAll(listOf("aid", "cid", "stat")))
-        assertNull(BiliMediaApi { _, _, _ -> """{"code":-101,"data":{}}""" }.view("BVexample", ""))
+        assertKind(ErrorKind.Unauthorized) {
+            BiliMediaApi { _, _, _ -> """{"code":-101,"data":{}}""" }.view("BVexample", "")
+        }
     }
 
     @Test fun dashBackupPreventsRedundantFallbackRequests() {
@@ -51,5 +58,59 @@ class BiliMediaTest {
         }
         assertEquals("second", result.url)
         assertEquals(listOf("16:pc", "1:pc", "0:html5"), calls)
+    }
+
+    private fun assertKind(expected: ErrorKind, block: () -> Unit) {
+        try {
+            block()
+            fail("Expected $expected")
+        } catch (e: ApiException) {
+            assertEquals(expected, e.kind)
+        }
+    }
+
+    @Test fun cidFailurePreservesRetryability() {
+        assertKind(ErrorKind.Timeout) { BiliMediaApi { _, _, _ -> throw java.net.SocketTimeoutException() }.cid("BV", "") }
+        assertKind(ErrorKind.Network) { BiliMediaApi { _, _, _ -> throw java.io.IOException() }.cid("BV", "") }
+        assertKind(ErrorKind.Server) { BiliMediaApi { _, _, _ -> null }.cid("BV", "") }
+        assertKind(ErrorKind.Server) { BiliMediaApi { _, _, _ -> """{"code":0,"data":{}}""" }.cid("BV", "") }
+        assertKind(ErrorKind.NotFound) { BiliMediaApi { _, _, _ -> """{"code":-404}""" }.cid("BV", "") }
+    }
+
+    @Test fun transientProbeFailureWinsOverFallbackDenial() {
+        val media = BiliMediaApi { _, params, _ ->
+            if (params["fnval"] == "16") """{"code":0,"data":{"dash":{"audio":[{"baseUrl":"url"}]}}}"""
+            else """{"code":-403}"""
+        }
+        assertKind(ErrorKind.Server) { BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> 503 } }
+        assertKind(ErrorKind.Timeout) {
+            BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> throw java.net.SocketTimeoutException() }
+        }
+    }
+
+    @Test fun accountSwitchDuringLookupPreventsPost() = runBlocking {
+        var revision = 1L
+        try {
+            guardedBiliCommentWrite(1, { revision }, { revision++; "aid" }) { throw AssertionError("unexpected POST") }
+            fail("Stale session was accepted")
+        } catch (error: ApiException) {
+            assertEquals(ErrorKind.Unauthorized, error.kind)
+        }
+    }
+
+    @Test fun cancelledLookupPreventsPost() = runBlocking {
+        var sent = false
+        val job = launch {
+            guardedBiliCommentWrite(1, { 1 }, { cancel(); "aid" }) { sent = true; true }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertFalse(sent)
+    }
+
+    @Test fun unchangedOwnerPostsOnce() = runBlocking {
+        val sent = mutableListOf<String>()
+        assertTrue(guardedBiliCommentWrite(1, { 1 }, { "aid" }) { sent.add(it) })
+        assertEquals(listOf("aid"), sent)
     }
 }

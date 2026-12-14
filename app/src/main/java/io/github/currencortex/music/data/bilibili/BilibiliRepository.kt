@@ -20,6 +20,8 @@ import io.github.currencortex.music.data.song.SongCommentsPage
 import io.github.currencortex.music.data.song.SongExternalIds
 import io.github.currencortex.music.data.song.MusicSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.async
@@ -49,6 +51,23 @@ fun Song.biliCreatorRoute(): String = "bili/creator/" + (artistIds.firstOrNull {
     ?: externalIds.bilibiliBvid.orEmpty())
 data class BiliVideoState(val revision: Long, val liked: Boolean? = null, val favorite: Boolean? = null)
 data class BiliFolderSelection(val aid: Long, val folders: List<BiliFolder>)
+
+internal suspend fun guardedBiliCommentWrite(
+    revision: Long, currentRevision: () -> Long, lookupAid: () -> String, post: (String) -> Boolean,
+): Boolean {
+    suspend fun checkOwner() {
+        currentCoroutineContext().ensureActive()
+        if (currentRevision() != revision) throw ApiException(ErrorKind.Unauthorized,
+            userMessage = "哔哩哔哩账号已切换，请刷新后重试")
+    }
+    checkOwner()
+    val aid = lookupAid()
+    // A blocking metadata lookup can finish after the initiating job has been cancelled.
+    checkOwner()
+    val result = post(aid)
+    checkOwner()
+    return result
+}
 
 class BilibiliRepository(context: Context, private val session: BiliSessionStore, storageSuffix: String = "") {
     private val lyricsCache = File(context.applicationContext.cacheDir, "lyrics-bilibili$storageSuffix").apply { mkdirs() }
@@ -441,10 +460,10 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val bvid = requireBvid(song)
         val cookie = session.cookieHeader()
         val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
-            ?: BiliPlayback.videoInfo(bvid, cookie)?.cid
-            ?: throw ApiException(ErrorKind.NotFound, userMessage = "哔哩哔哩视频信息暂时无法读取")
+            ?: BiliPlayback.playbackCid(bvid, cookie)
         val resolved = BiliPlayback.resolve(bvid, cid, cookie)
-        val url = resolved.url ?: throw ApiException(ErrorKind.NeteaseAudioUnavailable,
+        // A rejected CDN URL can expire independently of access to the underlying video.
+        val url = resolved.url ?: throw ApiException(ErrorKind.Server,
             userMessage = if (resolved.needsLogin) "该视频需要登录哔哩哔哩后才能播放" else "哔哩哔哩暂时无法提供这条视频的音频")
         AudioSource(url, AudioQuality.STANDARD.value, 44100, 2,
             format = if (url.contains(".mp4", true)) "mp4" else "aac",
@@ -492,26 +511,31 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         SongCommentsPage(data.comments.map(::comment), data.total, data.more, data.nextCursor, 0L)
     }
 
-    suspend fun likeComment(song: Song, comment: NeteaseComment, liked: Boolean) = withContext(Dispatchers.IO) {
-        requireLoggedIn()
-        val revision = session.revision.value
-        val ok = BiliPlayback.likeComment(videoInfo(song).aid, comment.id, liked,
-            session.cookieHeader(), session.cookies["bili_jct"].orEmpty())
-        requireRevision(revision)
-        if (!ok) throw ApiException(ErrorKind.Server, userMessage = "哔哩哔哩评论点赞失败")
+    private suspend fun writeComment(song: Song, revision: Long, failure: String,
+        send: (aid: String, cookie: String, csrf: String) -> Boolean) = withContext(Dispatchers.IO) {
+        // Session updates and clear() use the same monitor. Never hold it during network I/O.
+        val (cookie, csrf) = synchronized(session) {
+            requireRevision(revision)
+            requireLoggedIn()
+            session.cookieHeader() to session.cookies.getValue("bili_jct")
+        }
+        val ok = guardedBiliCommentWrite(revision, { session.revision.value }, {
+            BiliPlayback.videoInfo(requireBvid(song), cookie)?.aid ?: throw ApiException(ErrorKind.Server)
+        }) { aid -> send(aid, cookie, csrf) }
+        if (!ok) throw ApiException(ErrorKind.Server, userMessage = failure)
     }
 
-    suspend fun sendComment(song: Song, content: String, replyTo: NeteaseComment?) = withContext(Dispatchers.IO) {
+    suspend fun likeComment(song: Song, comment: NeteaseComment, liked: Boolean, revision: Long) =
+        writeComment(song, revision, "哔哩哔哩评论点赞失败") { aid, cookie, csrf ->
+            BiliPlayback.likeComment(aid, comment.id, liked, cookie, csrf)
+        }
+
+    suspend fun sendComment(song: Song, content: String, replyTo: NeteaseComment?, revision: Long) {
         require(content.isNotBlank() && content.trim().length <= 1000)
-        requireLoggedIn()
-        val revision = session.revision.value
-        val aid = videoInfo(song).aid
-        val parentId = replyTo?.id
-        val rootId = replyTo?.threadRootId ?: parentId
-        val ok = BiliPlayback.sendComment(aid, content.trim(), rootId, parentId,
-            session.cookieHeader(), session.cookies["bili_jct"].orEmpty())
-        requireRevision(revision)
-        if (!ok) throw ApiException(ErrorKind.Server, userMessage = "哔哩哔哩评论发送失败")
+        writeComment(song, revision, "哔哩哔哩评论发送失败") { aid, cookie, csrf ->
+            val parentId = replyTo?.id
+            BiliPlayback.sendComment(aid, content.trim(), replyTo?.threadRootId ?: parentId, parentId, cookie, csrf)
+        }
     }
 
     private suspend fun videoInfo(song: Song): BiliPlayback.VideoInfo {

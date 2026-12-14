@@ -4,6 +4,8 @@
 // 混入表与算法参考 Bilight（MIT）core/BiliHttp.kt。
 package io.github.currencortex.music.core.alt
 
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.net.URLEncoder
@@ -33,24 +35,27 @@ object BiliWbi {
             if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
             connectTimeout = 12_000; readTimeout = 15_000
         }
-        return c.inputStream.bufferedReader().use { it.readText() }
+        return try {
+            val status = c.responseCode
+            if (status !in 200..299) throw ApiException(
+                if (status == 408 || status == 504) ErrorKind.Timeout else ErrorKind.Server, status)
+            c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
     }
 
     /** 从 nav 里取 wbi_img 并算出 32 位 mixin key（缓存 30 分钟） */
-    fun key(cookie: String = ""): String? {
+    private fun key(cookie: String): String? {
         val now = System.currentTimeMillis()
         cachedKey?.let { if (now - cachedAt < 30 * 60_000L) return it }
-        return runCatching {
-            val body = rawGet("https://api.bilibili.com/x/web-interface/nav", cookie)
-            val wbi = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
-                ?.jsonObject?.get("wbi_img")?.jsonObject ?: return null
-            val img = wbi["img_url"]?.jsonPrimitive?.content?.substringAfterLast('/')?.substringBefore('.') ?: return null
-            val sub = wbi["sub_url"]?.jsonPrimitive?.content?.substringAfterLast('/')?.substringBefore('.') ?: return null
-            val raw = img + sub
-            val key = buildString { mixinTable.forEach { if (it < raw.length) append(raw[it]) } }.take(32)
-            cachedKey = key; cachedAt = now
-            key
-        }.getOrNull()
+        val body = rawGet("https://api.bilibili.com/x/web-interface/nav", cookie)
+        val wbi = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
+            ?.jsonObject?.get("wbi_img")?.jsonObject ?: return null
+        val img = wbi["img_url"]?.jsonPrimitive?.content?.substringAfterLast('/')?.substringBefore('.') ?: return null
+        val sub = wbi["sub_url"]?.jsonPrimitive?.content?.substringAfterLast('/')?.substringBefore('.') ?: return null
+        val raw = img + sub
+        val key = buildString { mixinTable.forEach { if (it < raw.length) append(raw[it]) } }.take(32)
+        cachedKey = key; cachedAt = now
+        return key
     }
 
     /** 把参数签名成可直接拼到路径后的 query（含 wts 与 w_rid） */
@@ -65,9 +70,12 @@ object BiliWbi {
     }
 
     /** 带签名发起请求（返回原始 JSON 文本） */
-    fun get(pathWithQuery: String, params: Map<String, String>, cookie: String = ""): String? {
+    fun get(pathWithQuery: String, params: Map<String, String>, cookie: String = ""): String? =
+        runCatching { getOrThrow(pathWithQuery, params, cookie) }.getOrNull()
+
+    internal fun getOrThrow(pathWithQuery: String, params: Map<String, String>, cookie: String): String? {
         val key = key(cookie) ?: return null
         val url = "https://api.bilibili.com$pathWithQuery?" + sign(params, key)
-        return runCatching { rawGet(url, cookie) }.getOrNull()
+        return rawGet(url, cookie)
     }
 }

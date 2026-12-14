@@ -748,6 +748,12 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
     }
     fun likeComment(comment: NeteaseComment) = changeComment(comment, delete = false)
     fun deleteComment(comment: NeteaseComment) = changeComment(comment, delete = true)
+    private fun ownsBiliComments(song: Song, revision: Long): Boolean {
+        val owner = commentsOwner ?: return false
+        return owner.first == song.id && owner.second == MusicSource.BILIBILI &&
+            owner.third.neteaseRevision == revision
+    }
+
     private fun changeComment(comment: NeteaseComment, delete: Boolean) {
         val current = _comments.value
         val song = queue.value.current ?: return
@@ -766,6 +772,8 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         if (current.busy.isNotEmpty() || commentComposer.value.sending || current.loading || current.replies.values.any { it.loading }) return
         if (delete && (current.meUid == 0L || comment.userId != current.meUid)) return
         val epoch = commentsEpoch
+        val biliRevision = container.biliSession.revision.value
+        if (song.musicSource == MusicSource.BILIBILI && !ownsBiliComments(song, biliRevision)) return
         _comments.update { it.copy(busy = it.busy + comment.id, actionError = null) }
         commentOperations.removeAll { it.isCompleted }
         commentOperations += viewModelScope.launch {
@@ -773,7 +781,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 if (qqMusic) {
                     if (delete) container.qqMusic.deleteComment(song, comment.id)
                     else container.qqMusic.setCommentLiked(song, comment.id, !comment.likedByMe)
-                } else if (song.musicSource == MusicSource.BILIBILI) container.bilibili.likeComment(song, comment, !comment.likedByMe)
+                } else if (song.musicSource == MusicSource.BILIBILI) container.bilibili.likeComment(song, comment, !comment.likedByMe, biliRevision)
                 else if (delete) songComments.delete(id, comment.id)
                 else songComments.like(id, comment.id, !comment.likedByMe)
             }
@@ -807,10 +815,12 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         val content = draft.draft
         if (draft.sending || content.isBlank() || content.length > 1000 || _comments.value.loading || _comments.value.busy.isNotEmpty()) return
         val epoch = commentsEpoch
+        val biliRevision = container.biliSession.revision.value
+        if (song.musicSource == MusicSource.BILIBILI && !ownsBiliComments(song, biliRevision)) return
         commentComposer.update { it.copy(sending = true, error = null, message = null) }
         commentSendJob = viewModelScope.launch {
             val result = appResult {
-                if (song.musicSource == MusicSource.BILIBILI) container.bilibili.sendComment(song, content, draft.replyTo)
+                if (song.musicSource == MusicSource.BILIBILI) container.bilibili.sendComment(song, content, draft.replyTo, biliRevision)
                 else if (qqMusic) container.qqMusic.sendComment(song, content, draft.replyTo?.id)
                 else if (_comments.value.enhanced == true) songComments.send(id, content, draft.replyTo?.id)
                 else netease.sendComment(id, content, draft.replyTo?.commentId)

@@ -19,15 +19,39 @@ import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
 
+private inline fun <T> mediaRequest(block: () -> T): T = try {
+    block()
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (e: ApiException) {
+    throw e
+} catch (_: java.net.SocketTimeoutException) {
+    throw ApiException(ErrorKind.Timeout)
+} catch (_: java.io.IOException) {
+    throw ApiException(ErrorKind.Network)
+} catch (_: IllegalArgumentException) {
+    throw ApiException(ErrorKind.Server)
+}
+
 internal class BiliMediaApi(
-    private val signedGet: (String, Map<String, String>, String) -> String? = BiliWbi::get,
+    private val signedGet: (String, Map<String, String>, String) -> String? = BiliWbi::getOrThrow,
 ) {
-    private fun data(path: String, params: Map<String, String>, cookie: String): JsonObject? {
-        val body = signedGet(path, params, cookie) ?: return null
+    private fun data(path: String, params: Map<String, String>, cookie: String): JsonObject = mediaRequest {
+        val body = signedGet(path, params, cookie) ?: throw ApiException(ErrorKind.Server)
         val response = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject
-        if (response["code"]?.jsonPrimitive?.content != "0") return null
-        return response["data"] as? JsonObject
+        val code = response["code"]?.jsonPrimitive?.content?.toIntOrNull() ?: throw ApiException(ErrorKind.Server)
+        when (code) {
+            0 -> response["data"] as? JsonObject ?: throw ApiException(ErrorKind.Server)
+            -404, 62002 -> throw ApiException(ErrorKind.NotFound, code)
+            -101 -> throw ApiException(ErrorKind.Unauthorized, code, "请登录哔哩哔哩后重试")
+            -403 -> throw ApiException(ErrorKind.Forbidden, code)
+            else -> throw ApiException(ErrorKind.Server, code)
+        }
     }
+
+    fun cid(bvid: String, cookie: String): String =
+        (view(bvid, cookie)["cid"] as? JsonPrimitive)?.contentOrNull?.takeIf { (it.toLongOrNull() ?: 0L) > 0 }
+            ?: throw ApiException(ErrorKind.Server, userMessage = "哔哩哔哩视频信息暂时无法读取")
 
     fun view(bvid: String, cookie: String) =
         data("/x/web-interface/wbi/view", mapOf("bvid" to bvid), cookie)
@@ -41,6 +65,8 @@ internal class BiliMediaApi(
 
 object BiliPlayback {
     private val media = BiliMediaApi()
+    internal fun playbackCid(bvid: String, cookie: String) = media.cid(bvid, cookie)
+
     /** 最近一次字幕抓取的诊断信息（bvid / 语言 / 行数），显示在歌词管理里 */
     @Volatile var lastSubtitleInfo: String = ""
 
@@ -168,11 +194,11 @@ object BiliPlayback {
 
     /** UP 主 mid（视频详情里取） */
     fun uploaderMid(bvid: String, cookie: String = ""): Long = runCatching {
-        media.view(bvid, cookie)?.get("owner")?.jsonObject?.get("mid")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+        media.view(bvid, cookie).get("owner")?.jsonObject?.get("mid")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
     }.getOrDefault(0L)
 
     fun videoInfo(bvid: String, cookie: String = ""): VideoInfo? = runCatching {
-        val data = media.view(bvid, cookie) ?: return null
+        val data = media.view(bvid, cookie)
         val cid = data["cid"]?.jsonPrimitive?.content ?: return null
         val aid = data["aid"]?.jsonPrimitive?.content ?: return null
         val pages = data["pages"]?.jsonArray?.mapNotNull { el ->
@@ -203,7 +229,7 @@ object BiliPlayback {
 
     /** Real quality capabilities for this exact video/account instead of a hard-coded qn list. */
     fun qualityOptions(bvid: String, cid: String, cookie: String = ""): List<BiliQuality.Option> = runCatching {
-        val data = media.play(bvid, cid, cookie, "4048", BiliQuality.preferredQn) ?: return emptyList()
+        val data = media.play(bvid, cid, cookie, "4048", BiliQuality.preferredQn)
         BiliQuality.optionsFromPlayurl(data)
     }.getOrDefault(emptyList())
 
@@ -242,15 +268,13 @@ object BiliPlayback {
     data class Resolved(val url: String?, val needsLogin: Boolean)
 
     /** 探测地址是否可读：带 Cookie 请求第一个字节 */
-    private fun probe(url: String, cookie: String): Int = runCatching {
+    private fun probe(url: String, cookie: String): Int = mediaRequest {
         val c = open(url, cookie).apply {
             setRequestProperty("Range", "bytes=0-1")
             requestMethod = "GET"
         }
-        val code = c.responseCode
-        runCatching { c.inputStream?.close(); c.errorStream?.close() }
-        code
-    }.getOrDefault(0)
+        try { c.responseCode } finally { c.disconnect() }
+    }
 
     private fun qualityLabelOf(id: Int): String = when (id) {
         6, 16 -> "360P"; 32 -> "480P"; 64, 74 -> "720P"; 80 -> "1080P"; 112, 116, 120 -> "1080P+"
@@ -264,7 +288,7 @@ object BiliPlayback {
 
     /** html5 通道：返回 mp4（自带音轨），哔哩哔哩 对这条通道的签名在本机可用 */
     private fun html5Mp4(bvid: String, cid: String, cookie: String, qn: Int = 80): Pair<String, String>? = runCatching {
-        val data = media.play(bvid, cid, cookie, "0", qn, "html5") ?: return null
+        val data = media.play(bvid, cid, cookie, "0", qn, "html5")
         val url = data["durl"]?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.content
             ?: return null
         val q = data["quality"]?.jsonPrimitive?.content?.toIntOrNull()
@@ -279,11 +303,20 @@ object BiliPlayback {
         checkUrl: (String, String) -> Int): Resolved {
         val checked = mutableSetOf<String>()
         var denied = false
+        var failure: ApiException? = null
+        fun rememberFailure(error: ApiException) {
+            // A transient failure on any viable route must not become a permanent cache denial.
+            if (failure == null || error.kind in setOf(ErrorKind.Network, ErrorKind.Timeout, ErrorKind.Server))
+                failure = error
+        }
         // Request each fallback only when the previous format has no readable URL.
         for (format in listOf("16", "1", "0")) {
-            val data = runCatching {
+            val data = try {
                 api.play(bvid, cid, cookie, format, platform = if (format == "0") "html5" else "pc")
-            }.getOrNull() ?: continue
+            } catch (error: ApiException) {
+                rememberFailure(error)
+                continue
+            }
             val tracks = if (format == "16") (data["dash"] as? JsonObject)?.get("audio") else data["durl"]
             val candidates = (tracks as? JsonArray).orEmpty().filterIsInstance<JsonObject>().flatMap { track ->
                 val primary = track["baseUrl"] ?: track["base_url"] ?: track["url"]
@@ -291,14 +324,25 @@ object BiliPlayback {
                 listOfNotNull((primary as? JsonPrimitive)?.contentOrNull) +
                     backups.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             }
-            for (url in candidates.filter { it.isNotBlank() && checked.add(it) }.take(4)) {
-                when (checkUrl(url, cookie)) {
+            for (url in candidates.asSequence().filter { it.isNotBlank() && checked.add(it) }.take(4)) {
+                val status = try {
+                    mediaRequest { checkUrl(url, cookie) }
+                } catch (error: ApiException) {
+                    rememberFailure(error)
+                    continue
+                }
+                when (status) {
                     in 200..299 -> return Resolved(url, needsLogin = false)
                     401, 403 -> denied = true
+                    408, 504 -> rememberFailure(ApiException(ErrorKind.Timeout, status))
+                    in 100..599 -> rememberFailure(ApiException(ErrorKind.Server, status))
+                    else -> rememberFailure(ApiException(ErrorKind.Network))
                 }
             }
         }
-        return Resolved(null, needsLogin = denied && cookie.isBlank())
+        failure?.let { throw it }
+        if (!denied) throw ApiException(ErrorKind.Server, userMessage = "哔哩哔哩暂时无法提供音频，请稍后重试")
+        return Resolved(null, needsLogin = cookie.isBlank())
     }
 
     fun playable(bvid: String, cid: String, cookie: String = ""): String? = resolve(bvid, cid, cookie).url
@@ -313,7 +357,7 @@ object BiliPlayback {
     )
 
     fun stats(bvid: String, cookie: String = ""): Stats? = runCatching {
-        val st = media.view(bvid, cookie)?.get("stat") as? JsonObject ?: return null
+        val st = media.view(bvid, cookie).get("stat") as? JsonObject ?: return null
         fun n(k: String) = st[k]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
         Stats(
             favorite = n("favorite"),
@@ -334,7 +378,7 @@ object BiliPlayback {
         runCatching {
             val data = media.play(bvid, cid, cookie, "4048")
             data class Track(val url: String, val id: Int, val band: Long, val codec: String)
-            val tracks = data?.get("dash")?.jsonObject?.get("video")?.jsonArray?.mapNotNull { el ->
+            val tracks = data.get("dash")?.jsonObject?.get("video")?.jsonArray?.mapNotNull { el ->
                     val o = el.jsonObject
                     val u = (o["baseUrl"] ?: o["base_url"])?.jsonPrimitive?.content ?: return@mapNotNull null
                     Track(u, o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
@@ -354,7 +398,7 @@ object BiliPlayback {
         }
         runCatching {
             val data = media.play(bvid, cid, cookie, "4048")
-            val videos = data?.get("dash")?.jsonObject?.get("video")?.jsonArray
+            val videos = data.get("dash")?.jsonObject?.get("video")?.jsonArray
             data class Track(val url: String, val id: Int, val band: Long, val codec: String)
             val tracks = videos?.mapNotNull { el ->
                 val o = el.jsonObject
@@ -378,7 +422,7 @@ object BiliPlayback {
             }
         }
         runCatching {
-            val durl = media.play(bvid, cid, cookie, "1")?.get("durl")?.jsonArray?.firstOrNull()?.jsonObject
+            val durl = media.play(bvid, cid, cookie, "1").get("durl")?.jsonArray?.firstOrNull()?.jsonObject
             durl?.get("url")?.jsonPrimitive?.content?.let { VideoSource(it, "MP4") }
         }.getOrNull()
     }.getOrNull()
