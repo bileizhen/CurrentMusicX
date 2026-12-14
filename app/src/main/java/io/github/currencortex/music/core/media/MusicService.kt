@@ -788,9 +788,52 @@ class MusicService : MediaSessionService() {
         val slot = PlayerSlot(meter, secondaryEqualizer, formats, hapticTimeline, loudness = loudnessRef)
         playerSlots[source] = slot
         deckVolume(source, 1f)
+        source.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            private fun primary() = ::transitions.isInitialized && source === player
+            override fun onAudioDecoderInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                formats.decoder(decoderName, isHardwareAudioDecoder(decoderName))
+                if (primary()) formats.publish(container.audioDiagnostics)
+            }
+            override fun onAudioInputFormatChanged(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                val mime = format.sampleMimeType?.takeIf(String::isNotBlank)
+                    ?: format.containerMimeType?.takeIf(String::isNotBlank)
+                val bitrate = format.bitrate.takeIf { it > 0 }?.toLong()
+                    ?: format.averageBitrate.takeIf { it > 0 }?.toLong()
+                    ?: format.peakBitrate.takeIf { it > 0 }?.toLong()
+                formats.input(
+                    mimeType = mime,
+                    bitrate = bitrate,
+                    source = AudioPcmFormat(
+                        sampleRate = format.sampleRate.takeIf { it > 0 },
+                        encoding = format.pcmEncoding.takeIf { it > 0 },
+                        channels = format.channelCount.takeIf { it > 0 },
+                    ),
+                )
+                decoderReuseEvaluation?.decoderName?.takeIf(String::isNotBlank)?.let { reused ->
+                    formats.decoder(reused, isHardwareAudioDecoder(reused))
+                }
+                if (primary()) formats.publish(container.audioDiagnostics)
+            }
+            override fun onAudioDisabled(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderCounters: androidx.media3.exoplayer.DecoderCounters,
+            ) {
+                formats.decoder(null, null)
+            }
+        })
         source.addListener(object : Player.Listener {
             private fun primary() = ::transitions.isInitialized && source === player
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) formats.clearTrack()
                 slot.startedPlayback = false
                 slot.startPositionMs = source.currentPosition.coerceAtLeast(0)
                 scheduleLoudnessEnrichment(mediaItem, slot)

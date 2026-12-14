@@ -8,11 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import io.github.currencortex.music.ui.component.SpringLazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -30,17 +27,8 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Velocity
-import io.github.currencortex.music.AppContainer
-import io.github.currencortex.music.data.library.favoriteAlbum
-import io.github.currencortex.music.data.song.Song
-import io.github.currencortex.music.feature.library.FavoriteAlbumAction
-import io.github.currencortex.music.ui.component.MusicCover
-import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.nativeui.LocalGlassBackdrop
 import io.github.currencortex.music.ui.component.nativeui.rememberGlassBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
@@ -48,14 +36,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import io.github.suqi8.coui.kmp.basic.Card
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.abs
 import kotlin.math.sign
 
 internal val PlayerSideProgress = SemanticsPropertyKey<Float>("PlayerSideProgress")
-private const val SIDE_TRAVEL = .92f
+internal const val SIDE_TRAVEL = .92f
 
 internal class PlayerSidePageState(private val scope: CoroutineScope) {
     private val animation = Animatable(0f)
@@ -86,6 +71,11 @@ internal class PlayerSidePageState(private val scope: CoroutineScope) {
         if (dragged == null) return
         pagerDragging = false
         settle(if (cancelled) targetOpen else if (abs(velocity) > flingThreshold) velocity * direction > 0 else progress >= .4f)
+    }
+
+    fun open(openingDirection: Float) {
+        if (!active) direction = openingDirection
+        settle(true)
     }
 
     fun close() = settle(false)
@@ -244,48 +234,6 @@ internal class PlayerSidePageState(private val scope: CoroutineScope) {
             if (state.active) Box(Modifier.matchParentSize().testTag("player_side_return")
                 .clickable(enabled = enabled, role = Role.Button, onClick = state::close)
                 .semantics { contentDescription = "返回播放页" })
-        }
-    }
-}
-
-@Composable internal fun PlayerSidePageContent(song: Song?, navigation: PlayerSongNavigation,
-    container: AppContainer, aiEnabled: Boolean, onAi: () -> Unit) {
-    val colors = COUITheme.colorScheme
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        SpringLazyColumn(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .padding(start = maxWidth * (1f - SIDE_TRAVEL)).testTag("player_side_scroll"),
-            contentPadding = PaddingValues(start = 12.dp, end = 20.dp, top = 24.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            item { Text("歌曲详情", fontSize = 24.sp, fontWeight = FontWeight.SemiBold) }
-            item { Card { Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                MusicCover(song?.cover.orEmpty(), Modifier.size(64.dp), pixels = 200)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(song?.name ?: "还没有选择歌曲", fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    if (song != null && song.durationMs > 0) {
-                        val seconds = song.durationMs / 1000
-                        Text("时长 ${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}",
-                            color = colors.labelSecondaryVariant, fontSize = 13.sp)
-                    }
-                }
-            } } }
-            if (song != null) item { Card { Column {
-                MusicDestinationRow("歌手", { navigation.openArtists(false) }, summary = song.artists.ifBlank { "暂无歌手信息" },
-                    enabled = navigation.artistsEnabled, modifier = Modifier.testTag("side_open_artist"))
-                MusicDestinationRow("专辑", navigation.openAlbum,
-                    summary = if (navigation.albumLoading) "正在查找专辑…" else song.album.ifBlank { "暂无专辑信息" },
-                    enabled = navigation.albumEnabled && !navigation.albumLoading, modifier = Modifier.testTag("side_open_album"))
-                FavoriteAlbumAction(container, song.favoriteAlbum())
-            } } }
-            if (song != null) item { Card { Column {
-                MusicDestinationRow("歌曲 AI 解读", onAi, enabled = aiEnabled,
-                    summary = if (aiEnabled) "创作背景 · 歌词含义" else "当前歌曲暂不支持 AI 解读",
-                    modifier = Modifier.testTag("side_open_ai"))
-                MusicDestinationRow("艺人百科", { navigation.openArtists(true) }, enabled = navigation.artistsEnabled,
-                    summary = if (playerArtistLinks(song).isNotEmpty()) "艺人简介 · 音乐经历" else "搜索歌手后查看资料",
-                    modifier = Modifier.testTag("side_open_biography"))
-            } } }
         }
     }
 }
