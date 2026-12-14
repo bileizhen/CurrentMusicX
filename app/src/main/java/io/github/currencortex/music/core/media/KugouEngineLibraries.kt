@@ -157,6 +157,8 @@ internal object KugouEngineLibraries {
         present(File(folder, name))
     }
 
+    private enum class LoadOutcome { LOADED, FAILED_CLEAN, FAILED_DIRTY }
+
     @Synchronized fun available(): Boolean {
         val owner = context ?: return false
         val folder = directory(owner)
@@ -165,14 +167,21 @@ internal object KugouEngineLibraries {
         attempted = true
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
-        val promoted = applyPendingUpdate(folder, pending, backup)
-        val hasBackup = hasReadyBackup(backup)
-        if (loadFromFolder(owner, folder)) {
-            if (promoted || hasBackup) backup.deleteRecursively()
-            return true
-        }
-        if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
-            return loadFromFolder(owner, folder)
+        try {
+            val promoted = applyPendingUpdate(folder, pending, backup)
+            val hasBackup = hasReadyBackup(backup)
+            val outcome = loadFromFolder(owner, folder)
+            if (outcome == LoadOutcome.LOADED) {
+                if (promoted || hasBackup) backup.deleteRecursively()
+                return true
+            }
+            if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
+                if (outcome == LoadOutcome.FAILED_CLEAN) {
+                    return loadFromFolder(owner, folder) == LoadOutcome.LOADED
+                }
+            }
+        } catch (_: Exception) {
+            loaded = false
         }
         return false
     }
@@ -254,9 +263,10 @@ internal object KugouEngineLibraries {
         }
     }
 
-    private fun loadFromFolder(owner: Context, folder: File): Boolean {
+    private fun loadFromFolder(owner: Context, folder: File): LoadOutcome {
+        var vendorLibraryLoaded = false
         try {
-            if (!filesPresentAndVerified(folder)) return false
+            if (!filesPresentAndVerified(folder)) return LoadOutcome.FAILED_CLEAN
             val packagedCpp = File(owner.applicationInfo.nativeLibraryDir, "libc++_shared.so")
             if (packagedCpp.isFile) {
                 System.loadLibrary("c++_shared")
@@ -265,6 +275,7 @@ internal object KugouEngineLibraries {
                 digest(File(folder, name).readBytes())
             }
             System.load(File(folder, EFFECT0_NAME).absolutePath)
+            vendorLibraryLoaded = true
             System.load(File(folder, V4A_NAME).absolutePath)
             System.load(File(folder, CREATIVE_CORE_NAME).absolutePath)
             System.loadLibrary(BRIDGE_LIBRARY)
@@ -272,12 +283,13 @@ internal object KugouEngineLibraries {
             verifyBridgeAbi()
             loadedLibraryHashes = hashes
             loaded = true
+            return LoadOutcome.LOADED
         } catch (_: LinkageError) {
             loaded = false
         } catch (_: Exception) {
             loaded = false
         }
-        return loaded
+        return if (vendorLibraryLoaded) LoadOutcome.FAILED_DIRTY else LoadOutcome.FAILED_CLEAN
     }
 
     @Synchronized fun speakerVpfBytes(): ByteArray? = runCatching {

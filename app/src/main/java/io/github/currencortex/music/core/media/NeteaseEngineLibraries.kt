@@ -99,6 +99,8 @@ internal object NeteaseEngineLibraries {
         NcaeDecoder.decode(bytes).also { require(it.type == 1) }.bytes
     }.getOrNull()
 
+    private enum class LoadOutcome { LOADED, FAILED_CLEAN, FAILED_DIRTY }
+
     @Synchronized fun available(): Boolean {
         if (loaded) return context?.let { present(File(directory(it), ENGINE_NAME)) } == true
         if (attempted || "arm64-v8a" !in Build.SUPPORTED_ABIS.orEmpty()) return false
@@ -107,14 +109,21 @@ internal object NeteaseEngineLibraries {
         val folder = directory(owner)
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
-        val promoted = applyPendingUpdate(folder, pending, backup)
-        val hasBackup = hasReadyBackup(backup)
-        if (loadFromFolder(owner, folder)) {
-            if (promoted || hasBackup) backup.deleteRecursively()
-            return true
-        }
-        if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
-            return loadFromFolder(owner, folder)
+        try {
+            val promoted = applyPendingUpdate(folder, pending, backup)
+            val hasBackup = hasReadyBackup(backup)
+            val outcome = loadFromFolder(owner, folder)
+            if (outcome == LoadOutcome.LOADED) {
+                if (promoted || hasBackup) backup.deleteRecursively()
+                return true
+            }
+            if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
+                if (outcome == LoadOutcome.FAILED_CLEAN) {
+                    return loadFromFolder(owner, folder) == LoadOutcome.LOADED
+                }
+            }
+        } catch (_: Exception) {
+            loaded = false
         }
         return false
     }
@@ -140,11 +149,12 @@ internal object NeteaseEngineLibraries {
         }
     }
 
-    private fun loadFromFolder(owner: Context, folder: File): Boolean {
+    private fun loadFromFolder(owner: Context, folder: File): LoadOutcome {
+        var vendorLibraryLoaded = false
         try {
             val engine = File(folder, ENGINE_NAME)
-            if (!present(engine)) return false
-            val runtime = runtime(owner) ?: return false
+            if (!present(engine)) return LoadOutcome.FAILED_CLEAN
+            val runtime = runtime(owner) ?: return LoadOutcome.FAILED_CLEAN
             val helper = owner.assets.open("audiofx/arm64-v8a/libcurrentmusic_netease_bridge.so").use { it.readBytes() }
             val bridge = File(folder, "bridge-${digest(helper)}.so")
             if (!bridge.isFile) writeReadOnly(bridge, helper)
@@ -156,19 +166,22 @@ internal object NeteaseEngineLibraries {
                 System.loadLibrary("c++_shared")
             } else {
                 System.load(runtime.absolutePath)
+                vendorLibraryLoaded = true
             }
             System.load(engine.absolutePath)
+            vendorLibraryLoaded = true
             System.load(bridge.absolutePath)
             verifyBridgeAbi()
             loadedEngineHash = engineHash
             loadedRuntimeHash = runtimeHash
             loaded = true
+            return LoadOutcome.LOADED
         } catch (_: LinkageError) {
             loaded = false
         } catch (_: Exception) {
             loaded = false
         }
-        return loaded
+        return if (vendorLibraryLoaded) LoadOutcome.FAILED_DIRTY else LoadOutcome.FAILED_CLEAN
     }
 
     private fun runtime(context: Context): File? {
