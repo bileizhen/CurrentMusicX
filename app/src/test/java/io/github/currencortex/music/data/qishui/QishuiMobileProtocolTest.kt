@@ -791,4 +791,276 @@ class QishuiMobileProtocolTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun collectedOtherUserPlaylistIsNotMarkedOwnedInMobileChannel() = runBlocking {
+        // Direct parser check: fallbackOwnerId only populates ownerId and must never imply isOwned = true
+        val parsedOther = QishuiMobileRepository.parseMobilePlaylistEntry(
+            raw = Json.parseToJsonElement("""{"id":"7000000000000000301","title":"他人歌单","type":0,"count_tracks":5}"""),
+            fallbackOwnerId = "888888888",
+            isOwned = false,
+        )
+        assertNotNull(parsedOther)
+        assertEquals("888888888", parsedOther!!.ownerId)
+        assertFalse(parsedOther.isOwned)
+
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=lib_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+
+            // 1. playlists() indexes own playlist + two collected playlists owned by other users
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "playlists": [
+                        {"id": "7000000000000000102", "title": "我的自建歌单", "type": 0, "count_tracks": 1, "owner": {"id": "987654321"}}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "mixed_collections": [
+                        {"playlist": {"id": "7000000000000000301", "title": "收藏他人歌单A", "type": 0, "count_tracks": 1, "owner": {"id": "888888888"}}},
+                        {"playlist": {"id": "7000000000000000302", "title": "收藏他人歌单B", "type": 0, "count_tracks": 1, "owner": {"id": "777777777"}}}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val playlists = repository.playlists()
+            assertEquals(3, playlists.size)
+            assertTrue(playlists.first { it.name == "我的自建歌单" }.nativeOwned)
+            assertFalse(playlists.first { it.name == "收藏他人歌单A" }.nativeOwned)
+            assertFalse(playlists.first { it.name == "收藏他人歌单B" }.nativeOwned)
+
+            // 2. Opening collected playlist A (detail echoes owner.id = 888888888) must keep nativeOwned = false
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "playlist": {"id": "7000000000000000301", "title": "收藏他人歌单A", "type": 0, "count_tracks": 1, "owner": {"id": "888888888"}},
+                      "media_resources": [
+                        {"type": "track", "entity": {"track_wrapper": {"track": {"id": "7000000000000000901", "name": "Other Song A", "duration": 180000, "artists": [{"id": "7100000000000000001", "name": "Artist"}]}}}}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val otherPageA = repository.playlistTracks("7000000000000000301")
+            assertNotNull(otherPageA.playlist)
+            assertFalse("Collected playlist with other owner must not be marked nativeOwned", otherPageA.playlist!!.nativeOwned)
+
+            // 3. Opening collected playlist B (detail omits owner and falls back to cachedOwner = 777777777) must keep nativeOwned = false
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "playlist": {"id": "7000000000000000302", "title": "收藏他人歌单B", "type": 0, "count_tracks": 1},
+                      "media_resources": [
+                        {"type": "track", "entity": {"track_wrapper": {"track": {"id": "7000000000000000902", "name": "Other Song B", "duration": 180000, "artists": [{"id": "7100000000000000001", "name": "Artist"}]}}}}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val otherPageB = repository.playlistTracks("7000000000000000302")
+            assertNotNull(otherPageB.playlist)
+            assertFalse("Collected playlist using fallbackOwnerId must not be marked nativeOwned", otherPageB.playlist!!.nativeOwned)
+
+            // 4. Opening own playlist (detail omits owner and falls back to cachedOwner = 987654321 == activeMobile.userId) must be nativeOwned = true
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "playlist": {"id": "7000000000000000102", "title": "我的自建歌单", "type": 0, "count_tracks": 1},
+                      "media_resources": [
+                        {"type": "track", "entity": {"track_wrapper": {"track": {"id": "7000000000000000903", "name": "Own Song", "duration": 180000, "artists": [{"id": "7100000000000000001", "name": "Artist"}]}}}}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val ownPage = repository.playlistTracks("7000000000000000102")
+            assertNotNull(ownPage.playlist)
+            assertTrue("Own playlist matching activeMobile.userId should be marked nativeOwned", ownPage.playlist!!.nativeOwned)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun mobilePlaylistPaginationContinuesPast2000TracksUsingCachedCursors() = runBlocking {
+        val likedPlaylistId = "7000000000000000101"
+        val coldPlaylistId = "7000000000000000205"
+        val likedTotalPages = 25 // 2,500 tracks
+        val coldTotalPages = 22  // 2,200 tracks
+        val pageSize = 100
+        val requestedCursorsByPlaylist = mutableMapOf<String, MutableList<String>>()
+
+        fun buildPlaylistPageJson(
+            playlistId: String,
+            title: String,
+            type: Int,
+            totalPages: Int,
+            pageIndex: Int,
+            includePlaylistHeader: Boolean,
+        ): String {
+            val startIdx = pageIndex * pageSize
+            val tracksJson = (0 until pageSize).joinToString(",") { i ->
+                val globalIndex = startIdx + i
+                val trackId = (7000000000000010000L + (if (playlistId == coldPlaylistId) 100_000L else 0L) + globalIndex).toString()
+                """{"type":"track","entity":{"track_wrapper":{"track":{"id":"$trackId","name":"Track #$globalIndex","duration":180000,"artists":[{"id":"7100000000000000001","name":"Artist"}]}}}}"""
+            }
+            val hasMore = pageIndex + 1 < totalPages
+            val nextCursor = if (hasMore) "c${pageIndex + 1}" else ""
+            val playlistField = if (includePlaylistHeader) {
+                """"playlist":{"id":"$playlistId","title":"$title","type":$type,"count_tracks":${totalPages * pageSize},"owner":{"id":"987654321"}},"""
+            } else {
+                ""
+            }
+            return """{"status_code":0,$playlistField"has_more":$hasMore,"next_cursor":"$nextCursor","media_resources":[$tracksJson]}"""
+        }
+
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(404)
+                return when (url.encodedPath) {
+                    "/luna/pc/me/playlist" -> MockResponse().setResponseCode(200).setBody(
+                        """{"status_code":0,"has_more":false,"playlists":[{"id":"$likedPlaylistId","title":"我喜欢的音乐","type":1,"count_tracks":${likedTotalPages * pageSize},"owner":{"id":"987654321"}}]}""",
+                    )
+                    "/luna/me/collection/mixed" -> MockResponse().setResponseCode(200).setBody(
+                        """{"status_info":{"status_msg":"ok"}}""",
+                    )
+                    "/luna/pc/playlist/detail" -> {
+                        val playlistId = url.queryParameter("playlist_id").orEmpty()
+                        val cursor = url.queryParameter("cursor").orEmpty()
+                        synchronized(requestedCursorsByPlaylist) {
+                            requestedCursorsByPlaylist.getOrPut(playlistId) { mutableListOf() }.add(cursor)
+                        }
+                        val pageIndex = if (cursor.isBlank() || cursor == "0") 0 else cursor.removePrefix("c").toInt()
+                        when (playlistId) {
+                            likedPlaylistId -> MockResponse().setResponseCode(200).setBody(
+                                buildPlaylistPageJson(
+                                    playlistId = likedPlaylistId,
+                                    title = "我喜欢的音乐",
+                                    type = 1,
+                                    totalPages = likedTotalPages,
+                                    pageIndex = pageIndex,
+                                    includePlaylistHeader = pageIndex == 0,
+                                ),
+                            )
+                            coldPlaylistId -> MockResponse().setResponseCode(200).setBody(
+                                buildPlaylistPageJson(
+                                    playlistId = coldPlaylistId,
+                                    title = "超长歌单",
+                                    type = 0,
+                                    totalPages = coldTotalPages,
+                                    pageIndex = pageIndex,
+                                    includePlaylistHeader = pageIndex == 0,
+                                ),
+                            )
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=lib_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+
+            // 1. loadLikedSongs() loads all 2,500 tracks without truncating at 2,000 and reuses cached cursors (25 requests total)
+            val liked = repository.likedSongs()
+            assertEquals(2500, liked.size)
+            assertEquals("Track #0", liked.first().name)
+            assertEquals("Track #2000", liked[2000].name)
+            assertEquals("Track #2499", liked.last().name)
+            val likedCursors = synchronized(requestedCursorsByPlaylist) {
+                requestedCursorsByPlaylist[likedPlaylistId].orEmpty().toList()
+            }
+            assertEquals(25, likedCursors.size)
+            assertEquals("", likedCursors.first())
+            assertEquals("c20", likedCursors[20])
+            assertEquals("c24", likedCursors.last())
+
+            // 2. Subsequent playlistTracks(offset = 2000) resumes directly from cached cursor c20 in 1 request
+            val resumedPage = repository.playlistTracks(likedPlaylistId, offset = 2000, limit = 100)
+            assertEquals(100, resumedPage.songs.size)
+            assertEquals("Track #2000", resumedPage.songs.first().name)
+            assertEquals("Track #2099", resumedPage.songs.last().name)
+            assertEquals(2100, resumedPage.total)
+            assertTrue(resumedPage.hasMore)
+            assertNotNull("Cached page-0 playlist metadata should survive resumed pagination", resumedPage.playlist)
+            assertEquals("我喜欢的音乐", resumedPage.playlist!!.name)
+            val likedCursorsAfterResume = synchronized(requestedCursorsByPlaylist) {
+                requestedCursorsByPlaylist[likedPlaylistId].orEmpty().toList()
+            }
+            assertEquals(26, likedCursorsAfterResume.size)
+            assertEquals("c20", likedCursorsAfterResume.last())
+
+            // 3. Cold jump to offset = 2000 on an uncached playlist also succeeds past 2,000 tracks, then caches c21 for offset = 2100
+            val coldPage = repository.playlistTracks(coldPlaylistId, offset = 2000, limit = 100)
+            assertEquals(100, coldPage.songs.size)
+            assertEquals("Track #2000", coldPage.songs.first().name)
+            assertEquals("Track #2099", coldPage.songs.last().name)
+            assertEquals(2100, coldPage.total)
+            assertTrue(coldPage.hasMore)
+
+            val afterColdPage = repository.playlistTracks(coldPlaylistId, offset = 2100, limit = 100)
+            assertEquals(100, afterColdPage.songs.size)
+            assertEquals("Track #2100", afterColdPage.songs.first().name)
+            assertEquals("Track #2199", afterColdPage.songs.last().name)
+            assertEquals(2200, afterColdPage.total)
+            assertFalse(afterColdPage.hasMore)
+            val coldCursors = synchronized(requestedCursorsByPlaylist) {
+                requestedCursorsByPlaylist[coldPlaylistId].orEmpty().toList()
+            }
+            assertEquals(22, coldCursors.size)
+            assertEquals("c21", coldCursors.last())
+        } finally {
+            server.shutdown()
+        }
+    }
 }

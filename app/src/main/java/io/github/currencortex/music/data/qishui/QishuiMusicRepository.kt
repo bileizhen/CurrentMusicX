@@ -1504,10 +1504,11 @@ class QishuiMusicRepository(
             val songs = mutableListOf<Song>()
             val seenIds = mutableSetOf<String>()
             var offset = 0
+            var currentCookie = activeMobile.cookie
             for (page in 1..MAX_CURSOR_PAGES) {
                 val batch = try {
                     mobileRepository.fetchPlaylistDetail(
-                        cookie = activeMobile.cookie,
+                        cookie = currentCookie,
                         sessionRevision = expectedRevision,
                         playlistId = liked.id,
                         offset = offset,
@@ -1519,6 +1520,7 @@ class QishuiMusicRepository(
                 } catch (failure: ApiException) {
                     handleMobileApiFailure(failure, expectedRevision)
                 }
+                currentCookie = batch.updatedCookie
                 persistRotatedMobileCookie(batch.updatedCookie, expectedRevision)
                 batch.songs.forEach { song ->
                     val tid = song.qishui?.id ?: return@forEach
@@ -1651,6 +1653,7 @@ class QishuiMusicRepository(
             mutableLikedPlaylistRevision.value++
             mutablePlaylistRevision.value++
         }
+        mobileRepository.clearPlaylistCursors(expectedRevision)
         return liked
     }
 
@@ -1738,6 +1741,7 @@ class QishuiMusicRepository(
             requireRevision(expectedRevision)
         } finally {
             synchronized(this) { if (revision == expectedRevision) playlistCursors.keys.removeAll { it.startsWith("$id:") } }
+            mobileRepository.invalidatePlaylistCursor(id, expectedRevision)
         }
         synchronized(this) {
             requireRevision(expectedRevision)

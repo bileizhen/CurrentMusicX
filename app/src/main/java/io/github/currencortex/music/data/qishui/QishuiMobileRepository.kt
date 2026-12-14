@@ -133,6 +133,22 @@ class QishuiMobileRepository(
         val media: QishuiMobileTrackMedia,
         val sessionRevision: Long,
     )
+    private data class MobileCursorLineage(
+        val cursor: String,
+        val previous: MobileCursorLineage? = null,
+    )
+    private data class MobilePlaylistCursor(
+        val sessionRevision: Long,
+        val touchedAtMs: Long,
+        val positions: MutableMap<Int, MobileCursorLineage> = mutableMapOf(),
+        var detail: QishuiCatalogEntry? = null,
+    )
+    private data class PlaylistCursorSnapshot(
+        val mark: MobilePlaylistCursor,
+        val lineage: MobileCursorLineage,
+        val consumed: Int,
+        val detail: QishuiCatalogEntry?,
+    )
     private data class PendingMobileQr(
         val token: String,
         val cookie: String,
@@ -141,6 +157,7 @@ class QishuiMobileRepository(
 
     private val cacheLock = Any()
     private val pendingQr = ConcurrentHashMap<String, PendingMobileQr>()
+    private val playlistCursors = linkedMapOf<String, MobilePlaylistCursor>()
     private val mediaCache = object : LinkedHashMap<String, CachedMedia>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedMedia>?): Boolean =
             size > MAX_CACHED_TRACKS
@@ -360,7 +377,7 @@ class QishuiMobileRepository(
         // 1. Created playlists (includes "我喜欢的音乐" with type=1)
         var cursor = ""
         val seenCreated = mutableSetOf<String>()
-        for (page in 0 until MAX_LIBRARY_PAGES) {
+        for (page in 0 until MAX_CURSOR_PAGES) {
             if (!seenCreated.add(cursor)) break
             val response = client.get(
                 path = "/luna/pc/me/playlist",
@@ -383,7 +400,7 @@ class QishuiMobileRepository(
         // 2. Collected playlists (optional: empty list returns status_info without mixed_collections)
         var collectedCursor = ""
         val seenCollected = mutableSetOf<String>()
-        for (page in 0 until MAX_LIBRARY_PAGES) {
+        for (page in 0 until MAX_CURSOR_PAGES) {
             if (!seenCollected.add(collectedCursor)) break
             val response = try {
                 client.get(
@@ -433,15 +450,25 @@ class QishuiMobileRepository(
         val safeOffset = offset.coerceAtLeast(0)
         val safeLimit = limit.coerceIn(1, LIBRARY_PAGE_SIZE)
         var mergedCookie = cookie
-        var cursor = ""
+        val snapshot = acquirePlaylistCursor(playlistId, sessionRevision, safeOffset)
+        val mark = snapshot.mark
+        var lineage = snapshot.lineage
+        var cursor = lineage.cursor
         val seenCursors = mutableSetOf<String>()
+        // Seed only ancestors of the resumed cursor so the current cursor can be requested once
+        // while still rejecting any next_cursor that loops back into prior pages.
+        var ancestor = lineage.previous
+        while (ancestor != null) {
+            seenCursors += ancestor.cursor
+            ancestor = ancestor.previous
+        }
         val seenTrackIds = mutableSetOf<String>()
         val songs = mutableListOf<Song>()
-        var detail: QishuiCatalogEntry? = null
-        var consumed = 0
+        var detail: QishuiCatalogEntry? = snapshot.detail
+        var consumed = snapshot.consumed
         var hasMore = false
 
-        for (page in 0 until MAX_LIBRARY_PAGES) {
+        for (page in 0 until MAX_CURSOR_PAGES) {
             if (songs.size >= safeLimit) break
             if (!seenCursors.add(cursor)) break
             val response = try {
@@ -472,12 +499,17 @@ class QishuiMobileRepository(
                 )
             }
             mergedCookie = QishuiMobileSession.mergeSetCookies(mergedCookie, response.setCookies)
-            if (detail == null) {
-                detail = parseMobilePlaylistEntry(
+            if (cursor.isEmpty() || detail == null) {
+                parseMobilePlaylistEntry(
                     raw = response.root["playlist"],
                     fallbackOwnerId = fallbackOwnerId,
                     isOwned = false,
-                )
+                )?.let { parsedDetail ->
+                    detail = parsedDetail
+                    if (cursor.isEmpty()) {
+                        recordPlaylistDetail(playlistId, sessionRevision, mark, parsedDetail)
+                    }
+                }
             }
             val batch = (response.root["media_resources"] as? JsonArray)
                 ?: (response.root["media_entities"] as? JsonArray)
@@ -504,21 +536,37 @@ class QishuiMobileRepository(
             val slice = parsedBatch.drop(start).take(takeCount)
             songs += slice
             val end = start + slice.size
+            val upstreamMore = response.root.bool("has_more") == true
+            val next = response.root.text("next_cursor").trim()
+            val fullPageConsumed = consumed + parsedBatch.size
+            val hasNextCursor = upstreamMore && next.isNotBlank() && next !in seenCursors && batch.isNotEmpty()
+            if (hasNextCursor) {
+                val nextLineage = MobileCursorLineage(next, lineage)
+                if (parsedBatch.isNotEmpty()) {
+                    recordPlaylistCursorPosition(playlistId, sessionRevision, mark, fullPageConsumed, nextLineage)
+                }
+                lineage = nextLineage
+            }
             if (end < parsedBatch.size) {
                 consumed += end
                 hasMore = true
                 break
             }
-            consumed += parsedBatch.size
-            val upstreamMore = response.root.bool("has_more") == true
-            val next = response.root.text("next_cursor").trim()
-            hasMore = consumed > safeOffset + songs.size || (upstreamMore && next.isNotBlank() && next !in seenCursors)
-            if (!upstreamMore || next.isBlank() || next in seenCursors || batch.isEmpty()) break
+            consumed = fullPageConsumed
+            hasMore = consumed > safeOffset + songs.size || hasNextCursor
+            if (!hasNextCursor || songs.size >= safeLimit) break
             cursor = next
         }
 
+        val resolvedDetail = detail?.let { entry ->
+            if (entry.ownerId.isBlank() && fallbackOwnerId.isNotBlank()) {
+                entry.copy(ownerId = fallbackOwnerId)
+            } else {
+                entry
+            }
+        }
         return QishuiMobilePlaylistPageResult(
-            playlist = detail,
+            playlist = resolvedDetail,
             songs = songs.distinctBy(Song::id),
             total = consumed,
             hasMore = hasMore && consumed > safeOffset,
@@ -543,7 +591,7 @@ class QishuiMobileRepository(
         var consumed = 0
         var hasMore = false
 
-        for (page in 0 until MAX_LIBRARY_PAGES) {
+        for (page in 0 until MAX_CURSOR_PAGES) {
             if (songs.size >= safeLimit) break
             if (!seenCursors.add(cursor)) break
             val response = client.get(
@@ -791,6 +839,84 @@ class QishuiMobileRepository(
 
     fun clearCache() = synchronized(cacheLock) {
         mediaCache.clear()
+        playlistCursors.clear()
+    }
+
+    fun invalidatePlaylistCursor(playlistId: String, expectedRevision: Long? = null) = synchronized(cacheLock) {
+        val current = playlistCursors[playlistId] ?: return@synchronized
+        if (expectedRevision == null || current.sessionRevision == expectedRevision) {
+            playlistCursors.remove(playlistId)
+        }
+    }
+
+    fun clearPlaylistCursors(expectedRevision: Long? = null) = synchronized(cacheLock) {
+        if (expectedRevision == null) {
+            playlistCursors.clear()
+        } else {
+            playlistCursors.entries.removeAll { it.value.sessionRevision == expectedRevision }
+        }
+    }
+
+    private fun acquirePlaylistCursor(
+        playlistId: String,
+        sessionRevision: Long,
+        safeOffset: Int,
+    ): PlaylistCursorSnapshot = synchronized(cacheLock) {
+        val now = clockMs()
+        val existing = playlistCursors[playlistId]
+        val entry = if (
+            existing == null ||
+            existing.sessionRevision != sessionRevision ||
+            now - existing.touchedAtMs > PLAYLIST_CURSOR_TTL_MS ||
+            safeOffset == 0
+        ) {
+            MobilePlaylistCursor(sessionRevision = sessionRevision, touchedAtMs = now).also { fresh ->
+                playlistCursors.remove(playlistId)
+                playlistCursors[playlistId] = fresh
+                while (playlistCursors.size > MAX_PLAYLIST_CURSORS) {
+                    playlistCursors.remove(playlistCursors.keys.first())
+                }
+            }
+        } else {
+            existing.copy(touchedAtMs = now).also { refreshed ->
+                playlistCursors.remove(playlistId)
+                playlistCursors[playlistId] = refreshed
+            }
+        }
+        val best = entry.positions.entries
+            .filter { it.key in 1..safeOffset }
+            .maxByOrNull { it.key }
+        PlaylistCursorSnapshot(
+            mark = entry,
+            lineage = best?.value ?: MobileCursorLineage(""),
+            consumed = best?.key ?: 0,
+            detail = entry.detail,
+        )
+    }
+
+    private fun recordPlaylistCursorPosition(
+        playlistId: String,
+        sessionRevision: Long,
+        mark: MobilePlaylistCursor,
+        position: Int,
+        lineage: MobileCursorLineage,
+    ) = synchronized(cacheLock) {
+        val current = playlistCursors[playlistId] ?: return@synchronized
+        if (current.sessionRevision == sessionRevision && current.positions === mark.positions) {
+            current.positions[position] = lineage
+        }
+    }
+
+    private fun recordPlaylistDetail(
+        playlistId: String,
+        sessionRevision: Long,
+        mark: MobilePlaylistCursor,
+        detail: QishuiCatalogEntry,
+    ) = synchronized(cacheLock) {
+        val current = playlistCursors[playlistId] ?: return@synchronized
+        if (current.sessionRevision == sessionRevision && current.positions === mark.positions) {
+            current.detail = detail
+        }
     }
 
     private suspend fun fetchMaxQualityLabel(cookie: String): String = runCatching {
@@ -917,7 +1043,9 @@ class QishuiMobileRepository(
         private const val MAX_CACHED_TRACKS = 256
         private const val MAX_FEED_COUNT = 30
         private const val LIBRARY_PAGE_SIZE = 100
-        private const val MAX_LIBRARY_PAGES = 20
+        private const val MAX_CURSOR_PAGES = 500
+        private const val MAX_PLAYLIST_CURSORS = 32
+        private const val PLAYLIST_CURSOR_TTL_MS = 5 * 60 * 1000L
         private const val DEFAULT_GRANT_TTL_MS = 300_000L
         private const val DEFAULT_QR_TTL_MS = 5 * 60_000L
 
@@ -1072,7 +1200,7 @@ class QishuiMobileRepository(
                 type = "playlist",
                 count = count,
                 ownerId = ownerId,
-                isOwned = isOwned || (fallbackOwnerId.isNotBlank() && ownerId == fallbackOwnerId),
+                isOwned = isOwned,
                 isLiked = isLiked,
             )
         }
