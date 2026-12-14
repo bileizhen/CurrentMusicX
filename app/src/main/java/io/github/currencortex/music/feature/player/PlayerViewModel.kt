@@ -81,7 +81,8 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         usesNeteaseLibrary.value, container.primaryLibrary.identity.value.second,
         container.qqMusic.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.QQ_MUSIC },
         container.kugou.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.KUGOU },
-        container.qishui.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.QISHUI })
+        container.qishui.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.QISHUI },
+        container.biliSession.revision.value.takeIf { queue.value.current?.musicSource == MusicSource.BILIBILI })
     private var actionEpoch = 0L
     private var commentsJob: Job? = null
     private var commentSendJob: Job? = null
@@ -98,7 +99,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         viewModelScope.launch { settings.map { it.server }.distinctUntilChanged().drop(1).collect { ai.close() } }
         viewModelScope.launch {
             combine(queue.map { if (it.current?.privateLibrary == true || it.current?.musicSource in setOf(
-                    MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI)) it.current?.id
+                    MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI, MusicSource.BILIBILI)) it.current?.id
                 else NeteaseSongActionsRepository.songId(it.current) }.distinctUntilChanged(),
                 container.accountRepository.sessionRevision, container.musicSettings.state.map { it.server }.distinctUntilChanged(),
                 netease.revision, container.libraryRepository.revision, container.primaryLibrary.identity,
@@ -108,19 +109,23 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 container.neteaseSessions.state.map { it.revision }.distinctUntilChanged(),
                 container.qqMusic.state, container.qqMusic.likedState,
                 container.kugou.state, container.kugou.likedState,
-                container.qishui.state, container.qishui.likedState) { values ->
+                container.qishui.state, container.qishui.likedState, container.biliSession.revision) { values ->
                     values.first() as Long? to values.drop(1)
                 }.collectLatest { (id, _) ->
                 actionEpoch++
                 val source = queue.value.current?.musicSource
-                val session = if (source == MusicSource.QISHUI) container.qishui.session() else container.musicSession()
+                val session = when (source) {
+                    MusicSource.QISHUI -> container.qishui.session()
+                    MusicSource.BILIBILI -> RequestSession("https://api.bilibili.com/", null, container.biliSession.revision.value)
+                    else -> container.musicSession()
+                }
                 val owner = Triple(id, source, session)
                 if (owner != commentsOwner) {
                     commentsOwner = owner; commentsEpoch++
                     commentsJob?.cancel(); commentSendJob?.cancel()
                     commentOperations.forEach(Job::cancel); commentOperations.clear()
                     _comments.value = PlayerComments(songId = id,
-                        sort = if (source == MusicSource.QISHUI) CommentSort.HOT else CommentSort.RECOMMENDED)
+                        sort = if (source == MusicSource.QISHUI || source == MusicSource.BILIBILI) CommentSort.HOT else CommentSort.RECOMMENDED)
                     commentComposer.value = PlayerCommentComposer()
                 }
                 val nextOwner = likeOwner()
@@ -130,6 +135,19 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 }
                 actionsOwner = nextOwner
                 if (id == null) return@collectLatest
+                if (source == MusicSource.BILIBILI) {
+                    val song = queue.value.current ?: return@collectLatest
+                    val revision = container.biliSession.revision.value
+                    val stats = async(Dispatchers.IO) {
+                        song.externalIds.bilibiliBvid?.let { io.github.currencortex.music.core.alt.BiliPlayback.stats(it, container.biliSession.cookieHeader()) }
+                    }
+                    appResult { container.bilibili.refreshVideo(song, revision) }
+                    val counts = stats.await()
+                    if (nextOwner == likeOwner() && counts != null) {
+                        _actions.update { it.copy(commentCount = counts.reply, likeCount = counts.like) }
+                    }
+                    return@collectLatest
+                }
                 if (queue.value.current?.musicSource == MusicSource.KUGOU) {
                     val song = queue.value.current!!
                     val results = supervisorScope {
@@ -268,6 +286,25 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
     }
     fun togglePrimaryLike() {
         val song = queue.value.current?.takeUnless { it.video || it.musicSource == MusicSource.LOCAL } ?: return
+        if (song.musicSource == MusicSource.BILIBILI) {
+            if (_actions.value.liking) return
+            val revision = container.biliSession.revision.value
+            val expected = likeOwner()
+            _actions.update { it.copy(liking = true, error = null) }
+            viewModelScope.launch {
+                val result = appResult { container.bilibili.toggleLike(song, revision) }
+                if (likeOwner() == expected) {
+                    _actions.update { state ->
+                        val count = if (result is AppResult.Success)
+                            state.likeCount?.let { (it + if (result.value) 1 else -1).coerceAtLeast(0L) }
+                        else state.likeCount
+                        state.copy(liking = false, likeCount = count)
+                    }
+                    if (result is AppResult.Failure) container.errorNotices.show(result.message)
+                }
+            }
+            return
+        }
         val owner = likeOwner()
         likeWrite?.takeIf { it.owner == owner }?.let { pending ->
             pending.desired = !pending.desired; pending.revision++
@@ -422,6 +459,38 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
     )
     fun loadComments(more: Boolean = false) {
         val song = queue.value.current?.takeUnless { it.video } ?: return
+        if (song.musicSource == MusicSource.BILIBILI) {
+            val id = song.id
+            if (_comments.value.loading || commentComposer.value.sending ||
+                _comments.value.busy.isNotEmpty() || more && !_comments.value.more) return
+            if (!more) {
+                commentsEpoch++
+                commentOperations.forEach(Job::cancel)
+                commentOperations.clear()
+            }
+            val epoch = commentsEpoch
+            val previous = _comments.value
+            _comments.value = previous.copy(songId = id, loading = true, error = null,
+                actionError = null, retryMore = more, replies = if (more) previous.replies else emptyMap())
+            commentsJob = viewModelScope.launch {
+                val pageNumber = if (more) previous.nextPage else 1
+                when (val result = appResult { container.bilibili.comments(song, previous.sort, pageNumber, previous.cursor.takeIf { more }) }) {
+                    is AppResult.Success -> if (epoch == commentsEpoch) {
+                        val page = result.value
+                        val rows = ((if (more) previous.latest else emptyList()) + page.comments).distinctBy { it.id }
+                        _comments.value = previous.copy(songId = id, total = page.total, latest = rows, hot = emptyList(),
+                            more = page.more && (!more || previous.cursor != page.nextCursor), nextOffset = rows.size,
+                            nextPage = pageNumber + 1, cursor = page.nextCursor, meUid = page.meUid,
+                            enhanced = true, loading = false, error = null,
+                            replies = if (more) previous.replies else emptyMap())
+                        _actions.update { it.copy(commentCount = page.total) }
+                    }
+                    is AppResult.Failure -> if (epoch == commentsEpoch)
+                        _comments.update { it.copy(loading = false, error = result.message) }
+                }
+            }
+            return
+        }
         if (song.musicSource == MusicSource.QISHUI) {
             val id = song.id
             if (_comments.value.loading || commentComposer.value.sending ||
@@ -624,6 +693,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         val qqMusic = song.musicSource == MusicSource.QQ_MUSIC
         val kugou = song.musicSource == MusicSource.KUGOU
         val qishui = song.musicSource == MusicSource.QISHUI
+        val bilibili = song.musicSource == MusicSource.BILIBILI
         val id = current.songId ?: return
         val old = current.replies[comment.id] ?: CommentReplies()
         if (current.loading || current.busy.isNotEmpty() || old.loading || more && !old.more) return
@@ -657,6 +727,8 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                         nextCursor = page.nextCursor.takeIf(String::isNotBlank),
                         meUid = container.qishui.state.value.effectiveUserId.toLongOrNull() ?: 0L,
                     )
+                } else if (bilibili) {
+                    container.bilibili.replies(song, comment.id, if (more) old.nextPage else 1)
                 } else songComments.replies(id, comment.id, if (more) old.cursor else null)
             }
             if (epoch != commentsEpoch) return@launch
@@ -679,8 +751,14 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
     private fun changeComment(comment: NeteaseComment, delete: Boolean) {
         val current = _comments.value
         val song = queue.value.current ?: return
-        if (song.musicSource in setOf(MusicSource.KUGOU, MusicSource.QISHUI)) {
-            _comments.update { it.copy(actionError = "${if (song.musicSource == MusicSource.QISHUI) "汽水音乐" else "酷狗音乐"}暂仅支持查看评论") }
+        if (song.musicSource in setOf(MusicSource.KUGOU, MusicSource.QISHUI, MusicSource.BILIBILI) &&
+            (delete || song.musicSource != MusicSource.BILIBILI)) {
+            val sourceName = when (song.musicSource) {
+                MusicSource.QISHUI -> "汽水音乐"
+                MusicSource.KUGOU -> "酷狗音乐"
+                else -> "哔哩哔哩"
+            }
+            _comments.update { it.copy(actionError = "${sourceName}暂不支持此评论操作") }
             return
         }
         val qqMusic = song.musicSource == MusicSource.QQ_MUSIC
@@ -695,7 +773,8 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 if (qqMusic) {
                     if (delete) container.qqMusic.deleteComment(song, comment.id)
                     else container.qqMusic.setCommentLiked(song, comment.id, !comment.likedByMe)
-                } else if (delete) songComments.delete(id, comment.id)
+                } else if (song.musicSource == MusicSource.BILIBILI) container.bilibili.likeComment(song, comment, !comment.likedByMe)
+                else if (delete) songComments.delete(id, comment.id)
                 else songComments.like(id, comment.id, !comment.likedByMe)
             }
             if (epoch != commentsEpoch) return@launch
@@ -723,7 +802,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
             return
         }
         val qqMusic = song.musicSource == MusicSource.QQ_MUSIC
-        val id = if (qqMusic) song.id else NeteaseSongActionsRepository.songId(song) ?: return
+        val id = if (qqMusic || song.musicSource == MusicSource.BILIBILI) song.id else NeteaseSongActionsRepository.songId(song) ?: return
         val draft = commentComposer.value
         val content = draft.draft
         if (draft.sending || content.isBlank() || content.length > 1000 || _comments.value.loading || _comments.value.busy.isNotEmpty()) return
@@ -731,7 +810,8 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         commentComposer.update { it.copy(sending = true, error = null, message = null) }
         commentSendJob = viewModelScope.launch {
             val result = appResult {
-                if (qqMusic) container.qqMusic.sendComment(song, content, draft.replyTo?.id)
+                if (song.musicSource == MusicSource.BILIBILI) container.bilibili.sendComment(song, content, draft.replyTo)
+                else if (qqMusic) container.qqMusic.sendComment(song, content, draft.replyTo?.id)
                 else if (_comments.value.enhanced == true) songComments.send(id, content, draft.replyTo?.id)
                 else netease.sendComment(id, content, draft.replyTo?.commentId)
             }

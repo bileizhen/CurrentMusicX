@@ -90,11 +90,13 @@ internal fun ServiceRow(service: MusicAccount, fromProfile: Boolean = false, onC
         MusicPlatform.QQ_MUSIC -> "open_qq_binding"
         MusicPlatform.KUGOU -> "open_kugou_binding"
         MusicPlatform.QISHUI -> "open_qishui_binding"
+        MusicPlatform.BILIBILI -> "open_bilibili_account"
     } else when (service.platform) {
         MusicPlatform.NETEASE -> "account_binding"
         MusicPlatform.QQ_MUSIC -> "account_qq"
         MusicPlatform.KUGOU -> "account_kugou"
         MusicPlatform.QISHUI -> "account_qishui"
+        MusicPlatform.BILIBILI -> "account_bilibili"
     }
     BasicComponent(
         title = title, summary = summary,

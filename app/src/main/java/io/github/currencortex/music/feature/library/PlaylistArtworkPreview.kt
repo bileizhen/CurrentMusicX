@@ -97,6 +97,7 @@ import io.github.suqi8.coui.kmp.basic.Text
                 "netease", "ncm" -> "网易云音乐"
                 "qqmusic" -> "QQ 音乐"
                 "kugou" -> "酷狗音乐"
+                "bilibili" -> "哔哩哔哩"
                 "qishui" -> "汽水音乐"
                 else -> "CurrentMusic"
             }, fontSize = 13.sp)

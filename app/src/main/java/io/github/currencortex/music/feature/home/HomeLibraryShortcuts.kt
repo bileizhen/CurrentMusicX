@@ -37,7 +37,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
 }
 
-@Composable private fun HomeShortcut(title: String, icon: ImageVector, tag: String, onClick: () -> Unit, modifier: Modifier) {
+@Composable internal fun HomeShortcut(title: String, icon: ImageVector, tag: String, onClick: () -> Unit, modifier: Modifier) {
     ElasticPress(modifier.testTag(tag).clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() },
         indication = null, onClick = onClick)) {
     Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 2.dp, vertical = 6.dp),

@@ -83,9 +83,11 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val isQq = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC
     val isKugou = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU
     val isQishui = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
+    val isBilibili = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI
     val playbackNetworkStatus by vm.container.playbackNetworkStatus.collectAsStateWithLifecycle()
     val requestedQuality = settings.qualityFor(queue.current?.musicSource, playbackNetworkStatus.kind)
     val displayedQuality = if (state.song?.privateLibrary == true) state.song?.originalQualityLabel.orEmpty()
+        else if (isBilibili) "视频音轨"
         else state.audioInfo?.label ?: requestedQuality.qualityLabel(isQq, isKugou, isQishui)
     val playbackSource = state.audioInfo?.takeIf { state.song == queue.current && !state.resolving && queue.current?.video == false }?.let { info ->
         val platform = musicSourceLabelRes(state.song?.musicSource)?.let { stringResource(it) }
@@ -465,7 +467,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 overlay = PlayerOverlay.COMMENTS
             }, openQueue,
                 { overlay = PlayerOverlay.SLEEP }, onLike, onEffects = onEqualizer,
-                onOptions = if (widePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }))
+                onOptions = if (widePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }),
+                onBiliLogin = { onAiNavigate("bili/account") })
         }
         val header: @Composable () -> Unit = {
             val headerAlpha = headerVisibility().coerceIn(0f, 1f)
@@ -479,7 +482,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (roaming.active) Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
                         state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
-                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
                         "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
                         Modifier.testTag("open_roaming_modes")
                             .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
@@ -509,6 +512,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         onBinding = { sidePage.close(); onAiNavigate(when {
                             vm.container.activePersonalRoamingIsKugou -> "kugou/account"
                             vm.container.activePersonalRoamingIsQq -> "qq/account"
+                            vm.container.activePersonalRoaming === vm.container.biliPersonalRoaming -> "bili/account"
                             vm.container.activePersonalRoamingIsQishui -> "qishui/account"
                             else -> "user/binding"
                         }) },
@@ -785,14 +789,16 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐评论"
                     io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗评论"
                     io.github.currencortex.music.data.song.MusicSource.QISHUI -> "汽水音乐评论"
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI -> "哔哩哔哩评论"
                     else -> "网易云评论"
                 },
                 fallbackUser = when (queue.current?.musicSource) {
                     io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐用户"
                     io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗用户"
                     io.github.currencortex.music.data.song.MusicSource.QISHUI -> "汽水音乐用户"
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI -> "哔哩哔哩用户"
                     else -> "网易云用户"
-                }, readOnly = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+                }, readOnly = isQishui, showRecommended = !isBilibili)
             PlayerOverlay.QUEUE -> Unit
             PlayerOverlay.ROAMING -> {
                 val container = vm.container
@@ -800,6 +806,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     "lib" -> container.personalRoaming
                     "qq" -> container.qqMusicPersonalRoaming
                     "kugou" -> container.kugouPersonalRoaming
+                    "bili" -> container.biliPersonalRoaming
                     "qishui" -> container.qishuiPersonalRoaming
                     else -> container.activePersonalRoaming
                 }
@@ -807,6 +814,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     onAiNavigate(when (station) {
                         container.kugouPersonalRoaming -> "kugou/account"
                         container.qqMusicPersonalRoaming -> "qq/account"
+                        container.biliPersonalRoaming -> "bili/account"
                         container.qishuiPersonalRoaming -> "qishui/account"
                         else -> "user/binding"
                     })
@@ -867,7 +875,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 MusicDestinationRow(if (queue.current?.musicSource in setOf(
                         io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
                         io.github.currencortex.music.data.song.MusicSource.KUGOU,
-                        io.github.currencortex.music.data.song.MusicSource.QISHUI)) "猜你喜欢" else "私人漫游",
+                        io.github.currencortex.music.data.song.MusicSource.QISHUI) || isBilibili) "猜你喜欢" else "私人漫游",
                     summary = if (roaming.active) roaming.choice.title else "推荐歌曲",
                     modifier = Modifier.testTag("open_player_roaming"), onClick = { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING })
                 if (onEqualizer != null) MusicDestinationRow("音效", onClick = { dismiss(); onEqualizer() },
@@ -882,7 +890,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 if (queue.current != null && queue.current?.video != true)
                     MusicDestinationRow("歌词管理", summary = "来源 · 在线匹配 · 单曲偏移 · 导入导出",
                         modifier = Modifier.testTag("open_lyrics_management"), onClick = { overlay = PlayerOverlay.LYRICS_MANAGEMENT })
-                if (onRoom != null && state.song?.privateLibrary != true &&
+                if (onRoom != null && !isBilibili && state.song?.privateLibrary != true &&
                     state.song?.musicSource !in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
                         io.github.currencortex.music.data.song.MusicSource.KUGOU,
                         io.github.currencortex.music.data.song.MusicSource.QISHUI)) MusicDestinationRow(if (state.mode == PlayerMode.ROOM) "房间控制" else "一起听", onClick = { dismiss(); onRoom() })

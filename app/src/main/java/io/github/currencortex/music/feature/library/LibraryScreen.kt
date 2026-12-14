@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.library
 
+import io.github.currencortex.music.data.bilibili.biliCreatorRoute
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -61,6 +62,21 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
 /** Shared actions for the song sheet and artwork's nested glass menu. */
 @Composable internal fun librarySongMenuItems(vm: LibraryViewModel, song: Song, navigate: (String) -> Unit): List<GlassMenuItem> {
     if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL) return emptyList()
+    if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+        val states by vm.container.bilibili.states.collectAsStateWithLifecycle()
+        val revision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
+        val state = states[song.id]?.takeIf { it.revision == revision }
+        LaunchedEffect(song.id, revision) {
+            io.github.currencortex.music.core.network.appResult { vm.container.bilibili.refreshVideo(song, revision) }
+        }
+        return listOf(
+            GlassMenuItem("song_like_${song.id}", if (state?.liked == true) "取消点赞" else "点赞",
+                onClick = { if (vm.container.biliSession.loggedIn) vm.togglePrimaryLike(song) else navigate("bili/account") }),
+            GlassMenuItem("bili_creator_${song.id}", "查看 UP 主", onClick = { navigate(song.biliCreatorRoute()) }),
+            GlassMenuItem("song_playlist_${song.id}", if (state?.favorite == true) "管理收藏夹" else "收藏到…",
+                onClick = { vm.choosePlaylist(song) }),
+        )
+    }
     if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) return buildList {
         add(GlassMenuItem("song_like_${song.id}", "喜欢 / 取消喜欢", onClick = { vm.togglePrimaryLike(song) }))
         add(GlassMenuItem("song_playlist_${song.id}", "加入酷狗歌单", onClick = { vm.choosePlaylist(song) }))
@@ -137,11 +153,16 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
     }
 }
 
-@Composable fun LibraryDialogs(vm: LibraryViewModel) {
+@Composable fun LibraryDialogs(vm: LibraryViewModel, navigate: (String) -> Unit) {
     val song by vm.selectedSong.collectAsStateWithLifecycle()
     val lists by vm.availablePlaylists.collectAsStateWithLifecycle()
     val playlistError by vm.playlistError.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val chosen = song
+    if (chosen?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+        key(chosen.id) { io.github.currencortex.music.feature.bilibili.BiliFavoriteDialog(vm, chosen, navigate) }
+        return
+    }
     if (song != null) MusicDialog("收藏到歌单", onDismiss = { vm.selectedSong.value = null }) {
         if (busy && lists.isEmpty()) Text("正在读取歌单…")
         if (!busy && lists.isEmpty() && playlistError == null) Text(
@@ -222,7 +243,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
             },
             onQqArtist = { mid -> navigate("qq/artist/$mid") },
             onRefresh = { vm.reload(force = true) }, onDialogActive = onDialogActive)
-    } else if (vm.route.startsWith("qishui/") || vm.route.split('/').getOrNull(1) in setOf(
+    } else if (vm.route.startsWith("bili/") || vm.route.startsWith("qishui/") || vm.route.split('/').getOrNull(1) in setOf(
         "playlist", "ncmplaylist", "user-playlist", "rank", "chart", "new",
         "album", "likes", "daily", "foryou", "recent", "cloud",
     )) {

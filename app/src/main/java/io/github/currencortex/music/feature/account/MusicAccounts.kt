@@ -16,6 +16,7 @@ internal val MusicPlatform.accountRoute: String
         MusicPlatform.QQ_MUSIC -> "qq/account"
         MusicPlatform.KUGOU -> "kugou/account"
         MusicPlatform.QISHUI -> "qishui/account"
+        MusicPlatform.BILIBILI -> "bili/account"
     }
 
 internal val musicAccountRoutes = MusicPlatform.entries.associateBy { it.accountRoute }
@@ -58,6 +59,8 @@ internal fun musicAccounts(container: AppContainer): List<MusicAccount> {
     val qq by container.qqMusic.state.collectAsStateWithLifecycle()
     val kugou by container.kugou.state.collectAsStateWithLifecycle()
     val qishui by container.qishui.state.collectAsStateWithLifecycle()
+    val biliRevision by container.biliSession.revision.collectAsStateWithLifecycle()
+    val biliProfile = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.profile }
     fun status(loggedIn: Boolean) = if (loggedIn) AccountStatus.SignedIn else AccountStatus.SignedOut
     val qishuiStatus = when {
         qishui.authorizationError != null || qishui.mobileAuthorizationError != null -> AccountStatus.Expired
@@ -74,5 +77,7 @@ internal fun musicAccounts(container: AppContainer): List<MusicAccount> {
             qishui.nickname.ifBlank { qishui.mobileNickname },
             qishui.avatar.ifBlank { qishui.mobileAvatar },
         ),
+        MusicAccount(MusicPlatform.BILIBILI, status(container.biliSession.loggedIn),
+            biliProfile?.uname.orEmpty(), biliProfile?.face.orEmpty()),
     )
 }

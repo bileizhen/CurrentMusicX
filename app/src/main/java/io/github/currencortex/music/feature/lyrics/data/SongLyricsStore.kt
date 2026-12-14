@@ -264,6 +264,7 @@ class SongLyricsStore(private val directory: File) {
                 MusicSource.SPOTIFY -> song.externalIds.spotifyId
                 MusicSource.KUGOU -> song.kugou?.hash
                 MusicSource.QISHUI -> song.externalIds.qishuiId
+                MusicSource.BILIBILI -> song.externalIds.bilibiliBvid
                 MusicSource.EMBY, MusicSource.NAVIDROME, MusicSource.LOCAL, MusicSource.SERVICE -> null
             }
             return "${song.musicSource.name.lowercase(Locale.ROOT)}:${external?.takeIf { it.isNotBlank() } ?: song.id}"

@@ -37,6 +37,7 @@ class ArtistViewModel(
     val id: Long,
     val kugou: Boolean = false,
     val qishuiId: String? = null,
+    val biliId: String? = null,
 ) : ViewModel() {
     val state = MutableStateFlow(ArtistUiState())
     private val tasks = mutableMapOf<String, Job>()
@@ -44,10 +45,20 @@ class ArtistViewModel(
     private var resetAlbums = true
     private var resetMvs = true
     val qishui: Boolean get() = !qishuiId.isNullOrBlank()
+    val songsOnly get() = qishui || biliId != null
+    private var biliCreator: io.github.currencortex.music.core.alt.BiliPlayback.Creator? = null
     private val artistKey get() = qishuiId ?: id.toString()
 
     init { viewModelScope.launch {
         container.ready.await()
+        if (biliId != null) {
+            container.biliSession.revision.collect {
+                biliCreator = null
+                state.value = ArtistUiState()
+                reload()
+            }
+            return@launch
+        }
         combine(
             container.musicSettings.state.map { it.server },
             container.kugou.state.map { if (kugou) it.revision else 0L },
@@ -65,7 +76,7 @@ class ArtistViewModel(
     }
 
     private fun failureMessage(result: AppResult.Failure): String =
-        if (kugou || qishui) result.message else result.kind.message
+        if (kugou || songsOnly) result.message else result.kind.message
 
     private fun mapQishuiArtist(detail: io.github.currencortex.music.data.qishui.QishuiArtistDetail): Artist = Artist(
         id = id,
@@ -100,6 +111,54 @@ class ArtistViewModel(
         val epoch = ++generation
         state.update { it.copy(loading = true, error = null, songsLoading = false, albumsLoading = false,
             songsError = null, albumsError = null) }
+        if (biliId != null) {
+            state.update { it.copy(profileLoading = true) }
+            tasks["main"] = viewModelScope.launch {
+                val revision = container.biliSession.revision.value
+                val result = appResult {
+                    container.bilibili.creatorPage(biliId, 1, revision, null) { profile ->
+                        withContext(Dispatchers.Main.immediate) {
+                            if (epoch == generation && revision == container.biliSession.revision.value) state.update { previous ->
+                                previous.copy(artist = Artist(profile.mid, profile.name, profile.avatar, profile.sign,
+                                    emptyList(), false, emptyList(), 0, songTotal = profile.videos),
+                                    fans = ArtistFans(profile.fans), profileLoading = false)
+                            }
+                        }
+                    }
+                }
+                if (epoch != generation || revision != container.biliSession.revision.value) return@launch
+                when (result) {
+                    is AppResult.Success -> {
+                        val page = result.value
+                        val profile = page.creator
+                        biliCreator = profile
+                        val artist = Artist(profile.mid, profile.name, profile.avatar, profile.sign,
+                            page.songs, page.more, emptyList(), 0, songTotal = profile.videos)
+                        state.value = ArtistUiState(loading = false, artist = artist, fans = ArtistFans(profile.fans),
+                            songs = page.songs, songOffset = 1, moreSongs = page.more, biographyLoading = false)
+                    }
+                    is AppResult.Failure -> {
+                        // Retain playable items only when the uploader ID matches, even for duplicate names.
+                        val artist = state.value.artist
+                        val mid = artist?.id ?: biliId.toLongOrNull()
+                        val known = state.value.songs + container.playbackQueue.state.value.songs
+                        val matches = if (artist == null || artist.name.isBlank() || known.any {
+                                it.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI && mid in it.artistIds
+                            }) emptyList() else {
+                            val search = appResult { container.bilibili.search(artist.name, 0) }
+                            (search as? AppResult.Success)?.value?.songs.orEmpty()
+                        }
+                        if (epoch != generation || revision != container.biliSession.revision.value) return@launch
+                        val songs = (known + matches).filter {
+                            it.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI && mid in it.artistIds
+                        }.distinctBy(Song::id)
+                        state.update { it.copy(loading = false, profileLoading = false, songs = songs, moreSongs = false,
+                            error = if (songs.isEmpty()) result.message else "投稿列表暂时不可用，仅显示已找到的作品") }
+                    }
+                }
+            }
+            return
+        }
         if (qishui) {
             loadQishuiPage(epoch)
             return
@@ -221,7 +280,9 @@ class ArtistViewModel(
         state.update { it.copy(songsLoading = true, songsError = null) }
         tasks["songs"] = viewModelScope.launch {
             when (val result = appResult {
-                if (qishui) container.qishui.artistSongs(artistKey, before.songOffset).let { it.songs to it.hasMore }
+                if (biliId != null) container.bilibili.creatorPage(biliId, before.songOffset + 1,
+                    container.biliSession.revision.value, biliCreator).let { it.songs to it.more }
+                else if (qishui) container.qishui.artistSongs(artistKey, before.songOffset).let { it.songs to it.hasMore }
                 else {
                     val artist = if (kugou) mapKugouArtist(container.kugou.artist(artistKey, before.songOffset))
                         else container.libraryRepository.artist(id, before.songOffset)
@@ -231,7 +292,7 @@ class ArtistViewModel(
                 is AppResult.Success -> if (epoch == generation) state.update {
                     val (page, hasMore) = result.value
                     val songs = (before.songs + page).distinctBy(::songKey)
-                    it.copy(songs = songs, songOffset = before.songOffset + page.size, songsLoading = false,
+                    it.copy(songs = songs, songOffset = before.songOffset + if (biliId != null) 1 else page.size, songsLoading = false,
                         moreSongs = hasMore && page.isNotEmpty() && songs.size > before.songs.size)
                 }
                 is AppResult.Failure -> if (epoch == generation) state.update { it.copy(songsLoading = false, songsError = failureMessage(result)) }

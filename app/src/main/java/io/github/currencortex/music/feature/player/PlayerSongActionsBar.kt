@@ -12,7 +12,8 @@ import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
 
 @Composable internal fun PlayerSongActionsBar(vm: PlayerViewModel, onComments: () -> Unit, onQueue: () -> Unit,
-    onSleep: () -> Unit, onLike: (() -> Unit)?, onEffects: (() -> Unit)? = null, onOptions: (() -> Unit)? = null) {
+    onSleep: () -> Unit, onLike: (() -> Unit)?, onEffects: (() -> Unit)? = null, onOptions: (() -> Unit)? = null,
+    onBiliLogin: () -> Unit) {
     val queue by vm.queue.collectAsStateWithLifecycle()
     val actions by vm.actions.collectAsStateWithLifecycle()
     val likePreview by vm.likePreview.collectAsStateWithLifecycle()
@@ -24,15 +25,26 @@ import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
     val qqMusic = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC
     val kugou = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU
     val qishui = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
+    val bili = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI
     val netease = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE
-    val current = actions.takeIf { it.songId == if (navidrome || qqMusic || kugou || qishui) queue.current?.id else id }
+    val current = actions.takeIf { it.songId == if (navidrome || qqMusic || kugou || qishui || bili) queue.current?.id else id }
     PlayerFunctionBar(actionCount = 5, transportAligned = onOptions != null) {
         // Match transport: fixed 48dp end buttons, three equally weighted middle slots.
         val middleSlot = if (onOptions != null) Modifier.weight(1f) else Modifier
         val liked = likePreview?.takeIf { it.song.id == queue.current?.id && it.song.musicSource == queue.current?.musicSource &&
             it.song.privateIdentity == queue.current?.privateIdentity }?.liked
             ?: if (platformLikes || navidrome || qqMusic || kugou || qishui || netease) current?.liked == true else statuses[queue.current?.id]?.liked == true
-        PlayerIconButton(PlayerIcon.LIKE, if (liked) "取消喜欢" else "喜欢", vm::togglePrimaryLike,
+        if (bili) {
+            val revision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
+            val states by vm.container.bilibili.states.collectAsStateWithLifecycle()
+            val video = states[queue.current?.id]?.takeIf { it.revision == revision }
+            val selected = video?.liked == true
+            PlayerIconButton(PlayerIcon.LIKE, if (selected) "取消点赞" else "点赞",
+                { if (vm.container.biliSession.loggedIn) vm.togglePrimaryLike() else onBiliLogin() },
+                Modifier.testTag("player_like"), selected = selected, count = current?.likeCount,
+                countLabel = current?.likeCountLabel, showCount = true, enabled = !actions.liking,
+                onLongClick = onLike, onLongClickLabel = "收藏到歌单")
+        } else PlayerIconButton(PlayerIcon.LIKE, if (liked) "取消喜欢" else "喜欢", vm::togglePrimaryLike,
             Modifier.testTag("player_like"), selected = liked, count = current?.likeCount,
             countLabel = current?.likeCountLabel,
             showCount = true, enabled = queue.current?.video == false && queue.current?.musicSource != io.github.currencortex.music.data.song.MusicSource.LOCAL &&
@@ -40,9 +52,8 @@ import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
                     current?.liked != null), onLongClick = onLike)
         Box(middleSlot, contentAlignment = Alignment.Center) {
             PlayerIconButton(PlayerIcon.COMMENT, "评论区", onComments, Modifier.testTag("player_comments"),
-                count = current?.commentCount, showCount = true, enabled = id != null || qqMusic || kugou || qishui)
+                count = current?.commentCount, showCount = true, enabled = id != null || qqMusic || kugou || qishui || bili)
         }
-        // Lit while a timer is running, so an armed timer is visible without opening the sheet.
         Box(middleSlot, contentAlignment = Alignment.Center) {
             PlayerIconButton(PlayerIcon.ALARM, "定时关闭${if (sleep.enabled) "，正在计时" else ""}", onSleep,
                 Modifier.testTag("player_sleep_timer"), selected = sleep.enabled)

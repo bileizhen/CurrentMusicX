@@ -79,7 +79,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
 @Composable internal fun SearchResultSongRow(song: Song, query: String, active: Boolean, onPlay: () -> Unit,
     onNext: (Rect) -> Unit, onQueue: () -> Unit, lyric: SearchLyricContext? = null,
     quickActions: (@Composable (playNext: () -> Unit) -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null,
-    compactActions: Boolean = false, retryLyric: () -> Unit = {}) {
+    compactActions: Boolean = false, onCreator: (() -> Unit)? = null, retryLyric: () -> Unit = {}) {
     val colors = COUITheme.colorScheme
     val request = LocalRoomSongRequest.current
     val pending = request?.pending?.invoke(song.id) == true
@@ -115,7 +115,8 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                         modifier = Modifier.background(colors.primary.copy(alpha = .08f)).padding(horizontal = 3.dp, vertical = 1.dp))
                     Text(searchMatchText(subtitle, query, colors.primary.copy(alpha = .8f)), fontSize = 12.sp,
                         color = colors.labelPrimary.copy(alpha = .5f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("search_result_subtitle_${song.id}"))
+                        modifier = Modifier.testTag("search_result_subtitle_${song.id}")
+                            .then(if (onCreator == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onCreator)))
                 }
             }
             val lyricBlock = @Composable {
@@ -202,6 +203,11 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val liking by vm.primaryLikeBusy.collectAsStateWithLifecycle()
     val liked = when {
+        song.musicSource == MusicSource.BILIBILI -> {
+            val states by vm.container.bilibili.states.collectAsStateWithLifecycle()
+            val revision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
+            states[song.id]?.takeIf { it.revision == revision }?.liked == true
+        }
         song.musicSource == MusicSource.QQ_MUSIC -> song.id in qqLikes
         song.musicSource == MusicSource.KUGOU -> song.id in kugouLikes
         song.musicSource == MusicSource.QISHUI -> song.id in qishuiLikes
@@ -217,7 +223,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         val qishuiStateUnknown = song.musicSource == MusicSource.QISHUI && qishuiAccount.hasAccountSession &&
             song.id !in qishuiKnownLikes
         val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU,
-            MusicSource.QISHUI, MusicSource.NETEASE) &&
+            MusicSource.QISHUI, MusicSource.BILIBILI, MusicSource.NETEASE) &&
             statuses[song.id]?.pending == true
         SearchResultIconAction(if (liked) Icons.Default.Favorite else MusicIcons.Heart,
             if (liked) "取消喜欢：${song.name}" else "喜欢：${song.name}",

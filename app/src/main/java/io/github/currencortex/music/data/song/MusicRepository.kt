@@ -18,6 +18,7 @@ class MusicRepository(private val api: ApiClient,
     private val qqMusic: io.github.currencortex.music.data.qqmusic.QqMusicRepository? = null,
     private val kugou: io.github.currencortex.music.data.kugou.KugouMusicRepository? = null,
     private val qishui: io.github.currencortex.music.data.qishui.QishuiMusicRepository? = null,
+    private val bilibili: io.github.currencortex.music.data.bilibili.BilibiliRepository? = null,
     private val serverAudioSources: ServerAudioSources = ServerAudioSources(api)) {
     val insights = SongInsightsRepository(api)
     suspend fun previewClip(song: Song, source: AudioSource? = null): SongPreviewClip {
@@ -36,6 +37,7 @@ class MusicRepository(private val api: ApiClient,
         MusicSource.QQ_MUSIC -> requireNotNull(qqMusic).detail(song)
         MusicSource.KUGOU -> requireNotNull(kugou).detail(song)
         MusicSource.QISHUI -> requireNotNull(qishui).detail(song)
+        MusicSource.BILIBILI -> requireNotNull(bilibili).detail(song)
         MusicSource.EMBY -> requireNotNull(emby).detail(song)
         MusicSource.LOCAL -> song
         MusicSource.NAVIDROME -> requireNotNull(navidrome).detail(song)
@@ -47,6 +49,11 @@ class MusicRepository(private val api: ApiClient,
         requireNotNull(qqMusic).lyrics(song)
     } else if (song.musicSource == MusicSource.QISHUI) appResult {
         requireNotNull(qishui).lyrics(song)
+    } else if (song.musicSource == MusicSource.BILIBILI) appResult {
+        val preferCjk = song.name.any { it in '\u3400'..'\u9fff' }
+        val lrc = requireNotNull(bilibili).lyrics(song, preferCjk).orEmpty()
+        if (lrc.isBlank()) io.github.currencortex.music.feature.lyrics.model.LyricsDocument()
+        else io.github.currencortex.music.feature.lyrics.parser.LyricsParser.lrc(lrc)
     } else if (song.musicSource == MusicSource.EMBY) appResult {
         io.github.currencortex.music.feature.lyrics.model.LyricsDocument(metadata = io.github.currencortex.music.feature.lyrics.model.LyricsMetadata(source = "Emby"))
     } else if (song.musicSource == MusicSource.NAVIDROME) appResult { requireNotNull(navidrome).lyrics(song) } else lyricsDocument(song.id)
@@ -67,6 +74,7 @@ class MusicRepository(private val api: ApiClient,
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
                 else requireNotNull(qishui).source(song, quality, refresh)
         }
+        if (song.musicSource == MusicSource.BILIBILI) return requireNotNull(bilibili).source(song)
         if (song.musicSource == MusicSource.NAVIDROME) return requireNotNull(navidrome).source(song, quality)
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
         if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,

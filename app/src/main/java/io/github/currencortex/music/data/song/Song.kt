@@ -25,7 +25,7 @@ import kotlinx.serialization.SerialName
 }
 @Serializable enum class MusicSource { NETEASE, QQ_MUSIC, KUGOU, QISHUI, APPLE_MUSIC, SPOTIFY, NAVIDROME, LOCAL, EMBY,
     /** Persisted by the removed external-service feature; filtered when restoring a saved queue. */
-    SERVICE }
+    SERVICE, BILIBILI }
 @Serializable data class QqMusicTrackRef(val mid: String, val songId: Long = 0, val albumMid: String = "",
     val singerMids: List<String> = emptyList(), val mediaMid: String = "", val mvVid: String = "")
 /** KuGou identifies a recording by file hash; the other hashes are the higher-quality files of the same song. */
@@ -42,7 +42,8 @@ import kotlinx.serialization.SerialName
     val trackPeak: Float? = null, val albumPeak: Float? = null)
 @Serializable data class SongExternalIds(val neteaseId: String? = null, val qqMusicId: String? = null,
     val kugouId: String? = null, val qishuiId: String? = null,
-    val appleMusicId: String? = null, val spotifyId: String? = null)
+    val appleMusicId: String? = null, val spotifyId: String? = null,
+    val bilibiliBvid: String? = null, val bilibiliCid: String? = null)
 @Serializable data class LyricContextDto(val t: Long? = null, val txt: String = "", val matched: Boolean = false)
 @Serializable data class SongDto(@SerialName("ncm_id") val id: Long, val name: String, val artists: String = "",
                                 val album: String = "", val pic: String = "", val duration: Long = 0, val mv: Long = 0,

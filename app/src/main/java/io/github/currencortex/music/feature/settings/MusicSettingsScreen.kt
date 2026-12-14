@@ -70,6 +70,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 MusicPlatform.KUGOU -> LxPlatform.KUGOU
                 MusicPlatform.NETEASE -> LxPlatform.NETEASE
                 MusicPlatform.QISHUI -> LxPlatform.QISHUI
+                MusicPlatform.BILIBILI -> LxPlatform.NETEASE
             }
             LxSourceSettings(vm, platform, onQualityProbe = { qualityProbeOpen = true; vm.openQualityProbe() })
         }

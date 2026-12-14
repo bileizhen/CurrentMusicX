@@ -8,6 +8,7 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.library.*
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.song.MusicSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.time.LocalDate
@@ -128,6 +129,11 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
         container.neteaseSessions.state.value.profile?.uid,
     ).joinToString("|")
     fun choosePlaylist(song: Song) {
+        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+            playlistLoad?.cancel()
+            selectedSong.value = song
+            return
+        }
         if (song.emby != null) { message.value = "Emby 歌单当前仅支持浏览"; return }
         if (busy.value) return
         selectedSong.value = song
@@ -266,6 +272,21 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun togglePrimaryLike(song: Song, undoable: Boolean = false, desiredLiked: Boolean? = null) {
+        if (song.musicSource == MusicSource.BILIBILI) {
+            if (primaryLikeBusy.value) return
+            val revision = container.biliSession.revision.value
+            primaryLikeBusy.value = true
+            viewModelScope.launch {
+                try {
+                    val result = appResult { container.bilibili.toggleLike(song, revision) }
+                    if (revision == container.biliSession.revision.value) message.value = when (result) {
+                        is AppResult.Success -> if (result.value) "已点赞" else "已取消点赞"
+                        is AppResult.Failure -> result.message
+                    }
+                } finally { primaryLikeBusy.value = false }
+            }
+            return
+        }
         if (primaryLikeBusy.value || song.video) return
         primaryLikeBusy.value = true
         likeUndoNotice?.let(container.errorNotices::clear); likeUndoNotice = null
@@ -413,7 +434,8 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
     fun refreshStatuses(songs: List<Song>) = viewModelScope.launch { appResult {
         val legacySongs = songs.filterNot { it.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.EMBY, io.github.currencortex.music.data.song.MusicSource.NAVIDROME,
             io.github.currencortex.music.data.song.MusicSource.LOCAL, io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
-            io.github.currencortex.music.data.song.MusicSource.KUGOU, io.github.currencortex.music.data.song.MusicSource.QISHUI) }
+            io.github.currencortex.music.data.song.MusicSource.KUGOU, io.github.currencortex.music.data.song.MusicSource.QISHUI,
+            io.github.currencortex.music.data.song.MusicSource.BILIBILI) }
         if (legacySongs.isEmpty()) return@appResult
         if (container.primaryLibrary.resolveLikeNetease()) container.neteaseSongActions.likedIds()
     } }
@@ -423,7 +445,7 @@ data class LibraryDetailState(val loading: Boolean = true, val title: String = "
     val songs: List<Song> = emptyList(), val playlist: Playlist? = null, val albums: List<Album> = emptyList(),
     val more: Boolean = false, val moreAlbums: Boolean = false, val mv: MvDto? = null, val error: String? = null,
     val loaded: Boolean = false, val refreshing: Boolean = false, val refreshError: String? = null,
-    val qishuiNextOffset: Int = 0)
+    val qishuiNextOffset: Int = 0, val biliPage: Int = 0)
 
 class LibraryDetailViewModel(val container: AppContainer, val route: String) : ViewModel() {
     /** Explicit play intent: warm the shared URL/initial-byte cache without touching transport. */
@@ -470,12 +492,13 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         kind in setOf("playlist", "artist", "scene", "search") ||
             route in setOf("qishui/explore", "qishui/foryou", "qishui/likes", "qishui/recent")
         )
+    private val biliNative = route.startsWith("bili/")
     private val qishuiLikedSongs = route == "qishui/likes"
     val remotePlaylistId = java.net.URLDecoder.decode(route.substringAfterLast('/'), "UTF-8")
     fun editable(playlist: Playlist?, accountId: Long) = playlist?.let {
         if (it.source == "kugou") it.nativeOwned && !it.nativeLiked && container.kugou.state.value.loggedIn else
         if (it.source == "qqmusic") it.nativeOwned && !it.nativeLiked && container.qqMusic.state.value.loggedIn else
-        if (it.source == "qishui") false else
+        if (it.source in setOf("qishui", "bilibili")) false else
         if (it.source == "netease") it.nativeOwned && !it.nativeLiked &&
             container.bindingRepository.state.value?.let { binding ->
                 binding.bound && !binding.stale && it.ownerId == binding.profile?.uid
@@ -485,7 +508,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     fun removable(playlist: Playlist?, accountId: Long) = playlist?.let {
         if (it.source == "kugou") !it.nativeLiked && container.kugou.state.value.loggedIn && (it.nativeOwned || it.nativeSubscribed) else
         if (it.source == "qqmusic") it.nativeOwned && !it.nativeLiked && container.qqMusic.state.value.loggedIn else
-        if (it.source == "qishui") false else
+        if (it.source in setOf("qishui", "bilibili")) false else
         if (it.source == "netease") !it.nativeLiked &&
             container.bindingRepository.state.value?.let { binding ->
                 val uid = binding.profile?.uid ?: 0L
@@ -507,7 +530,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     suspend fun subscribe() {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
         if (!subscribable(playlist)) throw ApiException(ErrorKind.Forbidden)
-        if (playlist.source == "qishui") throw ApiException(ErrorKind.Forbidden)
+        if (playlist.source in setOf("qishui", "bilibili")) throw ApiException(ErrorKind.Forbidden)
         if (playlist.source == "kugou") container.kugou.subscribePlaylist(playlist)
         else if (playlist.source == "qqmusic") container.qqMusic.subscribePlaylist(playlist.remoteId, true)
         else container.neteaseLibrary.subscribe(playlist.id)
@@ -519,7 +542,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     }
     suspend fun rename(name: String) {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
-        if (playlist.source == "qishui") throw ApiException(ErrorKind.Forbidden)
+        if (playlist.source in setOf("qishui", "bilibili")) throw ApiException(ErrorKind.Forbidden)
         if (playlist.source == "kugou") {
             val listId = playlist.remoteId.toIntOrNull() ?: throw ApiException(ErrorKind.NotFound)
             container.kugou.renamePlaylist(listId, name)
@@ -530,7 +553,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     }
     suspend fun delete() {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
-        if (playlist.source == "qishui") throw ApiException(ErrorKind.Forbidden)
+        if (playlist.source in setOf("qishui", "bilibili")) throw ApiException(ErrorKind.Forbidden)
         if (playlist.source == "kugou") {
             if (playlist.nativeOwned) {
                 val listId = playlist.remoteId.toIntOrNull() ?: playlist.id.toInt()
@@ -565,12 +588,14 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     private val recentStore = when (route) {
         "qq/recently-played" -> container.qqRecent
         "kugou/recent" -> container.kugouRecent
+        "bili/recent" -> container.biliRecent
         "qishui/recent" -> container.qishuiRecent
         else -> null
     }
     private fun recentOwner() = when (route) {
         "qq/recently-played" -> container.qqMusic.state.value.uin
         "kugou/recent" -> container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty()
+        "bili/recent" -> container.biliSession.profile?.mid?.toString().orEmpty()
         "qishui/recent" -> container.qishui.state.value.effectiveUserId
         else -> ""
     }
@@ -579,7 +604,17 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     init {
         // LocalMusicScreen owns MediaStore scanning/permission state and uses the same
         // playlist renderer. Cloud account/library revisions must not trigger a lookup.
-        if (kind != "local" && !qishuiLikedSongs) viewModelScope.launch {
+        if (biliNative) viewModelScope.launch {
+            container.sessionRestored.await()
+            combine(container.biliSession.revision, container.bilibili.changes) { revision, changes ->
+                revision to if (kind == "folder") changes else 0L
+            }.distinctUntilChanged().collect {
+                task?.cancel()
+                state.value = LibraryDetailState()
+                recentFeed.reset()
+                reload()
+            }
+        } else if (kind != "local" && !qishuiLikedSongs) viewModelScope.launch {
             container.sessionRestored.await()
             var identity: List<Any?>? = null
             combine(container.accountRepository.state.map { it.account?.id }.distinctUntilChanged(),
@@ -655,6 +690,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         if (force && task?.isActive == true && (!qishuiLikedSongs || qishuiLikesRefreshingFromServer)) return
         task?.cancel()
         qishuiLikesRefreshingFromServer = qishuiLikedSongs && force
+        val biliRevision = container.biliSession.revision.value
         val expectedQqIdentity = if (qqNative) container.qqMusic.audioIdentity else null
         val expectedKugouIdentity = if (kugouNative) container.kugou.audioIdentity else null
         val expectedQishuiIdentity = if (qishuiNative) container.qishui.audioIdentity else null
@@ -668,6 +704,30 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         task = viewModelScope.launch {
             when (val result = appResult {
                 when (kind) {
+                    in setOf("daily", "chart", "new") if biliNative -> {
+                        val songs = container.bilibili.homeSection(route, biliRevision, force)
+                        val title = when (kind) {
+                            "chart" -> "音乐热榜"
+                            "new" -> "音乐区上新"
+                            else -> "每日推荐"
+                        }
+                        previous.copy(title = title, cover = songs.firstOrNull()?.cover.orEmpty(), songs = songs)
+                    }
+                    in setOf("folder", "season", "later") if biliNative -> {
+                        val number = if (more) previous.biliPage + 1 else 1
+                        val page = container.bilibili.library(route, number, biliRevision)
+                        val tracks = if (more) (previous.songs + page.songs).distinctBy(Song::id) else page.songs
+                        val name = page.title.ifBlank { when (kind) {
+                            "later" -> "稍后再看"
+                            "season" -> "收藏的合集"
+                            else -> "收藏夹"
+                        } }
+                        val cover = page.cover.ifBlank { tracks.firstOrNull()?.cover.orEmpty() }
+                        val playlist = if (kind == "later") null else Playlist(id, name, page.description,
+                            cover, "bilibili", 0L, maxOf(page.total, tracks.size), tracks, remoteId = route)
+                        previous.copy(title = name, description = page.description, cover = cover, songs = tracks,
+                            more = page.hasMore, playlist = playlist, biliPage = number)
+                    }
                     "daily" if qqDaily -> {
                         val songs = container.qqMusic.daily().songs
                         previous.copy(title = if (container.qqMusic.state.value.loggedIn) "每日推荐" else "新歌推荐",
@@ -751,6 +811,8 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                                     container.qqMusic.recentlyPlayed()
                                 route == "kugou/recent" && container.kugou.state.value.loggedIn ->
                                     container.kugou.recentlyPlayed()
+                                route == "bili/recent" && container.biliSession.loggedIn ->
+                                    container.bilibili.library("bili/history", 1, biliRevision).songs
                                 route == "qishui/recent" && container.qishui.state.value.hasAccountSession ->
                                     container.qishui.recent(limit = 100).songs
                                 else -> emptyList()
@@ -764,6 +826,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                         completedRemoteRecent = remote
                         val description = when (route) {
                             "kugou/recent" -> "最近播放过的酷狗歌曲"
+                            "bili/recent" -> "哔哩哔哩最近听过的歌曲"
                             "qishui/recent" -> "汽水音乐最近听过的歌曲"
                             else -> "按最近播放时间排序的 QQ 音乐"
                         }
@@ -936,6 +999,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 is AppResult.Success -> {
                     val merged = withContext(Dispatchers.Default) { previous.mergeFetched(result.value) }
                     ensureActive()
+                    if (biliNative && biliRevision != container.biliSession.revision.value) return@launch
                     if (expectedQqIdentity != null && expectedQqIdentity != container.qqMusic.audioIdentity) return@launch
                     if (expectedKugouIdentity != null && expectedKugouIdentity != container.kugou.audioIdentity) return@launch
                     if (expectedQishuiIdentity != null && expectedQishuiIdentity != container.qishui.audioIdentity) return@launch
@@ -954,10 +1018,11 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 }
                 is AppResult.Failure -> {
                     ensureActive()
+                    if (biliNative && biliRevision != container.biliSession.revision.value) return@launch
                     if (expectedQqIdentity != null && expectedQqIdentity != container.qqMusic.audioIdentity) return@launch
                     if (expectedKugouIdentity != null && expectedKugouIdentity != container.kugou.audioIdentity) return@launch
                     if (expectedQishuiIdentity != null && expectedQishuiIdentity != container.qishui.audioIdentity) return@launch
-                    val errMsg = if (kugouNative || qishuiLikedSongs) result.message else result.kind.message
+                    val errMsg = if (biliNative || kugouNative || qishuiLikedSongs) result.message else result.kind.message
                     state.update { it.copy(loading = false, refreshing = false,
                         error = errMsg.takeUnless { previous.loaded },
                         refreshError = errMsg.takeIf { previous.loaded }) }

@@ -8,6 +8,7 @@
     <string name="music_account_qq">QQ 音乐</string>
     <string name="music_account_kugou">酷狗</string>
     <string name="music_account_qishui">汽水</string>
+    <string name="music_account_bilibili">B 站</string>
     <string name="music_account_cancel">取消</string>
     <string name="music_account_relogin">重新登录</string>
     <string name="music_account_logout">退出登录</string>

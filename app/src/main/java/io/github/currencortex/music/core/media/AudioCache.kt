@@ -39,6 +39,7 @@ interface AudioCacheStore {
 class AudioCache(context: Context, directory: File,
     client: OkHttpClient = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS).build(),
     initialMaxBytes: Long = DEFAULT_MAX_BYTES, initialCapacityReady: Boolean = true,
+    requestHeaders: (okhttp3.HttpUrl) -> Map<String, String> = { emptyMap() },
     cencKeyProvider: (String) -> ByteArray? = { null }) : java.io.Closeable, AudioCacheStore {
     init { require(initialMaxBytes > 0) { "Audio cache capacity must be positive" } }
     // This is reclaimable playback cache, never the user's explicit downloads directory.
@@ -47,7 +48,15 @@ class AudioCache(context: Context, directory: File,
     private val evictor = DynamicLruCacheEvictor(initialMaxBytes) { evicted.set(true) }
     private val cacheDelegate = lazy { SimpleCache(directory, evictor, StandaloneDatabaseProvider(context.applicationContext)) }
     private val cache get() = cacheDelegate.value
-    private val networkUpstream = OkHttpDataSource.Factory(client)
+    private val mediaClient = client.newBuilder().addNetworkInterceptor { chain ->
+        val request = chain.request()
+        val additions = requestHeaders(request.url)
+        val prepared = if (additions.isEmpty()) request else request.newBuilder().apply {
+            additions.forEach { (name, value) -> header(name, value) }
+        }.build()
+        chain.proceed(prepared)
+    }.build()
+    private val networkUpstream = OkHttpDataSource.Factory(mediaClient)
     private val upstream: DataSource.Factory = QishuiCencDataSource.Factory(networkUpstream, cencKeyProvider)
     private val appContext = context.applicationContext
     private val localAware = DefaultDataSource.Factory(context.applicationContext, upstream)

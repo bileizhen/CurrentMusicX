@@ -51,6 +51,7 @@ import kotlin.math.roundToInt
         MusicPlatform.QQ_MUSIC -> MusicSource.QQ_MUSIC
         MusicPlatform.KUGOU -> MusicSource.KUGOU
         MusicPlatform.QISHUI -> MusicSource.QISHUI
+        MusicPlatform.BILIBILI -> MusicSource.BILIBILI
         MusicPlatform.NETEASE -> null
     }
     var mobileQualityOpen by rememberSaveable { mutableStateOf(false) }
@@ -60,7 +61,7 @@ import kotlin.math.roundToInt
     var seconds by remember(settings.crossfadeSeconds) { mutableFloatStateOf(settings.crossfadeSeconds.toFloat()) }
     val modes = mapOf(MusicTransitionMode.OFF to "关闭", MusicTransitionMode.SMART to "智能过渡", MusicTransitionMode.CROSSFADE to "淡入淡出")
     SettingsPage("播放", "playback_settings") {
-        item("quality") { SettingsSection("音质") {
+        if (qualitySource != MusicSource.BILIBILI) item("quality") { SettingsSection("音质") {
             Column {
                 MusicDestinationRow("移动网络播放", { mobileQualityOpen = true },
                     Modifier.testTag("mobile_playback_quality"),

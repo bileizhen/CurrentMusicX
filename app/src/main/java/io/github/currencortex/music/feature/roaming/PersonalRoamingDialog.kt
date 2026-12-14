@@ -58,8 +58,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val qqMusic = station === container.qqMusicPersonalRoaming
     val kugou = station === container.kugouPersonalRoaming
     val qishui = station === container.qishuiPersonalRoaming
-    val guessYouLike = qqMusic || kugou || qishui
-    val loggedIn = qishui || (account.loggedIn && !account.stale)
+    val bili = station === container.biliPersonalRoaming
+    val guessYouLike = qqMusic || kugou || qishui || bili
+    val loggedIn = qishui || bili || (account.loggedIn && !account.stale)
     val changed = !state.active || choice.key != state.choice.key
     val selectChoice: (io.github.currencortex.music.data.roaming.RoamingChoice) -> Unit = { selected ->
         if (!embedded) draftKey = selected.key
@@ -104,6 +105,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         MusicDialogButton(if (!loggedIn) when {
             qqMusic -> "登录 QQ 音乐"
             kugou -> "登录酷狗音乐"
+            bili -> "登录哔哩哔哩"
             qishui -> "登录汽水音乐"
             else -> "登录网易云"
         } else if (shortcutUnavailable && state.catalogLoading) "正在加载目标场景…"
@@ -147,7 +149,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     if (index < state.catalog.modes.lastIndex) SettingsDivider()
                 }
             }
-        Text(if (guessYouLike) "音乐风格与生活场景" else "场景模式", Modifier.padding(top = 8.dp, bottom = 4.dp),
+            if (state.catalog.scenes.isNotEmpty()) Text(if (guessYouLike) "音乐风格与生活场景" else "场景模式", Modifier.padding(top = 8.dp, bottom = 4.dp),
             fontSize = 13.sp, color = colors.labelSecondaryVariant)
             state.catalog.scenes.chunked(4).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {

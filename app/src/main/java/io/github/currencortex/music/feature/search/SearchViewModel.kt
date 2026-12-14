@@ -41,12 +41,14 @@ data class SearchUiState(val query: String = "", val submitted: String = "", val
 internal fun searchCategoriesFor(platform: MusicPlatform, roomSearch: Boolean = false): List<SearchCategory> =
     if (roomSearch) listOf(SearchCategory.SONG, SearchCategory.LYRIC)
     else if (platform == MusicPlatform.QISHUI) listOf(SearchCategory.SONG, SearchCategory.PLAYLIST)
+    else if (platform == MusicPlatform.BILIBILI) listOf(SearchCategory.SONG, SearchCategory.ARTIST)
     else if (platform != MusicPlatform.NETEASE)
         listOf(SearchCategory.SONG, SearchCategory.PLAYLIST, SearchCategory.ALBUM, SearchCategory.ARTIST)
     else SearchCategory.entries
 
 internal fun SearchCategory.labelFor(platform: MusicPlatform): String =
-    if (platform != MusicPlatform.NETEASE && this == SearchCategory.ARTIST) "歌手" else label
+    if (platform == MusicPlatform.BILIBILI && this == SearchCategory.ARTIST) "UP 主"
+    else if (platform != MusicPlatform.NETEASE && this == SearchCategory.ARTIST) "歌手" else label
 
 data class HotSearchWord(val text: String, val description: String = "", val displayText: String = text)
 data class SearchLandingState(val words: List<HotSearchWord> = emptyList(), val loading: Boolean = false, val loaded: Boolean = false, val error: String? = null)
@@ -54,7 +56,7 @@ data class SearchLandingState(val words: List<HotSearchWord> = emptyList(), val 
 data class SearchSuggestions(val query: String = "", val words: List<String> = emptyList(), val loading: Boolean = false)
 
 private data class SearchOwner(val server: String, val platform: MusicPlatform, val qqRevision: Long,
-    val kugouRevision: Long, val qishuiRevision: Long)
+    val kugouRevision: Long, val qishuiRevision: Long, val bilibiliRevision: Long)
 
 class SearchViewModel(private val container: AppContainer) : ViewModel() {
     val state = MutableStateFlow(SearchUiState())
@@ -64,6 +66,7 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
         container.qqMusic.state.value.revision,
         container.kugou.state.value.revision,
         container.qishui.state.value.revision,
+        container.biliSession.revision.value,
     )
     private val mutablePlatform = MutableStateFlow(activeOwner.platform)
     val platform: StateFlow<MusicPlatform> = mutablePlatform.asStateFlow()
@@ -91,8 +94,9 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
             container.qqMusic.state.map { it.revision }.distinctUntilChanged(),
             container.kugou.state.map { it.revision }.distinctUntilChanged(),
             container.qishui.state.map { it.revision }.distinctUntilChanged(),
-        ) { settings, qqRevision, kugouRevision, qishuiRevision ->
-            SearchOwner(settings.first, settings.second, qqRevision, kugouRevision, qishuiRevision)
+            container.biliSession.revision,
+        ) { settings, qqRevision, kugouRevision, qishuiRevision, bilibiliRevision ->
+            SearchOwner(settings.first, settings.second, qqRevision, kugouRevision, qishuiRevision, bilibiliRevision)
         }.distinctUntilChanged().collect { owner ->
             val previous = previousOwner
             previousOwner = owner
@@ -107,8 +111,10 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
             val kugouRevisionChanged = previous.kugouRevision != owner.kugouRevision
             val qishuiRevisionChanged = !neteaseRoomMode && owner.platform == MusicPlatform.QISHUI &&
                 previous.qishuiRevision != owner.qishuiRevision
+            val bilibiliRevisionChanged = !neteaseRoomMode && owner.platform == MusicPlatform.BILIBILI &&
+                previous.bilibiliRevision != owner.bilibiliRevision
             if (!platformChanged && !serverChanged && !qqRevisionChanged && !kugouRevisionChanged &&
-                !qishuiRevisionChanged) { activeOwner = owner; return@collect }
+                !qishuiRevisionChanged && !bilibiliRevisionChanged) { activeOwner = owner; return@collect }
             cancelRequests()
             suggestionJob?.cancel(); suggestions.value = SearchSuggestions()
             landingJob?.cancel(); landing.value = SearchLandingState()
@@ -116,7 +122,8 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
             val resetCategory = platformChanged ||
                 (owner.platform == MusicPlatform.QQ_MUSIC && qqRevisionChanged) ||
                 (owner.platform == MusicPlatform.KUGOU && kugouRevisionChanged) ||
-                (owner.platform == MusicPlatform.QISHUI && qishuiRevisionChanged)
+                (owner.platform == MusicPlatform.QISHUI && qishuiRevisionChanged) ||
+                (owner.platform == MusicPlatform.BILIBILI && bilibiliRevisionChanged)
             state.value = SearchUiState(query = state.value.query,
                 category = if (resetCategory) SearchCategory.SONG else state.value.category)
             // Publish the new owner only after stale work and results have been cleared. The
@@ -128,7 +135,11 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
     } }
     private fun currentPlatform() = if (neteaseRoomMode) MusicPlatform.NETEASE else activeOwner.platform
     private fun currentOwner() = activeOwner.let {
-        if (currentPlatform() == MusicPlatform.QISHUI) it else it.copy(qishuiRevision = 0L)
+        when (currentPlatform()) {
+            MusicPlatform.QISHUI -> it.copy(bilibiliRevision = 0L)
+            MusicPlatform.BILIBILI -> it.copy(qishuiRevision = 0L)
+            else -> it.copy(qishuiRevision = 0L, bilibiliRevision = 0L)
+        }
     }
     fun setNeteaseRoomMode(enabled: Boolean) {
         if (neteaseRoomMode == enabled) return
@@ -170,10 +181,19 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
                 appResult { container.qqMusic.suggestions(query).distinct().take(8) }
             else if (platform == MusicPlatform.QISHUI)
                 appResult { emptyList<String>() }
+            else if (platform == MusicPlatform.BILIBILI)
+                appResult { container.bilibili.suggestions(query) }
             else container.musicRepository.searchSuggestions(query)
             ensureActive()
             if (state.value.query.trim() == query && expectedOwner == currentOwner() && platform == currentPlatform())
-                suggestions.value = SearchSuggestions(query, (result as? AppResult.Success)?.value.orEmpty())
+                suggestions.value = SearchSuggestions(query, (result as? AppResult.Success)?.value.orEmpty().ifEmpty {
+                    if (platform != MusicPlatform.BILIBILI) emptyList() else {
+                        val owner = container.biliSession.profile?.mid?.toString().orEmpty()
+                        val recent = container.biliRecent.cachedSongs(owner).flatMap { listOf(it.name, it.artists.removeSuffix(" · 哔哩哔哩")) }
+                        (recent.filter { it.contains(query, ignoreCase = true) } +
+                            listOf("$query 现场", "$query MV", "$query 翻唱")).distinct().take(8)
+                    }
+                })
         }
     }
     fun loadCharts(retry: Boolean = false) {
@@ -230,6 +250,8 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
                 container.kugou.hotSearch().map { HotSearchWord(it) }
             } else if (platform == MusicPlatform.QQ_MUSIC) appResult {
                 container.qqMusic.hotSearch().distinct().map { HotSearchWord(it) }
+            } else if (platform == MusicPlatform.BILIBILI) appResult {
+                emptyList<HotSearchWord>()
             } else if (platform == MusicPlatform.QISHUI) appResult {
                 emptyList<HotSearchWord>()
             } else appResult {
@@ -310,6 +332,19 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
                 entries = result.value.entries.map { entry ->
                     CatalogEntry(0L, entry.name, entry.cover, entry.subtitle, entry.id)
                 },
+                total = result.value.total,
+                nextOffset = offset + 30,
+                more = result.value.hasMore,
+            ))
+            is AppResult.Failure -> result
+        } else if (platform == MusicPlatform.BILIBILI && category == SearchCategory.ARTIST) appResult {
+            val page = container.bilibili.searchCreators(query, offset)
+            SearchCategoryPage(entries = page.entries, total = page.total, more = page.more, nextOffset = offset + 20)
+        } else if (platform == MusicPlatform.BILIBILI) when (val result = appResult {
+            container.bilibili.search(query, offset)
+        }) {
+            is AppResult.Success -> AppResult.Success(SearchCategoryPage(
+                songs = result.value.songs,
                 total = result.value.total,
                 nextOffset = offset + 30,
                 more = result.value.hasMore,

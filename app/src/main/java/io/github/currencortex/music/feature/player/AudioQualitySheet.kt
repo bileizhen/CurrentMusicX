@@ -96,6 +96,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         modifier = Modifier.testTag("audio_quality_sheet"),
         onDismissRequest = { visible = false },
         onDismissFinished = { dismiss(); afterDismiss?.invoke() }) {
+        if (song?.musicSource == MusicSource.BILIBILI) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("视频音轨", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                sourceSummary?.let { Text(it, fontSize = 13.sp) }
+                audioInfo?.let { Text("实际播放 · ${it.summary}", Modifier.testTag("actual_audio_source"), fontSize = 13.sp) }
+            }
+            return@MusicBottomSheet
+        }
         AudioQualityChoices(selected, { quality ->
             if (visible) {
                 if (quality != selected) onSelect(quality)
