@@ -211,7 +211,7 @@ internal object KugouEngineLibraries {
         try {
             bassHandle = EffectInstanceCreator.createEffectInstance0(1, null)
             check(bassHandle != 0L) { "libeffect0 原生实例创建失败" }
-            v4aHandle = EffectInstanceCreator.createEffectInstance_viper4android(0, null)
+            v4aHandle = EffectInstanceCreator.createEffectInstance_viper4android(17, null)
             check(v4aHandle != 0L) { "libviper4android 原生实例创建失败" }
             val bass = bassHandle
             val v4a = v4aHandle
