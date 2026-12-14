@@ -180,7 +180,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             var result = KugouEffectsInstallState()
             try {
                 action()
-                if (removing) result = KugouEffectsInstallState(message = "酷狗音效包已移除")
+                result = when {
+                    removing -> KugouEffectsInstallState(message = "酷狗音效包已移除")
+                    KugouEngineLibraries.hasPendingUpdate(originalEngineContext) ->
+                        KugouEffectsInstallState(message = "新版本引擎已暂存，重启应用后生效")
+                    else -> KugouEffectsInstallState()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -252,7 +257,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             var result = NeteaseEffectsInstallState()
             try {
                 action()
-                if (removing) result = NeteaseEffectsInstallState(message = "网易云音效包已移除")
+                result = when {
+                    removing -> NeteaseEffectsInstallState(message = "网易云音效包已移除")
+                    NeteaseEngineLibraries.hasPendingUpdate(originalEngineContext) ->
+                        NeteaseEffectsInstallState(message = "新版本引擎已暂存，重启应用后生效")
+                    else -> NeteaseEffectsInstallState()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
