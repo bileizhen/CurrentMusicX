@@ -267,7 +267,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val accountVault = EncryptedAccountVault.create(context, storageSuffix, settingsStore, appScope)
     val accountRepository = AccountRepository(SecureTokenStore(context, storageSuffix), appScope, accountVault)
     val audioSettings = io.github.currencortex.music.data.settings.AudioSourceSettings(settingsStore,
-        SecureTokenStore(context, ".leiz$storageSuffix"), appScope, ::serverAudioSourceOwner)
+        appScope, ::serverAudioSourceOwner)
     val lxSources = io.github.currencortex.music.data.lx.LxSourceStore(context,
         SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope,
         onLibraryReadFailure = { kind -> logger.warn("LX", "Source library read failed: $kind") })
@@ -376,6 +376,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val musicRepository = MusicRepository(apiClient, audioSettings::access, navidrome = navidrome,
         lx = lxSources, emby = emby, qqMusic = qqMusic, kugou = kugou, qishui = qishui,
         serverAudioSources = serverAudioSources)
+    internal val audioQualityProbe by lazy {
+        io.github.currencortex.music.data.song.AudioQualityProbeRunner(
+            io.github.currencortex.music.data.song.AppAudioQualityProbeExecutor(this),
+        )
+    }
     val dynamicCovers = io.github.currencortex.music.data.song.DynamicCoverRepository(
         api = apiClient,
         qqMusic = qqMusic,

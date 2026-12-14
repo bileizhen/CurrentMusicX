@@ -63,7 +63,7 @@ class AutoSkipPolicy(private val enabled: () -> Boolean) {
          */
         private val SHARED_FAILURES = setOf(ErrorKind.Network, ErrorKind.Timeout, ErrorKind.Server,
             ErrorKind.Unauthorized, ErrorKind.RateLimited, ErrorKind.NeteaseRateLimited,
-            ErrorKind.AudioKeyRequired, ErrorKind.AudioKeyRejected, ErrorKind.AudioSourceChanged,
+            ErrorKind.AudioSourceChanged,
             ErrorKind.CurrentMusicAccountRequired, ErrorKind.NeteaseBindingRequired, ErrorKind.NeteaseSessionChanged)
 
         /** Only the content of this track is at fault: its address, container or encoding. */
