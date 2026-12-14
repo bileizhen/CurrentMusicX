@@ -19,7 +19,28 @@ import java.io.ByteArrayInputStream
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
 
+internal class BiliMediaApi(
+    private val signedGet: (String, Map<String, String>, String) -> String? = BiliWbi::get,
+) {
+    private fun data(path: String, params: Map<String, String>, cookie: String): JsonObject? {
+        val body = signedGet(path, params, cookie) ?: return null
+        val response = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject
+        if (response["code"]?.jsonPrimitive?.content != "0") return null
+        return response["data"] as? JsonObject
+    }
+
+    fun view(bvid: String, cookie: String) =
+        data("/x/web-interface/wbi/view", mapOf("bvid" to bvid), cookie)
+
+    fun play(bvid: String, cid: String, cookie: String, fnval: String,
+        qn: Int = 80, platform: String = "pc") = data("/x/player/wbi/playurl", mapOf(
+            "bvid" to bvid, "cid" to cid, "fnval" to fnval, "fnver" to "0",
+            "fourk" to "1", "qn" to qn.toString(), "platform" to platform,
+        ), cookie)
+}
+
 object BiliPlayback {
+    private val media = BiliMediaApi()
     /** 最近一次字幕抓取的诊断信息（bvid / 语言 / 行数），显示在歌词管理里 */
     @Volatile var lastSubtitleInfo: String = ""
 
@@ -147,15 +168,11 @@ object BiliPlayback {
 
     /** UP 主 mid（视频详情里取） */
     fun uploaderMid(bvid: String, cookie: String = ""): Long = runCatching {
-        val body = BiliWbi.get("/x/web-interface/wbi/view", mapOf("bvid" to bvid), cookie) ?: return 0L
-        kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
-            ?.get("owner")?.jsonObject?.get("mid")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
+        media.view(bvid, cookie)?.get("owner")?.jsonObject?.get("mid")?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
     }.getOrDefault(0L)
 
     fun videoInfo(bvid: String, cookie: String = ""): VideoInfo? = runCatching {
-        val body = get("https://api.bilibili.com/x/web-interface/view?bvid=$bvid", cookie)
-        val data = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
-            ?: return null
+        val data = media.view(bvid, cookie) ?: return null
         val cid = data["cid"]?.jsonPrimitive?.content ?: return null
         val aid = data["aid"]?.jsonPrimitive?.content ?: return null
         val pages = data["pages"]?.jsonArray?.mapNotNull { el ->
@@ -186,16 +203,7 @@ object BiliPlayback {
 
     /** Real quality capabilities for this exact video/account instead of a hard-coded qn list. */
     fun qualityOptions(bvid: String, cid: String, cookie: String = ""): List<BiliQuality.Option> = runCatching {
-        val body = BiliWbi.get("/x/player/wbi/playurl", mapOf(
-            "bvid" to bvid,
-            "cid" to cid,
-            "qn" to BiliQuality.preferredQn.toString(),
-            "fnver" to "0",
-            "fnval" to "4048",
-            "fourk" to "1",
-        ), cookie) ?: return emptyList()
-        val data = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
-            ?: return emptyList()
+        val data = media.play(bvid, cid, cookie, "4048", BiliQuality.preferredQn) ?: return emptyList()
         BiliQuality.optionsFromPlayurl(data)
     }.getOrDefault(emptyList())
 
@@ -256,9 +264,7 @@ object BiliPlayback {
 
     /** html5 通道：返回 mp4（自带音轨），哔哩哔哩 对这条通道的签名在本机可用 */
     private fun html5Mp4(bvid: String, cid: String, cookie: String, qn: Int = 80): Pair<String, String>? = runCatching {
-        val body = get("https://api.bilibili.com/x/player/playurl?bvid=$bvid&cid=$cid&fnval=0&fnver=0&fourk=1&platform=html5&qn=$qn", cookie)
-        val data = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
-            ?: return null
+        val data = media.play(bvid, cid, cookie, "0", qn, "html5") ?: return null
         val url = data["durl"]?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.content
             ?: return null
         val q = data["quality"]?.jsonPrimitive?.content?.toIntOrNull()
@@ -266,43 +272,33 @@ object BiliPlayback {
     }.getOrNull()
 
     fun resolve(bvid: String, cid: String, cookie: String = ""): Resolved {
-        val candidates = mutableListOf<String>()
-        runCatching {
-            val dashBody = get("https://api.bilibili.com/x/player/playurl?fnval=16&fourk=1&bvid=$bvid&cid=$cid", cookie)
-            val dash = kotlinx.serialization.json.Json.parseToJsonElement(dashBody).jsonObject["data"]
-                ?.jsonObject?.get("dash")?.jsonObject
-            val audios = dash?.get("audio")?.jsonArray ?: return@runCatching
-            audios.forEach { el ->
-                val o = el.jsonObject
-                (o["baseUrl"] ?: o["base_url"])?.jsonPrimitive?.content?.let { candidates.add(it) }
-                o["backupUrl"]?.jsonArray?.forEach { b -> candidates.add(b.jsonPrimitive.content) }
+        return resolveAudio(bvid, cid, cookie, media, ::probe)
+    }
+
+    internal fun resolveAudio(bvid: String, cid: String, cookie: String, api: BiliMediaApi,
+        checkUrl: (String, String) -> Int): Resolved {
+        val checked = mutableSetOf<String>()
+        var denied = false
+        // Request each fallback only when the previous format has no readable URL.
+        for (format in listOf("16", "1", "0")) {
+            val data = runCatching {
+                api.play(bvid, cid, cookie, format, platform = if (format == "0") "html5" else "pc")
+            }.getOrNull() ?: continue
+            val tracks = if (format == "16") (data["dash"] as? JsonObject)?.get("audio") else data["durl"]
+            val candidates = (tracks as? JsonArray).orEmpty().filterIsInstance<JsonObject>().flatMap { track ->
+                val primary = track["baseUrl"] ?: track["base_url"] ?: track["url"]
+                val backups = (track["backupUrl"] ?: track["backup_url"]) as? JsonArray
+                listOfNotNull((primary as? JsonPrimitive)?.contentOrNull) +
+                    backups.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
             }
-        }
-        runCatching {
-            val durlBody = get("https://api.bilibili.com/x/player/playurl?fnval=1&fnver=0&fourk=1&bvid=$bvid&cid=$cid", cookie)
-            kotlinx.serialization.json.Json.parseToJsonElement(durlBody).jsonObject["data"]
-                ?.jsonObject?.get("durl")?.jsonArray?.forEach { el ->
-                    el.jsonObject["url"]?.jsonPrimitive?.content?.let { candidates.add(it) }
+            for (url in candidates.filter { it.isNotBlank() && checked.add(it) }.take(4)) {
+                when (checkUrl(url, cookie)) {
+                    in 200..299 -> return Resolved(url, needsLogin = false)
+                    401, 403 -> denied = true
                 }
-        }
-        if (candidates.isEmpty()) {
-            val mp4 = html5Mp4(bvid, cid, cookie)
-            if (mp4 != null && probe(mp4.first, cookie) in 200..299) {
-                return Resolved(mp4.first, needsLogin = false)
             }
-            return Resolved(null, needsLogin = false)
         }
-        // 逐个探测；第一能读的就用
-        for (url in candidates.distinct().take(4)) {
-            val code = probe(url, cookie)
-            if (code in 200..299) return Resolved(url, needsLogin = false)
-        }
-        // dash 全部被拒时走 html5 通道（实测 platform=html5 的签名可用）
-        val mp4 = html5Mp4(bvid, cid, cookie)
-        if (mp4 != null && probe(mp4.first, cookie) in 200..299) {
-            return Resolved(mp4.first, needsLogin = false)
-        }
-        return Resolved(null, needsLogin = cookie.isBlank())
+        return Resolved(null, needsLogin = denied && cookie.isBlank())
     }
 
     fun playable(bvid: String, cid: String, cookie: String = ""): String? = resolve(bvid, cid, cookie).url
@@ -317,9 +313,7 @@ object BiliPlayback {
     )
 
     fun stats(bvid: String, cookie: String = ""): Stats? = runCatching {
-        val body = get("https://api.bilibili.com/x/web-interface/view?bvid=$bvid", cookie)
-        val st = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
-            ?.jsonObject?.get("stat")?.jsonObject ?: return null
+        val st = media.view(bvid, cookie)?.get("stat") as? JsonObject ?: return null
         fun n(k: String) = st[k]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L
         Stats(
             favorite = n("favorite"),
@@ -338,10 +332,9 @@ object BiliPlayback {
     fun videoSource(bvid: String, cid: String, cookie: String = "", lowQuality: Boolean = false): VideoSource? = runCatching {
         // 先要 dash 的真画面（清晰度高、一定有视频轨），失败再退 html5 的 mp4
         runCatching {
-            val body = get("https://api.bilibili.com/x/player/playurl?fnval=4048&fnver=0&fourk=1&bvid=$bvid&cid=$cid", cookie)
+            val data = media.play(bvid, cid, cookie, "4048")
             data class Track(val url: String, val id: Int, val band: Long, val codec: String)
-            val tracks = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
-                ?.jsonObject?.get("dash")?.jsonObject?.get("video")?.jsonArray?.mapNotNull { el ->
+            val tracks = data?.get("dash")?.jsonObject?.get("video")?.jsonArray?.mapNotNull { el ->
                     val o = el.jsonObject
                     val u = (o["baseUrl"] ?: o["base_url"])?.jsonPrimitive?.content ?: return@mapNotNull null
                     Track(u, o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
@@ -360,9 +353,8 @@ object BiliPlayback {
             if (probe(url, cookie) in 200..299) return@runCatching VideoSource(url, label)
         }
         runCatching {
-            val body = get("https://api.bilibili.com/x/player/playurl?fnval=4048&fnver=0&fourk=1&bvid=$bvid&cid=$cid", cookie)
-            val videos = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
-                ?.jsonObject?.get("dash")?.jsonObject?.get("video")?.jsonArray
+            val data = media.play(bvid, cid, cookie, "4048")
+            val videos = data?.get("dash")?.jsonObject?.get("video")?.jsonArray
             data class Track(val url: String, val id: Int, val band: Long, val codec: String)
             val tracks = videos?.mapNotNull { el ->
                 val o = el.jsonObject
@@ -386,9 +378,7 @@ object BiliPlayback {
             }
         }
         runCatching {
-            val body = get("https://api.bilibili.com/x/player/playurl?fnval=1&fnver=0&fourk=1&bvid=$bvid&cid=$cid", cookie)
-            val durl = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
-                ?.jsonObject?.get("durl")?.jsonArray?.firstOrNull()?.jsonObject
+            val durl = media.play(bvid, cid, cookie, "1")?.get("durl")?.jsonArray?.firstOrNull()?.jsonObject
             durl?.get("url")?.jsonPrimitive?.content?.let { VideoSource(it, "MP4") }
         }.getOrNull()
     }.getOrNull()
@@ -448,12 +438,8 @@ object BiliPlayback {
     /** wbi playurl: choose the DASH track at the user's permission-aware quality. */
     fun plan(bvid: String, cid: String, preferred: Int = 80, cookie: String = ""): Plan? {
         fun read(fnval: String): kotlinx.serialization.json.JsonObject? {
-            val body = BiliWbi.get("/x/player/wbi/playurl",
-                mapOf("bvid" to bvid, "cid" to cid, "qn" to preferred.toString(),
-                    "fnver" to "0", "fourk" to "1", "fnval" to fnval,
-                    "platform" to if (fnval == "1") "html5" else "pc"), cookie) ?: return null
             return runCatching {
-                kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]?.jsonObject
+                media.play(bvid, cid, cookie, fnval, preferred, if (fnval == "1") "html5" else "pc")
             }.getOrNull()
         }
 
