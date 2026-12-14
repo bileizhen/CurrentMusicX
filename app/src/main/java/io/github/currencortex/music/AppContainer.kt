@@ -376,6 +376,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val musicRepository = MusicRepository(apiClient, audioSettings::access, navidrome = navidrome,
         lx = lxSources, emby = emby, qqMusic = qqMusic, kugou = kugou, qishui = qishui,
         serverAudioSources = serverAudioSources)
+    internal val audioQualityProbe by lazy {
+        io.github.currencortex.music.data.song.AudioQualityProbeRunner(
+            io.github.currencortex.music.data.song.AppAudioQualityProbeExecutor(this),
+        )
+    }
     val dynamicCovers = io.github.currencortex.music.data.song.DynamicCoverRepository(
         api = apiClient,
         qqMusic = qqMusic,

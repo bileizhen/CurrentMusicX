@@ -10,9 +10,14 @@ import io.github.currencortex.music.data.auth.UserDto
 import io.github.currencortex.music.data.lx.LxPlatform
 import io.github.currencortex.music.data.settings.AudioProvider
 import io.github.currencortex.music.data.settings.MusicPlatform
+import io.github.currencortex.music.data.song.AudioQualityProbeReport
 import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.QualityProbeQuotaStatus
+import io.github.currencortex.music.data.song.QualityProbeTargetMode
 import io.github.currencortex.music.data.song.ServerAudioSource
 import io.github.currencortex.music.data.song.ServerAudioSourceOwner
+import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.song.eligibleProbeSong
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -20,6 +25,12 @@ data class NetworkSettingsState(val busy: Boolean = false, val message: String? 
 data class AudioCacheSettingsState(val busy: Boolean = false, val message: String? = null)
 internal data class ServerAudioCatalogState(val server: String, val busy: Boolean = false,
     val sources: List<ServerAudioSource> = emptyList(), val message: String? = null, val needsLogin: Boolean = false)
+internal data class AudioQualityProbeUiState(
+    val sourceLabel: String = "",
+    val targetMode: QualityProbeTargetMode = QualityProbeTargetMode.FIXED,
+    val report: AudioQualityProbeReport = AudioQualityProbeReport(),
+    val quota: QualityProbeQuotaStatus = QualityProbeQuotaStatus(),
+)
 
 class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() {
     val settings = container.musicSettings.state
@@ -34,6 +45,14 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     private var serverCatalogJob: Job? = null
     private var catalogOwner: ServerAudioSourceOwner? = null
     private var catalogRevision = -1L
+    internal val currentProbeSong: StateFlow<Song?> = container.playbackQueue.state
+        .map { eligibleProbeSong(it.current) }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), eligibleProbeSong(container.playbackQueue.state.value.current))
+    internal val qualityProbe = MutableStateFlow(AudioQualityProbeUiState())
+    private var qualityProbeJob: Job? = null
+    private var qualityProbeTickerJob: Job? = null
+    private var qualityProbeOpen = false
     val lxSources = container.lxSources.state
     internal val lxNeedsRecovery = container.lxSources.needsRecovery
     internal fun recoverLxLibrary() = audioEdit("recover LX library", "音源列表已恢复") { container.lxSources.recoverLibrary() }
@@ -136,6 +155,126 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         serverCatalogJob?.cancel()
         catalogOwner = null
         serverAudioCatalog.value = null
+    }
+
+    private fun activeSourceLabel(): String {
+        val current = audioProvider.value
+        return when (current.provider) {
+            AudioProvider.NETEASE -> AudioProvider.NETEASE.label
+            AudioProvider.LEIZ -> AudioProvider.LEIZ.label
+            AudioProvider.SERVER -> current.serverSource?.name?.let { "服务器音源 · $it" } ?: AudioProvider.SERVER.label
+            AudioProvider.LX -> lxSources.value.firstOrNull { it.id == current.lxSourceId }
+                ?.let { "落雪音源 · ${it.name}" } ?: AudioProvider.LX.label
+        }
+    }
+
+    internal fun openQualityProbe() {
+        qualityProbeOpen = true
+        val currentIdentity = audioProvider.value.identity
+        val currentSong = eligibleProbeSong(container.playbackQueue.state.value.current)
+        val quota = container.audioQualityProbe.quotaStatus()
+        qualityProbe.update { state ->
+            val resetReport = state.report.sourceIdentity.isNotEmpty() && state.report.sourceIdentity != currentIdentity
+            val nextMode = if (state.targetMode == QualityProbeTargetMode.CURRENT_SONG && currentSong == null) {
+                QualityProbeTargetMode.FIXED
+            } else {
+                state.targetMode
+            }
+            state.copy(
+                sourceLabel = activeSourceLabel(),
+                targetMode = nextMode,
+                report = if (resetReport) AudioQualityProbeReport() else state.report,
+                quota = quota,
+            )
+        }
+        startQualityProbeTickerIfNeeded()
+    }
+
+    internal fun selectQualityProbeMode(mode: QualityProbeTargetMode) {
+        if (qualityProbe.value.report.running) return
+        if (mode == QualityProbeTargetMode.CURRENT_SONG &&
+            eligibleProbeSong(container.playbackQueue.state.value.current) == null) return
+        qualityProbe.update { it.copy(targetMode = mode) }
+    }
+
+    internal fun startQualityProbe() {
+        if (qualityProbeJob?.isActive == true) return
+        val song = eligibleProbeSong(container.playbackQueue.state.value.current)
+        val mode = if (qualityProbe.value.targetMode == QualityProbeTargetMode.CURRENT_SONG && song == null) {
+            QualityProbeTargetMode.FIXED
+        } else {
+            qualityProbe.value.targetMode
+        }
+        val label = activeSourceLabel()
+        qualityProbe.update { it.copy(sourceLabel = label, targetMode = mode, quota = container.audioQualityProbe.quotaStatus()) }
+        qualityProbeJob = viewModelScope.launch {
+            try {
+                container.audioQualityProbe.run(mode, song) { updated ->
+                    qualityProbe.update { state ->
+                        state.copy(
+                            sourceLabel = updated.sourceLabel.ifBlank { label },
+                            report = updated,
+                            quota = container.audioQualityProbe.quotaStatus(),
+                        )
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                qualityProbe.update { state ->
+                    val current = state.report
+                    state.copy(
+                        report = if (current.running) current.copy(running = false, notice = "已停止检测") else current,
+                        quota = container.audioQualityProbe.quotaStatus(),
+                    )
+                }
+                throw cancelled
+            } finally {
+                qualityProbe.update { it.copy(quota = container.audioQualityProbe.quotaStatus()) }
+                startQualityProbeTickerIfNeeded()
+            }
+        }
+    }
+
+    internal fun stopQualityProbe() {
+        qualityProbeJob?.cancel()
+        qualityProbeJob = null
+        qualityProbe.update { state ->
+            val current = state.report
+            state.copy(
+                report = if (current.running) current.copy(running = false, notice = "已停止检测") else current,
+                quota = container.audioQualityProbe.quotaStatus(),
+            )
+        }
+        startQualityProbeTickerIfNeeded()
+    }
+
+    internal fun closeQualityProbe() {
+        qualityProbeOpen = false
+        qualityProbeJob?.cancel()
+        qualityProbeJob = null
+        qualityProbeTickerJob?.cancel()
+        qualityProbeTickerJob = null
+        qualityProbe.update { state ->
+            val current = state.report
+            state.copy(
+                report = if (current.running) current.copy(running = false) else current,
+                quota = container.audioQualityProbe.quotaStatus(),
+            )
+        }
+    }
+
+    private fun startQualityProbeTickerIfNeeded() {
+        qualityProbeTickerJob?.cancel()
+        if (!qualityProbeOpen) return
+        val currentQuota = container.audioQualityProbe.quotaStatus()
+        if (currentQuota.canStart) return
+        qualityProbeTickerJob = viewModelScope.launch {
+            while (qualityProbeOpen) {
+                val next = container.audioQualityProbe.quotaStatus()
+                qualityProbe.update { it.copy(quota = next) }
+                if (next.canStart) break
+                delay(1_000L)
+            }
+        }
     }
 
     internal fun importServerAudioSource(source: ServerAudioSource) {

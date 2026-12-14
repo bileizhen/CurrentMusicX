@@ -36,7 +36,16 @@ import io.github.suqi8.coui.kmp.basic.TextField
     var serverDialogOpen by rememberSaveable { mutableStateOf(false) }
     var customServerOpen by rememberSaveable { mutableStateOf(false) }
     var removeServerSource by remember { mutableStateOf(false) }
-    DisposableEffect(vm) { onDispose { vm.closeServerAudioCatalog() } }
+    var qualityProbeOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(qualityProbeOpen) {
+        if (qualityProbeOpen) vm.openQualityProbe()
+    }
+    DisposableEffect(vm) {
+        onDispose {
+            vm.closeServerAudioCatalog()
+            vm.closeQualityProbe()
+        }
+    }
     SettingsPage("音源与网络", "network_settings") {
         item("source") { SettingsSection("音乐音源") {
             val serverSource = provider.serverSource
@@ -71,6 +80,12 @@ import io.github.suqi8.coui.kmp.basic.TextField
                 SettingsPreference("移除已导入音源", serverSource.name, Modifier.testTag("server_audio_remove"),
                     enabled = !audioState.busy, onClick = { removeServerSource = true })
             }
+            if (provider.provider != AudioProvider.LX) {
+                SettingsDivider()
+                SettingsPreference("音质检测", "手动检测已接入平台标准至母带取链情况",
+                    Modifier.testTag("audio_quality_probe"), enabled = !audioState.busy,
+                    onClick = { qualityProbeOpen = true; vm.openQualityProbe() })
+            }
             if (provider.provider != AudioProvider.LX) audioState.message?.let { SettingsHint(it) }
         } }
         // A Qishui-capable script declares a `qishui` source; otherwise this card still manages the
@@ -82,7 +97,7 @@ import io.github.suqi8.coui.kmp.basic.TextField
                 MusicPlatform.NETEASE -> LxPlatform.NETEASE
                 MusicPlatform.QISHUI -> LxPlatform.QISHUI
             }
-            LxSourceSettings(vm, platform)
+            LxSourceSettings(vm, platform, onQualityProbe = { qualityProbeOpen = true; vm.openQualityProbe() })
         }
         item("lyrics") { SettingsSection("歌词来源") {
             SettingsOptionsRow("默认来源", when (settings.lyricsSource) {
@@ -128,6 +143,14 @@ import io.github.suqi8.coui.kmp.basic.TextField
         vm.closeServerAudioCatalog()
         onLogin()
     }
+    AudioQualityProbeDialog(
+        show = qualityProbeOpen,
+        vm = vm,
+        onDismiss = {
+            qualityProbeOpen = false
+            vm.closeQualityProbe()
+        },
+    )
     val dismissRemoveSource = { removeServerSource = false }
     SettingsDialog(
         show = removeServerSource,
