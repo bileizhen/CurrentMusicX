@@ -59,11 +59,20 @@ internal fun musicAccounts(container: AppContainer): List<MusicAccount> {
     val kugou by container.kugou.state.collectAsStateWithLifecycle()
     val qishui by container.qishui.state.collectAsStateWithLifecycle()
     fun status(loggedIn: Boolean) = if (loggedIn) AccountStatus.SignedIn else AccountStatus.SignedOut
+    val qishuiStatus = when {
+        qishui.authorizationError != null || qishui.mobileAuthorizationError != null -> AccountStatus.Expired
+        qishui.loggedIn || qishui.mobileLoggedIn -> AccountStatus.SignedIn
+        else -> AccountStatus.SignedOut
+    }
     return listOf(
         neteaseAccount(netease, binding, account.account != null),
         MusicAccount(MusicPlatform.QQ_MUSIC, status(qq.loggedIn), qq.nickname, qq.avatar),
         MusicAccount(MusicPlatform.KUGOU, status(kugou.loggedIn), kugou.nickname, kugou.avatar),
-        MusicAccount(MusicPlatform.QISHUI, if (qishui.authorizationError != null) AccountStatus.Expired
-            else status(qishui.loggedIn), qishui.nickname, qishui.avatar),
+        MusicAccount(
+            MusicPlatform.QISHUI,
+            qishuiStatus,
+            qishui.nickname.ifBlank { qishui.mobileNickname },
+            qishui.avatar.ifBlank { qishui.mobileAvatar },
+        ),
     )
 }

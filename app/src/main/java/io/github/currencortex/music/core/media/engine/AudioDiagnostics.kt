@@ -43,6 +43,10 @@ data class AudioDiagnosticsSnapshot(
     val bitPerfect: BitPerfectEvidence = BitPerfectEvidence.INACTIVE,
     val fallbackReason: String? = null,
     val playing: Boolean = false,
+    val decoderName: String? = null,
+    val hardwareDecoder: Boolean? = null,
+    val inputMimeType: String? = null,
+    val inputBitrate: Long? = null,
 )
 class AudioDiagnostics {
     private val mutable = MutableStateFlow(AudioDiagnosticsSnapshot())
@@ -53,9 +57,13 @@ class AudioDiagnostics {
     fun resetTrack() = update { it.copy(source = AudioPcmFormat(), decoded = AudioPcmFormat(), output = AudioPcmFormat(),
         backend = null, formatEvidence = "等待解码与输出", appliedEffects = emptyList(), latencyMs = null,
         device = null, deviceId = null, usbCapabilities = null, softwareBufferFrames = null, deviceBufferFrames = null, capacityFrames = null,
-        underruns = null, playing = false) }
+        underruns = null, playing = false, decoderName = null, hardwareDecoder = null, inputMimeType = null, inputBitrate = null) }
     fun text(): String = state.value.let { s -> buildString {
         appendLine("请求模式: ${s.requestedMode.label}"); appendLine("实际后端: ${s.backend ?: "系统未提供"}")
+        s.decoderName?.let { name ->
+            val mode = when (s.hardwareDecoder) { true -> "硬解 · "; false -> "软解 · "; null -> "" }
+            appendLine("解码器: $mode$name")
+        }
         appendLine("源声明: ${s.source.describe()}"); appendLine("解码PCM: ${s.decoded.describe()}")
         appendLine("请求采样率: ${s.requestedRate ?: "跟随音源"}"); appendLine("输出: ${s.output.describe()}")
         appendLine("格式证据: ${s.formatEvidence}"); appendLine("设备: ${s.device ?: "系统未提供"}")

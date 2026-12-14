@@ -81,10 +81,12 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val queue by vm.queue.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val isQq = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC
+    val isKugou = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU
+    val isQishui = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
     val playbackNetworkStatus by vm.container.playbackNetworkStatus.collectAsStateWithLifecycle()
     val requestedQuality = settings.qualityFor(queue.current?.musicSource, playbackNetworkStatus.kind)
     val displayedQuality = if (state.song?.privateLibrary == true) state.song?.originalQualityLabel.orEmpty()
-        else state.audioInfo?.label ?: requestedQuality.qualityLabel(isQq)
+        else state.audioInfo?.label ?: requestedQuality.qualityLabel(isQq, isKugou, isQishui)
     val playbackSource = state.audioInfo?.takeIf { state.song == queue.current && !state.resolving && queue.current?.video == false }?.let { info ->
         val platform = musicSourceLabelRes(state.song?.musicSource)?.let { stringResource(it) }
         val provider = if (info.fromDownload) "已下载" else info.lxSourceId?.let { id ->
@@ -471,7 +473,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             openingDirection = { if (kotlin.math.abs(pager.currentPageOffsetFraction) > .001f) 0f
                 else if (pager.currentPage == 0) 1f else -1f },
             pagerScrolling = { pager.isScrollInProgress },
-            excludedArea = { controlsCoordinates }, side = {
+            excludedArea = { controlsCoordinates },
+            side = {
                 COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkColors = colors) }) {
                     if (sidePage.direction > 0f) PlayerListeningPage(vm.container, onPlay = sidePage::close,
                         onBinding = { sidePage.close(); onAiNavigate(when {
@@ -482,13 +485,22 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         }) },
                         onListening = { sidePage.close(); onAiNavigate("user/listening") },
                         onDialogActive = { sideDialog = it })
-                    else PlayerSidePageContent(queue.current, songNavigation, vm.container,
+                    else PlayerDetailsPage(
+                        vm = vm,
+                        song = queue.current,
+                        displayedQuality = displayedQuality,
+                        navigation = songNavigation,
                         aiEnabled = io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(queue.current) != null,
                         onAi = {
                             vm.openAi()
                             vm.ai.draft("请解读这首歌的创作背景和歌词含义。")
                             overlay = PlayerOverlay.AI
-                        })
+                        },
+                        onOpenQuality = { overlay = PlayerOverlay.QUALITY },
+                        onOpenLyricsManagement = queue.current?.takeUnless { it.video }?.let {
+                            { overlay = PlayerOverlay.LYRICS_MANAGEMENT }
+                        },
+                    )
                 }
             }) {
         PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,

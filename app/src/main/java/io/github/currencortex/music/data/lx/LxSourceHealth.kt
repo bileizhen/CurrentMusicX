@@ -8,6 +8,12 @@ import io.github.currencortex.music.data.song.QqMusicTrackRef
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongExternalIds
 
+sealed interface LxQualityProbeOutcome {
+    data object Available : LxQualityProbeOutcome
+    data object NotDeclared : LxQualityProbeOutcome
+    data class Unavailable(val reason: LxFailureReason) : LxQualityProbeOutcome
+}
+
 data class LxSourceHealth(val status: SourceAvailabilityStatus = SourceAvailabilityStatus.UNKNOWN,
     val checkedAtMs: Long = 0, val message: String? = null) {
     fun fresh(now: Long): Boolean = status !in setOf(SourceAvailabilityStatus.UNKNOWN, SourceAvailabilityStatus.CHECKING) &&

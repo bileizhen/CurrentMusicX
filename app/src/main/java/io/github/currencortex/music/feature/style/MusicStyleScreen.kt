@@ -159,8 +159,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val colors = COUITheme.colorScheme
     LaunchedEffect(state.songs) { library.refreshStatuses(state.songs) }
     PreloadMusicCovers(state.songs.take(12).map(Song::cover))
-    MusicPullToRefresh(state.loading, { vm.reload(fresh = true) }, Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        SpringLazyColumn(Modifier.fillMaxSize().testTag("style_detail"), contentPadding = musicScrollPadding(),
+    val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    MusicPullToRefresh(state.loading, { vm.reload(fresh = true) },
+        Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
+        SpringLazyColumn(Modifier.fillMaxSize().testTag("style_detail"),
+            contentPadding = musicScrollPadding(PaddingValues(20.dp, 20.dp, 20.dp, 20.dp + bottomNavInset)),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Row(Modifier.clickable(role = Role.Button, onClick = onBack).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

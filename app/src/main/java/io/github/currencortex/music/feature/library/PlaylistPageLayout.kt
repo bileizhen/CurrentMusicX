@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import io.github.currencortex.music.ui.component.LocalMusicBottomInset
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.LocalPageContainerSettled
 import io.github.currencortex.music.ui.component.coverRequestUrl
@@ -46,6 +47,7 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
     val colors = COUITheme.colorScheme
     val density = LocalDensity.current
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + SettingsToolbarHeight
+    val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val heroHeight = with(density) { heroHeightPx.takeIf { it > 0 }?.toDp() ?: 240.dp }
     val progress = remember(list, heroHeightPx) { derivedStateOf {
         if (list.firstVisibleItemIndex > 0) 1f
@@ -83,8 +85,11 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
                     translationY = if (list.firstVisibleItemIndex == 0) -list.firstVisibleItemScrollOffset.toFloat() else -size.height
                 })
         }
-        CompositionLocalProvider(LocalGlassBackdrop provides rowBackdrop) {
-            Box(contentColumn.fillMaxHeight().navigationBarsPadding()
+        CompositionLocalProvider(
+            LocalGlassBackdrop provides rowBackdrop,
+            LocalMusicBottomInset provides (LocalMusicBottomInset.current + bottomNavInset),
+        ) {
+            Box(contentColumn.fillMaxHeight()
                 .then(if (rowsUnderToolbar && body != null) Modifier.layerBackdrop(body) else Modifier)) { content(topInset) }
         }
         CompositionLocalProvider(LocalGlassBackdrop provides headerBackdrop) {

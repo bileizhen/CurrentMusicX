@@ -181,14 +181,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 Icon(MusicIcons.List, null, Modifier.size(40.dp), tint = COUITheme.colorScheme.primary.copy(alpha = .6f))
                                 Text(when {
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn -> "登录酷狗音乐后查看你的歌单"
-                                    externalPlatform == "qishui" && !qishuiAccount.loggedIn -> "登录汽水音乐后查看你的歌单"
+                                    externalPlatform == "qishui" && !qishuiAccount.hasAccountSession -> "登录汽水音乐后查看你的歌单"
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "登录 QQ 音乐后查看你的歌单"
                                     qqPlaylists == null && account.account == null -> "登录后查看你的歌单"
                                     else -> "为喜欢的音乐建一个歌单"
                                 }, Modifier.padding(top = 16.dp), fontSize = 17.sp)
                                 Text(when {
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn -> "同步酷狗音乐的自建与收藏歌单"
-                                    externalPlatform == "qishui" && !qishuiAccount.loggedIn -> "抖音扫码登录后同步汽水自建与收藏歌单"
+                                    externalPlatform == "qishui" && !qishuiAccount.hasAccountSession -> "登录汽水音乐后同步自建与收藏歌单"
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "同步 QQ 音乐的自建与收藏歌单"
                                     qqPlaylists == null && account.account == null -> "绑定网易云账号后也可同步收藏"
                                     else -> "点右上角 + 开始收藏"
@@ -277,7 +277,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val qishuiFavorites = vm.route == "qishui/likes"
     if (qishuiFavorites) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-            if (qishuiAccount.loggedIn && (state.loaded || state.error != null)) vm.reload(force = true)
+            if (qishuiAccount.hasAccountSession && (state.loaded || state.error != null)) vm.reload(force = true)
         }
     }
     val navidromeLikes by vm.container.navidrome.likes.collectAsStateWithLifecycle()
@@ -311,7 +311,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val removable = vm.removable(state.playlist, account.account?.id ?: 0)
     val qishuiPlaylist = state.playlist?.source == "qishui"
     val canRemoveSongs = if (qishuiPlaylist) {
-        qishuiAccount.loggedIn && state.playlist?.nativeOwned == true && state.playlist?.nativeLiked != true
+        qishuiAccount.hasAccountSession && state.playlist?.nativeOwned == true && state.playlist?.nativeLiked != true
     } else editable
     val canRename = editable && !qishuiPlaylist
     val subscribable = vm.subscribable(state.playlist)
@@ -364,7 +364,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         val shelfAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
         val previewContext = androidx.compose.ui.platform.LocalContext.current
         val previewLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        val preview = remember(vm.container, if (songs.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI }) shelfAccount.userId else null) { RecordShelfPreview(previewContext, vm.container) }
+        val preview = remember(vm.container, if (songs.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI }) shelfAccount.effectiveUserId else null) { RecordShelfPreview(previewContext, vm.container) }
         val previewPageActive = io.github.currencortex.music.ui.component.LocalMusicPageActive.current
         val previewAllowed by rememberUpdatedState(canPlay && previewPageActive)
         DisposableEffect(preview, previewLifecycle) {
@@ -650,7 +650,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     else if (vm.route.startsWith("kugou/") && !kugouAccount.loggedIn &&
                         (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
                         TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
-                    else if (qishuiFavorites && !qishuiAccount.loggedIn)
+                    else if (qishuiFavorites && !qishuiAccount.hasAccountSession)
                         TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
                     else TextButton("重试", onClick = ::refresh)
                 } } }

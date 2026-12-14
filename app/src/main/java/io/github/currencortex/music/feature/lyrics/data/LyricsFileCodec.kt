@@ -169,7 +169,7 @@ object LyricsFileCodec {
         val agents = (lyrics["ttml"] as? JsonObject)?.get("agents") as? JsonObject
         val meta = LyricsMetadata(agents = agents?.mapNotNull { (key, raw) ->
             (raw as? JsonObject)?.let { LyricAgent(it.string("id").ifBlank { key }, it.string("type"), it.string("name")) }
-        }.orEmpty(), source = "Folia FIA")
+        }.orEmpty(), source = "Folia FIA", format = "FIA")
         // A versioned extension preserves duet/role/multi-track details absent in Folia's public model.
         val extension = root["currentMusic"] as? JsonObject
         val document = if (extension?.get("version")?.jsonPrimitive?.intOrNull == 1 && extension["document"] != null)
@@ -275,7 +275,7 @@ object LyricsFileCodec {
             else LyricLine(start, safeAdd(start, duration), text.toString(), words)
         }.filter { it.text.isNotBlank() }.toList().sortedBy { it.startTimeMs }
         return LyricsDocument(rows.mapIndexed { index, row -> row.copy(translation = tracks[1]?.getOrNull(index).orEmpty(),
-            romanization = tracks[0]?.getOrNull(index).orEmpty()) }, LyricsMetadata(source = "KRC"))
+            romanization = tracks[0]?.getOrNull(index).orEmpty()) }, LyricsMetadata(source = "KRC", format = "KRC"))
     }
 
     private fun parseQrc(source: String): LyricsDocument {
@@ -306,7 +306,7 @@ object LyricsFileCodec {
             LyricLine(start, end, lineText,
                 if (validQrcWords(lineText, words, start, end)) words else emptyList())
         }.filter { it.text.isNotBlank() }.toList().sortedBy { it.startTimeMs }
-        return LyricsDocument(rows, LyricsMetadata(source = "QRC"))
+        return LyricsDocument(rows, LyricsMetadata(source = "QRC", format = "QRC"))
     }
 
     private fun validQrcWords(text: String, words: List<LyricWord>, start: Long, end: Long): Boolean {
@@ -336,7 +336,7 @@ object LyricsFileCodec {
             val clean = unescapeXml(body.replace(Regex("<[^>]*>"), ""))
             if (clean.isNotBlank()) rows += LyricLine(start, end, clean)
         }
-        return LyricsDocument(rows.sortedBy { it.startTimeMs }, LyricsMetadata(source = "WebVTT"))
+        return LyricsDocument(rows.sortedBy { it.startTimeMs }, LyricsMetadata(source = "WebVTT", format = "VTT"))
     }
 
     private fun cueTime(value: String): Long? {

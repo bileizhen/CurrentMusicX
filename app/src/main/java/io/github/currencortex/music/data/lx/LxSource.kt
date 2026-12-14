@@ -197,7 +197,40 @@ internal fun lxNormalizeCapabilities(sources: List<LxCapability>): List<LxCapabi
     val capabilitiesChecked: Boolean = false) {
     override fun toString() = "LxStoredSource(${info.id}, script=[private])"
 }
-class LxSourceException(message: String, val qualityUnavailable: Boolean = false) : java.io.IOException(message)
+enum class LxFailureReason {
+    COPYRIGHT,
+    UNAUTHORIZED,
+    RATE_LIMITED,
+    TIMEOUT,
+    QUALITY_UNAVAILABLE,
+    FAILED,
+}
+
+internal fun lxClassifyFailureReason(rawMessage: String?, httpStatus: Int? = null): LxFailureReason {
+    val text = rawMessage.orEmpty().lowercase(java.util.Locale.ROOT)
+    return when {
+        httpStatus == 429 || text.contains("429") || text.contains("限流") || text.contains("频繁") ||
+            text.contains("rate limit") || text.contains("too many") -> LxFailureReason.RATE_LIMITED
+        httpStatus == 408 || httpStatus == 504 || text.contains("超时") || text.contains("timeout") ||
+            text.contains("timed out") -> LxFailureReason.TIMEOUT
+        httpStatus == 401 || httpStatus == 403 || text.contains("401") || text.contains("403") ||
+            text.contains("权限") || text.contains("密钥") || text.contains("未登录") || text.contains("会员") ||
+            text.contains("付费") || text.contains("unauthorized") || text.contains("forbidden") ||
+            text.contains("invalid key") || text.contains("api key") || text.contains("vip") ||
+            text.contains("token") || text.contains("过期") -> LxFailureReason.UNAUTHORIZED
+        text.contains("版权") || text.contains("下架") || text.contains("copyright") ||
+            text.contains("无此歌曲") || text.contains("not found") || httpStatus == 404 -> LxFailureReason.COPYRIGHT
+        text.contains("音质") || text.contains("quality") || text.contains("不支持") ||
+            text.contains("unsupported") || text.contains("无损") -> LxFailureReason.QUALITY_UNAVAILABLE
+        else -> LxFailureReason.FAILED
+    }
+}
+
+class LxSourceException(
+    message: String,
+    val qualityUnavailable: Boolean = false,
+    val reason: LxFailureReason = LxFailureReason.FAILED,
+) : java.io.IOException(message)
 
 internal fun lxScriptInfo(script: String, origin: String = ""): LxSourceInfo {
     require(script.toByteArray(Charsets.UTF_8).size in 1..LX_MAX_SCRIPT_BYTES) { "音源脚本为空或超过 1 MB" }
@@ -231,8 +264,8 @@ internal fun lxCapabilities(value: JsonObject): List<LxCapability> {
 }
 
 internal data class LxTrackRequest(val platform: String, val quality: String, val data: JsonObject)
-private val lxQqMid = Regex("[a-zA-Z0-9]{1,64}")
-private val lxKugouHash = Regex("[a-fA-F0-9]{32}")
+internal val lxQqMid = Regex("[a-zA-Z0-9]{1,64}")
+internal val lxKugouHash = Regex("[a-fA-F0-9]{32}")
 
 private data class LxSongTarget(val id: String, val platform: LxPlatform, val sourceKey: String,
     val supported: List<String>, val declared: List<String>)
@@ -365,6 +398,13 @@ private fun lxTrackRequest(song: Song, target: LxSongTarget, selected: String): 
 internal fun lxTrackRequest(song: Song, quality: AudioQuality, sources: List<LxCapability>): LxTrackRequest {
     val target = lxSongTarget(song, sources)
     return lxTrackRequest(song, target, lxSelectedQuality(target.platform, quality, target.supported))
+}
+
+/** Exact-tier request for manual quality preflight; returns null when the script did not declare that tier. */
+internal fun lxExactTrackRequest(song: Song, canonicalQuality: String, sources: List<LxCapability>): LxTrackRequest? {
+    val target = lxSongTarget(song, sources)
+    if (canonicalQuality !in target.supported) return null
+    return lxTrackRequest(song, target, canonicalQuality)
 }
 
 /** Only an explicit per-track rejection permits AUTO to try the next declared quality. */

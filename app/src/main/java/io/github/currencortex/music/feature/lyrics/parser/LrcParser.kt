@@ -79,7 +79,8 @@ internal object LrcParser {
         val agents = (lines + lines.flatMap { it.backgroundVocals }).mapNotNull { it.agent }.distinct()
             .map { LyricAgent(it, if (it == "v3") "group" else "person") }
         // Supplementary metadata refers to the original timestamp, before offset/clamping.
-        val document = applyLrcExtensions(LyricsDocument(lines, LyricsMetadata(agents = agents)), source)
+        val format = if (lines.any { it.words.isNotEmpty() || it.backgroundVocals.any { bg -> bg.words.isNotEmpty() } }) "ELRC" else "LRC"
+        val document = applyLrcExtensions(LyricsDocument(lines, LyricsMetadata(agents = agents, format = format)), source)
         val offset = offsetTag.find(source)?.groupValues?.get(1)?.toLongOrNull() ?: 0
         return if (offset == 0L) document else shift(document, offset)
     }

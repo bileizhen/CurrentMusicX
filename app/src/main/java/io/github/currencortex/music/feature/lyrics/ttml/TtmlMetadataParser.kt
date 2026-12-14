@@ -17,7 +17,7 @@ internal object TtmlMetadataParser {
         return LyricsMetadata(values.mapValues { it.value.distinct() },
             head?.descendants("agent").orEmpty().mapNotNull { node ->
                 node.attr("id")?.let { LyricAgent(it, node.attr("type").orEmpty(), node.descendants("name").joinToString(" / ") { n -> cleanTtmlText(n.text()).trim() }) }
-            }, root.attr("lang"), root.children.firstOrNull { it.name == "body" }?.attr("dur")?.let(TtmlTimeParser::parse), "AMLL TTML DB")
+            }, root.attr("lang"), root.children.firstOrNull { it.name == "body" }?.attr("dur")?.let(TtmlTimeParser::parse), "AMLL TTML DB", format = "TTML")
     }
 
     fun auxiliary(head: TtmlNode?, key: String?, background: Boolean, roman: Boolean): List<LyricAuxiliary> {
