@@ -1,0 +1,643 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.currencortex.music.data.qishui
+
+import io.github.currencortex.music.core.media.AudioQuality
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
+import io.github.currencortex.music.core.security.TokenStore
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.net.Proxy
+import java.util.Base64
+
+class QishuiMobileProtocolTest {
+    private class MemoryTokenStore(initial: String? = null) : TokenStore {
+        var value: String? = initial
+        override fun read(): String? = value
+        override fun write(token: String) { value = token }
+        override fun clear() { value = null }
+    }
+
+    private fun noProxyClient(): OkHttpClient = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build()
+
+    private fun encodeTestSpadeKey(keyHex32: String): String {
+        require(keyHex32.length == 32)
+        val out = ("1${keyHex32}x").toByteArray(Charsets.US_ASCII)
+        val raw = ByteArray(out.size)
+        val buff = ByteArray(out.size + 2)
+        buff[0] = 0xfa.toByte()
+        buff[1] = 0x55.toByte()
+        for (i in out.indices) {
+            val added = ((out[i].toInt() and 0xFF) + Integer.bitCount(i) + 0x15) % 0xFF
+            val r = added xor (buff[i].toInt() and 0xFF)
+            raw[i] = (r and 0xFF).toByte()
+            buff[i + 2] = raw[i]
+        }
+        val d0 = 48 xor (raw[0].toInt() and 0xFF) xor (raw[1].toInt() and 0xFF)
+        val data = ByteArray(1 + raw.size)
+        data[0] = (d0 and 0xFF).toByte()
+        System.arraycopy(raw, 0, data, 1, raw.size)
+        return Base64.getEncoder().encodeToString(data)
+    }
+
+    private fun sampleFeedResponse(
+        trackId: String = "7000000000000000042",
+        spadeA: String,
+        checkContextUserId: String = "987654321",
+        hiresUrl: String = "https://v26-luna.douyinvod.com/hires.m4a",
+        hiresBackupUrl: String = "",
+        spatialUrl: String = "https://v26-luna.douyinvod.com/spatial.m4a",
+        losslessUrl: String = "https://v26-luna.douyinvod.com/lossless.mp4",
+        highestUrl: String = "https://v26-luna.douyinvod.com/highest.m4a",
+        expireAtSec: Long = 1_900_000_000L,
+    ): String {
+        val videoModel = """
+            {"video_list":[
+              {"main_url":"$highestUrl","video_meta":{"quality":"highest","bitrate":192000,"codec_type":"aac","audio_sample_rate":44100,"size":4200000},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}},
+              {"main_url":"$losslessUrl","video_meta":{"quality":"lossless","bitrate":1411000,"codec_type":"flac","audio_sample_rate":44100,"size":32000000},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}},
+              {"main_url":"$spatialUrl","video_meta":{"quality":"spatial","bitrate":384000,"codec_type":"aac","audio_sample_rate":48000,"size":9800000},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}},
+              {"main_url":"$hiresUrl","backup_url":"$hiresBackupUrl","video_meta":{"quality":"hi_res","bitrate":2100000,"codec_type":"flac","audio_sample_rate":96000,"size":54000000},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}}
+            ]}
+        """.trimIndent().replace("\n", "")
+        val checkContext = if (checkContextUserId.isNotBlank()) {
+            """{"user_id":"$checkContextUserId","vip":"svip"}"""
+        } else {
+            """{"vip":"free"}"""
+        }
+        val escapedModel = videoModel.replace("\\", "\\\\").replace("\"", "\\\"")
+        val escapedContext = checkContext.replace("\"", "\\\"")
+        return """
+            {
+              "status_code": 0,
+              "items": [
+                {
+                  "type": "track",
+                  "entity": {
+                    "track_wrapper": {
+                      "track": {
+                        "id": "$trackId",
+                        "name": "Hi-Res Test Track",
+                        "duration": 240000,
+                        "artists": [{"id": "7100000000000000001", "name": "Test Artist"}],
+                        "album": {"id": "7200000000000000001", "name": "Test Album", "url_cover": {"uri": "cover-uri", "urls": ["https://p3.douyinpic.com/"]}},
+                        "check_context": "$escapedContext",
+                        "player_info": {
+                          "expire_at": $expireAtSec,
+                          "video_model": "$escapedModel"
+                        }
+                      }
+                    }
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+    }
+
+    @Test
+    fun requestConstructionMatchesMobileProtocolWithoutSignatureHeadersOrSecretLogs() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val secretCookie = "sessionid=super_secret_session_value_12345; sid_tt=secret_sid_67890"
+            val logs = mutableListOf<String>()
+            val fixedNow = 1_750_000_000_000L
+            val client = QishuiMobileClient(
+                client = noProxyClient(),
+                deviceId = "1234567890123456789",
+                installId = "9876543210987654321",
+                apiBaseUrl = server.url("/").toString(),
+                beatBaseUrl = server.url("/").toString(),
+                clockMs = { fixedNow },
+                minIntervalMs = 0L,
+                log = logs::add,
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status_code":0,"items":[]}"""))
+            val body = buildJsonObject {
+                put("count", 6)
+                put("full_media", true)
+            }
+            client.postJson("/luna/pc/feed/song-tab", body, secretCookie)
+
+            val recorded = server.takeRequest()
+            val url = recorded.requestUrl!!
+            assertEquals("POST", recorded.method)
+            assertEquals("/luna/pc/feed/song-tab", url.encodedPath)
+            assertEquals("386088", url.queryParameter("aid"))
+            assertEquals("luna_pc", url.queryParameter("app_name"))
+            assertEquals("30020100", url.queryParameter("version_code"))
+            assertEquals("3.5.2", url.queryParameter("version_name"))
+            assertEquals("windows", url.queryParameter("device_platform"))
+            assertEquals("windows", url.queryParameter("os"))
+            assertEquals("a", url.queryParameter("ssmix"))
+            assertEquals("1234567890123456789", url.queryParameter("device_id"))
+            assertEquals("9876543210987654321", url.queryParameter("iid"))
+            assertEquals(fixedNow.toString(), url.queryParameter("_rticket"))
+            assertEquals("zh", url.queryParameter("language"))
+
+            val sentBody = recorded.body.readByteArray()
+            assertEquals(QishuiMobileClient.md5Stub(sentBody), recorded.getHeader("X-SS-STUB"))
+            assertEquals("2023-01-04", recorded.getHeader("x-luna-api-version"))
+            assertEquals(secretCookie, recorded.getHeader("Cookie"))
+            for (forbidden in listOf("X-Argus", "X-Gorgon", "X-Khronos", "X-Ladon", "X-Perseus", "X-Helios", "X-Medusa")) {
+                assertNull("Must not send native signature header $forbidden", recorded.getHeader(forbidden))
+            }
+            assertTrue(logs.isNotEmpty())
+            assertTrue("Cookie must never appear in logs: $logs", logs.none { "super_secret_session_value" in it || "secret_sid" in it })
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun passportQrLoginAutomaticallyCapturesCookiePersistsAndUnlocksHiRes() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore()
+            val logs = mutableListOf<String>()
+            val fixedNow = 1_750_000_000_000L
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                log = logs::add,
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val beforeIdentity = repository.audioIdentity
+            assertEquals("qishui:1234567890123456789::0", beforeIdentity)
+
+            // 1. get_qrcode
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Set-Cookie", "passport_csrf_token=csrf_abc; Path=/")
+                    .setBody("""{"message":"success","data":{"token":"qr_token_secret_999","qrcode":"iVBORw0KGgo=","expire_time":1750000300,"copywriting":"请使用「抖音 APP」扫码验证"}}"""),
+            )
+            val qrSession = repository.startMobileQrLogin()
+            assertTrue(qrSession.imageUrl.startsWith("data:image/png;base64,"))
+            val qrReq = server.takeRequest()
+            assertEquals("/passport/web/get_qrcode/", qrReq.requestUrl!!.encodedPath)
+            assertEquals("386088", qrReq.requestUrl!!.queryParameter("aid"))
+            assertEquals("1", qrReq.requestUrl!!.queryParameter("is_new_login"))
+
+            // 2. check_qrconnect -> new -> scanned -> confirmed + Set-Cookie
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"message":"success","data":{"error_code":0,"status":"new"}}"""))
+            assertEquals(QishuiQrStatus.WAITING, repository.pollMobileQrLogin(qrSession.key).status)
+            val poll1 = server.takeRequest()
+            assertEquals("/passport/web/check_qrconnect/", poll1.requestUrl!!.encodedPath)
+            assertEquals("passport_csrf_token=csrf_abc", poll1.getHeader("Cookie"))
+            assertTrue(poll1.body.readUtf8().contains("token=qr_token_secret_999"))
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"message":"success","data":{"error_code":0,"status":"scanned"}}"""))
+            assertEquals(QishuiQrStatus.SCANNED, repository.pollMobileQrLogin(qrSession.key).status)
+            server.takeRequest()
+
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Set-Cookie", "sessionid=live_qr_session_secret; Max-Age=86400; Path=/")
+                    .addHeader("Set-Cookie", "sid_tt=live_qr_sid_secret; Path=/")
+                    .setBody("""{"message":"success","data":{"error_code":0,"status":"confirmed"}}"""),
+            )
+            // /luna/me + /luna/commerce/v2/commerce_info
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status_code":0,"my_info":{"id":"987654321","nickname":"HiRes User","vip_stage":"svip","is_vip":true,"medium_avatar_url":{"uri":"avatar-uri","urls":["https://p3.douyinpic.com/"]}}}"""),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status_code":0,"benefit_base":{"quality":{"max_level":5}}}"""),
+            )
+            val confirmed = repository.pollMobileQrLogin(qrSession.key)
+            assertEquals(QishuiQrStatus.CONFIRMED, confirmed.status)
+            server.takeRequest() // check_qrconnect
+            server.takeRequest() // /luna/me
+            server.takeRequest() // /luna/commerce/v2/commerce_info
+
+            val state = repository.state.value
+            assertFalse("Car session must remain independent", state.loggedIn)
+            assertTrue(state.mobileLoggedIn)
+            assertEquals("987654321", state.mobileUserId)
+            assertEquals("HiRes User", state.mobileNickname)
+            assertEquals(QishuiMembership.SVIP, state.mobileMembership)
+            assertEquals("hi_res", state.mobileMaxQuality)
+            assertEquals(fixedNow + 86_400_000L, state.mobileExpiresAt)
+            assertNotEquals(beforeIdentity, repository.audioIdentity)
+
+            // Verify persistence into TokenStore and restoration into a fresh repository
+            val persisted = Json.parseToJsonElement(store.value!!) as JsonObject
+            assertTrue(persisted.containsKey("mobileCookie"))
+            assertEquals("987654321", QishuiParsing.run { persisted.text("mobileUserId") })
+            assertFalse("Car account block should stay untouched", persisted.containsKey("account"))
+
+            val restoredRepo = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "9999999999999999999" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            assertTrue(restoredRepo.state.value.mobileLoggedIn)
+            assertEquals("987654321", restoredRepo.state.value.mobileUserId)
+            assertEquals(QishuiMembership.SVIP, restoredRepo.state.value.mobileMembership)
+            assertEquals("hi_res", restoredRepo.state.value.mobileMaxQuality)
+
+            // Fetch mobile feed & verify secondary JSON parsing + CENC key registration + tier routing
+            val expectedKeyHex = "00112233445566778899aabbccddeeff"
+            val expectedKeyBytes = ByteArray(16) { idx ->
+                expectedKeyHex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+            }
+            val spadeA = encodeTestSpadeKey(expectedKeyHex)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        sampleFeedResponse(
+                            spadeA = spadeA,
+                            hiresUrl = "http://untrusted.example.com/bad.m4a",
+                            hiresBackupUrl = "https://v26-luna.douyinvod.com/hires_backup.m4a",
+                        ),
+                    ),
+            )
+            val songs = restoredRepo.personalFm(limit = 6)
+            assertEquals(1, songs.size)
+            val song = songs.first()
+
+            val hires = restoredRepo.source(song, AudioQuality.HIRES)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE, hires.source)
+            assertEquals(AudioQuality.HIRES.value, hires.level)
+            assertEquals("https://v26-luna.douyinvod.com/hires_backup.m4a", hires.url)
+            assertArrayEquals(expectedKeyBytes, restoredRepo.cencKeyFor(hires.url))
+
+            val spatial = restoredRepo.source(song, AudioQuality.SKY)
+            assertEquals(AudioQuality.SKY.value, spatial.level)
+            assertEquals("https://v26-luna.douyinvod.com/spatial.m4a", spatial.url)
+
+            val lossless = restoredRepo.source(song, AudioQuality.LOSSLESS)
+            assertEquals(AudioQuality.LOSSLESS.value, lossless.level)
+            assertEquals("https://v26-luna.douyinvod.com/lossless.mp4", lossless.url)
+
+            // Verify zero secrets in logs
+            assertTrue(
+                "Secrets must never leak into logs: $logs",
+                logs.none { "live_qr_session_secret" in it || "live_qr_sid_secret" in it || "qr_token_secret_999" in it },
+            )
+
+            // Logout mobile and verify audioIdentity returns to legacy format
+            restoredRepo.logoutMobile()
+            assertFalse(restoredRepo.state.value.mobileLoggedIn)
+            assertEquals("qishui:1234567890123456789::0", restoredRepo.audioIdentity)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun passportQrLoginFollowsTrustedRedirectWhenCookieDeferred() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val redirectUrl = server.url("/passport/callback").toString()
+            val repository = QishuiMusicRepository(
+                tokenStore = MemoryTokenStore(),
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"message":"success","data":{"token":"tok_redir","qrcode":"iVBORw0KGgo="}}"""))
+            val qr = repository.startMobileQrLogin()
+
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"message":"success","data":{"error_code":0,"status":"confirmed","redirect_url":"$redirectUrl"}}"""))
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Set-Cookie", "sessionid=from_redirect_cookie; Path=/")
+                    .setBody("ok"),
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status_code":0,"my_info":{"id":"555666777","nickname":"Redirect User","vip_stage":"vip","is_vip":true}}"""))
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status_code":0,"benefit_base":{"quality":{"max_level":4}}}"""))
+
+            val poll = repository.pollMobileQrLogin(qr.key)
+            assertEquals(QishuiQrStatus.CONFIRMED, poll.status)
+            assertTrue(repository.state.value.mobileLoggedIn)
+            assertEquals("555666777", repository.state.value.mobileUserId)
+            assertEquals("lossless", repository.state.value.mobileMaxQuality)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun expiredCookieAndCacheMissFallBackCleanlyToCarChannel() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val initialStore = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=expired_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = initialStore,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+            assertTrue(repository.state.value.mobileLoggedIn)
+
+            // 1. Mobile cache miss falls back to cached Car player_info without crashing
+            val carRow = Json.parseToJsonElement("""
+                {"media_id":"7000000000000000099","track_entity":{"base_info":{"id":"7000000000000000099","name":"Car Fallback"},
+                  "player_info":{"full":{"video_model_info":{"video_model":{"video_list":[{"main_url":"https://audio.douyinvod.com/car_lossless.m4a","video_meta":{"quality":"lossless","bitrate":800000}}]}}}}}}
+            """.trimIndent())
+            repository.rememberPlayerInfo(carRow, repository.state.value.revision)
+            val fallbackSource = repository.source(QishuiParsing.requiredTrack(carRow), AudioQuality.HIRES)
+            assertEquals("qishui", fallbackSource.source)
+            assertEquals("https://audio.douyinvod.com/car_lossless.m4a", fallbackSource.url)
+
+            // 2. status_code=1000016 on verifyMobileSession invalidates mobile session with explicit error
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status_code":1000016,"status_info":{"status_msg":"session expired"}}"""))
+            try {
+                repository.verifyMobileSession()
+                fail("Expected Unauthorized when mobile session returns 1000016")
+            } catch (error: ApiException) {
+                assertEquals(ErrorKind.Unauthorized, error.kind)
+            }
+            assertFalse(repository.state.value.mobileLoggedIn)
+            assertNotNull(repository.state.value.mobileAuthorizationError)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun renewMobileSessionMergesRotatedCookieFromHeartbeat() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=old_session","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .addHeader("Set-Cookie", "sessionid=rotated_session; Path=/")
+                    .setBody("""{"data":{"error_code":0,"error_name":"success"},"message":"success"}"""),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status_code":0,"my_info":{"id":"987654321","nickname":"Renewed User","vip_stage":"svip","is_vip":true}}"""),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status_code":0,"benefit_base":{"quality":{"max_level":5}}}"""),
+            )
+
+            val updated = repository.renewMobileSession()
+            assertTrue(updated.mobileLoggedIn)
+            assertEquals("Renewed User", updated.mobileNickname)
+
+            val beatReq = server.takeRequest()
+            assertEquals("/passport/token/beat/v2/", beatReq.requestUrl!!.encodedPath)
+            val meReq = server.takeRequest()
+            assertEquals("sessionid=rotated_session", meReq.getHeader("Cookie"))
+            assertTrue(store.value!!.contains("sessionid=rotated_session"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun silentAuthExpiryInFeedCheckContextMarksMobileSessionExpired() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+            val client = QishuiMobileClient(
+                client = noProxyClient(),
+                deviceId = "1234567890123456789",
+                apiBaseUrl = base,
+                beatBaseUrl = base,
+                minIntervalMs = 0L,
+            )
+            val mobileRepo = QishuiMobileRepository(client)
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(sampleFeedResponse(spadeA = spadeA, checkContextUserId = "")),
+            )
+            val result = mobileRepo.fetchFeedSongTab(cookie = "sessionid=stale", sessionRevision = 0L)
+            assertFalse("Missing user_id in check_context must flag unauthenticated response", result.serverRecognizedAccount)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun officialScanUrlAndCompleteMobileCookieLoginWorkEndToEnd() = runBlocking {
+        val scanUrl = QishuiMobileRepository.officialScanUrl("tok_12345_lq", "Current Music")
+        assertEquals(
+            "https://bff-pc.qishui.com/light/invoke/scan_login?token=tok_12345_lq&os=Windows&computer_name=Current%20Music",
+            scanUrl,
+        )
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore()
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status_code":0,"my_info":{"id":"112233445","nickname":"WebView User","vip_stage":"svip","is_vip":true}}"""),
+            )
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status_code":0,"benefit_base":{"quality":{"max_level":5}}}"""),
+            )
+            val state = repository.completeMobileCookieLogin("sessionid=webview_cookie_abc; sid_tt=webview_sid")
+            assertTrue(state.mobileLoggedIn)
+            assertEquals("112233445", state.mobileUserId)
+            assertEquals("WebView User", state.mobileNickname)
+            assertEquals(QishuiMembership.SVIP, state.mobileMembership)
+            assertEquals("hi_res", state.mobileMaxQuality)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun mobileOnlySessionServesPlaylistsLikedSongsRecentAndComments() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=lib_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+            assertFalse(repository.state.value.loggedIn)
+            assertTrue(repository.state.value.hasAccountSession)
+            assertEquals("987654321", repository.state.value.effectiveUserId)
+
+            // 1. playlists() -> /luna/pc/me/playlist + /luna/me/collection/mixed (empty)
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "playlists": [
+                        {"id": "7000000000000000101", "title": "我喜欢的音乐", "type": 1, "count_tracks": 1, "owner": {"id": "987654321"}},
+                        {"id": "7000000000000000102", "title": "深夜歌单", "type": 0, "count_tracks": 12, "owner": {"id": "987654321"}}
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status_info":{"status_msg":"ok"}}"""))
+            val playlists = repository.playlists()
+            assertEquals(2, playlists.size)
+            assertTrue(playlists.first().nativeLiked)
+            assertEquals("深夜歌单", playlists[1].name)
+
+            // 2. likedSongs() reuses cached playlist index and fetches /luna/pc/playlist/detail
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "playlist": {"id": "7000000000000000101", "title": "我喜欢的音乐", "type": 1, "count_tracks": 1, "owner": {"id": "987654321"}},
+                      "media_resources": [
+                        {
+                          "type": "track",
+                          "entity": {
+                            "track_wrapper": {
+                              "track": {
+                                "id": "7000000000000000201",
+                                "name": "Liked Song",
+                                "duration": 210000,
+                                "artists": [{"id": "7100000000000000001", "name": "Artist A"}],
+                                "album": {"id": "7200000000000000001", "name": "Album A"}
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val liked = repository.likedSongs()
+            assertEquals(1, liked.size)
+            assertEquals("Liked Song", liked.first().name)
+            assertTrue(repository.isLiked(liked.first()))
+
+            // 3. recent() -> /luna/pc/me/recently-played-media
+            server.enqueue(
+                MockResponse().setResponseCode(200).setBody(
+                    """
+                    {
+                      "status_code": 0,
+                      "has_more": false,
+                      "media": [
+                        {
+                          "type": "track",
+                          "entity": {
+                            "track_wrapper": {
+                              "track": {
+                                "id": "7000000000000000202",
+                                "name": "Recent Song",
+                                "duration": 180000,
+                                "artists": [{"id": "7100000000000000002", "name": "Artist B"}],
+                                "album": {"id": "7200000000000000002", "name": "Album B"}
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                    """.trimIndent(),
+                ),
+            )
+            val recent = repository.recent()
+            assertEquals(1, recent.songs.size)
+            assertEquals("Recent Song", recent.songs.first().name)
+
+            // 4. Write rejection (empty body -> Parse) maps to Forbidden WITHOUT invalidating mobile session
+            server.enqueue(MockResponse().setResponseCode(200).setBody(""))
+            try {
+                repository.setLiked(recent.songs.first(), true)
+                fail("Expected Forbidden when unsigned write returns empty body")
+            } catch (error: ApiException) {
+                assertEquals(ErrorKind.Forbidden, error.kind)
+            }
+            assertTrue("Unsigned write rejection must not clear active mobile session", repository.state.value.mobileLoggedIn)
+        } finally {
+            server.shutdown()
+        }
+    }
+}

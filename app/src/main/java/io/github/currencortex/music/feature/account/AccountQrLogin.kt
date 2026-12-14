@@ -56,6 +56,7 @@ internal fun <T> rememberLoginQr(
     image: suspend (T) -> Bitmap?,
     check: suspend (T) -> LoginQr,
     timeout: Long = 180_000L,
+    pollIntervalMs: Long = 2_000L,
     retryErrors: Boolean = false,
     release: suspend (T) -> Unit = {},
     onSuccess: () -> Unit,
@@ -71,7 +72,7 @@ internal fun <T> rememberLoginQr(
                 qr = LoginQr(ScanPhase.Waiting, bitmap)
                 withTimeoutOrNull(timeout) {
                     while (qr.phase == ScanPhase.Waiting || qr.phase == ScanPhase.Scanned) {
-                        delay(2_000)
+                        delay(pollIntervalMs)
                         qr = when (val poll = appResult { check(session) }) {
                             is AppResult.Success -> poll.value.copy(bitmap = bitmap)
                             is AppResult.Failure -> {

@@ -131,7 +131,7 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                     container.kugou.likedSongCount()
                 }
                 MusicPlatform.QISHUI -> {
-                    if (!container.qishui.state.value.loggedIn) throw ApiException(ErrorKind.Unauthorized)
+                    if (!container.qishui.state.value.hasAccountSession) throw ApiException(ErrorKind.Unauthorized)
                     container.qishui.likedSongs(fresh = fresh).size
                 }
             }

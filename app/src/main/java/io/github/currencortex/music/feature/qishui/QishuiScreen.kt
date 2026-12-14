@@ -101,19 +101,19 @@ private suspend fun loadQishuiPage(container: AppContainer, route: String, offse
                 )
             })
         }
-        route == "qishui/likes" -> if (!repository.state.value.loggedIn) {
+        route == "qishui/likes" -> if (!repository.state.value.hasAccountSession) {
             QishuiListPage("我喜欢", "登录汽水音乐后同步喜欢歌曲", needsLogin = true)
         } else {
             val songs = repository.likedSongs(fresh = offset == 0)
             QishuiListPage("我喜欢", "${songs.size} 首歌曲", songs = songs)
         }
-        route == "qishui/recent" -> if (!repository.state.value.loggedIn) {
+        route == "qishui/recent" -> if (!repository.state.value.hasAccountSession) {
             QishuiListPage("最近播放", "登录汽水音乐后查看最近播放", needsLogin = true)
         } else {
             val page = repository.recent(offset = offset, limit = 50)
             QishuiListPage("最近播放", "汽水音乐", songs = page.songs, hasMore = page.hasMore)
         }
-        route == "qishui/playlists" -> if (!repository.state.value.loggedIn) {
+        route == "qishui/playlists" -> if (!repository.state.value.hasAccountSession) {
             QishuiListPage("我的汽水歌单", "登录汽水音乐后查看个人歌单", needsLogin = true)
         } else {
             val lists = repository.playlists(offset = offset, limit = 100).filterNot { it.nativeLiked }
@@ -264,7 +264,7 @@ fun QishuiScreen(
                     SettingsGroup {
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             SettingsHint("此内容需要登录汽水音乐")
-                            MusicTextAction("前往抖音扫码登录 ›", { navigate("qishui/account") },
+                            MusicTextAction("前往登录汽水音乐 ›", { navigate("qishui/account") },
                                 Modifier.testTag("qishui_go_login"))
                         }
                     }
@@ -329,7 +329,7 @@ private fun QishuiPlaylistIndexScreen(
     val account by container.qishui.state.collectAsStateWithLifecycle()
     val playlistRevision by container.qishui.playlistRevision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
-    var playlists by remember(route, account.userId) { mutableStateOf(emptyList<io.github.currencortex.music.data.library.Playlist>()) }
+    var playlists by remember(route, account.effectiveUserId) { mutableStateOf(emptyList<io.github.currencortex.music.data.library.Playlist>()) }
     var loading by remember(route) { mutableStateOf(true) }
     var loadingMore by remember(route) { mutableStateOf(false) }
     var hasMore by remember(route) { mutableStateOf(false) }
@@ -345,7 +345,7 @@ private fun QishuiPlaylistIndexScreen(
             loadingMore = false
         }
         val requestGeneration = pageRequestGeneration
-        if (!account.loggedIn) {
+        if (!account.hasAccountSession) {
             playlists = emptyList()
             loading = false
             loadingMore = false
@@ -381,7 +381,7 @@ private fun QishuiPlaylistIndexScreen(
         loadPage(reset = true, fresh = reload > 0)
     }
 
-    androidx.compose.runtime.key(account.userId) {
+    androidx.compose.runtime.key(account.effectiveUserId) {
         PlaylistIndexBody(
             vm = libraryVm,
             navigate = navigate,
