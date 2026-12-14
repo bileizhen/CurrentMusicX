@@ -8,7 +8,9 @@ import io.github.currencortex.music.core.security.TokenStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -18,8 +20,11 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1059,6 +1064,109 @@ class QishuiMobileProtocolTest {
             }
             assertEquals(22, coldCursors.size)
             assertEquals("c21", coldCursors.last())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun concurrentMobileRequestsPreserveMinIntervalWithoutBurst() = runBlocking {
+        val server = MockWebServer()
+        val realArrivalNanos = Collections.synchronizedList(mutableListOf<Long>())
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.requestUrl?.encodedPath == "/luna/pc/me/real") {
+                    realArrivalNanos.add(System.nanoTime())
+                }
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setBody("""{"status_code":0,"my_info":{"id":"987654321"}}""")
+            }
+        }
+        server.start()
+        try {
+            val base = server.url("/").toString()
+
+            // 1. Deterministic virtual clock: 4 concurrent requests must produce 3 consecutive 250ms waits (no negative-elapsed burst)
+            val virtualNowMs = AtomicLong(1_000L)
+            val observedWaits = Collections.synchronizedList(mutableListOf<Long>())
+            val pacedClient = QishuiMobileClient(
+                client = noProxyClient(),
+                deviceId = "1234567890123456789",
+                apiBaseUrl = base,
+                beatBaseUrl = base,
+                passportBaseUrl = base,
+                clockMs = { virtualNowMs.get() },
+                minIntervalMs = 250L,
+                sleepMs = { wait ->
+                    observedWaits.add(wait)
+                    virtualNowMs.addAndGet(wait)
+                    yield()
+                },
+            )
+            (1..4).map {
+                async(Dispatchers.IO) { pacedClient.get("/luna/pc/me", "sessionid=ok") }
+            }.awaitAll()
+            assertEquals(listOf(250L, 250L, 250L), observedWaits.toList())
+            assertEquals(1_750L, virtualNowMs.get())
+
+            // 2. Cancelling a waiting coroutine must not burn a future slot for the next request
+            val cancelNowMs = AtomicLong(5_000L)
+            val cancelWaits = Collections.synchronizedList(mutableListOf<Long>())
+            val sleepCalls = AtomicInteger(0)
+            val secondWaiting = CompletableDeferred<Unit>()
+            val neverFinish = CompletableDeferred<Unit>()
+            val cancelClient = QishuiMobileClient(
+                client = noProxyClient(),
+                deviceId = "1234567890123456789",
+                apiBaseUrl = base,
+                beatBaseUrl = base,
+                passportBaseUrl = base,
+                clockMs = { cancelNowMs.get() },
+                minIntervalMs = 250L,
+                sleepMs = { wait ->
+                    cancelWaits.add(wait)
+                    if (sleepCalls.incrementAndGet() == 1) {
+                        secondWaiting.complete(Unit)
+                        neverFinish.await()
+                    } else {
+                        cancelNowMs.addAndGet(wait)
+                    }
+                },
+            )
+            cancelClient.get("/luna/pc/me", "sessionid=ok")
+            val cancelledReq = async(Dispatchers.IO) {
+                cancelClient.get("/luna/pc/me", "sessionid=ok")
+            }
+            secondWaiting.await()
+            cancelNowMs.addAndGet(50L) // 50ms elapsed before cancellation
+            cancelledReq.cancel()
+            cancelledReq.join()
+
+            cancelClient.get("/luna/pc/me", "sessionid=ok")
+            assertEquals(listOf(250L, 200L), cancelWaits.toList())
+            assertEquals(5_250L, cancelNowMs.get())
+
+            // 3. Real coroutine delay under concurrent Dispatchers.IO calls maintains spacing across all 4 requests
+            val realClient = QishuiMobileClient(
+                client = noProxyClient(),
+                deviceId = "1234567890123456789",
+                apiBaseUrl = base,
+                beatBaseUrl = base,
+                passportBaseUrl = base,
+                minIntervalMs = 60L,
+            )
+            (1..4).map {
+                async(Dispatchers.IO) { realClient.get("/luna/pc/me/real", "sessionid=ok") }
+            }.awaitAll()
+            val sortedArrivals = realArrivalNanos.toList().sorted()
+            assertEquals(4, sortedArrivals.size)
+            val totalSpanMs = (sortedArrivals.last() - sortedArrivals.first()) / 1_000_000L
+            assertTrue("Expected 4 paced requests (60ms interval) to span >= 150ms, was ${totalSpanMs}ms", totalSpanMs >= 150L)
+            for (i in 1 until sortedArrivals.size) {
+                val gapMs = (sortedArrivals[i] - sortedArrivals[i - 1]) / 1_000_000L
+                assertTrue("Expected gap >= 35ms between request ${i - 1} and $i, was ${gapMs}ms", gapMs >= 35L)
+            }
         } finally {
             server.shutdown()
         }

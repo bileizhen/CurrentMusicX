@@ -50,6 +50,7 @@ class QishuiMobileClient(
     private val clockMs: () -> Long = System::currentTimeMillis,
     private val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS,
     private val log: (String) -> Unit = {},
+    private val sleepMs: suspend (Long) -> Unit = { delay(it) },
 ) {
     private val http = client.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
@@ -69,6 +70,7 @@ class QishuiMobileClient(
     private val passportBase = passportBaseUrl.toHttpUrl()
     private val json = Json { ignoreUnknownKeys = true }
     private val paceLock = Mutex()
+    private var hasLastRequest = false
     private var lastRequestAtMs = 0L
 
     init {
@@ -445,14 +447,14 @@ class QishuiMobileClient(
 
     private suspend fun pace() {
         if (minIntervalMs <= 0L) return
-        val waitMs = paceLock.withLock {
+        paceLock.withLock {
             val now = clockMs()
             val elapsed = now - lastRequestAtMs
-            val wait = if (lastRequestAtMs > 0L && elapsed in 0 until minIntervalMs) minIntervalMs - elapsed else 0L
-            lastRequestAtMs = now + wait
-            wait
+            val wait = if (hasLastRequest && elapsed in 0 until minIntervalMs) minIntervalMs - elapsed else 0L
+            if (wait > 0L) sleepMs(wait)
+            hasLastRequest = true
+            lastRequestAtMs = clockMs()
         }
-        if (waitMs > 0L) delay(waitMs)
     }
 
     companion object {
