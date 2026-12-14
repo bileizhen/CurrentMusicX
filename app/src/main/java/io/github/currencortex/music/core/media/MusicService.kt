@@ -318,7 +318,7 @@ class MusicService : MediaSessionService() {
                 container.nativeNetease != null && container.neteaseSessions.state.value.loggedIn && !container.neteaseSessions.state.value.stale)) {
             recorded = true
             if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
-                container.qishuiRecent.add(song, container.qishui.state.value.userId)
+                container.qishuiRecent.add(song, container.qishui.state.value.effectiveUserId)
             container.listeningReports.report(song, trackedSession)
         }
         if (!isPlaying) flushListening()

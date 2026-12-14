@@ -145,11 +145,11 @@ fun QishuiHomeScreen(
     var state by remember(initial) { mutableStateOf(initial.toState()) }
     var refresh by remember { mutableIntStateOf(0) }
     var loadedRevision by remember { mutableStateOf(qishuiAccount.revision) }
-    var localRecent by remember(qishuiAccount.userId, recentRevision) {
-        mutableStateOf(container.qishuiRecent.cachedSongs(qishuiAccount.userId, limit = 100))
+    var localRecent by remember(qishuiAccount.effectiveUserId, recentRevision) {
+        mutableStateOf(container.qishuiRecent.cachedSongs(qishuiAccount.effectiveUserId, limit = 100))
     }
-    LaunchedEffect(qishuiAccount.userId, recentRevision) {
-        localRecent = container.qishuiRecent.loadSongs(qishuiAccount.userId, limit = 100)
+    LaunchedEffect(qishuiAccount.effectiveUserId, recentRevision) {
+        localRecent = container.qishuiRecent.loadSongs(qishuiAccount.effectiveUserId, limit = 100)
     }
     val recent = remember(state.recent, localRecent) { mergeQishuiRecent(localRecent, state.recent) }
 
@@ -169,8 +169,8 @@ fun QishuiHomeScreen(
         coroutineScope {
             val recommendedTask = async { appResult { container.qishui.personalFm(queue = "home", limit = 30) } }
             val scenesTask = async { appResult { container.qishui.feedModes() } }
-            val recentTask = if (account.loggedIn) async { appResult { container.qishui.recent(limit = 30) } } else null
-            val playlistsTask = if (account.loggedIn) async { appResult { container.qishui.playlists(limit = 50) } } else null
+            val recentTask = if (account.hasAccountSession) async { appResult { container.qishui.recent(limit = 30) } } else null
+            val playlistsTask = if (account.hasAccountSession) async { appResult { container.qishui.playlists(limit = 50) } } else null
             var next = state
             when (val result = recommendedTask.await()) {
                 is AppResult.Success -> next = next.copy(recommended = result.value)
@@ -258,7 +258,7 @@ fun QishuiHomeScreen(
                                     songs = state.recommended,
                                     loading = state.loading && state.recommended.isEmpty(),
                                     error = state.errors["为你推荐"],
-                                    discovery = !qishuiAccount.loggedIn,
+                                    discovery = !qishuiAccount.hasPlaybackSession,
                                     playback = playback,
                                     onPlay = { index -> state.recommended.getOrNull(index)?.let { play(state.recommended, index) } },
                                     onOpen = { navigate("qishui/explore") },
@@ -278,7 +278,7 @@ fun QishuiHomeScreen(
                                     fourthIcon = MusicIcons.Update, fourthTag = "open_qishui_recent",
                                     fourthRoute = "qishui/recent")
                             }
-                            if (!qishuiAccount.loggedIn) item(key = "login") {
+                            if (!qishuiAccount.hasAccountSession) item(key = "login") {
                                 MusicTextAction("登录汽水音乐，同步我喜欢、最近播放和歌单 ›",
                                     { navigate("qishui/account") }, Modifier.testTag("qishui_home_login"))
                             }
@@ -326,7 +326,7 @@ fun QishuiHomeScreen(
                             item(key = "playlists-header") {
                                 HomeSectionHeader("我的汽水歌单", "全部") { navigate("qishui/playlists") }
                             }
-                            if (state.loading && state.playlists.isEmpty() && qishuiAccount.loggedIn) {
+                            if (state.loading && state.playlists.isEmpty() && qishuiAccount.hasAccountSession) {
                                 item(key = "playlists-loading") { LoadingArtworkCards(cardWidth) }
                             }
                             if (state.playlists.isNotEmpty()) item(key = "qishui-playlists") {
@@ -341,11 +341,11 @@ fun QishuiHomeScreen(
                             }
                             if (!state.loading && state.playlists.isEmpty() && state.errors["我的汽水歌单"] == null) {
                                 item(key = "playlists-empty") {
-                                    EmptyHomeText(if (qishuiAccount.loggedIn) "把喜欢的汽水音乐收进自己的歌单" else "登录后查看自己的汽水音乐歌单")
+                                    EmptyHomeText(if (qishuiAccount.hasAccountSession) "把喜欢的汽水音乐收进自己的歌单" else "登录后查看自己的汽水音乐歌单")
                                 }
                             }
                             item(key = "recent-header") { HomeSectionHeader("最近播放", "全部") { navigate("qishui/recent") } }
-                            if (state.loading && recent.isEmpty() && qishuiAccount.loggedIn) item(key = "recent-loading") {
+                            if (state.loading && recent.isEmpty() && qishuiAccount.hasAccountSession) item(key = "recent-loading") {
                                 LoadingSongList(2)
                             }
                             if (recent.isNotEmpty()) {
@@ -358,7 +358,7 @@ fun QishuiHomeScreen(
                             }
                             if (!state.loading && recent.isEmpty() && state.errors["最近播放"] == null) {
                                 item(key = "recent-empty") {
-                                    EmptyHomeText(if (qishuiAccount.loggedIn) "汽水音乐的最近播放会出现在这里" else "登录后查看汽水音乐最近播放")
+                                    EmptyHomeText(if (qishuiAccount.hasAccountSession) "汽水音乐的最近播放会出现在这里" else "登录后查看汽水音乐最近播放")
                                 }
                             }
                         }

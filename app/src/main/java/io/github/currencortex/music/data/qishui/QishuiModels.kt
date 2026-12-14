@@ -28,7 +28,30 @@ data class QishuiAccountState(
     val membership: QishuiMembership = QishuiMembership.NONE,
     val revision: Long = 0,
     val authorizationError: String? = null,
-)
+    val mobileLoggedIn: Boolean = false,
+    val mobileUserId: String = "",
+    val mobileNickname: String = "",
+    val mobileAvatar: String = "",
+    val mobileMembership: QishuiMembership = QishuiMembership.NONE,
+    val mobileMaxQuality: String = "",
+    val mobileExpiresAt: Long = 0L,
+    val mobileAuthorizationError: String? = null,
+) {
+    /** True when either the standard (car) or high-res (mobile) session can serve authenticated playback. */
+    val hasPlaybackSession: Boolean get() = loggedIn || mobileLoggedIn
+
+    /** True when any Qishui account session is active across car or high-res PC/mobile channels. */
+    val hasAccountSession: Boolean get() = loggedIn || mobileLoggedIn
+
+    /** Active Qishui account ID across channels (prefers car ID if bound, otherwise mobile ID). */
+    val effectiveUserId: String get() = userId.ifBlank { mobileUserId }
+
+    /** Active Qishui account nickname across channels. */
+    val effectiveNickname: String get() = nickname.ifBlank { mobileNickname }
+
+    /** Active Qishui account avatar URL across channels. */
+    val effectiveAvatar: String get() = avatar.ifBlank { mobileAvatar }
+}
 
 data class QishuiCredentials(
     val deviceId: String,

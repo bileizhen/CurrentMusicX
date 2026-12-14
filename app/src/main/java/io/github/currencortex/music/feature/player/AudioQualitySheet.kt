@@ -65,7 +65,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val qishuiAccount = if (container != null && isQishui) {
         container.qishui.state.collectAsStateWithLifecycle().value
     } else null
-    val qishuiLoggedIn = qishuiAccount?.loggedIn == true
+    val qishuiLoggedIn = qishuiAccount?.hasPlaybackSession == true
     val qishuiLxQualities = if (container != null && isQishui) {
         val access by container.audioSettings.state.collectAsStateWithLifecycle()
         val sources by container.lxSources.state.collectAsStateWithLifecycle()
