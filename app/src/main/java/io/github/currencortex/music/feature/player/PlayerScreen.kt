@@ -219,15 +219,19 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var controlsRevealed by rememberSaveable { mutableStateOf(false) }
     var controlsHidden by rememberSaveable { mutableStateOf(false) }
     var controlsAutoHidden by rememberSaveable { mutableStateOf(false) }
+    var revealHintHidden by rememberSaveable { mutableStateOf(false) }
     var controlsInteraction by remember { mutableIntStateOf(0) }
+    var controlsReleaseCount by remember { mutableIntStateOf(0) }
     var controlsTouching by remember { mutableStateOf(false) }
     LaunchedEffect(appearance.playerCoverHideControls, settings.lyricsDisplay.hideControls) {
         controlsRevealed = false
+        revealHintHidden = false
         if (!appearance.playerCoverHideControls && !settings.lyricsDisplay.hideControls) controlsAutoHidden = false
         if (!settings.lyricsDisplay.hideControls) controlsHidden = false
     }
     LaunchedEffect(pager.settledPage) {
         controlsRevealed = false
+        revealHintHidden = false
         val pageAutoHide = if (pager.settledPage == PlayerContent.COVER.ordinal) {
             appearance.playerCoverHideControls
         } else {
@@ -382,12 +386,22 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
         val coverAutoHide = appearance.playerCoverHideControls
         val lyricsAutoHide = settings.lyricsDisplay.hideControls
+        val coverControlsHidden = coverAutoHide && controlsAutoHidden && !controlsRevealed
+        val lyricsControlsHidden = (controlsHidden || (lyricsAutoHide && controlsAutoHidden)) && !controlsRevealed
+        val controlsTargetHidden = if (pager.settledPage == PlayerContent.COVER.ordinal) {
+            coverControlsHidden
+        } else {
+            lyricsControlsHidden
+        }
         val coverHideAmount = animateFloatAsState(
-            if (coverAutoHide && controlsAutoHidden && !controlsRevealed) 1f else 0f,
+            if (coverControlsHidden) 1f else 0f,
             tween(260, easing = LinearOutSlowInEasing), label = "coverControls")
         val lyricsHideAmount = animateFloatAsState(
-            if ((controlsHidden || (lyricsAutoHide && controlsAutoHidden)) && !controlsRevealed) 1f else 0f,
+            if (lyricsControlsHidden) 1f else 0f,
             tween(260, easing = LinearOutSlowInEasing), label = "lyricsControls")
+        val revealHintAlpha = animateFloatAsState(
+            if (controlsTargetHidden && !revealHintHidden) 1f else 0f,
+            tween(260, easing = LinearOutSlowInEasing), label = "revealControlsHint")
         // The neighbour page used to mount its complete Apple rail on the first drag frame.
         // Prepare it after the opening flight and other player transitions have settled,
         // while preserving the cheaper classic-page deferral and the immediate-swipe fallback.
@@ -400,6 +414,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     (lyricsHideAmount.value <= .0001f || lyricsHideAmount.value >= .9999f)
             }
         }
+        LaunchedEffect(controlsTargetHidden) {
+            if (!controlsTargetHidden) revealHintHidden = false
+        }
+        LaunchedEffect(controlsReleaseCount) {
+            if (controlsReleaseCount > 0 && controlsTargetHidden && revealHintHidden) {
+                revealHintHidden = false
+            }
+        }
         LaunchedEffect(coverAutoHide, lyricsAutoHide, pager.settledPage, pager.isScrollInProgress, expanded,
             idleForLyrics, controlsRevealed, controlsHidden, controlsAutoHidden, controlsInteraction, controlsTouching,
             overlay, widePlayer) {
@@ -409,6 +431,13 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             delay(3_000)
             controlsAutoHidden = true
             controlsRevealed = false
+        }
+        LaunchedEffect(controlsTargetHidden, revealHintHidden, pager.isScrollInProgress, expanded,
+            idleForLyrics, controlsInteraction, controlsTouching, overlay, widePlayer) {
+            if (!controlsTargetHidden || revealHintHidden || pager.isScrollInProgress || !expanded ||
+                !idleForLyrics || controlsTouching || overlay != PlayerOverlay.NONE || widePlayer) return@LaunchedEffect
+            delay(3_000)
+            revealHintHidden = true
         }
         val appleLyrics = settings.lyricsDisplay.style == LyricsStyle.APPLE_MUSIC
         var lyricsPrepared by remember { mutableStateOf(false) }
@@ -599,8 +628,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     }
                     PlayerIconButton(PlayerIcon.MORE, "播放与歌词设置", { overlay = PlayerOverlay.OPTIONS },
                         Modifier.align(Alignment.TopEnd).testTag("lyrics_options"))
-                } else Column(Modifier.fillMaxSize().pointerInput(coverAutoHide || lyricsAutoHide) {
-                    if (coverAutoHide || lyricsAutoHide) {
+                } else Column(Modifier.fillMaxSize().pointerInput(coverAutoHide || lyricsAutoHide || controlsHidden) {
+                    if (coverAutoHide || lyricsAutoHide || controlsHidden) {
                         try {
                             awaitPointerEventScope {
                                 while (true) {
@@ -611,6 +640,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                     }
                                     if (event.changes.any { !it.pressed && it.previousPressed }) {
                                         controlsInteraction++
+                                        controlsReleaseCount++
                                         controlsTouching = false
                                     }
                                 }
@@ -679,11 +709,11 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 }
             }
             if (!widePlayer) {
-                PlayerControlsRegion({ 1f - controlsVisibility() }) {
+                PlayerControlsRegion({ (1f - controlsVisibility()) * revealHintAlpha.value }) {
                     Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
                         Text("显示控制面板", color = Color.White.copy(alpha = .65f), fontSize = 12.sp,
                             modifier = Modifier.testTag("lyrics_reveal_controls").clickable(role = Role.Button) {
-                                controlsHidden = false; controlsAutoHidden = false; controlsRevealed = true
+                                controlsHidden = false; controlsAutoHidden = false; controlsRevealed = true; revealHintHidden = false
                             }
                                 .padding(horizontal = 24.dp, vertical = 14.dp))
                     }
