@@ -8,6 +8,8 @@ import io.github.currencortex.music.data.lx.LxPlatform
 import io.github.currencortex.music.data.lx.lxClassifyFailureReason
 import io.github.currencortex.music.data.lx.lxExactTrackRequest
 import io.github.currencortex.music.data.lx.lxProbeSong
+import io.github.currencortex.music.data.settings.AudioProvider
+import io.github.currencortex.music.data.settings.decodeAudioProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -96,6 +98,16 @@ class AudioQualityProbeTest {
             "standard",
         ) as TierProbeOutcome.Unavailable
         assertEquals(QualityProbeReason.FAILED, invalidUrl.reason)
+
+        val missingLevel = evaluateResolvedSource(
+            LxPlatform.NETEASE,
+            QualityProbeTier.HIRES,
+            "https://cdn.example.com/unknown.flac",
+            "",
+        ) as TierProbeOutcome.Unavailable
+        assertEquals(QualityProbeReason.UNCONFIRMED, missingLevel.reason)
+
+        assertEquals(AudioProvider.NETEASE, decodeAudioProvider("LEIZ"))
     }
 
     @Test
@@ -212,7 +224,7 @@ class AudioQualityProbeTest {
                         platform == LxPlatform.QQ_MUSIC && tier == QualityProbeTier.HIGH ->
                             TierProbeOutcome.Unavailable(QualityProbeReason.RATE_LIMITED)
                         platform == LxPlatform.NETEASE && tier == QualityProbeTier.MASTER ->
-                            throw ApiException(ErrorKind.AudioKeyRejected)
+                            throw ApiException(ErrorKind.Forbidden)
                         platform == LxPlatform.KUGOU && tier == QualityProbeTier.HIRES -> {
                             delay(1_000)
                             TierProbeOutcome.Available

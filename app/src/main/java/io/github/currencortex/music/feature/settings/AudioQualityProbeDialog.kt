@@ -261,6 +261,7 @@ private fun TierProbeRow(
             QualityProbeReason.RATE_LIMITED,
             QualityProbeReason.RATE_LIMITED_SKIPPED,
             QualityProbeReason.DOWNGRADED,
+            QualityProbeReason.UNCONFIRMED,
         )
     // Status pill colors mirror SourceAvailabilityBadge / ServerHealthBadge for visual consistency.
     val statusColor = when {

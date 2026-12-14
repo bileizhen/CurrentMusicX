@@ -106,8 +106,6 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         catch (_: Exception) { audioState.value = NetworkSettingsState(message = "音源设置保存失败，请重试") }
     }
     fun audioProvider(value: AudioProvider) = audioEdit("audioProvider") { container.audioSettings.select(value) }
-    fun audioKey(value: String) = audioEdit("audioKey") { container.audioSettings.saveKey(value) }
-    fun clearAudioKey() = audioEdit("clearAudioKey") { container.audioSettings.clearKey() }
     fun lxSmartSwitch(enabled: Boolean) = audioEdit("lxSmartSwitch") { container.audioSettings.setLxSmartSwitch(enabled) }
     fun selectLxSource(id: String) = audioEdit("selectLxSource") { container.audioSettings.selectLxSource(id) }
     fun importLxFile(uri: android.net.Uri) = audioEdit("import LX file", "音源已导入") {
@@ -161,7 +159,6 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
         val current = audioProvider.value
         return when (current.provider) {
             AudioProvider.NETEASE -> AudioProvider.NETEASE.label
-            AudioProvider.LEIZ -> AudioProvider.LEIZ.label
             AudioProvider.SERVER -> current.serverSource?.name?.let { "服务器音源 · $it" } ?: AudioProvider.SERVER.label
             AudioProvider.LX -> lxSources.value.firstOrNull { it.id == current.lxSourceId }
                 ?.let { "落雪音源 · ${it.name}" } ?: AudioProvider.LX.label

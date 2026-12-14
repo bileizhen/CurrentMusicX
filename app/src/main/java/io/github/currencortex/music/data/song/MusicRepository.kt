@@ -12,7 +12,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 class MusicRepository(private val api: ApiClient,
     private val audioAccess: () -> AudioSourceAccess = { AudioSourceAccess(AudioProvider.NETEASE) },
-    private val leiz: LeizAudioClient = LeizAudioClient(),
     private val navidrome: io.github.currencortex.music.data.navidrome.NavidromeRepository? = null,
     private val lx: io.github.currencortex.music.data.lx.LxSourceStore? = null,
     private val emby: io.github.currencortex.music.data.emby.EmbyRepository? = null,
@@ -239,11 +238,6 @@ class MusicRepository(private val api: ApiClient,
         supportsDolby: Boolean = false, nativeCloud: Boolean = false, supportsVivid: Boolean = false): AudioSource {
         val access = audioAccess()
         if (!nativeCloud && access.provider == AudioProvider.LX) return lxSource(Song(id, ""), quality, access)
-        if (!nativeCloud && access.provider == AudioProvider.LEIZ) {
-            val source = leiz.source(id, quality, access.key)
-            if (audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
-            return source
-        }
         val query = buildMap {
             put("id", "$id"); put("level", quality.value)
             if (quality == AudioQuality.AUTO && supportsDolby) put("supportsDolby", "1")

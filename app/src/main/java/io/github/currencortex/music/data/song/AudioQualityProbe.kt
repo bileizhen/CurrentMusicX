@@ -63,9 +63,9 @@ enum class QualityProbeReason(val label: String) {
     NO_COPYRIGHT("无版权/无该音质"),
     UNAUTHORIZED("权限不足"),
     LOGIN_REQUIRED("未登录"),
-    MISSING_KEY("未配置密钥"),
     PREVIEW_ONLY("仅试听"),
     DOWNGRADED("已降档"),
+    UNCONFIRMED("无法确认音质"),
     RATE_LIMITED("触发限流"),
     RATE_LIMITED_SKIPPED("限流跳过"),
     TIMEOUT("超时"),
@@ -625,7 +625,7 @@ internal fun evaluateResolvedSource(
         return TierProbeOutcome.Unavailable(QualityProbeReason.FAILED)
     }
     val normalized = resolvedLevel.trim().lowercase(Locale.ROOT)
-    if (normalized.isBlank()) return TierProbeOutcome.Available
+    if (normalized.isBlank()) return TierProbeOutcome.Unavailable(QualityProbeReason.UNCONFIRMED)
     if (normalized in acceptedResolvedLevels(platform, tier)) return TierProbeOutcome.Available
     val actualLabel = AudioSource(url, resolvedLevel, 0, 0).qualityLabel
     val detail = if (actualLabel != "未知音质") "已降档($actualLabel)" else QualityProbeReason.DOWNGRADED.label
@@ -633,8 +633,7 @@ internal fun evaluateResolvedSource(
 }
 
 internal fun classifyApiException(error: ApiException): TierProbeOutcome.Unavailable = when (error.kind) {
-    ErrorKind.AudioKeyRequired -> TierProbeOutcome.Unavailable(QualityProbeReason.MISSING_KEY)
-    ErrorKind.AudioKeyRejected, ErrorKind.Forbidden -> TierProbeOutcome.Unavailable(QualityProbeReason.UNAUTHORIZED)
+    ErrorKind.Forbidden -> TierProbeOutcome.Unavailable(QualityProbeReason.UNAUTHORIZED)
     ErrorKind.Unauthorized, ErrorKind.NeteaseBindingRequired, ErrorKind.CurrentMusicAccountRequired ->
         TierProbeOutcome.Unavailable(QualityProbeReason.LOGIN_REQUIRED)
     ErrorKind.RateLimited, ErrorKind.NeteaseRateLimited -> TierProbeOutcome.Unavailable(QualityProbeReason.RATE_LIMITED)
@@ -659,7 +658,6 @@ internal fun classifyLxFailure(reason: LxFailureReason): TierProbeOutcome.Unavai
  */
 internal class AppAudioQualityProbeExecutor(
     private val container: AppContainer,
-    private val leizClient: LeizAudioClient = LeizAudioClient(),
 ) : QualityProbeExecutor {
     @Volatile
     private var activeAccess: AudioSourceAccess = container.audioSettings.access()
@@ -686,7 +684,6 @@ internal class AppAudioQualityProbeExecutor(
 
             when (access.provider) {
                 AudioProvider.LX -> prepareLx(access, targetMode, usableSong, targetSongLabel)
-                AudioProvider.LEIZ -> prepareLeiz(access, targetMode, usableSong, targetSongLabel)
                 AudioProvider.SERVER -> prepareServer(access, targetMode, usableSong, targetSongLabel)
                 AudioProvider.NETEASE -> prepareDirect(access, targetMode, usableSong, targetSongLabel)
             }
@@ -753,42 +750,6 @@ internal class AppAudioQualityProbeExecutor(
             platforms = platformPlans,
             undeclaredPlatforms = if (usableSong == null) undeclaredPlatforms else emptyList(),
             emptyNotice = emptyNotice,
-        )
-    }
-
-    private fun prepareLeiz(
-        access: AudioSourceAccess,
-        targetMode: QualityProbeTargetMode,
-        usableSong: Song?,
-        targetSongLabel: String?,
-    ): AudioQualityProbePlan {
-        if (access.key.isBlank()) {
-            return AudioQualityProbePlan(
-                sourceIdentity = access.identity,
-                sourceLabel = AudioProvider.LEIZ.label,
-                targetMode = targetMode,
-                targetSongLabel = targetSongLabel,
-                emptyNotice = "请先在上方填写并保存 LeiZ API Key",
-            )
-        }
-        val song = if (usableSong != null) probeSongForPlatform(usableSong, LxPlatform.NETEASE) else lxProbeSong(LxPlatform.NETEASE)
-        if (song == null) {
-            return AudioQualityProbePlan(
-                sourceIdentity = access.identity,
-                sourceLabel = AudioProvider.LEIZ.label,
-                targetMode = targetMode,
-                targetSongLabel = targetSongLabel,
-                emptyNotice = "LeiZ API 仅支持网易云曲库，请切换为固定测试歌曲或播放网易云歌曲",
-            )
-        }
-        return AudioQualityProbePlan(
-            sourceIdentity = access.identity,
-            sourceLabel = AudioProvider.LEIZ.label,
-            targetMode = targetMode,
-            targetSongLabel = targetSongLabel,
-            maxConcurrency = 1,
-            tierSpacingMs = 150L,
-            platforms = listOf(PlatformProbePlan(LxPlatform.NETEASE, song, directTierPlans(LxPlatform.NETEASE))),
         )
     }
 
@@ -864,7 +825,6 @@ internal class AppAudioQualityProbeExecutor(
 
     private fun sourceLabelFor(access: AudioSourceAccess): String = when (access.provider) {
         AudioProvider.NETEASE -> AudioProvider.NETEASE.label
-        AudioProvider.LEIZ -> AudioProvider.LEIZ.label
         AudioProvider.SERVER -> access.serverSource?.name?.let { "服务器音源 · $it" } ?: AudioProvider.SERVER.label
         AudioProvider.LX -> container.lxSources.state.value.firstOrNull { it.id == access.lxSourceId }
             ?.let { "落雪音源 · ${it.name}" } ?: AudioProvider.LX.label
@@ -884,12 +844,6 @@ internal class AppAudioQualityProbeExecutor(
                     LxQualityProbeOutcome.NotDeclared -> TierProbeOutcome.Unavailable(QualityProbeReason.NOT_DECLARED)
                     is LxQualityProbeOutcome.Unavailable -> classifyLxFailure(result.reason)
                 }
-            }
-            AudioProvider.LEIZ -> {
-                val quality = directAudioQualityFor(LxPlatform.NETEASE, tier)
-                    ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NOT_SUPPORTED)
-                val audio = leizClient.source(song.id, quality, access.key)
-                evaluateResolvedSource(LxPlatform.NETEASE, tier, audio.url, audio.level, audio.preview)
             }
             AudioProvider.SERVER -> {
                 val quality = directAudioQualityFor(LxPlatform.NETEASE, tier)
