@@ -404,4 +404,50 @@ class EngineLibrariesImportTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun `interrupted restore marker forces full restore before loading`() {
+        val tmp = Files.createTempDirectory("interrupted-restore").toFile()
+        try {
+            val neInstall = File(tmp, "ne-install").apply { mkdirs() }
+            val neBackup = File(tmp, "ne-backup").apply { mkdirs() }
+            val v1Engine = arm64Elf("ne-v1")
+            val v1Mnn = arm64Elf("ne-v1-mnn")
+            val v2Mnn = arm64Elf("ne-v2-mnn")
+            File(neBackup, "libneaudioeffects.so").writeBytes(v1Engine)
+            File(neBackup, "libMNN.so").writeBytes(v1Mnn)
+            File(neBackup, "libMNN_Express.so").writeBytes(v1Mnn)
+            File(neBackup, "libCore_MNN_JNI.so").writeBytes(v1Mnn)
+            File(neBackup, ".backup_ready").writeBytes(byteArrayOf(1))
+            File(neBackup, ".restoring").writeBytes(byteArrayOf(1))
+            // Simulate crash mid-restore: engine is v1, mood lib is still v2.
+            File(neInstall, "libneaudioeffects.so").writeBytes(v1Engine)
+            File(neInstall, "libMNN.so").writeBytes(v2Mnn)
+
+            assertTrue(NeteaseEngineLibraries.isRestoreInProgress(neBackup))
+            assertTrue(NeteaseEngineLibraries.restoreBackup(neInstall, neBackup))
+            assertFalse(NeteaseEngineLibraries.isRestoreInProgress(neBackup))
+            assertArrayEquals(v1Mnn, File(neInstall, "libMNN.so").readBytes())
+            assertArrayEquals(v1Mnn, File(neInstall, "libMNN_Express.so").readBytes())
+
+            val kgInstall = File(tmp, "kg-install").apply { mkdirs() }
+            val kgBackup = File(tmp, "kg-backup").apply { mkdirs() }
+            val kgV1 = arm64Elf("kg-v1")
+            val kgV2 = arm64Elf("kg-v2")
+            File(kgBackup, "libeffect0.so").writeBytes(kgV1)
+            File(kgBackup, "libviper4android.so").writeBytes(kgV1)
+            File(kgBackup, "libvipercreativecore.so").writeBytes(kgV1)
+            File(kgBackup, ".backup_ready").writeBytes(byteArrayOf(1))
+            File(kgBackup, ".restoring").writeBytes(byteArrayOf(1))
+            File(kgInstall, "libeffect0.so").writeBytes(kgV1)
+            File(kgInstall, "libviper4android.so").writeBytes(kgV2)
+
+            assertTrue(KugouEngineLibraries.isRestoreInProgress(kgBackup))
+            assertTrue(KugouEngineLibraries.restoreBackup(kgInstall, kgBackup))
+            assertFalse(KugouEngineLibraries.isRestoreInProgress(kgBackup))
+            assertArrayEquals(kgV1, File(kgInstall, "libviper4android.so").readBytes())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }

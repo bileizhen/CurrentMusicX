@@ -86,6 +86,7 @@ internal object KugouEngineLibraries {
     private const val KUGOU_PACKAGE = "com.kugou.android"
     private const val STAGED_READY_MARKER = ".ready"
     private const val BACKUP_READY_MARKER = ".backup_ready"
+    private const val RESTORE_IN_PROGRESS_MARKER = ".restoring"
 
     internal data class ThreeDLiyinPlusPaths(
         val modelPath: String,
@@ -168,6 +169,9 @@ internal object KugouEngineLibraries {
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
         try {
+            if (isRestoreInProgress(backup)) {
+                restoreBackup(folder, backup)
+            }
             val promoted = applyPendingUpdate(folder, pending, backup)
             val hasBackup = hasReadyBackup(backup)
             val outcome = loadFromFolder(owner, folder)
@@ -188,6 +192,9 @@ internal object KugouEngineLibraries {
 
     private fun hasReadyBackup(backupFolder: File): Boolean =
         File(backupFolder, BACKUP_READY_MARKER).isFile
+
+    internal fun isRestoreInProgress(backupFolder: File): Boolean =
+        File(backupFolder, RESTORE_IN_PROGRESS_MARKER).isFile
 
     private fun verifyBridgeAbi() {
         check(ViPERCreativeCore.nativeGetInterface() != 0L) { "ViPERCreativeCore 原生接口校验失败" }
@@ -713,6 +720,7 @@ internal object KugouEngineLibraries {
 
     internal fun restoreBackup(folder: File, backupFolder: File): Boolean {
         if (!backupFolder.isDirectory) return false
+        writeReadOnly(File(backupFolder, RESTORE_IN_PROGRESS_MARKER), byteArrayOf(1))
         folder.mkdirs()
         var restoredAny = false
         remoteFiles.forEach { remote ->

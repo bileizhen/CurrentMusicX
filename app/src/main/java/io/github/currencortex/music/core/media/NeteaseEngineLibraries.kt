@@ -26,6 +26,7 @@ internal object NeteaseEngineLibraries {
     private const val SMART_NAME = "smartae.ncae"
     private const val STAGED_READY_MARKER = ".ready"
     private const val BACKUP_READY_MARKER = ".backup_ready"
+    private const val RESTORE_IN_PROGRESS_MARKER = ".restoring"
     private const val ENGINE_HASH = "3f8e2eec659080cb8e90bbfc672d327a180e4e0b6c051818e38625c5f01fcbd1"
     private const val SMART_HASH = "b4b927b0d494e9e726a7eac3ed0a81777eea3c0543a203879c6bf3898ec20e78"
     private const val SMART_ENTRY = "assets/audioeffect/preinstall/smartae/-110#6#81f3b6dfa9b6052500be01120678bbeb"
@@ -110,6 +111,9 @@ internal object NeteaseEngineLibraries {
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
         try {
+            if (isRestoreInProgress(backup)) {
+                restoreBackup(folder, backup)
+            }
             val promoted = applyPendingUpdate(folder, pending, backup)
             val hasBackup = hasReadyBackup(backup)
             val outcome = loadFromFolder(owner, folder)
@@ -130,6 +134,9 @@ internal object NeteaseEngineLibraries {
 
     private fun hasReadyBackup(backupFolder: File): Boolean =
         File(backupFolder, BACKUP_READY_MARKER).isFile
+
+    internal fun isRestoreInProgress(backupFolder: File): Boolean =
+        File(backupFolder, RESTORE_IN_PROGRESS_MARKER).isFile
 
     private fun verifyBridgeAbi() {
         val effects = AudioEffects()
@@ -364,6 +371,7 @@ internal object NeteaseEngineLibraries {
 
     internal fun restoreBackup(folder: File, backupFolder: File): Boolean {
         if (!backupFolder.isDirectory) return false
+        writeReadOnly(File(backupFolder, RESTORE_IN_PROGRESS_MARKER), byteArrayOf(1))
         folder.mkdirs()
         var restoredAny = false
         managedFileNames.forEach { name ->
