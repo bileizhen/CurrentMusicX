@@ -224,45 +224,59 @@ class EngineLibrariesImportTest {
     }
 
     @Test
-    fun `netease writeInstallFiles rejects replacing already loaded engine version without restart`() {
-        val tmp = Files.createTempDirectory("netease-reload-guard").toFile()
+    fun `netease stages replacement when active engine is loaded and promotes on restart`() {
+        val tmp = Files.createTempDirectory("netease-staged-restart").toFile()
         val installDir = File(tmp, "installed")
+        val pendingDir = File(tmp, "pending")
+        val backupDir = File(tmp, "backup")
         try {
             val v1Engine = arm64Elf("netease-v1-engine")
+            val v1Smart = encodeNcae("""{"preset":"v1"}""".toByteArray(), type = 1)
             val v1Files = mapOf(
                 "libneaudioeffects.so" to v1Engine,
                 "libMNN.so" to arm64Elf("netease-v1-mnn"),
                 "libMNN_Express.so" to arm64Elf("netease-v1-mnn-express"),
                 "libCore_MNN_JNI.so" to arm64Elf("netease-v1-mnn-jni"),
+                "smartae.ncae" to v1Smart,
             )
-            NeteaseEngineLibraries.writeInstallFiles(installDir, v1Files)
+            assertTrue(NeteaseEngineLibraries.writeInstallFiles(installDir, v1Files, pendingFolder = pendingDir))
 
+            val v2Engine = arm64Elf("netease-v2-engine")
             val v2Files = mapOf(
-                "libneaudioeffects.so" to arm64Elf("netease-v2-engine"),
+                "libneaudioeffects.so" to v2Engine,
                 "libMNN.so" to arm64Elf("netease-v2-mnn"),
                 "libMNN_Express.so" to arm64Elf("netease-v2-mnn-express"),
                 "libCore_MNN_JNI.so" to arm64Elf("netease-v2-mnn-jni"),
             )
-            try {
-                NeteaseEngineLibraries.writeInstallFiles(
-                    folder = installDir,
-                    files = v2Files,
-                    activeEngineHash = KugouEngineLibraries.digest(v1Engine),
-                )
-                fail("Expected IllegalStateException when replacing an active loaded engine")
-            } catch (expected: IllegalStateException) {
-                assertTrue(expected.message.orEmpty().contains("重启"))
-            }
+            val activatedNow = NeteaseEngineLibraries.writeInstallFiles(
+                folder = installDir,
+                files = v2Files,
+                pendingFolder = pendingDir,
+                activeEngineHash = KugouEngineLibraries.digest(v1Engine),
+            )
+            assertFalse(activatedNow)
+            // Active directory remains untouched while v1 is loaded in-process.
             assertArrayEquals(v1Engine, File(installDir, "libneaudioeffects.so").readBytes())
+            assertTrue(File(installDir, "smartae.ncae").isFile)
+            assertTrue(File(pendingDir, ".ready").isFile)
+
+            // Simulated next app launch promotes staged v2 before System.load and cleans stale smartae.
+            assertTrue(NeteaseEngineLibraries.applyPendingUpdate(installDir, pendingDir, backupDir))
+            assertArrayEquals(v2Engine, File(installDir, "libneaudioeffects.so").readBytes())
+            assertFalse(File(installDir, "smartae.ncae").exists())
+            assertFalse(pendingDir.exists())
+            assertArrayEquals(v1Engine, File(backupDir, "libneaudioeffects.so").readBytes())
         } finally {
             tmp.deleteRecursively()
         }
     }
 
     @Test
-    fun `kugou extractAndInstall clears stale optional assets and guards active loaded engine`() {
-        val tmp = Files.createTempDirectory("kugou-stale-and-guard").toFile()
+    fun `kugou stages replacement when active engine is loaded and promotes on restart`() {
+        val tmp = Files.createTempDirectory("kugou-staged-restart").toFile()
         val installDir = File(tmp, "installed")
+        val pendingDir = File(tmp, "pending")
+        val backupDir = File(tmp, "backup")
         try {
             val v1Effect0 = arm64Elf("kugou-v1-effect0")
             val v1V4a = arm64Elf("kugou-v1-v4a")
@@ -277,14 +291,15 @@ class EngineLibrariesImportTest {
                     "assets/soundeffect/3d_output2.vpf" to "v1-vpf".toByteArray(),
                 ),
             )
-            KugouEngineLibraries.extractAndInstall(installDir, listOf(v1Apk))
+            assertTrue(KugouEngineLibraries.extractAndInstall(installDir, listOf(v1Apk), pendingFolder = pendingDir))
             assertTrue(File(installDir, "3d_output2.vpf").isFile)
 
+            val v2Effect0 = arm64Elf("kugou-v2-effect0")
             val v2Apk = writeZip(
                 tmp,
                 "kugou-v2.apk",
                 mapOf(
-                    "lib/arm64-v8a/libeffect0.so" to arm64Elf("kugou-v2-effect0"),
+                    "lib/arm64-v8a/libeffect0.so" to v2Effect0,
                     "lib/arm64-v8a/libviper4android.so" to arm64Elf("kugou-v2-v4a"),
                     "lib/arm64-v8a/libvipercreativecore.so" to arm64Elf("kugou-v2-cc"),
                 ),
@@ -294,17 +309,23 @@ class EngineLibrariesImportTest {
                 "libviper4android.so" to KugouEngineLibraries.digest(v1V4a),
                 "libvipercreativecore.so" to KugouEngineLibraries.digest(v1Cc),
             )
-            try {
-                KugouEngineLibraries.extractAndInstall(installDir, listOf(v2Apk), activeLibraryHashes = activeHashes)
-                fail("Expected IllegalStateException when replacing an active loaded Kugou engine")
-            } catch (expected: IllegalStateException) {
-                assertTrue(expected.message.orEmpty().contains("重启"))
-            }
+            val activatedNow = KugouEngineLibraries.extractAndInstall(
+                directory = installDir,
+                apks = listOf(v2Apk),
+                pendingFolder = pendingDir,
+                activeLibraryHashes = activeHashes,
+            )
+            assertFalse(activatedNow)
             assertArrayEquals(v1Effect0, File(installDir, "libeffect0.so").readBytes())
+            assertTrue(File(installDir, "3d_output2.vpf").isFile)
+            assertTrue(File(pendingDir, ".ready").isFile)
 
-            // When not actively loaded, installing v2 succeeds and deletes stale 3d_output2.vpf.
-            KugouEngineLibraries.extractAndInstall(installDir, listOf(v2Apk), activeLibraryHashes = emptyMap())
+            // Simulated next app launch promotes staged v2 and cleans stale optional assets.
+            assertTrue(KugouEngineLibraries.applyPendingUpdate(installDir, pendingDir, backupDir))
+            assertArrayEquals(v2Effect0, File(installDir, "libeffect0.so").readBytes())
             assertFalse(File(installDir, "3d_output2.vpf").exists())
+            assertFalse(pendingDir.exists())
+            assertArrayEquals(v1Effect0, File(backupDir, "libeffect0.so").readBytes())
         } finally {
             tmp.deleteRecursively()
         }

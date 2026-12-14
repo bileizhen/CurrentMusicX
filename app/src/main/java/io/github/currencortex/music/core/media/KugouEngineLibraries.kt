@@ -82,6 +82,7 @@ internal object KugouEngineLibraries {
     private const val REPOSITORY_FILES_PATH = "/external/kugou-original-effects/20.9.2/arm64-v8a"
     private const val BRIDGE_LIBRARY = "currentmusic_kugou_bridge"
     private const val KUGOU_PACKAGE = "com.kugou.android"
+    private const val STAGED_READY_MARKER = ".ready"
 
     internal data class ThreeDLiyinPlusPaths(
         val modelPath: String,
@@ -135,6 +136,13 @@ internal object KugouEngineLibraries {
 
     internal fun directory(context: Context): File = context.getDir("kugou-original-2092", Context.MODE_PRIVATE)
 
+    internal fun pendingDirectory(context: Context): File = context.getDir("kugou-original-2092-pending", Context.MODE_PRIVATE)
+
+    internal fun backupDirectory(context: Context): File = context.getDir("kugou-original-2092-backup", Context.MODE_PRIVATE)
+
+    @Synchronized fun hasPendingUpdate(context: Context): Boolean =
+        File(pendingDirectory(context), STAGED_READY_MARKER).isFile
+
     internal fun dtsDirectory(context: Context): File = context.getDir("kugou-dts-2092", Context.MODE_PRIVATE)
 
     internal fun threeDLiyinPlusDirectory(context: Context): File =
@@ -152,6 +160,9 @@ internal object KugouEngineLibraries {
         if (loaded) return filesPresentAndVerified(folder)
         if (attempted || "arm64-v8a" !in Build.SUPPORTED_ABIS.orEmpty()) return false
         attempted = true
+        val pending = pendingDirectory(owner)
+        val backup = backupDirectory(owner)
+        val promoted = applyPendingUpdate(folder, pending, backup)
         try {
             if (!filesPresentAndVerified(folder)) return false
             val packagedCpp = File(owner.applicationInfo.nativeLibraryDir, "libc++_shared.so")
@@ -168,10 +179,13 @@ internal object KugouEngineLibraries {
             runCatching { ViPERCreativeCore.nativeSetHardwareFtzEnabled(true) }
             loadedLibraryHashes = hashes
             loaded = true
+            if (promoted) backup.deleteRecursively()
         } catch (_: LinkageError) {
             loaded = false
+            if (promoted) restoreBackup(folder, backup)
         } catch (_: Exception) {
             loaded = false
+            if (promoted) restoreBackup(folder, backup)
         }
         return loaded
     }
@@ -381,6 +395,8 @@ internal object KugouEngineLibraries {
         synchronized(this@KugouEngineLibraries) {
             attempted = false
             dtsLoaded = false
+            pendingDirectory(context).deleteRecursively()
+            backupDirectory(context).deleteRecursively()
             val baseRemoved = directory(context).deleteRecursively()
             dtsDirectory(context).deleteRecursively()
             threeDLiyinPlusDirectory(context).deleteRecursively()
@@ -429,8 +445,9 @@ internal object KugouEngineLibraries {
         onProgress: (received: Long, total: Long) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
         require("arm64-v8a" in Build.SUPPORTED_ABIS.orEmpty()) { "当前设备暂不支持酷狗原版音效引擎" }
-        installFromUrls(
+        val activatedNow = installFromUrls(
             directory = directory(context),
+            pendingFolder = pendingDirectory(context),
             client = client,
             urlsFor = { remote ->
                 source.repositoryFileFallbacks().map { candidate ->
@@ -439,7 +456,7 @@ internal object KugouEngineLibraries {
             },
             onProgress = onProgress,
         )
-        activateAfterInstall(context)
+        if (activatedNow) activateAfterInstall(context)
     }
 
     internal fun installFromUrls(
@@ -447,8 +464,8 @@ internal object KugouEngineLibraries {
         client: OkHttpClient,
         urlsFor: (RemoteFile) -> List<Pair<String, String>>,
         onProgress: (received: Long, total: Long) -> Unit = { _, _ -> },
-    ) {
-        directory.mkdirs()
+        pendingFolder: File? = null,
+    ): Boolean {
         val total = remoteFiles.sumOf { it.size }
         var received = 0L
         val downloaded = remoteFiles.associate { remote ->
@@ -457,7 +474,7 @@ internal object KugouEngineLibraries {
             onProgress(received, total)
             remote.name to bytes
         }
-        writeVerifiedFiles(directory, downloaded)
+        return writeVerifiedFiles(directory, downloaded, pendingFolder = pendingFolder)
     }
 
     private fun download(client: OkHttpClient, remote: RemoteFile, urls: List<Pair<String, String>>): ByteArray {
@@ -554,15 +571,64 @@ internal object KugouEngineLibraries {
 
     @Synchronized internal fun installFiles(context: Context, apks: List<File>) {
         configure(context)
-        extractAndInstall(directory(context), apks)
-        activateAfterInstall(context)
+        val activatedNow = extractAndInstall(directory(context), apks, pendingFolder = pendingDirectory(context))
+        if (activatedNow) activateAfterInstall(context)
+    }
+
+    @Synchronized internal fun applyPendingUpdate(
+        folder: File,
+        pendingFolder: File,
+        backupFolder: File? = null,
+    ): Boolean {
+        val marker = File(pendingFolder, STAGED_READY_MARKER)
+        if (!marker.isFile) return false
+        if (!filesPresentAndVerified(pendingFolder)) {
+            pendingFolder.deleteRecursively()
+            return false
+        }
+        folder.mkdirs()
+        if (backupFolder != null) {
+            backupFolder.deleteRecursively()
+            backupFolder.mkdirs()
+            remoteFiles.forEach { remote ->
+                val current = File(folder, remote.name)
+                if (current.isFile) writeReadOnly(File(backupFolder, remote.name), current.readBytes())
+            }
+        }
+        remoteFiles.forEach { remote ->
+            val staged = File(pendingFolder, remote.name)
+            val target = File(folder, remote.name)
+            if (staged.isFile) {
+                writeReadOnly(target, staged.readBytes())
+            } else if (target.isFile) {
+                target.delete()
+            }
+        }
+        pendingFolder.deleteRecursively()
+        return true
+    }
+
+    private fun restoreBackup(folder: File, backupFolder: File) {
+        if (!backupFolder.isDirectory) return
+        folder.mkdirs()
+        remoteFiles.forEach { remote ->
+            val backup = File(backupFolder, remote.name)
+            val target = File(folder, remote.name)
+            if (backup.isFile) {
+                writeReadOnly(target, backup.readBytes())
+            } else if (target.isFile) {
+                target.delete()
+            }
+        }
+        backupFolder.deleteRecursively()
     }
 
     internal fun extractAndInstall(
         directory: File,
         apks: List<File>,
+        pendingFolder: File? = null,
         activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
-    ) {
+    ): Boolean {
         val found = mutableMapOf<String, ByteArray>()
         try {
             for (apk in apks) {
@@ -588,21 +654,34 @@ internal object KugouEngineLibraries {
         if (requiredEngineFiles.any { it !in found }) {
             throw IllegalArgumentException("安装包不含兼容的 arm64 酷狗音效引擎")
         }
-        writeVerifiedFiles(directory, found, activeLibraryHashes)
+        return writeVerifiedFiles(directory, found, pendingFolder, activeLibraryHashes)
     }
 
     @Synchronized private fun writeVerifiedFiles(
         folder: File,
         files: Map<String, ByteArray>,
+        pendingFolder: File? = null,
         activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
-    ) {
-        if (activeLibraryHashes.isNotEmpty() && requiredEngineFiles.any { name ->
-                digest(files.getValue(name)) != activeLibraryHashes[name]
-            }
-        ) {
-            throw IllegalStateException("当前进程已加载其他版本的酷狗音效引擎，请重启应用后再导入新版本")
+    ): Boolean {
+        val engineChanged = activeLibraryHashes.isNotEmpty() && requiredEngineFiles.any { name ->
+            digest(files.getValue(name)) != activeLibraryHashes[name]
         }
+        if (engineChanged) {
+            val staging = pendingFolder
+                ?: throw IllegalStateException("当前进程已加载其他版本的酷狗音效引擎，请重启应用后再导入新版本")
+            staging.deleteRecursively()
+            staging.mkdirs()
+            writeFilesInto(staging, files)
+            writeReadOnly(File(staging, STAGED_READY_MARKER), byteArrayOf(1))
+            return false
+        }
+        pendingFolder?.deleteRecursively()
         folder.mkdirs()
+        writeFilesInto(folder, files)
+        return true
+    }
+
+    private fun writeFilesInto(folder: File, files: Map<String, ByteArray>) {
         remoteFiles.forEach { remote ->
             val target = File(folder, remote.name)
             val bytes = files[remote.name]

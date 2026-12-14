@@ -22,6 +22,7 @@ internal object NeteaseEngineLibraries {
     private const val ENGINE_NAME = "libneaudioeffects.so"
     private const val RUNTIME_NAME = "libc++_shared.so"
     private const val SMART_NAME = "smartae.ncae"
+    private const val STAGED_READY_MARKER = ".ready"
     private const val ENGINE_HASH = "3f8e2eec659080cb8e90bbfc672d327a180e4e0b6c051818e38625c5f01fcbd1"
     private const val SMART_HASH = "b4b927b0d494e9e726a7eac3ed0a81777eea3c0543a203879c6bf3898ec20e78"
     private const val SMART_ENTRY = "assets/audioeffect/preinstall/smartae/-110#6#81f3b6dfa9b6052500be01120678bbeb"
@@ -56,6 +57,11 @@ internal object NeteaseEngineLibraries {
     private fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
         .joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun directory(context: Context) = context.getDir("netease-original-9530", Context.MODE_PRIVATE)
+    private fun pendingDirectory(context: Context) = context.getDir("netease-original-9530-pending", Context.MODE_PRIVATE)
+    private fun backupDirectory(context: Context) = context.getDir("netease-original-9530-backup", Context.MODE_PRIVATE)
+
+    @Synchronized fun hasPendingUpdate(context: Context): Boolean =
+        File(pendingDirectory(context), STAGED_READY_MARKER).isFile
 
     @Synchronized fun moodAvailable(): Boolean {
         val owner = context ?: return false
@@ -94,9 +100,12 @@ internal object NeteaseEngineLibraries {
         if (loaded) return context?.let { present(File(directory(it), ENGINE_NAME)) } == true
         if (attempted || "arm64-v8a" !in Build.SUPPORTED_ABIS.orEmpty()) return false
         attempted = true
+        val owner = context ?: return false.also { attempted = false }
+        val folder = directory(owner)
+        val pending = pendingDirectory(owner)
+        val backup = backupDirectory(owner)
+        val promoted = applyPendingUpdate(folder, pending, backup)
         try {
-            val owner = context ?: return false.also { attempted = false }
-            val folder = directory(owner)
             val engine = File(folder, ENGINE_NAME)
             if (!present(engine)) return false
             val runtime = runtime(owner) ?: return false
@@ -117,8 +126,14 @@ internal object NeteaseEngineLibraries {
             loadedEngineHash = engineHash
             loadedRuntimeHash = runtimeHash
             loaded = true
-        } catch (_: LinkageError) { loaded = false }
-        catch (_: Exception) { loaded = false }
+            if (promoted) backup.deleteRecursively()
+        } catch (_: LinkageError) {
+            loaded = false
+            if (promoted) restoreBackup(folder, backup)
+        } catch (_: Exception) {
+            loaded = false
+            if (promoted) restoreBackup(folder, backup)
+        }
         return loaded
     }
 
@@ -131,6 +146,8 @@ internal object NeteaseEngineLibraries {
     suspend fun remove(context: Context): Unit = withContext(Dispatchers.IO) {
         synchronized(this@NeteaseEngineLibraries) {
             attempted = false
+            pendingDirectory(context).deleteRecursively()
+            backupDirectory(context).deleteRecursively()
             check(directory(context).deleteRecursively()) { "无法删除网易云音效引擎，请重试" }
         }
     }
@@ -260,39 +277,100 @@ internal object NeteaseEngineLibraries {
         return output.toByteArray()
     }
 
+    private val managedFileNames: List<String> =
+        listOf(ENGINE_NAME, RUNTIME_NAME, SMART_NAME) + moodLibraries.keys
+
+    @Synchronized internal fun applyPendingUpdate(
+        folder: File,
+        pendingFolder: File,
+        backupFolder: File? = null,
+    ): Boolean {
+        val marker = File(pendingFolder, STAGED_READY_MARKER)
+        if (!marker.isFile) return false
+        val stagedEngine = File(pendingFolder, ENGINE_NAME)
+        if (!present(stagedEngine) || moodLibraries.keys.any { !present(File(pendingFolder, it)) }) {
+            pendingFolder.deleteRecursively()
+            return false
+        }
+        folder.mkdirs()
+        if (backupFolder != null) {
+            backupFolder.deleteRecursively()
+            backupFolder.mkdirs()
+            managedFileNames.forEach { name ->
+                val current = File(folder, name)
+                if (current.isFile) writeReadOnly(File(backupFolder, name), current.readBytes())
+            }
+        }
+        managedFileNames.forEach { name ->
+            val staged = File(pendingFolder, name)
+            val target = File(folder, name)
+            if (staged.isFile) {
+                writeReadOnly(target, staged.readBytes())
+            } else if (target.isFile) {
+                target.delete()
+            }
+        }
+        pendingFolder.deleteRecursively()
+        return true
+    }
+
+    private fun restoreBackup(folder: File, backupFolder: File) {
+        if (!backupFolder.isDirectory) return
+        folder.mkdirs()
+        managedFileNames.forEach { name ->
+            val backup = File(backupFolder, name)
+            val target = File(folder, name)
+            if (backup.isFile) {
+                writeReadOnly(target, backup.readBytes())
+            } else if (target.isFile) {
+                target.delete()
+            }
+        }
+        backupFolder.deleteRecursively()
+    }
+
     @Synchronized internal fun writeInstallFiles(
         folder: File,
         files: Map<String, ByteArray>,
+        pendingFolder: File? = null,
         activeEngineHash: String? = if (loaded) loadedEngineHash else null,
         activeRuntimeHash: String? = if (loaded) loadedRuntimeHash else null,
         activeMoodHashes: Map<String, String> = if (moodLoaded) loadedMoodHashes else emptyMap(),
-    ) {
+    ): Boolean {
         val engineBytes = files.getValue(ENGINE_NAME)
-        if (activeEngineHash != null && digest(engineBytes) != activeEngineHash) {
-            throw IllegalStateException("当前进程已加载其他版本的网易云音效引擎，请重启应用后再导入新版本")
+        val runtimeBytes = files[RUNTIME_NAME]
+        val engineChanged = activeEngineHash != null && digest(engineBytes) != activeEngineHash
+        val runtimeChanged = activeRuntimeHash != null &&
+            (runtimeBytes == null || digest(runtimeBytes) != activeRuntimeHash)
+        val moodChanged = activeMoodHashes.isNotEmpty() && moodLibraries.keys.any { name ->
+            digest(files.getValue(name)) != activeMoodHashes[name]
         }
-        if (activeRuntimeHash != null) {
-            val runtimeBytes = files[RUNTIME_NAME]
-            if (runtimeBytes == null || digest(runtimeBytes) != activeRuntimeHash) {
-                throw IllegalStateException("当前进程已加载其他版本的网易云音效引擎，请重启应用后再导入新版本")
-            }
-        }
-        if (activeMoodHashes.isNotEmpty() && moodLibraries.keys.any { name ->
-                digest(files.getValue(name)) != activeMoodHashes[name]
-            }
-        ) {
-            throw IllegalStateException("当前进程已加载其他版本的网易云情绪模型，请重启应用后再导入新版本")
+        if (engineChanged || runtimeChanged || moodChanged) {
+            val staging = pendingFolder
+                ?: throw IllegalStateException("当前进程已加载其他版本的网易云音效引擎，请重启应用后再导入新版本")
+            staging.deleteRecursively()
+            staging.mkdirs()
+            writeFilesInto(staging, files, deleteMissingRuntime = true)
+            writeReadOnly(File(staging, STAGED_READY_MARKER), byteArrayOf(1))
+            return false
         }
 
+        pendingFolder?.deleteRecursively()
         folder.mkdirs()
+        writeFilesInto(folder, files, deleteMissingRuntime = activeRuntimeHash == null)
+        return true
+    }
+
+    private fun writeFilesInto(folder: File, files: Map<String, ByteArray>, deleteMissingRuntime: Boolean) {
         val runtimeFile = File(folder, RUNTIME_NAME)
         val runtimeBytes = files[RUNTIME_NAME]
         if (runtimeBytes != null) {
             if (!sameContent(runtimeFile, runtimeBytes)) writeReadOnly(runtimeFile, runtimeBytes)
-        } else if (activeRuntimeHash == null && runtimeFile.isFile) {
+        } else if (deleteMissingRuntime && runtimeFile.isFile) {
             runtimeFile.delete()
         }
         val engine = File(folder, ENGINE_NAME)
+        val engineBytes = files.getValue(ENGINE_NAME)
         if (!sameContent(engine, engineBytes)) writeReadOnly(engine, engineBytes)
         moodLibraries.keys.forEach { name ->
             val library = File(folder, name)
@@ -311,8 +389,10 @@ internal object NeteaseEngineLibraries {
     @Synchronized private fun installBytes(context: Context, files: Map<String, ByteArray>) {
         configure(context)
         val folder = directory(context)
+        val pending = pendingDirectory(context)
         val wasLoaded = loaded
-        writeInstallFiles(folder, files)
+        val activatedNow = writeInstallFiles(folder, files, pendingFolder = pending)
+        if (!activatedNow) return
         attempted = false
         if (!available()) {
             if (!wasLoaded) folder.deleteRecursively()
