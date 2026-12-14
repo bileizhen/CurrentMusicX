@@ -1,5 +1,11 @@
 package io.github.currencortex.music.data.qishui
 
+import io.github.currencortex.music.core.download.DownloadCover
+import io.github.currencortex.music.core.download.SongTagWriter
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.Song
+import org.jaudiotagger.audio.mp4.Mp4TagReader
+import org.jaudiotagger.tag.FieldKey
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.ByteArrayOutputStream
@@ -103,6 +109,54 @@ class QishuiCencDecryptionTest {
             temp.writeBytes(encryptedMp4)
             QishuiCencMp4Decryptor.decryptFileInPlace(temp, key)
             assertArrayEquals(plaintextMp4, temp.readBytes())
+        } finally {
+            temp.delete()
+        }
+    }
+
+    @Test
+    fun songTagWriterTagsDecryptedQishuiFlacInMp4WithoutNpe() {
+        val key = ByteArray(16) { (0x10 + it).toByte() }
+        val sample0 = ByteArray(48) { (it * 3 + 7).toByte() }
+        val sample1 = ByteArray(64) { (it * 5 + 11).toByte() }
+        val iv0 = byteArrayOf(0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08)
+        val iv1 = byteArrayOf(0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18)
+
+        val (encryptedMp4, _, _, _) = buildSyntheticCencMp4(
+            origFormat = "fLaC",
+            key = key,
+            samples = listOf(sample0, sample1),
+            ivs = listOf(iv0, iv1),
+            useSubsamples = false,
+            useCo64 = false,
+        )
+
+        val song = Song(
+            id = 7001L,
+            name = "测试汽水无损",
+            artists = "测试歌手",
+            album = "测试专辑",
+            musicSource = MusicSource.QISHUI,
+        )
+        val lrc = "[00:00.000]测试歌词\n"
+        val cover = DownloadCover(
+            bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()),
+            width = 1,
+            height = 1,
+        )
+
+        val temp: File = Files.createTempFile("qishui-flac-mp4-tag-", ".m4a").toFile()
+        try {
+            temp.writeBytes(encryptedMp4)
+            QishuiCencMp4Decryptor.decryptFileInPlace(temp, key)
+            SongTagWriter.write(temp, song, lrc, cover)
+
+            val saved = Mp4TagReader().read(temp.toPath())
+            assertEquals("测试汽水无损", saved.getFirst(FieldKey.TITLE))
+            assertEquals("测试歌手", saved.getFirst(FieldKey.ARTIST))
+            assertEquals("测试专辑", saved.getFirst(FieldKey.ALBUM))
+            assertEquals(lrc, saved.getFirst(FieldKey.LYRICS))
+            assertArrayEquals(cover.bytes, saved.firstArtwork?.binaryData)
         } finally {
             temp.delete()
         }

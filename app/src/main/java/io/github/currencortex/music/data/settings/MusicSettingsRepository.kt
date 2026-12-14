@@ -43,9 +43,9 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          /** Publish timed lyrics to Lyricon (词幕) for its status-bar display. */
                          val lyriconStatusBar: Boolean = true,
                          /** Save a companion LRC beside the downloaded audio; lyrics are always embedded. */
-                         val downloadLyricsFile: Boolean = true,
+                         val downloadLyricsFile: Boolean = false,
                          /** Save companion artwork beside the downloaded audio; artwork is always embedded. */
-                         val downloadCoverFile: Boolean = true,
+                         val downloadCoverFile: Boolean = false,
                          val volumeNormalizationEnabled: Boolean = false,
                          val volumeNormalizationTarget: VolumeNormalizationTarget = VolumeNormalizationTarget.STANDARD,
                          val volumeNormalizationAdaptive: Boolean = true,
@@ -319,8 +319,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             p[kugouDownloadQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
             p[bluetoothLyrics] ?: false,
             p[lyriconStatusBar] ?: true,
-            p[downloadLyricsFile] ?: true,
-            p[downloadCoverFile] ?: true,
+            p[downloadLyricsFile] ?: false,
+            p[downloadCoverFile] ?: false,
             p[volumeNormalizationEnabled] ?: false,
             VolumeNormalizationTarget.from(p[volumeNormalizationTarget]),
             p[volumeNormalizationAdaptive] ?: true,

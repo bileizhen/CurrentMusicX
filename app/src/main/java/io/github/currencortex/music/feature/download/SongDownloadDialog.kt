@@ -83,7 +83,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
             } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
                 manager.start(song, quality, 0L, "kugou://account", container.kugouAudioIdentity(),
-                    navidromeRevision = container.kugou.state.value.revision.toString())
+                    navidromeRevision = container.kugou.state.value.revision.toString(),
+                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
             } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
                 container.qqMusic.selectOwner()
                 val account = container.qqMusic.state.value
