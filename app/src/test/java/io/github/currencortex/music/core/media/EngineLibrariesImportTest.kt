@@ -450,4 +450,63 @@ class EngineLibrariesImportTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun `tainted process and partial mood load force staging instead of overwriting active dir`() {
+        val tmp = Files.createTempDirectory("tainted-and-partial-mood").toFile()
+        try {
+            // NetEase: partial mood load (only libMNN.so loaded) forces staging when libMNN.so changes.
+            val neInstall = File(tmp, "ne-install")
+            val nePending = File(tmp, "ne-pending")
+            val sharedEngine = arm64Elf("ne-engine-same")
+            val v1Mnn = arm64Elf("ne-v1-mnn")
+            val v2Mnn = arm64Elf("ne-v2-mnn")
+            val v1Files = mapOf(
+                "libneaudioeffects.so" to sharedEngine,
+                "libMNN.so" to v1Mnn,
+                "libMNN_Express.so" to arm64Elf("ne-v1-express"),
+                "libCore_MNN_JNI.so" to arm64Elf("ne-v1-jni"),
+            )
+            assertTrue(NeteaseEngineLibraries.writeInstallFiles(neInstall, v1Files, pendingFolder = nePending))
+
+            val v2Files = v1Files + ("libMNN.so" to v2Mnn)
+            assertFalse(
+                NeteaseEngineLibraries.writeInstallFiles(
+                    folder = neInstall,
+                    files = v2Files,
+                    pendingFolder = nePending,
+                    activeEngineHash = KugouEngineLibraries.digest(sharedEngine),
+                    activeMoodHashes = mapOf("libMNN.so" to KugouEngineLibraries.digest(v1Mnn)),
+                ),
+            )
+            assertArrayEquals(v1Mnn, File(neInstall, "libMNN.so").readBytes())
+            assertTrue(File(nePending, ".ready").isFile)
+
+            // Kugou: tainted process forces staging even when activeLibraryHashes is empty.
+            val kgInstall = File(tmp, "kg-install")
+            val kgPending = File(tmp, "kg-pending")
+            val kgApk = writeZip(
+                tmp,
+                "kugou-tainted.apk",
+                mapOf(
+                    "lib/arm64-v8a/libeffect0.so" to arm64Elf("kg-new-effect0"),
+                    "lib/arm64-v8a/libviper4android.so" to arm64Elf("kg-new-v4a"),
+                    "lib/arm64-v8a/libvipercreativecore.so" to arm64Elf("kg-new-cc"),
+                ),
+            )
+            assertFalse(
+                KugouEngineLibraries.extractAndInstall(
+                    directory = kgInstall,
+                    apks = listOf(kgApk),
+                    pendingFolder = kgPending,
+                    activeLibraryHashes = emptyMap(),
+                    forceStage = true,
+                ),
+            )
+            assertFalse(File(kgInstall, "libeffect0.so").exists())
+            assertTrue(File(kgPending, ".ready").isFile)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }

@@ -125,6 +125,7 @@ internal object KugouEngineLibraries {
 
     private var context: Context? = null
     @Volatile private var loaded = false
+    @Volatile private var processTainted = false
     private var loadedLibraryHashes: Map<String, String> = emptyMap()
     @Volatile private var dtsLoaded = false
     private val dtsLock = Any()
@@ -161,6 +162,7 @@ internal object KugouEngineLibraries {
     private enum class LoadOutcome { LOADED, FAILED_CLEAN, FAILED_DIRTY }
 
     @Synchronized fun available(): Boolean {
+        if (processTainted) return false
         val owner = context ?: return false
         val folder = directory(owner)
         if (loaded) return filesPresentAndVerified(folder)
@@ -179,9 +181,14 @@ internal object KugouEngineLibraries {
                 if (promoted || hasBackup) backup.deleteRecursively()
                 return true
             }
+            if (outcome == LoadOutcome.FAILED_DIRTY) {
+                processTainted = true
+            }
             if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
                 if (outcome == LoadOutcome.FAILED_CLEAN) {
-                    return loadFromFolder(owner, folder) == LoadOutcome.LOADED
+                    val retry = loadFromFolder(owner, folder)
+                    if (retry == LoadOutcome.FAILED_DIRTY) processTainted = true
+                    return retry == LoadOutcome.LOADED
                 }
             }
         } catch (_: Exception) {
@@ -742,6 +749,7 @@ internal object KugouEngineLibraries {
         apks: List<File>,
         pendingFolder: File? = null,
         activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
+        forceStage: Boolean = processTainted,
     ): Boolean {
         val found = mutableMapOf<String, ByteArray>()
         try {
@@ -768,7 +776,7 @@ internal object KugouEngineLibraries {
         if (requiredEngineFiles.any { it !in found }) {
             throw IllegalArgumentException("安装包不含兼容的 arm64 酷狗音效引擎")
         }
-        return writeVerifiedFiles(directory, found, pendingFolder, activeLibraryHashes)
+        return writeVerifiedFiles(directory, found, pendingFolder, activeLibraryHashes, forceStage)
     }
 
     @Synchronized private fun writeVerifiedFiles(
@@ -776,11 +784,12 @@ internal object KugouEngineLibraries {
         files: Map<String, ByteArray>,
         pendingFolder: File? = null,
         activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
+        forceStage: Boolean = processTainted,
     ): Boolean {
         val engineChanged = activeLibraryHashes.isNotEmpty() && requiredEngineFiles.any { name ->
             digest(files.getValue(name)) != activeLibraryHashes[name]
         }
-        if (engineChanged) {
+        if (forceStage || engineChanged) {
             val staging = pendingFolder
                 ?: throw IllegalStateException("当前进程已加载其他版本的酷狗音效引擎，请重启应用后再导入新版本")
             staging.deleteRecursively()

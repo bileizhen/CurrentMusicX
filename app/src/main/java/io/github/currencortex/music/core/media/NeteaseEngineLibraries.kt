@@ -52,9 +52,10 @@ internal object NeteaseEngineLibraries {
     private var context: Context? = null
     @Volatile private var loaded = false
     @Volatile private var moodLoaded = false
+    @Volatile private var processTainted = false
     private var loadedEngineHash: String? = null
     private var loadedRuntimeHash: String? = null
-    private var loadedMoodHashes: Map<String, String> = emptyMap()
+    private val loadedMoodHashes = mutableMapOf<String, String>()
     private var attempted = false
 
     @Synchronized fun configure(value: Context) { context = value.applicationContext }
@@ -83,13 +84,13 @@ internal object NeteaseEngineLibraries {
         val owner = checkNotNull(context)
         check(moodAvailable()) { "请重新下载网易云音效引擎以补充原版情绪模型" }
         val folder = directory(owner)
-        val hashes = moodLibraries.keys.associateWith { name ->
+        moodLibraries.keys.forEach { name ->
+            if (name in loadedMoodHashes) return@forEach
             val file = File(folder, name)
             val hash = digest(file.readBytes())
             System.load(file.absolutePath)
-            hash
+            loadedMoodHashes[name] = hash
         }
-        loadedMoodHashes = hashes
         moodLoaded = true
     }
 
@@ -103,6 +104,7 @@ internal object NeteaseEngineLibraries {
     private enum class LoadOutcome { LOADED, FAILED_CLEAN, FAILED_DIRTY }
 
     @Synchronized fun available(): Boolean {
+        if (processTainted) return false
         if (loaded) return context?.let { present(File(directory(it), ENGINE_NAME)) } == true
         if (attempted || "arm64-v8a" !in Build.SUPPORTED_ABIS.orEmpty()) return false
         attempted = true
@@ -121,9 +123,14 @@ internal object NeteaseEngineLibraries {
                 if (promoted || hasBackup) backup.deleteRecursively()
                 return true
             }
+            if (outcome == LoadOutcome.FAILED_DIRTY) {
+                processTainted = true
+            }
             if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
                 if (outcome == LoadOutcome.FAILED_CLEAN) {
-                    return loadFromFolder(owner, folder) == LoadOutcome.LOADED
+                    val retry = loadFromFolder(owner, folder)
+                    if (retry == LoadOutcome.FAILED_DIRTY) processTainted = true
+                    return retry == LoadOutcome.LOADED
                 }
             }
         } catch (_: Exception) {
@@ -394,17 +401,18 @@ internal object NeteaseEngineLibraries {
         pendingFolder: File? = null,
         activeEngineHash: String? = if (loaded) loadedEngineHash else null,
         activeRuntimeHash: String? = if (loaded) loadedRuntimeHash else null,
-        activeMoodHashes: Map<String, String> = if (moodLoaded) loadedMoodHashes else emptyMap(),
+        activeMoodHashes: Map<String, String> = loadedMoodHashes.toMap(),
+        forceStage: Boolean = processTainted,
     ): Boolean {
         val engineBytes = files.getValue(ENGINE_NAME)
         val runtimeBytes = files[RUNTIME_NAME]
         val engineChanged = activeEngineHash != null && digest(engineBytes) != activeEngineHash
         val runtimeChanged = activeRuntimeHash != null &&
             (runtimeBytes == null || digest(runtimeBytes) != activeRuntimeHash)
-        val moodChanged = activeMoodHashes.isNotEmpty() && moodLibraries.keys.any { name ->
-            digest(files.getValue(name)) != activeMoodHashes[name]
+        val moodChanged = activeMoodHashes.any { (name, loadedHash) ->
+            digest(files.getValue(name)) != loadedHash
         }
-        if (engineChanged || runtimeChanged || moodChanged) {
+        if (forceStage || engineChanged || runtimeChanged || moodChanged) {
             val staging = pendingFolder
                 ?: throw IllegalStateException("当前进程已加载其他版本的网易云音效引擎，请重启应用后再导入新版本")
             staging.deleteRecursively()
