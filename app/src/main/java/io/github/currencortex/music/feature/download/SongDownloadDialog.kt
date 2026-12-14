@@ -77,7 +77,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         try {
             if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
                 val viaLx = audioProvider.provider == io.github.currencortex.music.data.settings.AudioProvider.LX
-                if (!viaLx && !container.qishui.state.value.loggedIn) { context.showMusicError("请先登录汽水音乐"); return }
+                if (!viaLx && !container.qishui.state.value.hasPlaybackSession) { context.showMusicError("请先登录汽水音乐"); return }
                 manager.start(song, quality, 0L, "qishui://account", container.qishuiAudioIdentity(),
                     navidromeRevision = container.qishui.state.value.revision.toString(),
                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)

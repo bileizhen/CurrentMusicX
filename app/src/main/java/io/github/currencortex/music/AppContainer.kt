@@ -267,7 +267,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val accountVault = EncryptedAccountVault.create(context, storageSuffix, settingsStore, appScope)
     val accountRepository = AccountRepository(SecureTokenStore(context, storageSuffix), appScope, accountVault)
     val audioSettings = io.github.currencortex.music.data.settings.AudioSourceSettings(settingsStore,
-        SecureTokenStore(context, ".leiz$storageSuffix"), appScope, ::serverAudioSourceOwner)
+        appScope, ::serverAudioSourceOwner)
     val lxSources = io.github.currencortex.music.data.lx.LxSourceStore(context,
         SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope,
         onLibraryReadFailure = { kind -> logger.warn("LX", "Source library read failed: $kind") })
@@ -366,7 +366,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 .collect { owner -> kugouRecent.mergeGuestInto(owner) }
         }
         appScope.launch {
-            qishui.state.map { if (it.loggedIn) it.userId else "" }
+            qishui.state.map { if (it.hasAccountSession) it.effectiveUserId else "" }
                 .distinctUntilChanged()
                 .filter(String::isNotBlank)
                 .collect { owner -> qishuiRecent.mergeGuestInto(owner) }
@@ -376,6 +376,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val musicRepository = MusicRepository(apiClient, audioSettings::access, navidrome = navidrome,
         lx = lxSources, emby = emby, qqMusic = qqMusic, kugou = kugou, qishui = qishui,
         serverAudioSources = serverAudioSources)
+    internal val audioQualityProbe by lazy {
+        io.github.currencortex.music.data.song.AudioQualityProbeRunner(
+            io.github.currencortex.music.data.song.AppAudioQualityProbeExecutor(this),
+        )
+    }
     val dynamicCovers = io.github.currencortex.music.data.song.DynamicCoverRepository(
         api = apiClient,
         qqMusic = qqMusic,
@@ -526,7 +531,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                     if (request.providerIdentity != qishuiAudioIdentity(accountIdentity, audioSettings.access()))
                         throw ApiException(ErrorKind.AudioSourceChanged)
                     request.providerIdentity != accountIdentity ||
-                        request.quality == AudioQuality.STANDARD || qishui.state.value.loggedIn
+                        request.quality == AudioQuality.STANDARD || qishui.state.value.hasPlaybackSession
                 }
             }
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME }?.let {
@@ -1040,15 +1045,16 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         playerScope.launch {
             sessionRestored.await()
             var identity = qishui.audioIdentity
-            var owner = qishui.state.value.userId
+            var owner = qishui.state.value.userId to qishui.state.value.mobileUserId
             qishui.state.collect { account ->
                 val next = qishui.audioIdentity
                 if (next != identity) {
                     identity = next
                     audioSources.invalidate()
-                    if (owner != account.userId && playbackQueue.state.value.current?.musicSource == MusicSource.QISHUI)
+                    val nextOwner = account.userId to account.mobileUserId
+                    if (owner != nextOwner && playbackQueue.state.value.current?.musicSource == MusicSource.QISHUI)
                         appResult { playerController.discardLoadedLocalAudio() }
-                    owner = account.userId
+                    owner = nextOwner
                 }
             }
         }
@@ -1124,6 +1130,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             appForeground.filter { it }.collect {
                 if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
                 if (qishui.state.value.loggedIn) appResult { qishui.loginStatus() }
+                if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }
             }
         }
     }

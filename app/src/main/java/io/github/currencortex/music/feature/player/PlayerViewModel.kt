@@ -211,7 +211,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                     val song = queue.value.current!!
                     val results = supervisorScope {
                         val liked = async {
-                            if (!container.qishui.state.value.loggedIn) null
+                            if (!container.qishui.state.value.hasAccountSession) null
                             else appResult { container.qishui.refreshLiked(song) }
                         }
                         val social = async { appResult { container.qishui.social(song) } }
@@ -475,7 +475,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                         }
                     }
                 }
-                if (container.qishui.state.value.loggedIn) {
+                if (container.qishui.state.value.hasAccountSession) {
                     when (val result = appResult {
                         container.qishui.comments(
                             song,
@@ -498,7 +498,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                                 nextOffset = page.comments.size,
                                 nextPage = (if (more) previous.nextPage else 1) + 1,
                                 cursor = page.nextCursor.takeIf(String::isNotBlank),
-                                meUid = container.qishui.state.value.userId.toLongOrNull() ?: 0L,
+                                meUid = container.qishui.state.value.effectiveUserId.toLongOrNull() ?: 0L,
                                 enhanced = true,
                                 previewNotice = null,
                                 loading = false,
@@ -655,7 +655,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                         maxOf(page.total ?: 0, if (more) old.total else 0, page.comments.size.toLong()),
                         page.hasMore,
                         nextCursor = page.nextCursor.takeIf(String::isNotBlank),
-                        meUid = container.qishui.state.value.userId.toLongOrNull() ?: 0L,
+                        meUid = container.qishui.state.value.effectiveUserId.toLongOrNull() ?: 0L,
                     )
                 } else songComments.replies(id, comment.id, if (more) old.cursor else null)
             }
@@ -806,7 +806,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         // An LX script resolves its own qualities; only the direct Qishui source needs a login.
         val viaLx = container.audioSettings.access().provider ==
             io.github.currencortex.music.data.settings.AudioProvider.LX
-        val selected = if (qishui && !viaLx && !container.qishui.state.value.loggedIn &&
+        val selected = if (qishui && !viaLx && !container.qishui.state.value.hasPlaybackSession &&
             value != io.github.currencortex.music.core.media.AudioQuality.STANDARD)
             io.github.currencortex.music.core.media.AudioQuality.STANDARD else value
         if (container.playbackNetworkStatus.value.kind == PlaybackNetworkKind.WIRELESS)

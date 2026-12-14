@@ -8,10 +8,21 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
+enum class LyricsLoadChannel(val label: String) {
+    ONLINE("在线"),
+    CACHE("本地缓存"),
+    AUTO_MATCH("在线匹配"),
+    MANUAL_MATCH("手动匹配"),
+    IMPORTED("导入文件"),
+    LOCAL_EMBEDDED("内嵌歌词"),
+    LOCAL_FILE("本地文件"),
+}
+
 data class LyricsIssue(val code: LyricsErrorCode, val detail: String)
 data class LyricsResult(val document: LyricsDocument = LyricsDocument(), val error: String? = null,
     val issues: List<LyricsIssue> = emptyList(), val origin: LyricsOrigin? = null,
-    val sourceDocument: LyricsDocument? = null, val timingAlignment: LyricsTimingAlignment? = null)
+    val sourceDocument: LyricsDocument? = null, val timingAlignment: LyricsTimingAlignment? = null,
+    val channel: LyricsLoadChannel? = null)
 data class LyricsSelection(val identity: List<Any?>, val provider: LyricsProvider, val origin: LyricsOrigin? = null,
     val automatic: Boolean = false)
 
@@ -32,8 +43,10 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         overrides?.active(song)?.let { saved ->
             val aligned = if (saved.timingAlignment == null && saved.origin.provider in
                 setOf("amll", "qq_music", "qishui", "current_music", "kugou")) alignMatch?.invoke(song, saved) ?: saved else saved
+            val channel = if (aligned.origin.provider == "imported") LyricsLoadChannel.IMPORTED else LyricsLoadChannel.MANUAL_MATCH
             return@withLock LyricsResult(aligned.timingAlignment?.applyTo(aligned.document) ?: aligned.document,
-                origin = aligned.origin, sourceDocument = aligned.document, timingAlignment = aligned.timingAlignment)
+                origin = aligned.origin, sourceDocument = aligned.document, timingAlignment = aligned.timingAlignment,
+                channel = channel)
         }
         // Local metadata belongs to this exact recording and works without an online reference.
         // Manual imports above remain authoritative. Read afresh so edited file tags are visible.
@@ -49,7 +62,8 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
                 null
             }
             local?.takeIf { it.document.lines.isNotEmpty() }?.let {
-                return@withLock LyricsResult(it.document, origin = it.origin, sourceDocument = it.document)
+                val channel = if (it.origin.label.contains("内嵌")) LyricsLoadChannel.LOCAL_EMBEDDED else LyricsLoadChannel.LOCAL_FILE
+                return@withLock LyricsResult(it.document, origin = it.origin, sourceDocument = it.document, channel = channel)
             }
         }
         val keys = LyricsMatcher.candidates(song)
@@ -69,9 +83,9 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         val memoryKey = (selected?.identity.orEmpty() + listOf(selected?.automatic == true, SongLyricsStore.identity(song))) to keys
         fun remember(document: LyricsDocument, origin: LyricsOrigin? = selectedOrigin,
             source: LyricsDocument? = null, alignment: LyricsTimingAlignment? = null,
-            expiresAtMillis: Long? = null): LyricsResult {
+            expiresAtMillis: Long? = null, channel: LyricsLoadChannel? = LyricsLoadChannel.ONLINE): LyricsResult {
             val result = LyricsResult(document, issues = issues.toList(), origin = origin,
-                sourceDocument = source, timingAlignment = alignment)
+                sourceDocument = source, timingAlignment = alignment, channel = channel)
             if (keys.isNotEmpty()) {
                 memory[memoryKey] = MemoryEntry(result, now(), expiresAtMillis)
                 if (memory.size > 16) memory.remove(memory.keys.first())
@@ -83,7 +97,8 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             autoMatch?.invoke(song)?.takeIf { it.document.lines.isNotEmpty() }?.let {
                 // Keep the winner on disk so the next load can fall back without a network.
                 matchedCache?.write(song, it)
-                remember(it.timingAlignment?.applyTo(it.document) ?: it.document, it.origin, it.document, it.timingAlignment)
+                remember(it.timingAlignment?.applyTo(it.document) ?: it.document, it.origin, it.document, it.timingAlignment,
+                    channel = LyricsLoadChannel.AUTO_MATCH)
             }
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
@@ -93,7 +108,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         }
         fun cachedAutomaticMatch(): LyricsResult? = matchedCache?.read(song)?.let {
             remember(it.timingAlignment?.applyTo(it.document) ?: it.document,
-                it.origin, it.document, it.timingAlignment)
+                it.origin, it.document, it.timingAlignment, channel = LyricsLoadChannel.CACHE)
         }
         fun unavailable() = LyricsResult(error = localFailure ?: if (automaticFailed) "歌词暂时无法读取，请稍后重试" else "暂无歌词",
             issues = issues.toList())
@@ -125,7 +140,10 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         // An explicitly selected source must not be overridden by cached AMLL TTML.
         for (key in if (selected == null) keys else emptyList()) {
             try {
-                cache.read(key)?.let { return@withLock remember(parse(it, key), LyricsOrigin("AMLL 逐字歌词", "amll", key.songId)) }
+                cache.read(key)?.let {
+                    return@withLock remember(parse(it, key), LyricsOrigin("AMLL 逐字歌词", "amll", key.songId),
+                        channel = LyricsLoadChannel.CACHE)
+                }
             } catch (e: LyricsException) {
                 issue(e.code, "Cached ${key.cacheName}: ${e.message}")
                 try { cache.remove(key) } catch (e: Exception) { issue(LyricsErrorCode.PARSE_ERROR, "Cache removal: ${e.javaClass.simpleName}") }
@@ -139,12 +157,14 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             when (result) {
                 is LyricsProviderResult.Failure -> issue(result.code, result.detail)
                 is LyricsProviderResult.Parsed -> if (result.document.lines.isNotEmpty())
-                    return@withLock remember(result.document, expiresAtMillis = result.expiresAtMillis)
+                    return@withLock remember(result.document, expiresAtMillis = result.expiresAtMillis,
+                        channel = if (result.fromCache) LyricsLoadChannel.CACHE else LyricsLoadChannel.ONLINE)
                     else issue(LyricsErrorCode.NO_LYRICS, "Provider returned an empty document")
                 is LyricsProviderResult.Ttml -> try {
                     val document = parse(result.text, result.key)
                     try { cache.write(result.key, result.text) } catch (e: Exception) { issue(LyricsErrorCode.PARSE_ERROR, "Cache write: ${e.javaClass.simpleName}") }
-                    return@withLock remember(document, LyricsOrigin("AMLL 逐字歌词", "amll", result.key.songId))
+                    return@withLock remember(document, LyricsOrigin("AMLL 逐字歌词", "amll", result.key.songId),
+                        channel = LyricsLoadChannel.ONLINE)
                 } catch (e: LyricsException) { issue(e.code, e.message.orEmpty()) }
             }
         }

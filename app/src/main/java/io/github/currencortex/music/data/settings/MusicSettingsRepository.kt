@@ -257,6 +257,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val volumeNormalizationAlbumGain = booleanPreferencesKey("playback.volumeNormalizationAlbumGain")
     private val notificationFavoriteMode = stringPreferencesKey("notification.favoriteMode")
     private val notificationPlayerStyle = stringPreferencesKey("notification.playerStyle")
+    private val notificationPermissionPrompted = booleanPreferencesKey("notification.permissionPrompted")
     private val playerKeepScreenOn = booleanPreferencesKey("music.playerKeepScreenOn")
     init {
         scope.launch {
@@ -453,6 +454,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setListeningSource(value: ListeningSource) { store.edit { it[listeningSource] = value.name } }
     suspend fun setNotificationFavoriteMode(value: NotificationFavoriteMode) { store.edit { it[notificationFavoriteMode] = value.name } }
     suspend fun setNotificationPlayerStyle(value: NotificationPlayerStyle) { store.edit { it[notificationPlayerStyle] = value.name } }
+    suspend fun isNotificationPermissionPrompted(): Boolean = store.data.first()[notificationPermissionPrompted] == true
+    suspend fun markNotificationPermissionPrompted() { store.edit { it[notificationPermissionPrompted] = true } }
 }
 
 private const val LYRICS_SOURCE_AUTOMATIC_VERSION = 1

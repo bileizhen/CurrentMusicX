@@ -64,7 +64,7 @@ import io.github.suqi8.coui.kmp.basic.Text
                             check(qq.loggedIn) { "请先登录 QQ 音乐" }
                         if (songs.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI } &&
                             access.provider != io.github.currencortex.music.data.settings.AudioProvider.LX)
-                            check(container.qishui.state.value.loggedIn) { "请先登录汽水音乐" }
+                            check(container.qishui.state.value.hasPlaybackSession) { "请先登录汽水音乐" }
                         songs.distinctBy { it.id to it.musicSource }.forEach { song ->
                             val quality = settings.downloadQualityFor(song.musicSource)
                             if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)

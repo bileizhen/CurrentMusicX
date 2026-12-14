@@ -5,7 +5,6 @@ import androidx.datastore.preferences.core.*
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ApiJson
 import io.github.currencortex.music.core.network.ErrorKind
-import io.github.currencortex.music.core.security.TokenStore
 import io.github.currencortex.music.data.song.ImportedServerAudioSource
 import io.github.currencortex.music.data.song.SERVER_AUDIO_SOURCE_IDENTITY_PREFIX
 import io.github.currencortex.music.data.song.ServerAudioSource
@@ -15,27 +14,25 @@ import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
-import java.security.MessageDigest
 
-enum class AudioProvider(val label: String) { NETEASE("平台直连"), LEIZ("LeiZ API"), LX("落雪音源"), SERVER("服务器音源") }
+enum class AudioProvider(val label: String) { NETEASE("平台直连"), LX("落雪音源"), SERVER("服务器音源") }
 data class AudioProviderState(val provider: AudioProvider = AudioProvider.NETEASE,
-    val keyConfigured: Boolean = false, val identity: String = "netease", val lxSourceId: String = "", val lxSmartSwitch: Boolean = false,
+    val identity: String = "netease", val lxSourceId: String = "", val lxSmartSwitch: Boolean = false,
     val serverSource: ServerAudioSource? = null)
 
 /** Immutable request credentials. Never include credentials in generated toString/equals/logs. */
-class AudioSourceAccess(val provider: AudioProvider, internal val key: String = "", val lxSourceId: String = "",
+class AudioSourceAccess(val provider: AudioProvider, val lxSourceId: String = "",
     val lxSmartSwitch: Boolean = false, internal val serverSource: ServerAudioSource? = null,
     internal val serverSourceOwner: ServerAudioSourceOwner? = null) {
     val identity = when (provider) {
         AudioProvider.NETEASE -> "netease"
-        AudioProvider.LEIZ -> "leiz:" + MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
         AudioProvider.LX -> if (lxSmartSwitch) "lx:$lxSourceId:smart" else "lx:$lxSourceId"
         AudioProvider.SERVER -> SERVER_AUDIO_SOURCE_IDENTITY_PREFIX + requireNotNull(serverSource).id
     }
-    override fun toString() = "AudioSourceAccess($provider, key=[redacted])"
+    override fun toString() = "AudioSourceAccess($provider)"
 }
 
-class AudioSourceSettings(private val store: DataStore<Preferences>, private val vault: TokenStore, scope: CoroutineScope,
+class AudioSourceSettings(private val store: DataStore<Preferences>, scope: CoroutineScope,
     private val serverSourceOwner: () -> ServerAudioSourceOwner? = { null }) {
     private val preference = stringPreferencesKey("music.audioProvider")
     private val resumePreference = stringPreferencesKey("music.audioProviderResume")
@@ -46,7 +43,6 @@ class AudioSourceSettings(private val store: DataStore<Preferences>, private val
     private var savedSmartSwitch = false
     private val lock = Mutex()
     @Volatile private var current = AudioSourceAccess(AudioProvider.NETEASE)
-    private var savedKey = ""
     private var savedLxSource = ""
     private var serverSources = emptyMap<ServerAudioSourceOwner, ServerAudioSource>()
     private var selectedServerOwner: ServerAudioSourceOwner? = null
@@ -55,7 +51,6 @@ class AudioSourceSettings(private val store: DataStore<Preferences>, private val
     init { scope.launch(Dispatchers.IO) {
         lock.withLock {
             val preferences = store.data.first()
-            savedKey = runCatching { vault.read().orEmpty() }.getOrDefault("")
             savedLxSource = preferences[lxPreference].orEmpty().takeIf { it.matches(Regex("[a-f0-9]{64}")) }.orEmpty()
             savedSmartSwitch = preferences[smartPreference] ?: false
             serverSources = preferences[serverSourcesPreference]?.let { raw ->
@@ -97,10 +92,10 @@ class AudioSourceSettings(private val store: DataStore<Preferences>, private val
         source.provider == AudioProvider.SERVER && source.serverSourceOwner != serverSourceOwner()
 
     private fun publish(provider: AudioProvider) {
-        current = AudioSourceAccess(provider, savedKey, savedLxSource, savedSmartSwitch,
+        current = AudioSourceAccess(provider, savedLxSource, savedSmartSwitch,
             selectedServerOwner?.let(serverSources::get), selectedServerOwner)
         val effective = access()
-        state.value = AudioProviderState(effective.provider, savedKey.isNotBlank(), effective.identity, savedLxSource,
+        state.value = AudioProviderState(effective.provider, effective.identity, savedLxSource,
             savedSmartSwitch, serverSourceOwner()?.let(serverSources::get))
     }
     suspend fun select(provider: AudioProvider) {
@@ -189,19 +184,9 @@ class AudioSourceSettings(private val store: DataStore<Preferences>, private val
             publish(current.provider)
         }
     }
-    suspend fun saveKey(value: String) {
-        val key = value.trim()
-        require(key.isNotBlank() && key.length <= 512 && key.all { it.isLetterOrDigit() || it in "_-" }) { "请输入有效的 API Key" }
-        ready.await()
-        withContext(Dispatchers.IO) { lock.withLock { vault.write(key); savedKey = key; publish(current.provider) } }
-    }
-    suspend fun clearKey() {
-        ready.await()
-        withContext(Dispatchers.IO) { lock.withLock { vault.clear(); savedKey = ""; publish(current.provider) } }
-    }
 }
 
 internal fun decodeAudioProvider(value: String?): AudioProvider? = when (value) {
-    "CURRENT_MUSIC", "QQ_MUSIC" -> AudioProvider.NETEASE
+    "CURRENT_MUSIC", "QQ_MUSIC", "LEIZ" -> AudioProvider.NETEASE
     else -> value?.let { runCatching { AudioProvider.valueOf(it) }.getOrNull() }
 }

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -498,17 +499,48 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
         var pendingPlay by remember { mutableStateOf<(() -> Unit)?>(null) }
         var pendingWebLinkId by remember { mutableStateOf<String?>(null) }
-        var explained by rememberSaveable { mutableStateOf(false) }
+        var notificationPromptLoaded by remember { mutableStateOf(false) }
+        var notificationPrompted by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(container) {
+            if (container.musicSettings.isNotificationPermissionPrompted()) notificationPrompted = true
+            notificationPromptLoaded = true
+        }
+        fun markNotificationPrompted() {
+            notificationPrompted = true
+            notificationPromptLoaded = true
+            scope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    container.musicSettings.markNotificationPermissionPrompted()
+                }
+            }
+        }
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             val action = pendingPlay
             pendingPlay = null
             action?.invoke()
         }
         fun playWithPermission(action: () -> Unit) {
-            if (Build.VERSION.SDK_INT >= 33 && !explained &&
-                ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            val permissionGranted = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!shouldPromptNotificationPermission(Build.VERSION.SDK_INT, notificationPrompted, permissionGranted)) {
+                action()
+                return
+            }
+            if (notificationPromptLoaded) {
                 pendingPlay = action
-            else action()
+            } else {
+                scope.launch {
+                    if (container.musicSettings.isNotificationPermissionPrompted()) notificationPrompted = true
+                    notificationPromptLoaded = true
+                    val grantedNow = Build.VERSION.SDK_INT < 33 ||
+                        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    if (shouldPromptNotificationPermission(Build.VERSION.SDK_INT, notificationPrompted, grantedNow)) {
+                        pendingPlay = action
+                    } else {
+                        action()
+                    }
+                }
+            }
         }
         val webLinkResolver = remember { MusicWebLinkResolver() }
         var failedWebLinkId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -893,7 +925,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     io.github.currencortex.music.feature.search.SearchSheetHost(searchOpen, searchSheet, predictiveBack,
                         backEnabled = backStack.last() == SEARCH.toString() && !playerPresented && songMenu == null && !miniQueueOpen && libraryDialogSong == null,
                         onBack = ::navigateBack) {
-                        CompositionLocalProvider(LocalMusicBottomInset provides if (miniAvailable) miniHeight else 0.dp) {
+                        val searchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        CompositionLocalProvider(LocalMusicBottomInset provides (if (miniAvailable) miniHeight else 0.dp) + searchNavBottom) {
                             SearchScreen(searchVm, container.playerController,
                                 quickActions = { song, showLike, playNext ->
                                     io.github.currencortex.music.feature.search.SearchResultLibraryActions(libraryVm, song, showLike, playNext)
@@ -978,11 +1011,14 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     StorageScreen(vm)
                 }
                 entry("room/search") {
-                    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        SearchScreen(searchVm, container.playerController, actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) },
-                            navigate = ::navigateLibrary,
-                            roomName = if (nativeTogether.active) "网易云双人一起听" else roomLive.detail?.room?.name.orEmpty(),
-                            onBack = ::navigateBack, onPlay = ::requestSong)
+                    val roomSearchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    CompositionLocalProvider(LocalMusicBottomInset provides (LocalMusicBottomInset.current + roomSearchNavBottom)) {
+                        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
+                            SearchScreen(searchVm, container.playerController, actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) },
+                                navigate = ::navigateLibrary,
+                                roomName = if (nativeTogether.active) "网易云双人一起听" else roomLive.detail?.room?.name.orEmpty(),
+                                onBack = ::navigateBack, onPlay = ::requestSong)
+                        }
                     }
                 }
                 entry("room/list") {
@@ -1588,16 +1624,22 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             }
         }
         if (pendingPlay != null) MusicDialog("后台播放通知", onDismiss = {
+            markNotificationPrompted()
             pendingPlay = null
             pendingWebLinkId?.let(onWebLinkConsumed)
             pendingWebLinkId = null
         }) {
             Text("允许通知后，可从通知栏控制播放；锁屏和蓝牙媒体控制也由播放服务提供。")
             MusicDialogButton("允许通知并播放", onClick = {
-                explained = true
+                markNotificationPrompted()
                 if (Build.VERSION.SDK_INT >= 33) permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             })
-            MusicDialogButton("继续播放", onClick = { explained = true; val action = pendingPlay; pendingPlay = null; action?.invoke() })
+            MusicDialogButton("继续播放", onClick = {
+                markNotificationPrompted()
+                val action = pendingPlay
+                pendingPlay = null
+                action?.invoke()
+            })
         }
         io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsRecommendation(container,
             eligible = launchFinished && announcements.isEmpty() && !updateDialogVisible && pendingPlay == null)
@@ -1642,3 +1684,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
     }
 }
+
+internal fun shouldPromptNotificationPermission(
+    sdkInt: Int,
+    alreadyPrompted: Boolean,
+    permissionGranted: Boolean,
+): Boolean = sdkInt >= 33 && !alreadyPrompted && !permissionGranted
