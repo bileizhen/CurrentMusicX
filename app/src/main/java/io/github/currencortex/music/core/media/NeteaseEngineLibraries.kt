@@ -47,6 +47,9 @@ internal object NeteaseEngineLibraries {
     private var context: Context? = null
     @Volatile private var loaded = false
     @Volatile private var moodLoaded = false
+    private var loadedEngineHash: String? = null
+    private var loadedRuntimeHash: String? = null
+    private var loadedMoodHashes: Map<String, String> = emptyMap()
     private var attempted = false
 
     @Synchronized fun configure(value: Context) { context = value.applicationContext }
@@ -69,7 +72,14 @@ internal object NeteaseEngineLibraries {
         check(available()) { "请先下载兼容的网易云原版引擎" }
         val owner = checkNotNull(context)
         check(moodAvailable()) { "请重新下载网易云音效引擎以补充原版情绪模型" }
-        moodLibraries.keys.forEach { System.load(File(directory(owner), it).absolutePath) }
+        val folder = directory(owner)
+        val hashes = moodLibraries.keys.associateWith { name ->
+            val file = File(folder, name)
+            val hash = digest(file.readBytes())
+            System.load(file.absolutePath)
+            hash
+        }
+        loadedMoodHashes = hashes
         moodLoaded = true
     }
 
@@ -94,13 +104,18 @@ internal object NeteaseEngineLibraries {
             val bridge = File(folder, "bridge-${digest(helper)}.so")
             if (!bridge.isFile) writeReadOnly(bridge, helper)
             check(verified(bridge, digest(helper)))
-            if (runtime.parentFile?.absolutePath == owner.applicationInfo.nativeLibraryDir) {
+            val packagedRuntime = runtime.parentFile?.absolutePath == owner.applicationInfo.nativeLibraryDir
+            val runtimeHash = if (packagedRuntime) null else digest(runtime.readBytes())
+            val engineHash = digest(engine.readBytes())
+            if (packagedRuntime) {
                 System.loadLibrary("c++_shared")
             } else {
                 System.load(runtime.absolutePath)
             }
             System.load(engine.absolutePath)
             System.load(bridge.absolutePath)
+            loadedEngineHash = engineHash
+            loadedRuntimeHash = runtimeHash
             loaded = true
         } catch (_: LinkageError) { loaded = false }
         catch (_: Exception) { loaded = false }
@@ -245,26 +260,59 @@ internal object NeteaseEngineLibraries {
         return output.toByteArray()
     }
 
+    @Synchronized internal fun writeInstallFiles(
+        folder: File,
+        files: Map<String, ByteArray>,
+        activeEngineHash: String? = if (loaded) loadedEngineHash else null,
+        activeRuntimeHash: String? = if (loaded) loadedRuntimeHash else null,
+        activeMoodHashes: Map<String, String> = if (moodLoaded) loadedMoodHashes else emptyMap(),
+    ) {
+        val engineBytes = files.getValue(ENGINE_NAME)
+        if (activeEngineHash != null && digest(engineBytes) != activeEngineHash) {
+            throw IllegalStateException("当前进程已加载其他版本的网易云音效引擎，请重启应用后再导入新版本")
+        }
+        if (activeRuntimeHash != null) {
+            val runtimeBytes = files[RUNTIME_NAME]
+            if (runtimeBytes == null || digest(runtimeBytes) != activeRuntimeHash) {
+                throw IllegalStateException("当前进程已加载其他版本的网易云音效引擎，请重启应用后再导入新版本")
+            }
+        }
+        if (activeMoodHashes.isNotEmpty() && moodLibraries.keys.any { name ->
+                digest(files.getValue(name)) != activeMoodHashes[name]
+            }
+        ) {
+            throw IllegalStateException("当前进程已加载其他版本的网易云情绪模型，请重启应用后再导入新版本")
+        }
+
+        folder.mkdirs()
+        val runtimeFile = File(folder, RUNTIME_NAME)
+        val runtimeBytes = files[RUNTIME_NAME]
+        if (runtimeBytes != null) {
+            if (!sameContent(runtimeFile, runtimeBytes)) writeReadOnly(runtimeFile, runtimeBytes)
+        } else if (activeRuntimeHash == null && runtimeFile.isFile) {
+            runtimeFile.delete()
+        }
+        val engine = File(folder, ENGINE_NAME)
+        if (!sameContent(engine, engineBytes)) writeReadOnly(engine, engineBytes)
+        moodLibraries.keys.forEach { name ->
+            val library = File(folder, name)
+            val bytes = files.getValue(name)
+            if (!sameContent(library, bytes)) writeReadOnly(library, bytes)
+        }
+        val smart = File(folder, SMART_NAME)
+        val smartBytes = files[SMART_NAME]
+        if (smartBytes != null) {
+            if (!sameContent(smart, smartBytes)) writeReadOnly(smart, smartBytes)
+        } else if (smart.isFile) {
+            smart.delete()
+        }
+    }
+
     @Synchronized private fun installBytes(context: Context, files: Map<String, ByteArray>) {
         configure(context)
         val folder = directory(context)
         val wasLoaded = loaded
-        files[RUNTIME_NAME]?.let { runtime ->
-            val runtimeFile = File(folder, RUNTIME_NAME)
-            if (!sameContent(runtimeFile, runtime)) writeReadOnly(runtimeFile, runtime)
-        }
-        val engine = File(folder, ENGINE_NAME)
-        val engineBytes = files.getValue(ENGINE_NAME)
-        if (!loaded || !sameContent(engine, engineBytes)) writeReadOnly(engine, engineBytes)
-        moodLibraries.keys.forEach { name ->
-            val library = File(folder, name)
-            val bytes = files.getValue(name)
-            if (!moodLoaded || !sameContent(library, bytes)) writeReadOnly(library, bytes)
-        }
-        files[SMART_NAME]?.let { smartBytes ->
-            val smart = File(folder, SMART_NAME)
-            if (!sameContent(smart, smartBytes)) writeReadOnly(smart, smartBytes)
-        }
+        writeInstallFiles(folder, files)
         attempted = false
         if (!available()) {
             if (!wasLoaded) folder.deleteRecursively()

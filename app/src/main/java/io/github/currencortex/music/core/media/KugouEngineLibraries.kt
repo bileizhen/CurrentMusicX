@@ -120,6 +120,7 @@ internal object KugouEngineLibraries {
 
     private var context: Context? = null
     @Volatile private var loaded = false
+    private var loadedLibraryHashes: Map<String, String> = emptyMap()
     @Volatile private var dtsLoaded = false
     private val dtsLock = Any()
     private var attempted = false
@@ -157,11 +158,15 @@ internal object KugouEngineLibraries {
             if (packagedCpp.isFile) {
                 System.loadLibrary("c++_shared")
             }
+            val hashes = requiredEngineFiles.associateWith { name ->
+                digest(File(folder, name).readBytes())
+            }
             System.load(File(folder, EFFECT0_NAME).absolutePath)
             System.load(File(folder, V4A_NAME).absolutePath)
             System.load(File(folder, CREATIVE_CORE_NAME).absolutePath)
             System.loadLibrary(BRIDGE_LIBRARY)
             runCatching { ViPERCreativeCore.nativeSetHardwareFtzEnabled(true) }
+            loadedLibraryHashes = hashes
             loaded = true
         } catch (_: LinkageError) {
             loaded = false
@@ -553,8 +558,11 @@ internal object KugouEngineLibraries {
         activateAfterInstall(context)
     }
 
-    internal fun extractAndInstall(directory: File, apks: List<File>) {
-        directory.mkdirs()
+    internal fun extractAndInstall(
+        directory: File,
+        apks: List<File>,
+        activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
+    ) {
         val found = mutableMapOf<String, ByteArray>()
         try {
             for (apk in apks) {
@@ -580,14 +588,30 @@ internal object KugouEngineLibraries {
         if (requiredEngineFiles.any { it !in found }) {
             throw IllegalArgumentException("安装包不含兼容的 arm64 酷狗音效引擎")
         }
-        writeVerifiedFiles(directory, found)
+        writeVerifiedFiles(directory, found, activeLibraryHashes)
     }
 
-    @Synchronized private fun writeVerifiedFiles(folder: File, files: Map<String, ByteArray>) {
-        files.forEach { (name, bytes) ->
-            val target = File(folder, name)
-            if (!sameContent(target, bytes)) {
-                writeReadOnly(target, bytes)
+    @Synchronized private fun writeVerifiedFiles(
+        folder: File,
+        files: Map<String, ByteArray>,
+        activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
+    ) {
+        if (activeLibraryHashes.isNotEmpty() && requiredEngineFiles.any { name ->
+                digest(files.getValue(name)) != activeLibraryHashes[name]
+            }
+        ) {
+            throw IllegalStateException("当前进程已加载其他版本的酷狗音效引擎，请重启应用后再导入新版本")
+        }
+        folder.mkdirs()
+        remoteFiles.forEach { remote ->
+            val target = File(folder, remote.name)
+            val bytes = files[remote.name]
+            if (bytes != null) {
+                if (!sameContent(target, bytes)) {
+                    writeReadOnly(target, bytes)
+                }
+            } else if (target.isFile) {
+                target.delete()
             }
         }
     }

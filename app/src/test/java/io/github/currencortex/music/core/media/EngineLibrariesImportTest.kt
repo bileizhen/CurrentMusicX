@@ -193,4 +193,120 @@ class EngineLibrariesImportTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun `netease writeInstallFiles clears stale smartae when new package omits it`() {
+        val tmp = Files.createTempDirectory("netease-stale-smart").toFile()
+        val installDir = File(tmp, "installed")
+        try {
+            val smartNcae = encodeNcae("""{"preset":"v1"}""".toByteArray(), type = 1)
+            val v1Files = mapOf(
+                "libneaudioeffects.so" to arm64Elf("netease-v1-engine"),
+                "libMNN.so" to arm64Elf("netease-v1-mnn"),
+                "libMNN_Express.so" to arm64Elf("netease-v1-mnn-express"),
+                "libCore_MNN_JNI.so" to arm64Elf("netease-v1-mnn-jni"),
+                "smartae.ncae" to smartNcae,
+            )
+            NeteaseEngineLibraries.writeInstallFiles(installDir, v1Files)
+            assertTrue(File(installDir, "smartae.ncae").isFile)
+
+            val v2Files = mapOf(
+                "libneaudioeffects.so" to arm64Elf("netease-v2-engine"),
+                "libMNN.so" to arm64Elf("netease-v2-mnn"),
+                "libMNN_Express.so" to arm64Elf("netease-v2-mnn-express"),
+                "libCore_MNN_JNI.so" to arm64Elf("netease-v2-mnn-jni"),
+            )
+            NeteaseEngineLibraries.writeInstallFiles(installDir, v2Files)
+            assertFalse(File(installDir, "smartae.ncae").exists())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `netease writeInstallFiles rejects replacing already loaded engine version without restart`() {
+        val tmp = Files.createTempDirectory("netease-reload-guard").toFile()
+        val installDir = File(tmp, "installed")
+        try {
+            val v1Engine = arm64Elf("netease-v1-engine")
+            val v1Files = mapOf(
+                "libneaudioeffects.so" to v1Engine,
+                "libMNN.so" to arm64Elf("netease-v1-mnn"),
+                "libMNN_Express.so" to arm64Elf("netease-v1-mnn-express"),
+                "libCore_MNN_JNI.so" to arm64Elf("netease-v1-mnn-jni"),
+            )
+            NeteaseEngineLibraries.writeInstallFiles(installDir, v1Files)
+
+            val v2Files = mapOf(
+                "libneaudioeffects.so" to arm64Elf("netease-v2-engine"),
+                "libMNN.so" to arm64Elf("netease-v2-mnn"),
+                "libMNN_Express.so" to arm64Elf("netease-v2-mnn-express"),
+                "libCore_MNN_JNI.so" to arm64Elf("netease-v2-mnn-jni"),
+            )
+            try {
+                NeteaseEngineLibraries.writeInstallFiles(
+                    folder = installDir,
+                    files = v2Files,
+                    activeEngineHash = KugouEngineLibraries.digest(v1Engine),
+                )
+                fail("Expected IllegalStateException when replacing an active loaded engine")
+            } catch (expected: IllegalStateException) {
+                assertTrue(expected.message.orEmpty().contains("重启"))
+            }
+            assertArrayEquals(v1Engine, File(installDir, "libneaudioeffects.so").readBytes())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `kugou extractAndInstall clears stale optional assets and guards active loaded engine`() {
+        val tmp = Files.createTempDirectory("kugou-stale-and-guard").toFile()
+        val installDir = File(tmp, "installed")
+        try {
+            val v1Effect0 = arm64Elf("kugou-v1-effect0")
+            val v1V4a = arm64Elf("kugou-v1-v4a")
+            val v1Cc = arm64Elf("kugou-v1-cc")
+            val v1Apk = writeZip(
+                tmp,
+                "kugou-v1.apk",
+                mapOf(
+                    "lib/arm64-v8a/libeffect0.so" to v1Effect0,
+                    "lib/arm64-v8a/libviper4android.so" to v1V4a,
+                    "lib/arm64-v8a/libvipercreativecore.so" to v1Cc,
+                    "assets/soundeffect/3d_output2.vpf" to "v1-vpf".toByteArray(),
+                ),
+            )
+            KugouEngineLibraries.extractAndInstall(installDir, listOf(v1Apk))
+            assertTrue(File(installDir, "3d_output2.vpf").isFile)
+
+            val v2Apk = writeZip(
+                tmp,
+                "kugou-v2.apk",
+                mapOf(
+                    "lib/arm64-v8a/libeffect0.so" to arm64Elf("kugou-v2-effect0"),
+                    "lib/arm64-v8a/libviper4android.so" to arm64Elf("kugou-v2-v4a"),
+                    "lib/arm64-v8a/libvipercreativecore.so" to arm64Elf("kugou-v2-cc"),
+                ),
+            )
+            val activeHashes = mapOf(
+                "libeffect0.so" to KugouEngineLibraries.digest(v1Effect0),
+                "libviper4android.so" to KugouEngineLibraries.digest(v1V4a),
+                "libvipercreativecore.so" to KugouEngineLibraries.digest(v1Cc),
+            )
+            try {
+                KugouEngineLibraries.extractAndInstall(installDir, listOf(v2Apk), activeLibraryHashes = activeHashes)
+                fail("Expected IllegalStateException when replacing an active loaded Kugou engine")
+            } catch (expected: IllegalStateException) {
+                assertTrue(expected.message.orEmpty().contains("重启"))
+            }
+            assertArrayEquals(v1Effect0, File(installDir, "libeffect0.so").readBytes())
+
+            // When not actively loaded, installing v2 succeeds and deletes stale 3d_output2.vpf.
+            KugouEngineLibraries.extractAndInstall(installDir, listOf(v2Apk), activeLibraryHashes = emptyMap())
+            assertFalse(File(installDir, "3d_output2.vpf").exists())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }
