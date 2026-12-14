@@ -346,10 +346,12 @@ class QishuiMusicRepository(
 
     suspend fun verifyMobileSession(): QishuiAccountState = loginLock.withLock {
         if (mobileRepository.hasActiveQrLogin()) return@withLock state.value
-        val active = mobileSession.activeCredentials()
+        val (active, hasStored, expectedRevision) = synchronized(this) {
+            Triple(mobileSession.activeCredentials(), mobileSession.credentials() != null, revision)
+        }
         if (active == null) {
-            if (mobileSession.credentials() != null) {
-                invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE)
+            if (hasStored) {
+                invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
                 throw ApiException(ErrorKind.Unauthorized, userMessage = QishuiMobileSession.EXPIRED_MESSAGE)
             }
             throw ApiException(ErrorKind.Unauthorized, userMessage = "未登录汽水高音质通道")
@@ -378,7 +380,7 @@ class QishuiMusicRepository(
             throw cancelled
         } catch (failure: ApiException) {
             if (failure.kind == ErrorKind.Unauthorized) {
-                invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE)
+                invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
             }
             throw failure
         }
@@ -386,10 +388,12 @@ class QishuiMusicRepository(
 
     suspend fun renewMobileSession(): QishuiAccountState = loginLock.withLock {
         if (mobileRepository.hasActiveQrLogin()) return@withLock state.value
-        val active = mobileSession.activeCredentials()
+        val (active, hasStored, expectedRevision) = synchronized(this) {
+            Triple(mobileSession.activeCredentials(), mobileSession.credentials() != null, revision)
+        }
         if (active == null) {
-            if (mobileSession.credentials() != null) {
-                invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE)
+            if (hasStored) {
+                invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
                 throw ApiException(ErrorKind.Unauthorized, userMessage = QishuiMobileSession.EXPIRED_MESSAGE)
             }
             throw ApiException(ErrorKind.Unauthorized, userMessage = "未登录汽水高音质通道")
@@ -414,7 +418,7 @@ class QishuiMusicRepository(
             throw cancelled
         } catch (failure: ApiException) {
             if (failure.kind == ErrorKind.Unauthorized) {
-                invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE)
+                invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
             }
             throw failure
         }
@@ -423,21 +427,11 @@ class QishuiMusicRepository(
     suspend fun logoutMobile() {
         loginLock.withLock {
             mobileRepository.clearPendingQrLogins()
-            synchronized(this) {
+            val withoutCar = synchronized(this) {
                 mobileSession.clear()
-                revision++
-                homeSnapshot = QishuiHomeSnapshot()
-                if (credentials == null) {
-                    likedCache = null
-                    playlistCursors.clear()
-                    playlistOwners.clear()
-                    mutableLiked.value = emptySet()
-                    mutableKnownLikes.value = emptySet()
-                    mutableLikedPlaylistRevision.value++
-                    mutablePlaylistRevision.value++
-                }
+                resetStateAfterMobileChangeLocked()
             }
-            if (currentCredentials() == null) playlistIndex.invalidate()
+            if (withoutCar) playlistIndex.invalidate()
             mobileRepository.clearCache()
             cencKeys.clear()
             save()
@@ -451,38 +445,53 @@ class QishuiMusicRepository(
     }
 
     private fun storeMobile(next: QishuiMobileCredentials) {
-        synchronized(this) {
+        val withoutCar = synchronized(this) {
             mobileSession.store(next)
-            revision++
-            homeSnapshot = QishuiHomeSnapshot()
-            if (credentials == null) {
-                likedCache = null
-                playlistCursors.clear()
-                playlistOwners.clear()
-                mutableLiked.value = emptySet()
-                mutableKnownLikes.value = emptySet()
-                mutableLikedPlaylistRevision.value++
-                mutablePlaylistRevision.value++
-            }
+            resetStateAfterMobileChangeLocked()
         }
-        if (currentCredentials() == null) playlistIndex.invalidate()
+        if (withoutCar) playlistIndex.invalidate()
         mobileRepository.clearCache()
         cencKeys.clear()
         save()
         publish(mutableState.value.authorizationError)
     }
 
+    private fun resetStateAfterMobileChangeLocked(): Boolean {
+        revision++
+        homeSnapshot = QishuiHomeSnapshot()
+        val withoutCar = credentials == null
+        if (withoutCar) {
+            likedCache = null
+            playlistCursors.clear()
+            playlistOwners.clear()
+            mutableLiked.value = emptySet()
+            mutableKnownLikes.value = emptySet()
+            mutableLikedPlaylistRevision.value++
+            mutablePlaylistRevision.value++
+        }
+        return withoutCar
+    }
+
     private fun invalidateMobileSession(
         reason: String = QishuiMobileSession.EXPIRED_MESSAGE,
         expectedRevision: Long? = null,
-    ) {
-        val hadSession = synchronized(this) {
-            if (expectedRevision != null && revision != expectedRevision) return
-            mobileSession.invalidate(reason)
+    ): Long? {
+        val (hadSession, withoutCar, nextRevision) = synchronized(this) {
+            if (expectedRevision != null && revision != expectedRevision) return null
+            val cleared = mobileSession.invalidate(reason)
+            val noCar = if (cleared) resetStateAfterMobileChangeLocked() else credentials == null
+            Triple(cleared, noCar, revision)
         }
-        mobileRepository.clearCache()
-        if (hadSession) save()
+        if (hadSession) {
+            if (withoutCar) playlistIndex.invalidate()
+            mobileRepository.clearCache()
+            cencKeys.clear()
+            save()
+        } else {
+            mobileRepository.clearCache()
+        }
         publish(mutableState.value.authorizationError)
+        return nextRevision
     }
 
     private fun persistRotatedMobileCookie(updatedCookie: String, expectedRevision: Long) {
@@ -632,8 +641,8 @@ class QishuiMusicRepository(
     suspend fun detail(song: Song): Song = songDetail(song)
 
     suspend fun source(song: Song, quality: AudioQuality, refresh: Boolean = false): AudioSource {
-        val account = accountSnapshot()
-        val expectedRevision = account.revision
+        var account = accountSnapshot()
+        var expectedRevision = account.revision
         val id = mediaId(song)
         var mobileExpiredNotice: String? = null
         val activeMobile = account.mobileCredentials
@@ -655,7 +664,14 @@ class QishuiMusicRepository(
                 return mobileSource
             }
         } else if (account.hasStoredMobileCredentials) {
-            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
+            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)?.let { nextRev ->
+                expectedRevision = nextRev
+                account = account.copy(
+                    mobileCredentials = null,
+                    hasStoredMobileCredentials = false,
+                    revision = nextRev,
+                )
+            }
             mobileExpiredNotice = QishuiMobileSession.EXPIRED_MESSAGE
         }
         var failure: IOException? = null
@@ -1136,7 +1152,7 @@ class QishuiMusicRepository(
         val count = limit.coerceIn(1, PAGE_LIMIT)
         val key = "$cleanQueue:${cleanScene ?: cleanPreference ?: "default"}"
         val account = accountSnapshot()
-        val expectedRevision = account.revision
+        var expectedRevision = account.revision
         val (previous, activeKey, requestTotal) = synchronized(this) {
             requireRevision(expectedRevision)
             if (feedQueues.size > 100) {
@@ -1164,6 +1180,7 @@ class QishuiMusicRepository(
                 if (!feed.serverRecognizedAccount) {
                     log("[QishuiMobile] Feed response omitted user_id; marking mobile session expired")
                     invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
+                        ?.let { expectedRevision = it }
                     null
                 } else {
                     val levels = feed.mediaByTrackId.values
@@ -1181,6 +1198,7 @@ class QishuiMusicRepository(
                 if (failure.kind == ErrorKind.Unauthorized) {
                     log("[QishuiMobile] Feed returned unauthorized; falling back to car channel")
                     invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
+                        ?.let { expectedRevision = it }
                 } else {
                     log("[QishuiMobile] Feed failed (${failure.kind}); falling back to car channel")
                 }
@@ -1200,6 +1218,7 @@ class QishuiMusicRepository(
             }
         } else if (account.hasStoredMobileCredentials) {
             invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
+                ?.let { expectedRevision = it }
         }
         val data = client.platform("/feed/song-tab/", buildJsonObject {
             putJsonArray("played_media") {}
@@ -1335,10 +1354,14 @@ class QishuiMusicRepository(
     ): QishuiPlaylistPage {
         requireMediaId(id)
         val account = accountSnapshot()
-        val expectedRevision = account.revision
+        var expectedRevision = account.revision
         val cachedOwner = ownerId.ifBlank { synchronized(this) { playlistOwners[id].orEmpty() } }
         if (account.credentials == null) {
-            val activeMobile = requireActiveMobileOrNull(account)
+            val activeMobile = account.mobileCredentials
+            if (activeMobile == null && account.hasStoredMobileCredentials) {
+                invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
+                    ?.let { expectedRevision = it }
+            }
             if (activeMobile != null) {
                 val mobileResult = try {
                     mobileRepository.fetchPlaylistDetail(

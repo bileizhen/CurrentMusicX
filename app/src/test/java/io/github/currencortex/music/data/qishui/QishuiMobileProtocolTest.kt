@@ -1171,4 +1171,118 @@ class QishuiMobileProtocolTest {
             server.shutdown()
         }
     }
+
+    @Test
+    fun mobileSessionInvalidationAdvancesRevisionClearsCachesAndRejectsStaleWrites() = runBlocking {
+        val recentEntered = CountDownLatch(1)
+        val releaseRecent = CountDownLatch(1)
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return when (request.requestUrl?.encodedPath) {
+                    "/luna/pc/me/playlist" -> MockResponse().setResponseCode(200).setBody(
+                        """{"status_code":0,"has_more":false,"playlists":[{"id":"7000000000000000101","title":"我喜欢的音乐","type":1,"count_tracks":1,"owner":{"id":"987654321"}}]}""",
+                    )
+                    "/luna/me/collection/mixed" -> MockResponse().setResponseCode(200).setBody(
+                        """{"status_info":{"status_msg":"ok"}}""",
+                    )
+                    "/luna/pc/playlist/detail" -> MockResponse().setResponseCode(200).setBody(
+                        """{"status_code":0,"has_more":false,"playlist":{"id":"7000000000000000101","title":"我喜欢的音乐","type":1,"count_tracks":1,"owner":{"id":"987654321"}},"media_resources":[{"type":"track","entity":{"track_wrapper":{"track":{"id":"7000000000000000201","name":"Cached Liked Song","duration":200000,"artists":[{"id":"7100000000000000001","name":"Artist"}]}}}}]}""",
+                    )
+                    "/luna/pc/me/recently-played-media" -> {
+                        recentEntered.countDown()
+                        releaseRecent.await(5, TimeUnit.SECONDS)
+                        MockResponse().setResponseCode(200).setBody(
+                            """{"status_code":0,"has_more":false,"media":[{"type":"track","entity":{"track_wrapper":{"track":{"id":"7000000000000000202","name":"Stale Recent Song","duration":180000,"artists":[{"id":"7100000000000000001","name":"Artist"}]}}}}]}""",
+                        )
+                    }
+                    "/passport/token/beat/v2/" -> MockResponse().setResponseCode(200).setBody(
+                        """{"data":{"error_code":401,"error_name":"session_expired","description":"expired"}}""",
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=active_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+
+            // Populate account caches (playlists, likedSongs, homeSnapshot)
+            val playlists = repository.playlists()
+            val liked = repository.likedSongs()
+            val likedSong = liked.single()
+            assertTrue(repository.isLiked(likedSong))
+
+            val initialRevision = repository.state.value.revision
+            val initialPlaylistRev = repository.playlistRevision.value
+            val initialLikedPlaylistRev = repository.likedPlaylistRevision.value
+            repository.cacheHome(
+                QishuiHomeSnapshot(playlists = playlists, recent = liked, complete = true),
+                expectedRevision = initialRevision,
+            )
+            assertTrue(repository.cachedHome().playlists.isNotEmpty())
+
+            // Start an in-flight request under the old revision
+            val staleRecent = async(Dispatchers.IO) {
+                runCatching { repository.recent(limit = 10) }
+            }
+            assertTrue("In-flight recent request should start", recentEntered.await(5, TimeUnit.SECONDS))
+
+            // Renew returns Unauthorized -> must invalidate mobile session, bump revision, and clear all account caches
+            try {
+                repository.renewMobileSession()
+                fail("Expected Unauthorized from expired renewMobileSession")
+            } catch (error: ApiException) {
+                assertEquals(ErrorKind.Unauthorized, error.kind)
+            }
+
+            assertFalse(repository.state.value.mobileLoggedIn)
+            assertNotNull(repository.state.value.mobileAuthorizationError)
+            assertTrue(
+                "Revision must advance on mobile session invalidation",
+                repository.state.value.revision > initialRevision,
+            )
+            assertTrue(repository.playlistRevision.value > initialPlaylistRev)
+            assertTrue(repository.likedPlaylistRevision.value > initialLikedPlaylistRev)
+            assertEquals(QishuiHomeSnapshot(), repository.cachedHome())
+            assertFalse("Liked status must be cleared on invalidation", repository.isLiked(likedSong))
+            assertTrue(repository.likedState.value.isEmpty())
+            assertTrue(repository.knownLikeState.value.isEmpty())
+
+            // Stale home snapshot write under old revision must be ignored
+            repository.cacheHome(
+                QishuiHomeSnapshot(playlists = playlists, recent = liked, complete = true),
+                expectedRevision = initialRevision,
+            )
+            assertEquals(QishuiHomeSnapshot(), repository.cachedHome())
+
+            // Stale in-flight request must fail requireRevision() instead of returning expired account data
+            releaseRecent.countDown()
+            val recentError = staleRecent.await().exceptionOrNull() as? ApiException
+            assertNotNull("In-flight request under invalidated revision must be rejected", recentError)
+            assertEquals(ErrorKind.AudioSourceChanged, recentError!!.kind)
+
+            // Subsequent likedSongs() must not serve stale likedCache
+            try {
+                repository.likedSongs()
+                fail("Expected Unauthorized after mobile session invalidation")
+            } catch (error: ApiException) {
+                assertEquals(ErrorKind.Unauthorized, error.kind)
+            }
+        } finally {
+            server.shutdown()
+        }
+    }
 }
