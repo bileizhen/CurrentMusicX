@@ -344,4 +344,64 @@ class EngineLibrariesImportTest {
             tmp.deleteRecursively()
         }
     }
+
+    @Test
+    fun `interrupted promotion preserves original known-good backup for netease and kugou`() {
+        val tmp = Files.createTempDirectory("interrupted-promotion").toFile()
+        try {
+            // NetEase: backupDir already holds .backup_ready with v1, installDir has mixed v1/v2, pendingDir still has v2.
+            val neInstall = File(tmp, "ne-install").apply { mkdirs() }
+            val nePending = File(tmp, "ne-pending").apply { mkdirs() }
+            val neBackup = File(tmp, "ne-backup").apply { mkdirs() }
+            val neV1 = arm64Elf("ne-v1")
+            val neV2 = arm64Elf("ne-v2")
+            val neV1Mnn = arm64Elf("ne-v1-mnn")
+            val neV2Mnn = arm64Elf("ne-v2-mnn")
+            File(neBackup, "libneaudioeffects.so").writeBytes(neV1)
+            File(neBackup, "libMNN.so").writeBytes(neV1Mnn)
+            File(neBackup, "libMNN_Express.so").writeBytes(neV1Mnn)
+            File(neBackup, "libCore_MNN_JNI.so").writeBytes(neV1Mnn)
+            File(neBackup, ".backup_ready").writeBytes(byteArrayOf(1))
+            // Simulate partial promotion crash: engine is already v2, mood lib is still v1.
+            File(neInstall, "libneaudioeffects.so").writeBytes(neV2)
+            File(neInstall, "libMNN.so").writeBytes(neV1Mnn)
+            File(nePending, "libneaudioeffects.so").writeBytes(neV2)
+            File(nePending, "libMNN.so").writeBytes(neV2Mnn)
+            File(nePending, "libMNN_Express.so").writeBytes(neV2Mnn)
+            File(nePending, "libCore_MNN_JNI.so").writeBytes(neV2Mnn)
+            File(nePending, ".ready").writeBytes(byteArrayOf(1))
+
+            assertTrue(NeteaseEngineLibraries.applyPendingUpdate(neInstall, nePending, neBackup))
+            assertArrayEquals(neV2, File(neInstall, "libneaudioeffects.so").readBytes())
+            assertArrayEquals(neV1, File(neBackup, "libneaudioeffects.so").readBytes())
+            assertTrue(NeteaseEngineLibraries.restoreBackup(neInstall, neBackup))
+            assertArrayEquals(neV1, File(neInstall, "libneaudioeffects.so").readBytes())
+            assertArrayEquals(neV1Mnn, File(neInstall, "libMNN.so").readBytes())
+
+            // Kugou: same interrupted promotion recovery.
+            val kgInstall = File(tmp, "kg-install").apply { mkdirs() }
+            val kgPending = File(tmp, "kg-pending").apply { mkdirs() }
+            val kgBackup = File(tmp, "kg-backup").apply { mkdirs() }
+            val kgV1 = arm64Elf("kg-v1")
+            val kgV2 = arm64Elf("kg-v2")
+            File(kgBackup, "libeffect0.so").writeBytes(kgV1)
+            File(kgBackup, "libviper4android.so").writeBytes(kgV1)
+            File(kgBackup, "libvipercreativecore.so").writeBytes(kgV1)
+            File(kgBackup, ".backup_ready").writeBytes(byteArrayOf(1))
+            File(kgInstall, "libeffect0.so").writeBytes(kgV2)
+            File(kgInstall, "libviper4android.so").writeBytes(kgV1)
+            File(kgPending, "libeffect0.so").writeBytes(kgV2)
+            File(kgPending, "libviper4android.so").writeBytes(kgV2)
+            File(kgPending, "libvipercreativecore.so").writeBytes(kgV2)
+            File(kgPending, ".ready").writeBytes(byteArrayOf(1))
+
+            assertTrue(KugouEngineLibraries.applyPendingUpdate(kgInstall, kgPending, kgBackup))
+            assertArrayEquals(kgV2, File(kgInstall, "libeffect0.so").readBytes())
+            assertArrayEquals(kgV1, File(kgBackup, "libeffect0.so").readBytes())
+            assertTrue(KugouEngineLibraries.restoreBackup(kgInstall, kgBackup))
+            assertArrayEquals(kgV1, File(kgInstall, "libeffect0.so").readBytes())
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
 }

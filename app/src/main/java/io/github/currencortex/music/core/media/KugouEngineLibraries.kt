@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import com.kugou.common.player.kugouplayer.ViPERCreativeCore
+import com.kugou.common.player.kugouplayer.effect.EffectInstanceCreator
 import io.github.currencortex.music.core.update.UpdateSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
@@ -83,6 +85,7 @@ internal object KugouEngineLibraries {
     private const val BRIDGE_LIBRARY = "currentmusic_kugou_bridge"
     private const val KUGOU_PACKAGE = "com.kugou.android"
     private const val STAGED_READY_MARKER = ".ready"
+    private const val BACKUP_READY_MARKER = ".backup_ready"
 
     internal data class ThreeDLiyinPlusPaths(
         val modelPath: String,
@@ -163,14 +166,92 @@ internal object KugouEngineLibraries {
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
         val promoted = applyPendingUpdate(folder, pending, backup)
+        val hasBackup = hasReadyBackup(backup)
         if (loadFromFolder(owner, folder)) {
-            if (promoted) backup.deleteRecursively()
+            if (promoted || hasBackup) backup.deleteRecursively()
             return true
         }
-        if (promoted && restoreBackup(folder, backup)) {
+        if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
             return loadFromFolder(owner, folder)
         }
         return false
+    }
+
+    private fun hasReadyBackup(backupFolder: File): Boolean =
+        File(backupFolder, BACKUP_READY_MARKER).isFile
+
+    private fun verifyBridgeAbi() {
+        check(ViPERCreativeCore.nativeGetInterface() != 0L) { "ViPERCreativeCore 原生接口校验失败" }
+        var bassHandle = 0L
+        var v4aHandle = 0L
+        var session = 0L
+        try {
+            bassHandle = EffectInstanceCreator.createEffectInstance0(1, null)
+            check(bassHandle != 0L) { "libeffect0 原生实例创建失败" }
+            v4aHandle = EffectInstanceCreator.createEffectInstance_viper4android(0, null)
+            check(v4aHandle != 0L) { "libviper4android 原生实例创建失败" }
+            val bass = bassHandle
+            val v4a = v4aHandle
+            bassHandle = 0L
+            v4aHandle = 0L
+            session = KugouPcmBridge.createSession(
+                sampleRate = 48_000,
+                inputChannels = 2,
+                procChannels = 2,
+                eq10Handle = 0L,
+                eqGains = IntArray(0),
+                surroundPreHandle = 0L,
+                surroundEnable = 0,
+                surroundVal = 0f,
+                volEnable = 0,
+                volRatio = 1f,
+                volMaxGain = 8f,
+                bassHandle = bass,
+                dynamicBassEnable = 1,
+                clearVoiceEnable = 0,
+                virtualizerHandle = 0L,
+                v4aHandle = v4a,
+                vpfCommands = IntArray(0),
+                v4aIrsPath = null,
+                viper3dHandle = 0L,
+                surroundPost3dHandle = 0L,
+                atomsHandle = 0L,
+                atomsSpeakerMode = 0,
+                vinylHandle = 0L,
+                vinylStyle = 0f,
+                vinylYear = 2000f,
+                vinylDiscYear = 2010f,
+                vinylRpm = 78f,
+                isolateHandle = 0L,
+                arFactoryHandle = 0L,
+                arRoomSize = 0,
+                arSpeakers = FloatArray(0),
+                ccInterfacePtr = 0L,
+                ccCoreVersionPacked = 0,
+                ccCode = null,
+                ccPipeMain = null,
+                dtsInterfacePtr = 0L,
+                dtsMode = -1,
+                dtsLicense = null,
+                liyinPlusInterfacePtr = 0L,
+                liyinPlusModelPath = null,
+                liyinPlusMnnPath = null,
+                liyinPlusSAudioPath = null,
+            )
+            check(session != 0L) { "酷狗桥接会话创建失败" }
+            val input = ByteBuffer.allocateDirect(1024)
+            val output = ByteBuffer.allocateDirect(8192)
+            check(KugouPcmBridge.process(session, input, 0, input.capacity(), output, output.capacity()) >= 0) {
+                "酷狗桥接处理失败"
+            }
+            check(KugouPcmBridge.drain(session, output, output.capacity()) >= 0) {
+                "酷狗桥接刷新失败"
+            }
+        } finally {
+            if (session != 0L) KugouPcmBridge.destroySession(session)
+            if (bassHandle != 0L) KugouPcmBridge.releaseRawHandle(bassHandle, false)
+            if (v4aHandle != 0L) KugouPcmBridge.releaseRawHandle(v4aHandle, false)
+        }
     }
 
     private fun loadFromFolder(owner: Context, folder: File): Boolean {
@@ -188,6 +269,7 @@ internal object KugouEngineLibraries {
             System.load(File(folder, CREATIVE_CORE_NAME).absolutePath)
             System.loadLibrary(BRIDGE_LIBRARY)
             runCatching { ViPERCreativeCore.nativeSetHardwareFtzEnabled(true) }
+            verifyBridgeAbi()
             loadedLibraryHashes = hashes
             loaded = true
         } catch (_: LinkageError) {
@@ -595,13 +677,14 @@ internal object KugouEngineLibraries {
             return false
         }
         folder.mkdirs()
-        if (backupFolder != null) {
+        if (backupFolder != null && !hasReadyBackup(backupFolder)) {
             backupFolder.deleteRecursively()
             backupFolder.mkdirs()
             remoteFiles.forEach { remote ->
                 val current = File(folder, remote.name)
                 if (current.isFile) writeReadOnly(File(backupFolder, remote.name), current.readBytes())
             }
+            writeReadOnly(File(backupFolder, BACKUP_READY_MARKER), byteArrayOf(1))
         }
         remoteFiles.forEach { remote ->
             val staged = File(pendingFolder, remote.name)

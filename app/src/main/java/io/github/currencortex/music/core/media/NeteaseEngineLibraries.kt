@@ -3,6 +3,7 @@ package io.github.currencortex.music.core.media
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import com.netease.cloudmusic.media.audiofx.effects.AudioEffects
 import io.github.currencortex.music.data.effects.NcaeDecoder
 import io.github.currencortex.music.core.update.UpdateSource
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 
@@ -23,6 +25,7 @@ internal object NeteaseEngineLibraries {
     private const val RUNTIME_NAME = "libc++_shared.so"
     private const val SMART_NAME = "smartae.ncae"
     private const val STAGED_READY_MARKER = ".ready"
+    private const val BACKUP_READY_MARKER = ".backup_ready"
     private const val ENGINE_HASH = "3f8e2eec659080cb8e90bbfc672d327a180e4e0b6c051818e38625c5f01fcbd1"
     private const val SMART_HASH = "b4b927b0d494e9e726a7eac3ed0a81777eea3c0543a203879c6bf3898ec20e78"
     private const val SMART_ENTRY = "assets/audioeffect/preinstall/smartae/-110#6#81f3b6dfa9b6052500be01120678bbeb"
@@ -105,14 +108,36 @@ internal object NeteaseEngineLibraries {
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
         val promoted = applyPendingUpdate(folder, pending, backup)
+        val hasBackup = hasReadyBackup(backup)
         if (loadFromFolder(owner, folder)) {
-            if (promoted) backup.deleteRecursively()
+            if (promoted || hasBackup) backup.deleteRecursively()
             return true
         }
-        if (promoted && restoreBackup(folder, backup)) {
+        if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
             return loadFromFolder(owner, folder)
         }
         return false
+    }
+
+    private fun hasReadyBackup(backupFolder: File): Boolean =
+        File(backupFolder, BACKUP_READY_MARKER).isFile
+
+    private fun verifyBridgeAbi() {
+        val effects = AudioEffects()
+        try {
+            check(effects.nativeInstance != 0L) { "原版音效实例创建失败" }
+            check(NeteasePcmBridge.initialize(effects.nativeInstance, 48_000, 2)) { "原版音效桥接初始化失败" }
+            val input = ByteBuffer.allocateDirect(1024)
+            val output = ByteBuffer.allocateDirect(8192)
+            check(NeteasePcmBridge.process(effects.nativeInstance, input, 0, input.capacity(), output, output.capacity()) >= 0) {
+                "原版音效桥接处理失败"
+            }
+            check(NeteasePcmBridge.drain(effects.nativeInstance, output, output.capacity()) >= 0) {
+                "原版音效桥接刷新失败"
+            }
+        } finally {
+            effects.close()
+        }
     }
 
     private fun loadFromFolder(owner: Context, folder: File): Boolean {
@@ -134,6 +159,7 @@ internal object NeteaseEngineLibraries {
             }
             System.load(engine.absolutePath)
             System.load(bridge.absolutePath)
+            verifyBridgeAbi()
             loadedEngineHash = engineHash
             loadedRuntimeHash = runtimeHash
             loaded = true
@@ -301,13 +327,14 @@ internal object NeteaseEngineLibraries {
             return false
         }
         folder.mkdirs()
-        if (backupFolder != null) {
+        if (backupFolder != null && !hasReadyBackup(backupFolder)) {
             backupFolder.deleteRecursively()
             backupFolder.mkdirs()
             managedFileNames.forEach { name ->
                 val current = File(folder, name)
                 if (current.isFile) writeReadOnly(File(backupFolder, name), current.readBytes())
             }
+            writeReadOnly(File(backupFolder, BACKUP_READY_MARKER), byteArrayOf(1))
         }
         managedFileNames.forEach { name ->
             val staged = File(pendingFolder, name)
