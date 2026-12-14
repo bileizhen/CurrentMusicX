@@ -163,6 +163,17 @@ internal object KugouEngineLibraries {
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
         val promoted = applyPendingUpdate(folder, pending, backup)
+        if (loadFromFolder(owner, folder)) {
+            if (promoted) backup.deleteRecursively()
+            return true
+        }
+        if (promoted && restoreBackup(folder, backup)) {
+            return loadFromFolder(owner, folder)
+        }
+        return false
+    }
+
+    private fun loadFromFolder(owner: Context, folder: File): Boolean {
         try {
             if (!filesPresentAndVerified(folder)) return false
             val packagedCpp = File(owner.applicationInfo.nativeLibraryDir, "libc++_shared.so")
@@ -179,13 +190,10 @@ internal object KugouEngineLibraries {
             runCatching { ViPERCreativeCore.nativeSetHardwareFtzEnabled(true) }
             loadedLibraryHashes = hashes
             loaded = true
-            if (promoted) backup.deleteRecursively()
         } catch (_: LinkageError) {
             loaded = false
-            if (promoted) restoreBackup(folder, backup)
         } catch (_: Exception) {
             loaded = false
-            if (promoted) restoreBackup(folder, backup)
         }
         return loaded
     }
@@ -608,19 +616,22 @@ internal object KugouEngineLibraries {
         return true
     }
 
-    private fun restoreBackup(folder: File, backupFolder: File) {
-        if (!backupFolder.isDirectory) return
+    internal fun restoreBackup(folder: File, backupFolder: File): Boolean {
+        if (!backupFolder.isDirectory) return false
         folder.mkdirs()
+        var restoredAny = false
         remoteFiles.forEach { remote ->
             val backup = File(backupFolder, remote.name)
             val target = File(folder, remote.name)
             if (backup.isFile) {
                 writeReadOnly(target, backup.readBytes())
+                restoredAny = true
             } else if (target.isFile) {
                 target.delete()
             }
         }
         backupFolder.deleteRecursively()
+        return restoredAny
     }
 
     internal fun extractAndInstall(

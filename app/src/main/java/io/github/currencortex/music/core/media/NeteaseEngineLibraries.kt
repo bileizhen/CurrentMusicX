@@ -105,6 +105,17 @@ internal object NeteaseEngineLibraries {
         val pending = pendingDirectory(owner)
         val backup = backupDirectory(owner)
         val promoted = applyPendingUpdate(folder, pending, backup)
+        if (loadFromFolder(owner, folder)) {
+            if (promoted) backup.deleteRecursively()
+            return true
+        }
+        if (promoted && restoreBackup(folder, backup)) {
+            return loadFromFolder(owner, folder)
+        }
+        return false
+    }
+
+    private fun loadFromFolder(owner: Context, folder: File): Boolean {
         try {
             val engine = File(folder, ENGINE_NAME)
             if (!present(engine)) return false
@@ -126,13 +137,10 @@ internal object NeteaseEngineLibraries {
             loadedEngineHash = engineHash
             loadedRuntimeHash = runtimeHash
             loaded = true
-            if (promoted) backup.deleteRecursively()
         } catch (_: LinkageError) {
             loaded = false
-            if (promoted) restoreBackup(folder, backup)
         } catch (_: Exception) {
             loaded = false
-            if (promoted) restoreBackup(folder, backup)
         }
         return loaded
     }
@@ -314,19 +322,22 @@ internal object NeteaseEngineLibraries {
         return true
     }
 
-    private fun restoreBackup(folder: File, backupFolder: File) {
-        if (!backupFolder.isDirectory) return
+    internal fun restoreBackup(folder: File, backupFolder: File): Boolean {
+        if (!backupFolder.isDirectory) return false
         folder.mkdirs()
+        var restoredAny = false
         managedFileNames.forEach { name ->
             val backup = File(backupFolder, name)
             val target = File(folder, name)
             if (backup.isFile) {
                 writeReadOnly(target, backup.readBytes())
+                restoredAny = true
             } else if (target.isFile) {
                 target.delete()
             }
         }
         backupFolder.deleteRecursively()
+        return restoredAny
     }
 
     @Synchronized internal fun writeInstallFiles(

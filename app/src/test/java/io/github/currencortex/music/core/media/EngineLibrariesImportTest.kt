@@ -266,6 +266,13 @@ class EngineLibrariesImportTest {
             assertFalse(File(installDir, "smartae.ncae").exists())
             assertFalse(pendingDir.exists())
             assertArrayEquals(v1Engine, File(backupDir, "libneaudioeffects.so").readBytes())
+
+            // Simulated load failure on v2 rolls back to v1 and reports true so loader retries immediately.
+            assertTrue(NeteaseEngineLibraries.restoreBackup(installDir, backupDir))
+            assertArrayEquals(v1Engine, File(installDir, "libneaudioeffects.so").readBytes())
+            assertTrue(File(installDir, "smartae.ncae").isFile)
+            assertFalse(backupDir.exists())
+            assertFalse(NeteaseEngineLibraries.restoreBackup(installDir, backupDir))
         } finally {
             tmp.deleteRecursively()
         }
@@ -326,6 +333,13 @@ class EngineLibrariesImportTest {
             assertFalse(File(installDir, "3d_output2.vpf").exists())
             assertFalse(pendingDir.exists())
             assertArrayEquals(v1Effect0, File(backupDir, "libeffect0.so").readBytes())
+
+            // Simulated load failure on v2 rolls back to v1 and reports true so loader retries immediately.
+            assertTrue(KugouEngineLibraries.restoreBackup(installDir, backupDir))
+            assertArrayEquals(v1Effect0, File(installDir, "libeffect0.so").readBytes())
+            assertTrue(File(installDir, "3d_output2.vpf").isFile)
+            assertFalse(backupDir.exists())
+            assertFalse(KugouEngineLibraries.restoreBackup(installDir, backupDir))
         } finally {
             tmp.deleteRecursively()
         }
