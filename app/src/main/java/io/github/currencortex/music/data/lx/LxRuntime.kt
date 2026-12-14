@@ -24,27 +24,39 @@ class LxRuntime(context: Context, private val http: LxHttpClient = LxHttpClient(
     internal var failureObserver: ((String) -> Unit)? = null
     private val crypto by lazy { app.assets.open("lx/crypto-js.js").bufferedReader().use { it.readText() } }
     private val host by lazy { app.assets.open("lx/host.js").bufferedReader().use { it.readText() } }
+    private data class PumpOutcome(val payload: JsonObject, val lastErrorHttpStatus: Int? = null)
+
     suspend fun inspect(info: LxSourceInfo, script: String): List<LxCapability> = lock.withLock {
         try { ensure(info, script); lxCapabilities(requireNotNull(initialized)) }
-        catch (_: TimeoutCancellationException) { reset(); currentCoroutineContext().ensureActive(); throw LxSourceException("落雪音源初始化超时，请重试或更换音源") }
+        catch (_: TimeoutCancellationException) { reset(); currentCoroutineContext().ensureActive(); throw LxSourceException("落雪音源初始化超时，请重试或更换音源", reason = LxFailureReason.TIMEOUT) }
         catch (cancelled: CancellationException) { reset(); throw cancelled }
         catch (failure: Exception) { reset(); throw readable(failure) }
     }
-    suspend fun resolve(info: LxSourceInfo, script: String, data: JsonObject): String = lock.withLock {
+    suspend fun resolve(info: LxSourceInfo, script: String, data: JsonObject, keepAliveOnReject: Boolean = false): String = lock.withLock {
         try {
             ensure(info, script)
             evaluate("__cm_lx.start($data); 'ok'")
-            val answer = pump(forInitialization = false)
+            val outcome = pump(forInitialization = false)
+            val answer = outcome.payload
             if (answer["ok"]?.jsonPrimitive?.booleanOrNull != true) {
+                val rawMessage = answer["message"]?.jsonPrimitive?.contentOrNull
                 // Test-only diagnostics, never include arbitrary script errors in UI or logs.
-                runCatching { failureObserver?.invoke(answer["message"]?.jsonPrimitive?.contentOrNull.orEmpty().take(256)) }
-                throw LxSourceException("音源未能解析这首歌曲，请重试或切换音源", qualityUnavailable = true)
+                runCatching { failureObserver?.invoke(rawMessage.orEmpty().take(256)) }
+                val reason = lxClassifyFailureReason(rawMessage, outcome.lastErrorHttpStatus)
+                throw LxSourceException("音源未能解析这首歌曲，请重试或切换音源", qualityUnavailable = true, reason = reason)
             }
             val value = answer["value"] as? JsonPrimitive
-            if (value?.isString != true || value.content.length > 8192) throw LxSourceException("音源没有返回有效的播放链接")
+            if (value?.isString != true || value.content.length > 8192) {
+                throw LxSourceException("音源没有返回有效的播放链接", qualityUnavailable = keepAliveOnReject,
+                    reason = lxClassifyFailureReason(null, outcome.lastErrorHttpStatus))
+            }
             http.url(value.content).toString()
-        } catch (_: TimeoutCancellationException) { reset(); currentCoroutineContext().ensureActive(); throw LxSourceException("落雪音源解析超时，请重试或更换音源") }
+        } catch (_: TimeoutCancellationException) { reset(); currentCoroutineContext().ensureActive(); throw LxSourceException("落雪音源解析超时，请重试或更换音源", reason = LxFailureReason.TIMEOUT) }
         catch (cancelled: CancellationException) { reset(); throw cancelled }
+        catch (failure: LxSourceException) {
+            if (!(keepAliveOnReject && failure.qualityUnavailable)) reset()
+            throw failure
+        }
         catch (failure: Exception) { reset(); throw readable(failure) }
     }
     private suspend fun ensure(info: LxSourceInfo, script: String) {
@@ -69,7 +81,7 @@ class LxRuntime(context: Context, private val http: LxHttpClient = LxHttpClient(
         // Function keeps browser-script semantics independent of the engine's evaluation scope.
         // Some existing sources assign implicit globals; retain their exact text and own strictness.
         evaluate("try { (new Function(${JsonPrimitive(script)})).call(globalThis); } catch(e) { __cm_lx.fail(e); } 'ok'")
-        initialized = pump(forInitialization = true)
+        initialized = pump(forInitialization = true).payload
         lxCapabilities(requireNotNull(initialized))
         activeId = info.id
     }
@@ -82,10 +94,11 @@ class LxRuntime(context: Context, private val http: LxHttpClient = LxHttpClient(
         }
         engine.evaluate(code)
     }
-    private suspend fun pump(forInitialization: Boolean): JsonObject = withTimeout(25000) {
+    private suspend fun pump(forInitialization: Boolean): PumpOutcome = withTimeout(25000) {
         coroutineScope {
             val pending = mutableMapOf<Int, Deferred<JsonObject>>()
             var count = 0
+            var lastErrorHttpStatus: Int? = null
             try {
                 while (true) {
                     val state = Json.parseToJsonElement(evaluate("Promise.resolve().then(()=>__cm_lx.take(${SystemClock.elapsedRealtime()}))")).jsonObject
@@ -99,7 +112,7 @@ class LxRuntime(context: Context, private val http: LxHttpClient = LxHttpClient(
                     // which their request handler awaits: do not discard those callbacks.
                     if (!forInitialization && done != null) {
                         evaluate("__cm_lx.clearPending(); 'ok'")
-                        return@coroutineScope done
+                        return@coroutineScope PumpOutcome(done, lastErrorHttpStatus)
                     }
                     (state["cancelled"] as? JsonArray).orEmpty().forEach { pending.remove(it.jsonPrimitive.int)?.cancel() }
                     for (item in (state["requests"] as? JsonArray).orEmpty()) {
@@ -126,10 +139,14 @@ class LxRuntime(context: Context, private val http: LxHttpClient = LxHttpClient(
                         // from accumulating into one oversized sandbox message.
                         for (id in complete) {
                             val reply = requireNotNull(pending.remove(id)).await()
+                            if (reply["op"]?.jsonPrimitive?.contentOrNull == "http") {
+                                val code = (reply["value"] as? JsonObject)?.get("statusCode")?.jsonPrimitive?.intOrNull
+                                if (code != null && code !in 200..299) lastErrorHttpStatus = code
+                            }
                             evaluate("__cm_lx.reply([$reply]); 'ok'")
                         }
                     } else if (forInitialization && done != null && pending.isEmpty()) {
-                        return@coroutineScope done
+                        return@coroutineScope PumpOutcome(done, lastErrorHttpStatus)
                     } else delay(15)
                 }
                 @Suppress("UNREACHABLE_CODE") throw LxSourceException("音源没有完成请求")

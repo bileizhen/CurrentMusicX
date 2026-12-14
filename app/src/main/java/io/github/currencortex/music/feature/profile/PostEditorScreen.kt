@@ -74,7 +74,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             focus.clearFocus(); preview = it == 1
                         }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), tag = "post_editor_mode", enabled = !state.busy)
                         SpringLazyColumn(Modifier.weight(1f).fillMaxWidth().testTag("post_editor_content"),
-                            contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            contentPadding = musicScrollPadding(PaddingValues(16.dp)), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             if (!state.draft.isEmpty) item(key = "draft") {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(if (state.draftRestored) "已恢复此设备上的草稿" else "草稿保留在此设备",
