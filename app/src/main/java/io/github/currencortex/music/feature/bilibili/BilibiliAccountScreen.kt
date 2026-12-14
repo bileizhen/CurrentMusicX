@@ -47,6 +47,7 @@ internal fun BilibiliAccountScreen(container: AppContainer, page: AccountPage) {
     val store = container.biliSession
     val revision by store.revision.collectAsState()
     val scope = rememberCoroutineScope()
+    var checking by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     var qr by remember { mutableStateOf<BiliAuth.QrCode?>(null) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var status by remember { mutableStateOf("") }
@@ -78,9 +79,11 @@ internal fun BilibiliAccountScreen(container: AppContainer, page: AccountPage) {
 
     LaunchedEffect(qr?.key) {
         val current = qr ?: return@LaunchedEffect
+        val loginRevision = store.revision.value
         while (true) {
             delay(1_500)
             val result = withContext(Dispatchers.IO) { BiliAuth.poll(current.key) }
+            if (qr?.key != current.key || store.revision.value != loginRevision) return@LaunchedEffect
             when (result.state) {
                 BiliAuth.Poll.WAITING -> status = "等待扫码"
                 BiliAuth.Poll.SCANNED -> status = "已扫码，请在哔哩哔哩中确认"
@@ -92,12 +95,14 @@ internal fun BilibiliAccountScreen(container: AppContainer, page: AccountPage) {
                 }
                 BiliAuth.Poll.SUCCESS -> {
                     status = "登录成功，正在读取账号…"
-                    val account = withContext(Dispatchers.IO) {
-                        store.cookies = BiliAuth.completeCookies(result.cookies)
-                        BiliAuth.profile(store.cookieHeader()).also { store.profile = it }
+                    val (cookies, profile) = withContext(Dispatchers.IO) {
+                        val cookies = BiliAuth.completeCookies(result.cookies)
+                        cookies to BiliAuth.profile(BiliAuth.cookieHeader(cookies))
                     }
-                    status = account?.let { "已连接 ${it.uname} · Lv${it.level}" }
-                        ?: "登录成功，但账号信息读取失败，请刷新后重试"
+                    if (qr?.key != current.key || store.revision.value != loginRevision) return@LaunchedEffect
+                    status = if (profile != null && store.login(loginRevision, cookies, profile)) {
+                        "已连接 ${profile.uname} · Lv${profile.level}"
+                    } else "账号信息读取失败，请重新扫码"
                     qr = null
                     bitmap = null
                     return@LaunchedEffect
@@ -117,15 +122,21 @@ internal fun BilibiliAccountScreen(container: AppContainer, page: AccountPage) {
                 if (account != null) {
                     SettingsDivider()
                     SettingsPreference("刷新账号状态", "重新检查当前登录凭据", onClick = {
+                        checking?.cancel()
+                        val expected = store.revision.value
+                        val header = store.cookieHeader()
                         status = "正在检查登录状态…"
-                        scope.launch {
-                            val profile = withContext(Dispatchers.IO) { BiliAuth.profile(store.cookieHeader()) }
-                            if (profile != null) store.profile = profile
-                            status = if (profile == null) "登录已失效，请重新扫码" else "登录有效 · ${profile.uname}"
+                        checking = scope.launch {
+                            val profile = withContext(Dispatchers.IO) { BiliAuth.profile(header) }
+                            if (store.revision.value != expected) return@launch
+                            status = if (profile != null && store.refreshProfile(expected, profile)) {
+                                "登录有效 · ${profile.uname}"
+                            } else "账号验证失败，请重试或重新扫码"
                         }
                     })
                     SettingsDivider()
                     SettingsPreference("退出哔哩哔哩", "移除本机保存的登录凭据", onClick = {
+                        checking?.cancel()
                         store.clear()
                         qr = null
                         bitmap = null

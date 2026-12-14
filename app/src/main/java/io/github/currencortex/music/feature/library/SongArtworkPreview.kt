@@ -52,7 +52,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
     }
     val insights = songInsightsMenuItems(vm.container.musicRepository.insights, song, playVersion)
     val more = buildList {
-        if (!song.video && song.musicSource !in setOf(MusicSource.LOCAL, MusicSource.BILIBILI)) {
+        if (song.canDownload) {
             if (download != null) add(GlassMenuItem("song_download", "下载歌曲", MusicIcons.Download, onClick = { download(song) }))
             add(GlassMenuItem("song_share", "分享歌曲", onClick = { share(song) }))
         }

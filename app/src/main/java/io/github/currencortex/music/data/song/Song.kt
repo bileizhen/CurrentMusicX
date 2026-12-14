@@ -14,6 +14,7 @@ import kotlinx.serialization.SerialName
                               val qqMusic: QqMusicTrackRef? = null,
                               val kugou: KugouTrackRef? = null,
                               val qishui: QishuiTrackRef? = null) {
+    val canDownload get() = !video && musicSource != MusicSource.LOCAL && musicSource != MusicSource.BILIBILI
     val privateLibrary get() = musicSource == MusicSource.NAVIDROME || musicSource == MusicSource.EMBY
     val privateIdentity get() = emby?.identity ?: navidrome?.identity
     val hasMv get() = mv > 0 || !kugou?.mvHash.isNullOrBlank() || !qqMusic?.mvVid.isNullOrBlank()

@@ -86,7 +86,7 @@ object BiliAuth {
     /** 登录后补全 Cookie：bili_jct / DedeUserID 等由其它域下发，需要额外请求首页与 nav 收集 */
     fun completeCookies(cookies: Map<String, String>): Map<String, String> {
         val merged = cookies.toMutableMap()
-        val header = cookies.entries.joinToString("; ") { it.key + "=" + it.value }
+        val header = cookieHeader(cookies)
         listOf("https://www.bilibili.com/", "https://api.bilibili.com/x/web-interface/nav").forEach { url ->
             runCatching {
                 val c = open(url).apply {
@@ -106,6 +106,8 @@ object BiliAuth {
         }
         return merged
     }
+
+    internal fun cookieHeader(cookies: Map<String, String>) = cookies.entries.joinToString("; ") { it.key + "=" + it.value }
 
     /** 登录后读取账号信息（昵称/头像/等级） */
     fun profile(cookieHeader: String): Profile? = runCatching {
@@ -215,23 +217,31 @@ object BiliAuth {
 }
 
 /** 哔哩哔哩的会话（Cookie + 账号信息） */
-class BiliSessionStore(context: Context, storageSuffix: String = "") {
-    private val tokenStore = io.github.currencortex.music.core.security.SecureTokenStore(
-        context.applicationContext, ".bilibili$storageSuffix")
+class BiliSessionStore internal constructor(private val tokenStore: io.github.currencortex.music.core.security.TokenStore) {
+    constructor(context: Context, storageSuffix: String = "") : this(
+        io.github.currencortex.music.core.security.SecureTokenStore(context.applicationContext, ".bilibili$storageSuffix")
+    )
     @Volatile private var session = readSession()
     private val mutableRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val revision: kotlinx.coroutines.flow.StateFlow<Long> = mutableRevision
 
-    var cookies: Map<String, String>
-        get() = session.cookies
-        set(value) = updateSession(session.copy(cookies = value))
-
-    var profile: BiliAuth.Profile?
-        get() = session.profile
-        set(value) = updateSession(session.copy(profile = value))
-
+    val cookies get() = session.cookies
+    val profile get() = session.profile
     val loggedIn get() = profile != null && cookies.isNotEmpty()
-    fun cookieHeader(): String = cookies.entries.joinToString("; ") { it.key + "=" + it.value }
+    fun cookieHeader(): String = BiliAuth.cookieHeader(cookies)
+
+    @Synchronized internal fun login(expectedRevision: Long, cookies: Map<String, String>, profile: BiliAuth.Profile): Boolean {
+        if (revision.value != expectedRevision || cookies.isEmpty() || profile.mid <= 0) return false
+        updateSession(Session(cookies.toMap(), profile))
+        return true
+    }
+
+    @Synchronized internal fun refreshProfile(expectedRevision: Long, profile: BiliAuth.Profile): Boolean {
+        if (revision.value != expectedRevision || !loggedIn || session.profile?.mid != profile.mid) return false
+        updateSession(session.copy(profile = profile))
+        return true
+    }
+
     val audioIdentity: String get() {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
             .digest(cookieHeader().toByteArray(Charsets.UTF_8))
@@ -283,7 +293,7 @@ class BiliSessionStore(context: Context, storageSuffix: String = "") {
         val profile = payload.optJSONObject("profile")?.let { value ->
             BiliAuth.Profile(value.optString("uname"), value.optString("face"), value.optInt("level"), value.optLong("mid"))
         }
-        Session(cookies, profile)
+        if (cookies.isEmpty() || profile == null) Session() else Session(cookies, profile)
     }.getOrDefault(Session())
 
     private data class Session(val cookies: Map<String, String> = emptyMap(), val profile: BiliAuth.Profile? = null)

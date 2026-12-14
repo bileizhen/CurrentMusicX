@@ -428,21 +428,12 @@ object BiliPlayback {
     }.getOrNull()
 
     /** 给 哔哩哔哩 评论点赞/取消（action=1 赞，0 取消），需要登录 + csrf */
-    fun likeComment(aid: String, rpid: String, like: Boolean, cookie: String, csrf: String): Boolean = runCatching {
-        val c = (java.net.URL("https://api.bilibili.com/x/v2/reply/action").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Referer", "https://www.bilibili.com/")
-            if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
-            setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-        }
-        val body = "oid=$aid&type=1&rpid=$rpid&action=" + (if (like) 1 else 0) + "&csrf=" + csrf
-        c.outputStream.use { it.write(body.toByteArray()) }
-        val text = c.inputStream.bufferedReader().use { it.readText() }
-        kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject["code"]?.jsonPrimitive?.content == "0"
-    }.getOrDefault(false)
-
+    fun likeComment(aid: String, rpid: String, like: Boolean, cookie: String, csrf: String): Boolean {
+        if (cookie.isBlank() || csrf.isBlank()) return false
+        return postComment("/x/v2/reply/action", cookie, csrf, linkedMapOf(
+            "oid" to aid, "type" to "1", "rpid" to rpid, "action" to if (like) "1" else "0",
+        ))
+    }
 
     // —— DASH composition follows the playback/parsedDashManifest model used by Bilimiao ——
     data class Track(val url: String, val id: Int, val codecs: String, val bandwidth: Long,
@@ -676,10 +667,14 @@ object BiliPlayback {
             val body = (fields + ("csrf" to csrf)).entries.joinToString("&") { (key, value) ->
                 "${java.net.URLEncoder.encode(key, "UTF-8")}=${java.net.URLEncoder.encode(value, "UTF-8")}"
             }
-            connection.outputStream.use { it.write(body.toByteArray()) }
-            val text = connection.inputStream.bufferedReader().use { it.readText() }
-            kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject["code"]
-                ?.jsonPrimitive?.content?.toIntOrNull() == 0
+            try {
+                connection.outputStream.use { it.write(body.toByteArray()) }
+                val text = connection.inputStream.bufferedReader().use { it.readText() }
+                kotlinx.serialization.json.Json.parseToJsonElement(text).jsonObject["code"]
+                    ?.jsonPrimitive?.content?.toIntOrNull() == 0
+            } finally {
+                connection.disconnect()
+            }
         }.getOrDefault(false)
 
     fun sendComment(aid: String, content: String, rootId: String?, parentId: String?, cookie: String, csrf: String): Boolean {
