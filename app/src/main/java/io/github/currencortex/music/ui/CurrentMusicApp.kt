@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -924,7 +925,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     io.github.currencortex.music.feature.search.SearchSheetHost(searchOpen, searchSheet, predictiveBack,
                         backEnabled = backStack.last() == SEARCH.toString() && !playerPresented && songMenu == null && !miniQueueOpen && libraryDialogSong == null,
                         onBack = ::navigateBack) {
-                        CompositionLocalProvider(LocalMusicBottomInset provides if (miniAvailable) miniHeight else 0.dp) {
+                        val searchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        CompositionLocalProvider(LocalMusicBottomInset provides (if (miniAvailable) miniHeight else 0.dp) + searchNavBottom) {
                             SearchScreen(searchVm, container.playerController,
                                 quickActions = { song, showLike, playNext ->
                                     io.github.currencortex.music.feature.search.SearchResultLibraryActions(libraryVm, song, showLike, playNext)
@@ -1009,11 +1011,14 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     StorageScreen(vm)
                 }
                 entry("room/search") {
-                    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        SearchScreen(searchVm, container.playerController, actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) },
-                            navigate = ::navigateLibrary,
-                            roomName = if (nativeTogether.active) "网易云双人一起听" else roomLive.detail?.room?.name.orEmpty(),
-                            onBack = ::navigateBack, onPlay = ::requestSong)
+                    val roomSearchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    CompositionLocalProvider(LocalMusicBottomInset provides (LocalMusicBottomInset.current + roomSearchNavBottom)) {
+                        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
+                            SearchScreen(searchVm, container.playerController, actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) },
+                                navigate = ::navigateLibrary,
+                                roomName = if (nativeTogether.active) "网易云双人一起听" else roomLive.detail?.room?.name.orEmpty(),
+                                onBack = ::navigateBack, onPlay = ::requestSong)
+                        }
                     }
                 }
                 entry("room/list") {

@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.component.LocalMusicBottomInset
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -15,9 +16,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     backTag: String = "navigate_back", toolbarTag: String = "${tag}_toolbar", modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {}, toolbar: (@Composable () -> Unit)? = null,
     content: @Composable (Dp) -> Unit) {
+    val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     SettingsUiScope {
-        CompositionLocalProvider(LocalContentColor provides COUITheme.colorScheme.labelPrimary) {
-            Box(modifier.fillMaxSize().navigationBarsPadding()) {
+        CompositionLocalProvider(
+            LocalContentColor provides COUITheme.colorScheme.labelPrimary,
+            LocalMusicBottomInset provides (LocalMusicBottomInset.current + bottomNavInset),
+        ) {
+            Box(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
                 SettingsScrollLayout(Modifier.widthIn(max = 840.dp).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter)
                     .testTag(tag), topBar = {
                     if (toolbar != null) Box(Modifier.statusBarsPadding()) { toolbar() }
