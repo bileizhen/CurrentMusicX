@@ -61,7 +61,12 @@ class QishuiMusicRepository(
     private val clockMs: () -> Long = System::currentTimeMillis,
 ) {
     private data class PendingQr(val token: String, val expiresAt: Long)
-    private data class AccountSnapshot(val credentials: QishuiCredentials?, val revision: Long)
+    private data class AccountSnapshot(
+        val credentials: QishuiCredentials?,
+        val mobileCredentials: QishuiMobileCredentials?,
+        val hasStoredMobileCredentials: Boolean,
+        val revision: Long,
+    )
     private data class FeedState(val count: Int, val selectedAt: Long)
     private data class CursorLineage(val cursor: String, val previous: CursorLineage? = null)
     private data class PlaylistCursor(
@@ -87,6 +92,7 @@ class QishuiMusicRepository(
 
     private val loginLock = Mutex()
     private val likedLock = Mutex()
+    private val persistLock = Any()
     private val playlistIndex = QishuiPlaylistIndexCache()
     private val cencKeys = QishuiCencKeyRegistry()
     private val pending = ConcurrentHashMap<String, PendingQr>()
@@ -160,7 +166,14 @@ class QishuiMusicRepository(
         if (revision == expectedRevision) homeSnapshot = value
     }
     private fun currentCredentials(): QishuiCredentials? = synchronized(this) { credentials }
-    private fun accountSnapshot(): AccountSnapshot = synchronized(this) { AccountSnapshot(credentials, revision) }
+    private fun accountSnapshot(): AccountSnapshot = synchronized(this) {
+        AccountSnapshot(
+            credentials = credentials,
+            mobileCredentials = mobileSession.activeCredentials(),
+            hasStoredMobileCredentials = mobileSession.credentials() != null,
+            revision = revision,
+        )
+    }
     private fun requireAccountSnapshot(): Pair<QishuiCredentials, Long> = synchronized(this) {
         val current = credentials ?: throw ApiException(ErrorKind.Unauthorized,
             userMessage = "请先登录汽水音乐账号")
@@ -459,30 +472,43 @@ class QishuiMusicRepository(
         publish(mutableState.value.authorizationError)
     }
 
-    private fun invalidateMobileSession(reason: String = QishuiMobileSession.EXPIRED_MESSAGE) {
-        val hadSession = mobileSession.invalidate(reason)
+    private fun invalidateMobileSession(
+        reason: String = QishuiMobileSession.EXPIRED_MESSAGE,
+        expectedRevision: Long? = null,
+    ) {
+        val hadSession = synchronized(this) {
+            if (expectedRevision != null && revision != expectedRevision) return
+            mobileSession.invalidate(reason)
+        }
         mobileRepository.clearCache()
         if (hadSession) save()
         publish(mutableState.value.authorizationError)
     }
 
-    private fun persistRotatedMobileCookie(updatedCookie: String) {
-        if (updatedCookie.isNotBlank() && mobileSession.updateCookie(updatedCookie)) {
-            save()
+    private fun persistRotatedMobileCookie(updatedCookie: String, expectedRevision: Long) {
+        if (updatedCookie.isBlank()) return
+        val updated = synchronized(this) {
+            if (revision != expectedRevision) return
+            mobileSession.updateCookie(updatedCookie)
         }
+        if (updated) save()
     }
 
-    private fun requireActiveMobileOrNull(): QishuiMobileCredentials? {
-        val active = mobileSession.activeCredentials()
-        if (active == null && mobileSession.credentials() != null) {
-            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE)
+    private fun requireActiveMobileOrNull(account: AccountSnapshot): QishuiMobileCredentials? {
+        val active = account.mobileCredentials
+        if (active == null && account.hasStoredMobileCredentials) {
+            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, account.revision)
         }
         return active
     }
 
-    private fun handleMobileApiFailure(failure: ApiException, writeOp: Boolean = false): Nothing {
+    private fun handleMobileApiFailure(
+        failure: ApiException,
+        expectedRevision: Long,
+        writeOp: Boolean = false,
+    ): Nothing {
         if (failure.kind == ErrorKind.Unauthorized) {
-            invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE)
+            invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
             throw failure
         }
         if (writeOp && (failure.kind == ErrorKind.Parse || failure.kind == ErrorKind.Forbidden)) {
@@ -610,24 +636,26 @@ class QishuiMusicRepository(
         val expectedRevision = account.revision
         val id = mediaId(song)
         var mobileExpiredNotice: String? = null
-        val activeMobile = mobileSession.activeCredentials()
+        val activeMobile = account.mobileCredentials
         if (activeMobile != null) {
-            if (!refresh) {
-                val mobileSource = mobileRepository.resolveCachedAudioSource(
-                    song = song,
-                    quality = quality,
-                    expectedRevision = expectedRevision,
-                    cencKeys = cencKeys,
-                    validateMediaUrl = ::validateMediaUrl,
-                )
-                if (mobileSource != null) {
-                    requireRevision(expectedRevision)
-                    log("[QishuiMobile] Source hit level=${mobileSource.level} bitrate=${mobileSource.bitrate} format=${mobileSource.format}")
-                    return mobileSource
-                }
+            // Keep serving non-expired high-res mobile tiers even when `refresh == true` (e.g.
+            // PlayerController.qualityChanged() switching between Hi-Res / Spatial / Lossless,
+            // or AudioQualityProbe), preferring backup_url on explicit refresh when available.
+            val mobileSource = mobileRepository.resolveCachedAudioSource(
+                song = song,
+                quality = quality,
+                expectedRevision = expectedRevision,
+                cencKeys = cencKeys,
+                validateMediaUrl = ::validateMediaUrl,
+                preferBackup = refresh,
+            )
+            if (mobileSource != null) {
+                requireRevision(expectedRevision)
+                log("[QishuiMobile] Source hit level=${mobileSource.level} bitrate=${mobileSource.bitrate} format=${mobileSource.format}")
+                return mobileSource
             }
-        } else if (mobileSession.credentials() != null) {
-            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE)
+        } else if (account.hasStoredMobileCredentials) {
+            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
             mobileExpiredNotice = QishuiMobileSession.EXPIRED_MESSAGE
         }
         var failure: IOException? = null
@@ -874,7 +902,7 @@ class QishuiMusicRepository(
         val expectedRevision = account.revision
         val creds = account.credentials
         if (creds == null) {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
                 ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
             val page = try {
                 mobileRepository.fetchRecentPlayed(
@@ -886,9 +914,9 @@ class QishuiMusicRepository(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ApiException) {
-                handleMobileApiFailure(failure)
+                handleMobileApiFailure(failure, expectedRevision)
             }
-            persistRotatedMobileCookie(page.updatedCookie)
+            persistRotatedMobileCookie(page.updatedCookie, expectedRevision)
             requireRevision(expectedRevision)
             return QishuiSongPage(page.songs, page.total, page.hasMore)
         }
@@ -970,16 +998,16 @@ class QishuiMusicRepository(
         val expectedRevision = account.revision
         val credentials = account.credentials
         if (credentials == null) {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
                 ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
             val result = try {
                 mobileRepository.fetchComments(activeMobile.cookie, id, sort, cursor, limit)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ApiException) {
-                handleMobileApiFailure(failure)
+                handleMobileApiFailure(failure, expectedRevision)
             }
-            persistRotatedMobileCookie(result.updatedCookie)
+            persistRotatedMobileCookie(result.updatedCookie, expectedRevision)
             requireRevision(expectedRevision)
             return result.page
         }
@@ -1013,16 +1041,16 @@ class QishuiMusicRepository(
         val expectedRevision = account.revision
         val credentials = account.credentials
         if (credentials == null) {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
                 ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
             val result = try {
                 mobileRepository.fetchCommentReplies(activeMobile.cookie, id, commentId, cursor, limit)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ApiException) {
-                handleMobileApiFailure(failure)
+                handleMobileApiFailure(failure, expectedRevision)
             }
-            persistRotatedMobileCookie(result.updatedCookie)
+            persistRotatedMobileCookie(result.updatedCookie, expectedRevision)
             requireRevision(expectedRevision)
             return result.page
         }
@@ -1119,7 +1147,7 @@ class QishuiMusicRepository(
         val state = if (first || previous == null || activeKey != key) {
             FeedState(0, System.currentTimeMillis())
         } else previous
-        val activeMobile = mobileSession.activeCredentials()
+        val activeMobile = account.mobileCredentials
         if (activeMobile != null) {
             val mobileSongs = try {
                 val feed = mobileRepository.fetchFeedSongTab(
@@ -1132,12 +1160,10 @@ class QishuiMusicRepository(
                     totalRequestCount = requestTotal,
                     modeRequestCount = state.count + 1,
                 )
-                if (feed.updatedCookie.isNotBlank() && mobileSession.updateCookie(feed.updatedCookie)) {
-                    save()
-                }
+                persistRotatedMobileCookie(feed.updatedCookie, expectedRevision)
                 if (!feed.serverRecognizedAccount) {
                     log("[QishuiMobile] Feed response omitted user_id; marking mobile session expired")
-                    invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE)
+                    invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
                     null
                 } else {
                     val levels = feed.mediaByTrackId.values
@@ -1154,7 +1180,7 @@ class QishuiMusicRepository(
             } catch (failure: ApiException) {
                 if (failure.kind == ErrorKind.Unauthorized) {
                     log("[QishuiMobile] Feed returned unauthorized; falling back to car channel")
-                    invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE)
+                    invalidateMobileSession(failure.message ?: QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
                 } else {
                     log("[QishuiMobile] Feed failed (${failure.kind}); falling back to car channel")
                 }
@@ -1172,8 +1198,8 @@ class QishuiMusicRepository(
                 }
                 return mobileSongs
             }
-        } else if (mobileSession.credentials() != null) {
-            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE)
+        } else if (account.hasStoredMobileCredentials) {
+            invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
         }
         val data = client.platform("/feed/song-tab/", buildJsonObject {
             putJsonArray("played_media") {}
@@ -1265,9 +1291,9 @@ class QishuiMusicRepository(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: ApiException) {
-            handleMobileApiFailure(failure)
+            handleMobileApiFailure(failure, expectedRevision)
         }
-        persistRotatedMobileCookie(result.updatedCookie)
+        persistRotatedMobileCookie(result.updatedCookie, expectedRevision)
         rememberPlaylistOwners(result.entries, expectedRevision)
         result.entries
     }, fresh)
@@ -1278,7 +1304,7 @@ class QishuiMusicRepository(
         val unique = account.credentials?.let { creds ->
             loadPlaylistEntries(creds, expectedRevision, fresh)
         } ?: run {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
                 ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
             loadMobilePlaylistEntries(activeMobile, expectedRevision, fresh)
         }
@@ -1294,7 +1320,7 @@ class QishuiMusicRepository(
         val rows = (account.credentials?.let { creds ->
             loadPlaylistEntries(creds, expectedRevision)
         } ?: run {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
                 ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
             loadMobilePlaylistEntries(activeMobile, expectedRevision)
         }).filter { it.isOwned }
@@ -1312,7 +1338,7 @@ class QishuiMusicRepository(
         val expectedRevision = account.revision
         val cachedOwner = ownerId.ifBlank { synchronized(this) { playlistOwners[id].orEmpty() } }
         if (account.credentials == null) {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
             if (activeMobile != null) {
                 val mobileResult = try {
                     mobileRepository.fetchPlaylistDetail(
@@ -1327,13 +1353,13 @@ class QishuiMusicRepository(
                     throw cancelled
                 } catch (failure: ApiException) {
                     if (failure.kind == ErrorKind.Unauthorized) {
-                        handleMobileApiFailure(failure)
+                        handleMobileApiFailure(failure, expectedRevision)
                     }
                     log("[QishuiMobile] Playlist detail failed (${failure.kind}); falling back to guest car channel")
                     null
                 }
                 if (mobileResult != null) {
-                    persistRotatedMobileCookie(mobileResult.updatedCookie)
+                    persistRotatedMobileCookie(mobileResult.updatedCookie, expectedRevision)
                     requireRevision(expectedRevision)
                     val detail = mobileResult.playlist?.let { entry ->
                         val resolvedOwner = entry.ownerId.ifBlank { cachedOwner }
@@ -1470,7 +1496,7 @@ class QishuiMusicRepository(
         val expectedRevision = account.revision
         val creds = account.credentials
         if (creds == null) {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
                 ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
             val entries = loadMobilePlaylistEntries(activeMobile, expectedRevision, fresh)
             val liked = entries.firstOrNull { it.isLiked }
@@ -1491,9 +1517,9 @@ class QishuiMusicRepository(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: ApiException) {
-                    handleMobileApiFailure(failure)
+                    handleMobileApiFailure(failure, expectedRevision)
                 }
-                persistRotatedMobileCookie(batch.updatedCookie)
+                persistRotatedMobileCookie(batch.updatedCookie, expectedRevision)
                 batch.songs.forEach { song ->
                     val tid = song.qishui?.id ?: return@forEach
                     if (seenIds.add(tid)) songs += song
@@ -1592,7 +1618,7 @@ class QishuiMusicRepository(
         if (creds != null) {
             return likedLock.withLock { setLikedLocked(song, liked, creds, expectedRevision) }
         }
-        val activeMobile = requireActiveMobileOrNull()
+        val activeMobile = requireActiveMobileOrNull(account)
             ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
         return likedLock.withLock { setMobileLikedLocked(song, liked, activeMobile, expectedRevision) }
     }
@@ -1610,9 +1636,9 @@ class QishuiMusicRepository(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: ApiException) {
-            handleMobileApiFailure(failure, writeOp = true)
+            handleMobileApiFailure(failure, expectedRevision, writeOp = true)
         }
-        persistRotatedMobileCookie(updatedCookie)
+        persistRotatedMobileCookie(updatedCookie, expectedRevision)
         synchronized(this) {
             requireRevision(expectedRevision)
             likedCache = likedCache?.let { cache ->
@@ -1668,7 +1694,7 @@ class QishuiMusicRepository(
                 setLikedLocked(song, target, creds, expectedRevision)
             }
         }
-        val activeMobile = requireActiveMobileOrNull()
+        val activeMobile = requireActiveMobileOrNull(account)
             ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
         return likedLock.withLock {
             requireRevision(expectedRevision)
@@ -1698,16 +1724,16 @@ class QishuiMusicRepository(
                     }) } }
                 }, creds)
             } else {
-                val activeMobile = requireActiveMobileOrNull()
+                val activeMobile = requireActiveMobileOrNull(account)
                     ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
                 val updatedCookie = try {
                     mobileRepository.editPlaylistMedia(activeMobile.cookie, operation, id, ids)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: ApiException) {
-                    handleMobileApiFailure(failure, writeOp = true)
+                    handleMobileApiFailure(failure, expectedRevision, writeOp = true)
                 }
-                persistRotatedMobileCookie(updatedCookie)
+                persistRotatedMobileCookie(updatedCookie, expectedRevision)
             }
             requireRevision(expectedRevision)
         } finally {
@@ -1811,16 +1837,16 @@ class QishuiMusicRepository(
                 put("action_type", if (disliked) 0 else 1)
             }, creds)
         } else {
-            val activeMobile = requireActiveMobileOrNull()
+            val activeMobile = requireActiveMobileOrNull(account)
                 ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
             val updatedCookie = try {
                 mobileRepository.dislikeTrack(activeMobile.cookie, id, disliked)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: ApiException) {
-                handleMobileApiFailure(failure, writeOp = true)
+                handleMobileApiFailure(failure, expectedRevision, writeOp = true)
             }
-            persistRotatedMobileCookie(updatedCookie)
+            persistRotatedMobileCookie(updatedCookie, expectedRevision)
         }
         requireRevision(expectedRevision)
     }
@@ -2123,11 +2149,13 @@ class QishuiMusicRepository(
         }
     }
 
-    private fun save() {
-        val mobileCreds = mobileSession.credentials()
+    private fun save() = synchronized(persistLock) {
+        val (carCreds, mobileCreds) = synchronized(this@QishuiMusicRepository) {
+            credentials to mobileSession.credentials()
+        }
         val root = buildJsonObject {
             put("deviceId", deviceId)
-            synchronized(this@QishuiMusicRepository) { credentials }?.let { value ->
+            carCreds?.let { value ->
                 putJsonObject("account") {
                     put("accessCode", value.accessCode); put("openId", value.openId)
                     put("ticket", value.ticket); put("guardKey", value.guardKey)

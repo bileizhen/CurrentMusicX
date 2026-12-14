@@ -709,6 +709,7 @@ class QishuiMobileRepository(
         expectedRevision: Long,
         cencKeys: QishuiCencKeyRegistry,
         validateMediaUrl: (String) -> String?,
+        preferBackup: Boolean = false,
     ): AudioSource? {
         val trackId = song.qishui?.id.orEmpty()
         if (trackId.isBlank()) return null
@@ -718,8 +719,10 @@ class QishuiMobileRepository(
         if (remainingMs <= 0L) return null
 
         val usable = media.candidates.mapNotNull { candidate ->
-            val trustedUrl = validateMediaUrl(candidate.url)
-                ?: candidate.backupUrl.takeIf(String::isNotBlank)?.let(validateMediaUrl)
+            val primary = if (preferBackup) candidate.backupUrl else candidate.url
+            val secondary = if (preferBackup) candidate.url else candidate.backupUrl
+            val trustedUrl = primary.takeIf(String::isNotBlank)?.let(validateMediaUrl)
+                ?: secondary.takeIf(String::isNotBlank)?.let(validateMediaUrl)
                 ?: return@mapNotNull null
             if (candidate.encrypted && candidate.spadeKey == null) return@mapNotNull null
             candidate.copy(url = trustedUrl)

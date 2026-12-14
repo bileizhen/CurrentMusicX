@@ -5,14 +5,21 @@ import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.core.security.TokenStore
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -636,6 +643,150 @@ class QishuiMobileProtocolTest {
                 assertEquals(ErrorKind.Forbidden, error.kind)
             }
             assertTrue("Unsigned write rejection must not clear active mobile session", repository.state.value.mobileLoggedIn)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun sourceWithRefreshRetainsMobileHighResChannelForQualitySwitch() = runBlocking {
+        val server = MockWebServer()
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=svip_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+            server.enqueue(
+                MockResponse()
+                    .setResponseCode(200)
+                    .setBody(
+                        sampleFeedResponse(
+                            spadeA = spadeA,
+                            hiresUrl = "https://v26-luna.douyinvod.com/hires_main.m4a",
+                            hiresBackupUrl = "https://v26-luna.douyinvod.com/hires_backup.m4a",
+                            spatialUrl = "https://v26-luna.douyinvod.com/spatial_main.m4a",
+                            losslessUrl = "https://v26-luna.douyinvod.com/lossless_main.mp4",
+                        ),
+                    ),
+            )
+            val song = repository.personalFm(limit = 6).single()
+
+            // Normal resolution prefers main_url
+            val initialHires = repository.source(song, AudioQuality.HIRES, refresh = false)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE, initialHires.source)
+            assertEquals(AudioQuality.HIRES.value, initialHires.level)
+            assertEquals("https://v26-luna.douyinvod.com/hires_main.m4a", initialHires.url)
+
+            // Quality switches pass refresh = true (matching PlayerController.qualityChanged) and must stay on mobile channel
+            val refreshedHires = repository.source(song, AudioQuality.HIRES, refresh = true)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE, refreshedHires.source)
+            assertEquals(AudioQuality.HIRES.value, refreshedHires.level)
+            assertEquals("https://v26-luna.douyinvod.com/hires_backup.m4a", refreshedHires.url)
+
+            val switchedLossless = repository.source(song, AudioQuality.LOSSLESS, refresh = true)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE, switchedLossless.source)
+            assertEquals(AudioQuality.LOSSLESS.value, switchedLossless.level)
+            assertEquals("https://v26-luna.douyinvod.com/lossless_main.mp4", switchedLossless.url)
+
+            val switchedSpatial = repository.source(song, AudioQuality.SKY, refresh = true)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE, switchedSpatial.source)
+            assertEquals(AudioQuality.SKY.value, switchedSpatial.level)
+            assertEquals("https://v26-luna.douyinvod.com/spatial_main.m4a", switchedSpatial.url)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun staleInFlightRequestDoesNotPolluteNewAccountCookieAfterRelogin() = runBlocking {
+        val server = MockWebServer()
+        val recentEntered = CountDownLatch(1)
+        val releaseRecent = CountDownLatch(1)
+        val observedCookies = mutableListOf<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.requestUrl?.encodedPath.orEmpty()
+                val cookie = request.getHeader("Cookie").orEmpty()
+                return when (path) {
+                    "/luna/pc/me/recently-played-media" -> {
+                        synchronized(observedCookies) { observedCookies += cookie }
+                        if ("account_a" in cookie) {
+                            recentEntered.countDown()
+                            releaseRecent.await(5, TimeUnit.SECONDS)
+                            MockResponse()
+                                .setResponseCode(200)
+                                .addHeader("Set-Cookie", "sessionid=account_a_rotated; Path=/")
+                                .setBody("""{"status_code":0,"has_more":false,"media":[]}""")
+                        } else {
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setBody("""{"status_code":0,"has_more":false,"media":[]}""")
+                        }
+                    }
+                    "/luna/pc/me" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status_code":0,"my_info":{"id":"222222222","nickname":"Account B","vip_stage":"svip","is_vip":true}}""")
+                    "/luna/commerce/v2/commerce_info" -> MockResponse()
+                        .setResponseCode(200)
+                        .setBody("""{"status_code":0,"benefit_base":{"quality":{"max_level":5}}}""")
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=account_a_cookie","mobileUserId":"111111111","mobileExpiresAt":0,"mobileMembership":"SVIP","mobileMaxQuality":"hi_res"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+            )
+
+            val staleRecent = async(Dispatchers.IO) {
+                runCatching { repository.recent(limit = 10) }
+            }
+            assertTrue("Account A recent request should start", recentEntered.await(5, TimeUnit.SECONDS))
+
+            // Switch to Account B while Account A's request is still in-flight
+            val accountB = repository.completeMobileCookieLogin("sessionid=account_b_cookie")
+            assertEquals("222222222", accountB.mobileUserId)
+
+            // Let Account A's stale response complete with a rotated Set-Cookie header
+            releaseRecent.countDown()
+            val staleResult = staleRecent.await()
+            val error = staleResult.exceptionOrNull() as? ApiException
+            assertNotNull("Stale request must be rejected on revision mismatch", error)
+            assertEquals(ErrorKind.AudioSourceChanged, error!!.kind)
+
+            // Account B's persisted cookie must remain uncontaminated by Account A
+            val persisted = Json.parseToJsonElement(store.value!!) as JsonObject
+            assertEquals("222222222", QishuiParsing.run { persisted.text("mobileUserId") })
+            assertEquals("sessionid=account_b_cookie", QishuiParsing.run { persisted.text("mobileCookie") })
+
+            // Subsequent request must carry Account B's cookie, never Account A's
+            repository.recent(limit = 10)
+            val lastCookie = synchronized(observedCookies) { observedCookies.last() }
+            assertEquals("sessionid=account_b_cookie", lastCookie)
         } finally {
             server.shutdown()
         }
