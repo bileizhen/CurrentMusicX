@@ -280,7 +280,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                 try {
                     val result = appResult { container.bilibili.toggleLike(song, revision, desiredLiked) }
                     if (revision == container.biliSession.revision.value) message.value = when (result) {
-                        is AppResult.Success -> if (result.value) "已点赞" else "已取消点赞"
+                        is AppResult.Success -> if (result.value) "已点赞，可在首页「我点赞的」查看" else "已取消点赞"
                         is AppResult.Failure -> result.message
                     }
                 } finally { primaryLikeBusy.value = false }
@@ -606,11 +606,19 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         // playlist renderer. Cloud account/library revisions must not trigger a lookup.
         if (biliNative) viewModelScope.launch {
             container.sessionRestored.await()
-            combine(container.biliSession.revision, container.bilibili.changes) { revision, changes ->
-                revision to if (kind == "folder") changes else 0L
-            }.distinctUntilChanged().collect {
+            if (kind == "likes") launch {
+                container.biliSession.revision.collectLatest { revision ->
+                    appResult { container.bilibili.refreshLikes(revision) }
+                }
+            }
+            val updates = if (kind == "likes") container.bilibili.likeChanges else container.bilibili.changes
+            var owner: Long? = null
+            combine(container.biliSession.revision, updates) { revision, changes ->
+                revision to if (kind == "folder" || kind == "likes") changes else 0L
+            }.distinctUntilChanged().collect { (revision, _) ->
                 task?.cancel()
-                state.value = LibraryDetailState()
+                if (owner != revision || kind != "likes") state.value = LibraryDetailState()
+                owner = revision
                 recentFeed.reset()
                 reload()
             }
@@ -760,6 +768,12 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                             more = fetched.size >= 20)
                     }
                     "daily", "foryou" -> container.libraryRepository.daily(fresh = force).let { previous.copy(title = if (kind == "daily") "每日推荐" else "猜你喜欢", songs = if (kind == "daily") it.songs else it.forYou) }
+                    "likes" if biliNative -> {
+                        if (force) appResult { container.bilibili.refreshLikes(biliRevision) }
+                        val tracks = container.bilibili.likedSongs(biliRevision)
+                        previous.copy(title = "我点赞的", description = "B 站最近点赞和本机确认过的点赞。长按爱心可加入收藏夹。",
+                            cover = tracks.firstOrNull()?.cover.orEmpty(), songs = tracks, more = false)
+                    }
                     "likes" if qqLikedSongs -> {
                         val songs = container.qqMusic.likedSongs(fresh = force)
                         val playlist = io.github.currencortex.music.data.library.Playlist(

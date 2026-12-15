@@ -24,6 +24,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,7 +52,25 @@ data class BiliCreatorPage(val creator: BiliPlayback.Creator, val songs: List<So
 fun Song.biliCreatorRoute(): String = "bili/creator/" + (artistIds.firstOrNull { it > 0 }?.toString()
     ?: externalIds.bilibiliBvid.orEmpty())
 data class BiliVideoState(val revision: Long, val liked: Boolean? = null, val favorite: Boolean? = null)
-data class BiliFolderSelection(val aid: Long, val folders: List<BiliFolder>)
+data class BiliFolderSelection(val aid: Long, val folders: List<BiliFolder>) {
+    fun confirmation(selected: Set<Long>): String {
+        val names = folders.filter { it.id in selected }.map { it.name }
+        return when (names.size) {
+            0 -> "已取消收藏"
+            1 -> "已收藏到「${names.first()}」"
+            else -> "已收藏到「${names.first()}」等 ${names.size} 个收藏夹"
+        }
+    }
+
+    internal fun form(selected: Set<Long>, csrf: String): Map<String, String>? {
+        val previous = folders.filter { it.selected }.map { it.id }.toSet()
+        if (previous == selected) return null
+        require(aid > 0 && selected.all { id -> folders.any { it.id == id } })
+        return mapOf("rid" to aid.toString(), "type" to "2",
+            "add_media_ids" to (selected - previous).joinToString(","),
+            "del_media_ids" to (previous - selected).joinToString(","), "csrf" to csrf)
+    }
+}
 
 // Only an explicitly filled heart can request removal. A late refresh must not invert a tap.
 internal fun biliLikeTarget(displayed: Boolean?, desired: Boolean? = null) = desired ?: (displayed != true)
@@ -74,6 +94,20 @@ internal suspend fun guardedBiliCommentWrite(
 
 private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
     .joinToString("") { "%02x".format(it.toInt() and 255) }
+
+internal fun biliLikeRows(data: JsonElement): List<JsonObject> {
+    val rows = when (data) {
+        is JsonArray -> data
+        is JsonObject -> (data["list"] ?: data["archives"] ?: data["items"]) as? JsonArray
+        else -> null
+    } ?: throw ApiException(ErrorKind.Parse)
+    return rows.filterIsInstance<JsonObject>().map { (it["archive"] as? JsonObject) ?: it }
+}
+
+internal fun mergeBiliLikes(local: List<Song>, remote: List<Song>, states: Map<Long, BiliVideoState>,
+    revision: Long): List<Song> = (local + remote).distinctBy(Song::id).filterNot {
+    states[it.id]?.takeIf { state -> state.revision == revision }?.liked == false
+}
 
 internal class BiliSubtitleCache(private val directory: File) {
     private fun index(bvid: String) = File(directory, digest(bvid) + ".cid")
@@ -149,11 +183,17 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         .readTimeout(12, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
     private val videoStates = MutableStateFlow<Map<Long, BiliVideoState>>(emptyMap())
     val states = videoStates.asStateFlow()
+    private val likePreferences = context.applicationContext.getSharedPreferences("bili-likes$storageSuffix", Context.MODE_PRIVATE)
+    private val likeRevision = MutableStateFlow(0L)
+    val likeChanges = likeRevision.asStateFlow()
     private val libraryRevision = MutableStateFlow(0L)
     val changes = libraryRevision.asStateFlow()
     private val writes = Mutex()
 
-    private fun api(path: String, cookie: String, form: Map<String, String>? = null): JsonObject {
+    private fun api(path: String, cookie: String, form: Map<String, String>? = null): JsonObject =
+        apiData(path, cookie, form) as? JsonObject ?: JsonObject(emptyMap())
+
+    private fun apiData(path: String, cookie: String, form: Map<String, String>? = null): JsonElement {
         val request = okhttp3.Request.Builder().url("https://api.bilibili.com$path")
             .header("Referer", "https://www.bilibili.com/")
             .header("User-Agent", USER_AGENT)
@@ -169,13 +209,13 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             val code = root["code"]?.jsonPrimitive?.intOrNull
             if (code == -101 || code == -111) throw ApiException(ErrorKind.Unauthorized, userMessage = "请重新登录哔哩哔哩")
             if (code != 0) throw ApiException(ErrorKind.Server, code ?: 0, "哔哩哔哩请求失败，请稍后重试")
-            root["data"] as? JsonObject ?: JsonObject(emptyMap())
+            root["data"] ?: JsonNull
         }
     }
 
     private fun videoSong(row: JsonObject): Song? {
         val history = row["history"] as? JsonObject
-        val bvid = (history?.get("bvid") ?: row["bvid"])?.jsonPrimitive?.contentOrNull
+        val bvid = (history?.get("bvid") ?: row["bvid"] ?: row["bv_id"] ?: row["bvId"])?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.matches(BVID) } ?: return null
         val title = row["title"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: return null
         val owner = (row["owner"] ?: row["upper"]) as? JsonObject
@@ -234,6 +274,58 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         BiliHome(picks, ranked, fresh).also { if (rememberFeed) homeSnapshot = revision to it }
     }
 
+    // Access both snapshots under writes. Only the current account is held in memory.
+    private var savedLikes: Pair<Long, List<Song>>? = null
+    private var recentLikes: Pair<Long, List<Song>>? = null
+
+    private fun localLikes(mid: Long): List<Song> {
+        savedLikes?.takeIf { it.first == mid }?.let { return it.second }
+        val songs = runCatching {
+            Json.decodeFromString<List<Song>>(likePreferences.getString(mid.toString(), null) ?: "[]")
+        }.getOrDefault(emptyList())
+        savedLikes = mid to songs
+        return songs
+    }
+
+    // Called under writes after the server confirms this account's relationship with the video.
+    private fun rememberLike(mid: Long, song: Song, liked: Boolean) {
+        val previous = localLikes(mid)
+        val recent = recentLikes
+        val removeRecent = !liked && recent != null && recent.second.any { it.id == song.id }
+        if (removeRecent && recent != null)
+            recentLikes = recent.first to recent.second.filterNot { it.id == song.id }
+        if (previous.any { it.id == song.id } != liked) {
+            val next = if (liked) listOf(song) + previous else previous.filterNot { it.id == song.id }
+            savedLikes = mid to next
+            likePreferences.edit().putString(mid.toString(), Json.encodeToString(next)).apply()
+        } else if (!removeRecent) return
+        likeRevision.update { it + 1 }
+    }
+
+    suspend fun refreshLikes(revision: Long) = withContext(Dispatchers.IO) {
+        val mid = session.profile?.mid ?: return@withContext
+        val cookie = session.cookieHeader()
+        requireRevision(revision)
+        val rows = biliLikeRows(apiData("/x/space/like/video?vmid=$mid&pn=1&ps=30", cookie)).mapNotNull(::videoSong)
+        writes.withLock {
+            requireRevision(revision)
+            val snapshot = revision to mergeBiliLikes(emptyList(), rows, videoStates.value, revision)
+            if (recentLikes != snapshot) {
+                recentLikes = snapshot
+                likeRevision.update { it + 1 }
+            }
+        }
+    }
+
+    suspend fun likedSongs(revision: Long): List<Song> = withContext(Dispatchers.IO) {
+        writes.withLock {
+            val mid = session.profile?.mid ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录哔哩哔哩")
+            requireRevision(revision)
+            val recent = recentLikes?.takeIf { it.first == revision }?.second.orEmpty()
+            mergeBiliLikes(localLikes(mid), recent, videoStates.value, revision)
+        }
+    }
+
     private fun publish(song: Song, value: BiliVideoState) {
         requireRevision(value.revision)
         videoStates.update { (it - song.id).entries.toList().takeLast(199).associate { it.toPair() } + (song.id to value) }
@@ -241,6 +333,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
 
     suspend fun refreshVideo(song: Song, revision: Long) = withContext(Dispatchers.IO) {
         if (!session.loggedIn) return@withContext
+        val mid = session.profile?.mid ?: return@withContext
         val before = videoStates.value[song.id]
         val cookie = session.cookieHeader()
         requireRevision(revision)
@@ -251,7 +344,11 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             else -> null
         }
         writes.withLock {
-            if (before === videoStates.value[song.id]) publish(song, BiliVideoState(revision, flag("like"), flag("favorite")))
+            if (before === videoStates.value[song.id]) {
+                val liked = flag("like")
+                publish(song, BiliVideoState(revision, liked, flag("favorite")))
+                if (liked != null) rememberLike(mid, song, liked)
+            }
         }
     }
 
@@ -261,6 +358,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             val cookie = session.cookieHeader()
             val csrf = session.cookies["bili_jct"].orEmpty()
             requireRevision(revision)
+            val mid = session.profile?.mid ?: throw ApiException(ErrorKind.Unauthorized)
             val bvid = requireBvid(song)
             val before = videoStates.value[song.id]?.takeIf { it.revision == revision } ?: BiliVideoState(revision)
             val target = biliLikeTarget(before.liked, desiredLiked)
@@ -268,6 +366,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             if (!BiliAuth.setLiked(cookie, bvid, target, csrf))
                 throw ApiException(ErrorKind.Server, userMessage = "视频点赞操作失败，请重试")
             publish(song, before.copy(liked = target))
+            rememberLike(mid, song, target)
             target
         }
     }
@@ -280,10 +379,15 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val aid = if (song == null) 0L else BiliPlayback.videoInfo(requireBvid(song), cookie)?.aid?.toLongOrNull()
             ?: throw ApiException(ErrorKind.NotFound)
         val query = if (aid > 0) "&rid=$aid&type=2" else ""
+        requireRevision(revision)
         val data = api("/x/v3/fav/folder/created/list-all?up_mid=$mid$query", cookie)
         val rows = (data["list"] as? JsonArray).orEmpty().map { entry ->
             val row = entry.jsonObject
-            val selected = row["fav_state"]?.jsonPrimitive?.intOrNull
+            val selected = when (row["fav_state"]?.jsonPrimitive?.contentOrNull) {
+                "true", "1" -> 1
+                "false", "0" -> 0
+                else -> null
+            }
             if (song != null && selected == null) throw ApiException(ErrorKind.Parse, userMessage = "无法确认收藏状态，请刷新")
             BiliFolder(row.getValue("id").jsonPrimitive.long, row.getValue("title").jsonPrimitive.content,
                 row["media_count"]?.jsonPrimitive?.intOrNull ?: 0, selected == 1,
@@ -298,7 +402,14 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val mid = session.profile?.mid ?: throw ApiException(ErrorKind.Unauthorized)
         requireRevision(revision)
         val path = if (created) "created" else "collected"
-        val data = api("/x/v3/fav/folder/$path/list?up_mid=$mid&pn=$page&ps=20&platform=web", cookie)
+        val data = try {
+            api("/x/v3/fav/folder/$path/list?up_mid=$mid&pn=$page&ps=20&platform=web", cookie)
+        } catch (error: ApiException) {
+            if (!created || page != 1) throw error
+            return@withContext BiliFolders(folders(null, revision).folders, false)
+        }
+        if (created && page == 1 && (data["list"] as? JsonArray).isNullOrEmpty())
+            return@withContext BiliFolders(folders(null, revision).folders, false)
         val rows = (data["list"] as? JsonArray).orEmpty().mapNotNull { element ->
             val item = element.jsonObject
             val id = item["id"]?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
@@ -330,11 +441,10 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 val cookie = session.cookieHeader()
                 val csrf = session.cookies["bili_jct"].orEmpty()
                 requireRevision(revision)
-                val previous = original.folders.filter { it.selected }.map { it.id }.toSet()
-                if (previous == selected) return@withLock
-                api("/x/v3/fav/resource/deal", cookie, mapOf("rid" to original.aid.toString(), "type" to "2",
-                    "add_media_ids" to (selected - previous).joinToString(","),
-                    "del_media_ids" to (previous - selected).joinToString(","), "csrf" to csrf))
+                val form = original.form(selected, csrf) ?: return@withLock
+                currentCoroutineContext().ensureActive()
+                requireRevision(revision)
+                api("/x/v3/fav/resource/deal", cookie, form)
                 val before = videoStates.value[song.id]?.takeIf { it.revision == revision } ?: BiliVideoState(revision)
                 publish(song, before.copy(favorite = selected.isNotEmpty()))
                 libraryRevision.update { it + 1 }

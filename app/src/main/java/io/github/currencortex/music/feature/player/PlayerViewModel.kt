@@ -300,7 +300,11 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                         else state.likeCount
                         state.copy(liking = false, likeCount = count)
                     }
-                    if (result is AppResult.Failure) container.errorNotices.show(result.message)
+                    when (result) {
+                        is AppResult.Failure -> container.errorNotices.show(result.message)
+                        is AppResult.Success -> container.errorNotices.showMessage(
+                            if (result.value) "已点赞，可在首页「我点赞的」查看" else "已取消点赞")
+                    }
                 }
             }
             return

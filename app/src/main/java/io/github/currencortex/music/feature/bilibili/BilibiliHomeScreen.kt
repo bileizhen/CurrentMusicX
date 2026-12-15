@@ -83,6 +83,20 @@ internal fun BilibiliHomeScreen(
     val owner = container.biliSession.profile?.mid?.toString().orEmpty()
     var localRecent by remember(revision) { mutableStateOf(container.biliRecent.cachedSongs(owner, 100)) }
     var history by remember(revision) { mutableStateOf(emptyList<Song>()) }
+    val likeRevision by container.bilibili.likeChanges.collectAsStateWithLifecycle()
+    var likes by remember(revision) { mutableStateOf(emptyList<Song>()) }
+    LaunchedEffect(revision, likeRevision) {
+        if (container.biliSession.loggedIn) {
+            val result = appResult { container.bilibili.likedSongs(revision) }
+            if (result is AppResult.Success) likes = result.value
+        }
+    }
+    LaunchedEffect(revision, page) {
+        if (container.biliSession.loggedIn) {
+            // A private recent-likes feed must not hide likes confirmed on this device.
+            appResult { container.bilibili.refreshLikes(revision) }
+        }
+    }
     var folders by remember(revision) { mutableStateOf(emptyList<BiliFolder>()) }
     var folderError by remember(revision) { mutableStateOf(false) }
     var foldersLoading by remember(revision) { mutableStateOf(false) }
@@ -98,10 +112,11 @@ internal fun BilibiliHomeScreen(
             foldersLoading = true
             val saved = async { appResult { container.bilibili.playlists(1, revision, created = false) } }
             val own = appResult { container.bilibili.playlists(1, revision, created = true) }
+            val created = (own as? AppResult.Success)?.value?.rows.orEmpty()
+            if (created.isNotEmpty()) folders = created
             val collected = saved.await()
             folderError = own is AppResult.Failure || collected is AppResult.Failure
-            folders = ((collected as? AppResult.Success)?.value?.rows.orEmpty() +
-                (own as? AppResult.Success)?.value?.rows.orEmpty()).distinctBy { it.route }
+            folders = (created + (collected as? AppResult.Success)?.value?.rows.orEmpty()).distinctBy { it.route }
             foldersLoading = false
         }
     }
@@ -150,8 +165,8 @@ internal fun BilibiliHomeScreen(
                             item("shortcuts") {
                                 SettingsGroup {
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
-                                        HomeShortcut("收藏夹", MusicIcons.Heart, "bili_favorites", { navigate("bili/folders") }, Modifier.weight(1f))
-                                        HomeShortcut("歌单", MusicIcons.List, "open_playlists", { navigate("bili/playlists") }, Modifier.weight(1f))
+                                        HomeShortcut("我点赞的", MusicIcons.Heart, "bili_likes", { navigate("bili/likes") }, Modifier.weight(1f))
+                                        HomeShortcut("收藏夹", MusicIcons.List, "bili_favorites", { navigate("bili/folders") }, Modifier.weight(1f))
                                         HomeShortcut("稍后再看", MusicIcons.Headphones, "bili_later", { navigate("bili/later") }, Modifier.weight(1f))
                                         HomeShortcut("最近播放", MusicIcons.Update, "bili_recent", { navigate("bili/recent") }, Modifier.weight(1f))
                                     }
@@ -159,7 +174,13 @@ internal fun BilibiliHomeScreen(
                             }
                             if (error != null && picks.isNotEmpty()) item("retry") { MusicTextAction("刷新失败，重试", ::reload) }
                             if (container.biliSession.loggedIn) {
-                                item("folders-title") { HomeSectionHeader("我的哔哩哔哩歌单", "全部") { navigate("bili/playlists") } }
+                                if (likes.isNotEmpty()) {
+                                    item("likes-title") { HomeSectionHeader("我点赞的", "全部") { navigate("bili/likes") } }
+                                    itemsIndexed(likes.take(3), key = { _, song -> "liked-${song.id}" }) { index, _ ->
+                                        BiliSongRow(libraryVm, likes, index, play, navigate)
+                                    }
+                                }
+                                item("folders-title") { HomeSectionHeader("收藏夹与歌单", "全部") { navigate("bili/playlists") } }
                                 item("folders") {
                                     when {
                                         folders.isNotEmpty() -> ElasticLazyRow(edgeToEdgeInset = 16.dp) {

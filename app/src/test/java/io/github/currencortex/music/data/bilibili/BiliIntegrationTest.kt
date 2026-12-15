@@ -17,6 +17,32 @@ import org.junit.Test
 import java.io.File
 
 class BiliIntegrationTest {
+    @Test fun favoritesOnlyWriteChangedFoldersAndNameTheDestination() {
+        val selection = BiliFolderSelection(42L, listOf(
+            BiliFolder(7, "默认", 1, true), BiliFolder(8, "现场", 0, false), BiliFolder(9, "翻唱", 1, true)))
+        assertNull(selection.form(setOf(7L, 9L), "token"))
+        assertEquals(mapOf("rid" to "42", "type" to "2", "add_media_ids" to "8",
+            "del_media_ids" to "7", "csrf" to "token"), selection.form(setOf(8L, 9L), "token"))
+        assertEquals("已收藏到「现场」", selection.confirmation(setOf(8L)))
+        assertEquals("已收藏到「现场」等 2 个收藏夹", selection.confirmation(setOf(8L, 9L)))
+        assertEquals("7,9", selection.form(emptySet(), "token")?.get("del_media_ids"))
+        assertEquals("已取消收藏", selection.confirmation(emptySet()))
+        assertTrue(runCatching { selection.form(setOf(123L), "token") }.isFailure)
+    }
+
+    @Test fun mergeLikesKeepsLocalOrderAndOnlyAppliesCurrentAccountRemovals() {
+        val states = mapOf(2L to BiliVideoState(4, liked = false), 3L to BiliVideoState(3, liked = false))
+        assertEquals(listOf(track(1), track(3)), mergeBiliLikes(listOf(track(1)),
+            listOf(track(2), track(1), track(3)), states, 4))
+    }
+
+    @Test fun recentLikesAcceptDirectAndWrappedArchives() {
+        fun parse(raw: String) = biliLikeRows(kotlinx.serialization.json.Json.parseToJsonElement(raw))
+        val direct = parse("""[{"bvid":"BV123"}]""")
+        assertEquals(1, direct.size)
+        assertEquals(direct, parse("""{"list":[{"archive":{"bvid":"BV123"}}]}"""))
+    }
+
     private fun track(id: Long) = Song(id, "歌$id", "UP$id", musicSource = MusicSource.BILIBILI)
 
     @Test fun subtitleOptionsFollowVideoLanguagesAndNeverSubstituteAnotherTrack() {

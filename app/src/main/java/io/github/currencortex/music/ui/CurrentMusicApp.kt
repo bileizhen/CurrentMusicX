@@ -150,7 +150,7 @@ private fun isPlaylistRoute(route: String) = route == "lib/local" ||
     route.startsWith("kugou/playlist/") || route.startsWith("kugou/user-playlist/") ||
     route.startsWith("kugou/rank/") || route.startsWith("kugou/album/") ||
     route.startsWith("bili/folder/") || route.startsWith("bili/season/") ||
-    route in setOf("bili/daily", "bili/chart", "bili/new", "bili/recent", "bili/later") ||
+    route in setOf("bili/daily", "bili/chart", "bili/new", "bili/recent", "bili/later", "bili/likes") ||
     route.startsWith("qishui/playlist/") || route.startsWith("qishui/artist/") ||
     route.startsWith("qishui/scene/") || route.startsWith("qishui/search/artist/") ||
     route in setOf("lib/likes", "lib/daily", "lib/foryou", "lib/recent", "lib/cloud",

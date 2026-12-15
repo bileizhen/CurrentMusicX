@@ -286,7 +286,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val biliStates by vm.container.bilibili.states.collectAsStateWithLifecycle()
     val biliRevision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
-    fun biliLiked(song: Song) = biliStates[song.id]?.takeIf { it.revision == biliRevision }?.liked == true
+    fun biliLiked(song: Song) = biliStates[song.id]?.takeIf { it.revision == biliRevision }?.liked ?: (vm.route == "bili/likes")
     val qishuiFavorites = vm.route == "qishui/likes"
     if (qishuiFavorites) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -414,7 +414,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in neteaseLikes
                 else -> statuses[song.id]?.liked == true
             } },
-            onSave = if (localMusic != null) null else { song -> library.togglePrimaryLike(song, undoable = true) }, saveEnabled = !likeBusy,
+            onSave = if (localMusic != null) null else { song -> library.togglePrimaryLike(song, undoable = true, desiredLiked = if (vm.route == "bili/likes") false else null) }, saveEnabled = !likeBusy,
             onClose = { scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = false) } } })
         return
     }
@@ -669,7 +669,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
                         TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
                     else if (vm.route.startsWith("bili/") && !vm.container.biliSession.loggedIn &&
-                        (vm.route == "bili/later" || vm.route.startsWith("bili/folder/") || vm.route.startsWith("bili/season/")))
+                        (vm.route == "bili/likes" || vm.route == "bili/later" || vm.route.startsWith("bili/folder/") || vm.route.startsWith("bili/season/")))
                         TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
                     else if (qishuiFavorites && !qishuiAccount.hasAccountSession)
                         TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
@@ -683,6 +683,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
                         else if (vm.route == "qq/recently-played") "暂无最近播放，播放 QQ 音乐后再来看看"
                         else if (vm.route == "kugou/recent") "暂无最近播放，播放酷狗音乐后再来看看"
+                        else if (vm.route == "bili/likes") "暂无可显示的点赞，单击播放器爱心即可点赞"
                         else if (vm.route == "bili/recent") "暂无最近播放，播放哔哩哔哩音乐后再来看看"
                         else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
                         else if (qishuiFavorites) "还没有收藏歌曲，点亮歌曲的爱心后会显示在这里"
