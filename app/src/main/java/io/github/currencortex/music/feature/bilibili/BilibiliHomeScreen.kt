@@ -33,6 +33,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+internal fun playBiliRecommendation(
+    picks: List<Song>, index: Int, current: Song?, toggle: () -> Unit, play: (List<Song>, Int) -> Unit,
+) {
+    val selected = picks.getOrNull(index) ?: return
+    if (current?.id == selected.id && current.musicSource == selected.musicSource) toggle()
+    else play(picks, index)
+}
+
 @Composable
 internal fun BilibiliHomeScreen(
     container: AppContainer,
@@ -129,7 +137,10 @@ internal fun BilibiliHomeScreen(
                             }
                             item("recommendations") {
                                 DailyRecommendationHero(picks, loading && picks.isEmpty(), error, !container.biliSession.loggedIn,
-                                    playback, onPlay = { index -> play(picks, index) }, onOpen = { navigate("bili/daily") },
+                                    playback, onPlay = { index ->
+                                        val player = container.playerController
+                                        playBiliRecommendation(picks, index, player.state.value.song, { player.toggle() }, play)
+                                    }, onOpen = { navigate("bili/daily") },
                                     onRetry = ::reload, onConnect = { navigate("bili/account") }, discoveryProvider = "哔哩哔哩",
                                     dateLabel = "哔哩哔哩音乐", connectTag = "bilibili_home_account")
                             }

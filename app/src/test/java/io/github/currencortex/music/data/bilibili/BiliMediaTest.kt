@@ -7,6 +7,9 @@ import io.github.currencortex.music.core.media.sourceCacheKey
 import io.github.currencortex.music.data.song.AudioSource
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.feature.bilibili.playBiliRecommendation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -14,6 +17,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BiliMediaTest {
+    @Test fun recommendationTogglesOnlyTheCurrentSongWithoutReplacingQueue() {
+        val song = Song(1, "current", musicSource = MusicSource.BILIBILI)
+        val picks = listOf(song, song.copy(id = 2))
+        var toggles = 0
+        val starts = mutableListOf<Int>()
+        fun tap(index: Int, current: Song?) {
+            playBiliRecommendation(picks, index, current, { toggles++ }) { songs, start ->
+                assertSame(picks, songs)
+                starts.add(start)
+            }
+        }
+        tap(0, song.copy(name = "updated"))
+        tap(0, song)
+        assertEquals(2, toggles)
+        assertTrue(starts.isEmpty())
+        tap(1, song)
+        tap(0, null)
+        tap(0, song.copy(musicSource = MusicSource.QISHUI))
+        tap(9, song)
+        assertEquals(listOf(1, 0, 0), starts)
+        assertEquals(2, toggles)
+    }
+
     @Test fun subtitlesSurviveRestartWithoutMetadataOrNetwork() = runBlocking {
         val dir = java.nio.file.Files.createTempDirectory("bili-subtitles").toFile()
         try {
