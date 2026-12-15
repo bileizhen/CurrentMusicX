@@ -357,7 +357,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         log = { logger.info("Network", it) },
     )
     val biliSession = io.github.currencortex.music.core.alt.BiliSessionStore(context.applicationContext, storageSuffix)
-    val bilibili = io.github.currencortex.music.data.bilibili.BilibiliRepository(context, biliSession, storageSuffix)
+    val songLyrics = io.github.currencortex.music.feature.lyrics.data.SongLyricsStore(
+        java.io.File(context.filesDir, "song-lyrics$storageSuffix"))
+    val bilibili = io.github.currencortex.music.data.bilibili.BilibiliRepository(context, biliSession, storageSuffix) {
+        songLyrics.settings(it).biliSubtitle.orEmpty()
+    }
     val biliRecent = RecentPlaybackStore(context, MusicSource.BILIBILI,
         RecentPlaybackStore.preferenceName(MusicSource.BILIBILI, storageSuffix), appScope)
     val qishuiRecent = RecentPlaybackStore(context, MusicSource.QISHUI,
@@ -657,8 +661,6 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private val projectLyricsProvider = io.github.currencortex.music.feature.lyrics.data.CurrentMusicLyricsProvider(
         musicRepository, database.music(), io.github.currencortex.music.data.settings.LyricsSource.CURRENT_MUSIC,
         { accountRepository.server }) { logger.debug("Lyrics", it) }
-    val songLyrics = io.github.currencortex.music.feature.lyrics.data.SongLyricsStore(
-        java.io.File(context.filesDir, "song-lyrics$storageSuffix"))
     private val qqLyricsMatching = io.github.currencortex.music.feature.lyrics.data.QqLyricsMatchSource(
         log = { logger.debug("Lyrics", it) })
     private val qishuiLyricsMatching = io.github.currencortex.music.feature.lyrics.data.QishuiLyricsMatchSource()

@@ -78,8 +78,23 @@ private fun digest(value: String) = MessageDigest.getInstance("SHA-256").digest(
 internal class BiliSubtitleCache(private val directory: File) {
     private fun index(bvid: String) = File(directory, digest(bvid) + ".cid")
 
-    private fun lyrics(bvid: String, cid: String, preferCjk: Boolean): File {
-        val key = "${bvid}_${cid}_${if (preferCjk) "cjk" else "latin"}"
+    fun knownCid(bvid: String) = read(index(bvid))?.takeIf { (it.toLongOrNull() ?: 0L) > 0 }
+
+    // Persist language labels only. Signed download URLs expire and must be requested afresh.
+    private fun catalog(bvid: String, cid: String) = File(directory, digest("${bvid}_$cid") + ".tracks")
+    fun rememberTracks(bvid: String, cid: String, tracks: Map<String, String>) {
+        if (tracks.isNotEmpty()) write(catalog(bvid, cid), buildJsonObject {
+            tracks.forEach { (code, label) -> put(code, label) }
+        }.toString())
+    }
+    fun tracks(bvid: String, cid: String): Map<String, String> = runCatching {
+        val text = read(catalog(bvid, cid)) ?: return emptyMap()
+        Json.parseToJsonElement(text).jsonObject.mapValues { it.value.jsonPrimitive.content }
+    }.getOrDefault(emptyMap())
+
+    private fun lyrics(bvid: String, cid: String, preferCjk: Boolean, code: String): File {
+        val key = if (code.isEmpty()) "${bvid}_${cid}_${if (preferCjk) "cjk" else "latin"}"
+            else "${bvid}_${cid}_track_$code"
         return File(directory, digest(key) + ".lrc")
     }
 
@@ -115,19 +130,20 @@ internal class BiliSubtitleCache(private val directory: File) {
     }
 
     suspend fun load(bvid: String, explicitCid: String?, preferCjk: Boolean,
-        lookupDefault: () -> String?, fetch: suspend (String) -> String?): String? {
+        lookupDefault: () -> String?, code: String = "", fetch: suspend (String) -> String?): String? {
         val part = explicitCid?.takeIf(String::isNotBlank)
         // An explicit part must never replace the default part of a multi-part video.
-        val known = part ?: read(index(bvid))?.takeIf { (it.toLongOrNull() ?: 0L) > 0 }
-        if (known != null) readLyrics(lyrics(bvid, known, preferCjk))?.let { return it }
+        val known = part ?: knownCid(bvid)
+        if (known != null) readLyrics(lyrics(bvid, known, preferCjk, code))?.let { return it }
         val cid = part ?: lookupDefault()?.also { rememberDefault(bvid, it) } ?: return null
-        val file = lyrics(bvid, cid, preferCjk)
+        val file = lyrics(bvid, cid, preferCjk, code)
         if (cid != known) readLyrics(file)?.let { return it }
         return fetch(cid)?.takeIf(String::isNotBlank)?.also { write(file, it) }
     }
 }
 
-class BilibiliRepository(context: Context, private val session: BiliSessionStore, storageSuffix: String = "") {
+class BilibiliRepository(context: Context, private val session: BiliSessionStore, storageSuffix: String = "",
+    private val subtitleCode: (Song) -> String = { "" }) {
     private val lyricsCache = BiliSubtitleCache(File(context.applicationContext.cacheDir, "lyrics-bilibili$storageSuffix"))
     private val http = okhttp3.OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
@@ -529,15 +545,50 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             trackIdentity = digest(resolved.trackIdentity))
     }
 
+    suspend fun subtitleLanguages(song: Song, revision: Long, refresh: Boolean, playbackFailed: Boolean):
+        Map<String, String> = withContext(Dispatchers.IO) {
+        val bvid = requireBvid(song)
+        val cookie = session.cookieHeader()
+        requireRevision(revision)
+        val known = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank) ?: lyricsCache.knownCid(bvid)
+        if (!refresh && playbackFailed && known == null) return@withContext emptyMap()
+        val cid = known ?: BiliPlayback.videoInfo(bvid, cookie)?.cid?.also { lyricsCache.rememberDefault(bvid, it) }
+            ?: return@withContext emptyMap()
+        val cached = lyricsCache.tracks(bvid, cid)
+        if (!refresh && (cached.isNotEmpty() || playbackFailed)) {
+            requireRevision(revision)
+            return@withContext cached
+        }
+        for (signed in listOf(true, false)) {
+            currentCoroutineContext().ensureActive()
+            requireRevision(revision)
+            val tracks = try { BiliAuth.subtitleTracks(cookie, bvid, cid, signed) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { continue }
+            if (tracks.isNotEmpty()) {
+                requireRevision(revision)
+                val languages = tracks.associate { it.code to it.label }
+                lyricsCache.rememberTracks(bvid, cid, languages)
+                return@withContext languages
+            }
+        }
+        requireRevision(revision)
+        cached
+    }
+
     suspend fun lyrics(song: Song, preferCjk: Boolean): String? = withContext(Dispatchers.IO) {
         val revision = session.revision.value
         val bvid = requireBvid(song)
         val cookie = session.cookieHeader()
-        val lrc = lyricsCache.load(bvid, song.externalIds.bilibiliCid, preferCjk,
+        val code = subtitleCode(song)
+        val lrc = lyricsCache.load(bvid, song.externalIds.bilibiliCid, preferCjk, code = code,
             lookupDefault = { BiliPlayback.videoInfo(bvid, cookie)?.cid },
             fetch = { cid ->
                 requireRevision(revision)
-                BiliAuth.subtitleLrc(cookie, bvid, cid, preferCjk).also { requireRevision(revision) }
+                BiliAuth.subtitleLrc(cookie, bvid, cid, preferCjk, code) { tracks ->
+                    requireRevision(revision)
+                    lyricsCache.rememberTracks(bvid, cid, tracks.associate { it.code to it.label })
+                }.also { requireRevision(revision) }
             })
         requireRevision(revision)
         lrc

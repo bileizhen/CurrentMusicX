@@ -28,6 +28,35 @@ internal suspend fun loadBiliSubtitle(fetch: suspend (signed: Boolean) -> String
     return null
 }
 
+internal data class BiliSubtitleTrack(val code: String, val label: String, val url: String)
+
+internal fun parseBiliTracks(body: String): List<BiliSubtitleTrack> {
+    val tracks = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
+        ?.jsonObject?.get("subtitle")?.jsonObject?.get("subtitles")?.jsonArray ?: return emptyList()
+    return tracks.mapNotNull { entry ->
+        val item = entry as? kotlinx.serialization.json.JsonObject ?: return@mapNotNull null
+        val code = item["lan"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            ?: return@mapNotNull null
+        val raw = item["subtitle_url"]?.jsonPrimitive?.contentOrNull?.trim() ?: return@mapNotNull null
+        val url = if (raw.startsWith("//")) "https:$raw" else raw
+        if (!url.startsWith("https://")) return@mapNotNull null
+        val ai = code.startsWith("ai-") || item["ai_type"]?.jsonPrimitive?.intOrNull == 1
+        val key = if (ai && !code.startsWith("ai-")) "ai-$code" else code
+        val language = java.util.Locale.forLanguageTag(key.removePrefix("ai-").replace('_', '-'))
+        val label = item["lan_doc"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            .ifBlank { language.getDisplayName(java.util.Locale.SIMPLIFIED_CHINESE) }.ifBlank { code }
+        BiliSubtitleTrack(key, label, url)
+    }.distinctBy { it.code }
+}
+
+internal fun selectBiliTrack(tracks: List<BiliSubtitleTrack>, code: String, preferCjk: Boolean): BiliSubtitleTrack? {
+    if (code.isNotEmpty()) return tracks.firstOrNull { it.code == code }
+    return tracks.maxByOrNull {
+        val preferred = it.code.removePrefix("ai-").substringBefore('-') == if (preferCjk) "zh" else "en"
+        (if (preferred) 2 else 0) + (if (it.code.startsWith("ai-")) 0 else 1)
+    }
+}
+
 object BiliAuth {
     private const val UA =
         "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36"
@@ -127,35 +156,30 @@ object BiliAuth {
         )
     }.getOrNull()
 
+    internal fun subtitleTracks(cookieHeader: String, bvid: String, cid: String, signed: Boolean): List<BiliSubtitleTrack> {
+        val body = if (signed) {
+            BiliWbi.get("/x/player/wbi/v2", mapOf("bvid" to bvid, "cid" to cid), cookieHeader)
+        } else {
+            val connection = open("https://api.bilibili.com/x/player/v2?bvid=$bvid&cid=$cid").apply {
+                if (cookieHeader.isNotBlank()) setRequestProperty("Cookie", cookieHeader)
+                setRequestProperty("Referer", "https://www.bilibili.com/video/$bvid")
+            }
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } ?: return emptyList()
+        return parseBiliTracks(body)
+    }
+
     /** 两次尝试共用同一预算，空轨、正文为空和网络异常都算一次失败。 */
-    suspend fun subtitleLrc(cookieHeader: String, bvid: String, cid: String, preferCjk: Boolean = true): String? =
+    internal suspend fun subtitleLrc(cookieHeader: String, bvid: String, cid: String, preferCjk: Boolean,
+        code: String, onTracks: (List<BiliSubtitleTrack>) -> Unit): String? =
         loadBiliSubtitle { signed ->
-            val body = if (signed) {
-                BiliWbi.get("/x/player/wbi/v2", mapOf("bvid" to bvid, "cid" to cid), cookieHeader)
-            } else {
-                val connection = open("https://api.bilibili.com/x/player/v2?bvid=$bvid&cid=$cid").apply {
-                    if (cookieHeader.isNotBlank()) setRequestProperty("Cookie", cookieHeader)
-                    setRequestProperty("Referer", "https://www.bilibili.com/video/$bvid")
-                }
-                connection.inputStream.bufferedReader().use { it.readText() }
-            } ?: return@loadBiliSubtitle null
-            val tracks = kotlinx.serialization.json.Json.parseToJsonElement(body).jsonObject["data"]
-                ?.jsonObject?.get("subtitle")?.jsonObject?.get("subtitles")?.jsonArray
-                ?: return@loadBiliSubtitle null
-            val track = tracks.map { it.jsonObject }.filter {
-                !it["subtitle_url"]?.jsonPrimitive?.contentOrNull.isNullOrBlank()
-            }.maxByOrNull {
-                val language = it["lan"]?.jsonPrimitive?.contentOrNull.orEmpty()
-                val preferred = language.removePrefix("ai-").startsWith(if (preferCjk) "zh" else "en")
-                (if (preferred) 2 else 0) + (if (language.startsWith("ai-")) 0 else 1)
-            } ?: return@loadBiliSubtitle null
-            val url = track.getValue("subtitle_url").jsonPrimitive.content
-            val full = if (url.startsWith("//")) "https:$url" else url
-            if (!full.startsWith("https://")) return@loadBiliSubtitle null
-            val json = open(full).inputStream.bufferedReader().use { it.readText() }
+            val tracks = subtitleTracks(cookieHeader, bvid, cid, signed)
+            if (tracks.isNotEmpty()) onTracks(tracks)
+            val track = selectBiliTrack(tracks, code, preferCjk) ?: return@loadBiliSubtitle null
+            val json = open(track.url).inputStream.bufferedReader().use { it.readText() }
             val lines = kotlinx.serialization.json.Json.parseToJsonElement(json).jsonObject["body"]?.jsonArray
                 ?: return@loadBiliSubtitle null
-            subtitleRows(lines).also { BiliPlayback.lastSubtitleInfo = track["lan_doc"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+            subtitleRows(lines).also { BiliPlayback.lastSubtitleInfo = track.label }
         }
 
     internal fun subtitleRows(lines: kotlinx.serialization.json.JsonArray): String = buildString {
