@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.currencortex.music.data.bilibili
 
+import io.github.currencortex.music.core.alt.BiliAuth
 import io.github.currencortex.music.core.alt.BiliMediaApi
 import io.github.currencortex.music.core.alt.BiliPlayback
 import io.github.currencortex.music.core.media.sourceCacheKey
@@ -10,6 +11,9 @@ import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.bilibili.playBiliRecommendation
+import io.github.currencortex.music.feature.lyrics.parser.LrcParser
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -38,6 +42,30 @@ class BiliMediaTest {
         tap(9, song)
         assertEquals(listOf(1, 0, 0), starts)
         assertEquals(2, toggles)
+    }
+
+    @Test fun multilineCaptionsKeepTextAndTimingThroughLrcParser() {
+        val rows = Json.parseToJsonElement("""[
+            {"from":1.25,"content":"first caption\r\n 第二行 \n\nthird"},
+            {"from":2,"content":" \r\n "},
+            {"from":3,"content":"下一句\rnext"}
+        ]""").jsonArray
+        val lines = LrcParser.parse(BiliAuth.subtitleRows(rows)).lines
+        assertEquals(listOf("first caption 第二行 third", "下一句 next"), lines.map { it.text })
+        assertEquals(listOf(1250L, 3000L), lines.map { it.startTimeMs })
+    }
+
+    @Test fun oldMultilineCacheWorksOfflineWithoutLosingNextCue() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-old-subtitles").toFile()
+        try {
+            BiliSubtitleCache(dir).load("BV1", null, true, { "11" }) {
+                "[00:01.25]first caption\r\nsecond caption\n[00:03.00]next\n"
+            }
+            val cached = BiliSubtitleCache(dir).load("BV1", null, true, { error("offline") }) { error("offline") }
+            val lines = LrcParser.parse(requireNotNull(cached)).lines
+            assertEquals(listOf("first caption second caption", "next"), lines.map { it.text })
+            assertEquals(listOf(1250L, 3000L), lines.map { it.startTimeMs })
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun subtitlesSurviveRestartWithoutMetadataOrNetwork() = runBlocking {

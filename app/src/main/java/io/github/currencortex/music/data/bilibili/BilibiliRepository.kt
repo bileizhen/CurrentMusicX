@@ -85,6 +85,20 @@ internal class BiliSubtitleCache(private val directory: File) {
 
     private fun read(file: File) = runCatching { file.readText().takeIf(String::isNotBlank) }.getOrNull()
 
+    // Old cache files can contain untimed continuation lines after a timed caption.
+    private val captionStart = Regex("""^\[\d+:\d{2}\.\d{2}]""")
+    private fun readLyrics(file: File): String? {
+        val raw = read(file) ?: return null
+        if (raw.lineSequence().none { it.isNotBlank() && !captionStart.containsMatchIn(it) }) return raw
+        return buildString {
+            for (line in raw.lineSequence()) {
+                if (line.isBlank()) continue
+                if (isNotEmpty()) append(if (captionStart.containsMatchIn(line)) '\n' else ' ')
+                append(line.trim())
+            }
+        }
+    }
+
     private fun write(file: File, value: String) {
         runCatching {
             directory.mkdirs()
@@ -105,10 +119,10 @@ internal class BiliSubtitleCache(private val directory: File) {
         val part = explicitCid?.takeIf(String::isNotBlank)
         // An explicit part must never replace the default part of a multi-part video.
         val known = part ?: read(index(bvid))?.takeIf { (it.toLongOrNull() ?: 0L) > 0 }
-        if (known != null) read(lyrics(bvid, known, preferCjk))?.let { return it }
+        if (known != null) readLyrics(lyrics(bvid, known, preferCjk))?.let { return it }
         val cid = part ?: lookupDefault()?.also { rememberDefault(bvid, it) } ?: return null
         val file = lyrics(bvid, cid, preferCjk)
-        if (cid != known) read(file)?.let { return it }
+        if (cid != known) readLyrics(file)?.let { return it }
         return fetch(cid)?.takeIf(String::isNotBlank)?.also { write(file, it) }
     }
 }

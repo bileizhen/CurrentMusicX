@@ -155,19 +155,22 @@ object BiliAuth {
             val json = open(full).inputStream.bufferedReader().use { it.readText() }
             val lines = kotlinx.serialization.json.Json.parseToJsonElement(json).jsonObject["body"]?.jsonArray
                 ?: return@loadBiliSubtitle null
-            buildString {
-                for (line in lines) {
-                    val item = line.jsonObject
-                    val from = item["from"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: continue
-                    if (!from.isFinite() || from < 0) continue
-                    val content = item["content"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                    if (content.isEmpty()) continue
-                    val ticks = Math.round(from * 100)
-                    appendLine(String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s",
-                        ticks / 6000, ticks / 100 % 60, ticks % 100, content))
-                }
-            }.also { BiliPlayback.lastSubtitleInfo = track["lan_doc"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+            subtitleRows(lines).also { BiliPlayback.lastSubtitleInfo = track["lan_doc"]?.jsonPrimitive?.contentOrNull.orEmpty() }
         }
+
+    internal fun subtitleRows(lines: kotlinx.serialization.json.JsonArray): String = buildString {
+        for (line in lines) {
+            val item = line.jsonObject
+            val from = item["from"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull() ?: continue
+            if (!from.isFinite() || from < 0) continue
+            val content = item["content"]?.jsonPrimitive?.contentOrNull?.lineSequence()
+                ?.map { it.trim() }?.filter { it.isNotEmpty() }?.joinToString(" ").orEmpty()
+            if (content.isEmpty()) continue
+            val ticks = Math.round(from * 100)
+            appendLine(String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s",
+                ticks / 6000, ticks / 100 % 60, ticks % 100, content))
+        }
+    }
 
     /** 哔哩哔哩红心是视频点赞，不是收藏夹。读不到时返回 null，避免把网络失败当成取消喜欢。 */
     fun isLiked(cookieHeader: String, bvid: String): Boolean? = runCatching {
