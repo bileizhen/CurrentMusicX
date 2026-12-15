@@ -726,6 +726,8 @@ internal fun formatAudioCodecBadge(mimeType: String?, rawFormat: String?): Strin
     return when (raw) {
         "eac3", "ec3" -> "DD+"
         "eac3_joc", "atmos" -> "ATMOS"
+        "ac3" -> "AC-3"
+        "ac4" -> "AC-4"
         "aac_lc", "he_aac", "mp4a" -> "AAC"
         "vorbis" -> "OGG"
         else -> raw.uppercase(Locale.ROOT).take(8)

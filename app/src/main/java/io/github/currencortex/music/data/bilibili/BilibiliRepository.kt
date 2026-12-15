@@ -152,6 +152,32 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
     private val libraryRevision = MutableStateFlow(0L)
     val changes = libraryRevision.asStateFlow()
     private val writes = Mutex()
+    private val audioCapabilitiesLock = Any()
+    private val audioCapabilitiesCache = object : LinkedHashMap<String, BiliPlayback.AudioCapabilities>(32, 0.75f, true) {
+        override fun removeEldestEntry(
+            eldest: MutableMap.MutableEntry<String, BiliPlayback.AudioCapabilities>?,
+        ): Boolean = size > 32
+    }
+
+    private fun capabilityKey(bvid: String, cid: String?, revision: Long): String =
+        "$revision:$bvid:${cid.orEmpty()}"
+
+    private fun rememberCapabilities(bvid: String, cid: String, revision: Long, value: BiliPlayback.AudioCapabilities) {
+        synchronized(audioCapabilitiesLock) {
+            audioCapabilitiesCache[capabilityKey(bvid, cid, revision)] = value
+            audioCapabilitiesCache[capabilityKey(bvid, null, revision)] = value
+        }
+    }
+
+    fun cachedAudioCapabilities(song: Song): BiliPlayback.AudioCapabilities? {
+        val bvid = song.externalIds.bilibiliBvid?.takeIf { it.matches(BVID) } ?: return null
+        val revision = session.revision.value
+        val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
+        synchronized(audioCapabilitiesLock) {
+            return audioCapabilitiesCache[capabilityKey(bvid, cid, revision)]
+                ?: audioCapabilitiesCache[capabilityKey(bvid, null, revision)]
+        }
+    }
 
     private fun api(path: String, cookie: String, form: Map<String, String>? = null): JsonObject {
         val request = okhttp3.Request.Builder().url("https://api.bilibili.com$path")
@@ -310,6 +336,29 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val more = data["has_more"]?.jsonPrimitive?.booleanOrNull
             ?: ((data["count"]?.jsonPrimitive?.intOrNull ?: 0) > page * 20)
         BiliFolders(rows, more && rows.isNotEmpty())
+    }
+
+    suspend fun folderCount(revision: Long): Int = withContext(Dispatchers.IO) {
+        val cookie = session.cookieHeader()
+        val mid = session.profile?.mid ?: throw ApiException(ErrorKind.Unauthorized)
+        requireRevision(revision)
+        val created = api("/x/v3/fav/folder/created/list-all?up_mid=$mid", cookie)
+        val createdCount = created["count"]?.jsonPrimitive?.intOrNull
+            ?: (created["list"] as? JsonArray)?.size ?: 0
+        val collectedCount = runCatching {
+            val collected = api("/x/v3/fav/folder/collected/list?up_mid=$mid&pn=1&ps=1&platform=web", cookie)
+            collected["count"]?.jsonPrimitive?.intOrNull
+                ?: (collected["list"] as? JsonArray)?.size ?: 0
+        }.getOrDefault(0)
+        requireRevision(revision)
+        createdCount + collectedCount
+    }
+
+    suspend fun refreshLibrary(revision: Long): Int {
+        val count = folderCount(revision)
+        homeSnapshot = null
+        libraryRevision.update { it + 1 }
+        return count
     }
 
     suspend fun createFolder(name: String, revision: Long): Long = withContext(Dispatchers.IO) {
@@ -530,19 +579,34 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             externalIds = song.externalIds.copy(bilibiliCid = song.externalIds.bilibiliCid ?: info.cid))
     }
 
-    suspend fun source(song: Song): AudioSource = withContext(Dispatchers.IO) {
+    suspend fun source(
+        song: Song,
+        quality: AudioQuality = AudioQuality.AUTO,
+        supportsDolby: Boolean = false,
+    ): AudioSource = withContext(Dispatchers.IO) {
         val bvid = requireBvid(song)
+        val revision = session.revision.value
         val cookie = session.cookieHeader()
         val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
             ?: BiliPlayback.playbackCid(bvid, cookie).also { lyricsCache.rememberDefault(bvid, it) }
-        val resolved = BiliPlayback.resolve(bvid, cid, cookie)
+        val resolved = BiliPlayback.resolve(bvid, cid, cookie, quality, supportsDolby)
+        rememberCapabilities(bvid, cid, revision, resolved.capabilities)
         // A rejected CDN URL can expire independently of access to the underlying video.
         val url = resolved.url ?: throw ApiException(ErrorKind.Server,
             userMessage = if (resolved.needsLogin) "该视频需要登录哔哩哔哩后才能播放" else "哔哩哔哩暂时无法提供这条视频的音频")
-        AudioSource(url, AudioQuality.STANDARD.value, 44100, 2,
-            format = if (url.contains(".mp4", true)) "mp4" else "aac",
-            validForSeconds = 300, source = "bilibili", durationMs = song.durationMs,
-            trackIdentity = digest(resolved.trackIdentity))
+        AudioSource(
+            url = url,
+            level = resolved.quality.value,
+            sampleRate = 0,
+            channelCount = 0,
+            format = resolved.format,
+            validForSeconds = 300,
+            source = "bilibili",
+            requestedLevel = quality.value,
+            bitrate = resolved.bitrate,
+            durationMs = song.durationMs,
+            trackIdentity = digest(resolved.trackIdentity),
+        )
     }
 
     suspend fun subtitleLanguages(song: Song, revision: Long, refresh: Boolean, playbackFailed: Boolean):

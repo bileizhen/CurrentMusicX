@@ -21,7 +21,9 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
         (providerIdentity == "netease" || providerIdentity == "netease-cloud")
 
     private val dolbyAuto get() = quality == AudioQuality.AUTO &&
-        (providerIdentity == "netease" || providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
+        (providerIdentity == "netease" ||
+            providerIdentity.startsWith("bilibili:") ||
+            providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
 
     internal fun accepts(source: AudioSource): Boolean =
         (!dolbyAuto || supportsDolby || source.level != AudioQuality.DOLBY.value) &&

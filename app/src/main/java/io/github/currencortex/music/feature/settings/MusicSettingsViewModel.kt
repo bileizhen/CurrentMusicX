@@ -412,12 +412,14 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     fun mobileQuality(value: AudioQuality) = viewModelScope.launch {
         val platform = settings.value.musicPlatform
         container.musicSettings.setMobileQuality(value, qq = platform == MusicPlatform.QQ_MUSIC,
-            kugou = platform == MusicPlatform.KUGOU, qishui = platform == MusicPlatform.QISHUI)
+            kugou = platform == MusicPlatform.KUGOU, qishui = platform == MusicPlatform.QISHUI,
+            bilibili = platform == MusicPlatform.BILIBILI)
     }
     fun wirelessQuality(value: AudioQuality) = viewModelScope.launch {
         val platform = settings.value.musicPlatform
         container.musicSettings.setWirelessQuality(value, qq = platform == MusicPlatform.QQ_MUSIC,
-            kugou = platform == MusicPlatform.KUGOU, qishui = platform == MusicPlatform.QISHUI)
+            kugou = platform == MusicPlatform.KUGOU, qishui = platform == MusicPlatform.QISHUI,
+            bilibili = platform == MusicPlatform.BILIBILI)
     }
     fun downloadQuality(value: AudioQuality) = viewModelScope.launch {
         val platform = settings.value.musicPlatform

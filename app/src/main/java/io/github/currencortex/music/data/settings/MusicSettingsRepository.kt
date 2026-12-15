@@ -59,11 +59,13 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val qishuiMobileQuality: AudioQuality = AudioQuality.AUTO,
                          val qishuiWirelessQuality: AudioQuality = AudioQuality.AUTO,
                          val qishuiDownloadQuality: AudioQuality = AudioQuality.AUTO,
+                         val biliMobileQuality: AudioQuality = AudioQuality.AUTO,
+                         val biliWirelessQuality: AudioQuality = AudioQuality.AUTO,
                          val openCopiedSongLinks: Boolean = false) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
-        MusicSource.BILIBILI -> AudioQuality.STANDARD
+        MusicSource.BILIBILI -> if (network == PlaybackNetworkKind.WIRELESS) biliWirelessQuality else biliMobileQuality
         MusicSource.QISHUI -> if (network == PlaybackNetworkKind.WIRELESS) qishuiWirelessQuality else qishuiMobileQuality
         else -> if (network == PlaybackNetworkKind.WIRELESS) wirelessQuality else mobileQuality
     }
@@ -207,6 +209,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val qishuiMobileQuality = stringPreferencesKey("music.qishuiMobileQuality")
     private val qishuiWirelessQuality = stringPreferencesKey("music.qishuiWirelessQuality")
     private val qishuiDownloadQuality = stringPreferencesKey("music.qishuiDownloadQuality")
+    private val biliMobileQuality = stringPreferencesKey("music.biliQuality.mobile")
+    private val biliWirelessQuality = stringPreferencesKey("music.biliQuality.wireless")
     private val restore = booleanPreferencesKey("music.restore")
     private val autoplayOnLaunch = booleanPreferencesKey("music.autoplayOnLaunch")
     private val autoSkipShortOrFailed = booleanPreferencesKey("music.autoSkipShortOrFailed")
@@ -335,6 +339,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             qishuiMobileQuality = (p[qishuiMobileQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
             qishuiWirelessQuality = (p[qishuiWirelessQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
             qishuiDownloadQuality = (p[qishuiDownloadQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
+            biliMobileQuality = p[biliMobileQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
+            biliWirelessQuality = p[biliWirelessQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
             openCopiedSongLinks = p[openCopiedSongLinks] ?: false)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
@@ -367,9 +373,10 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         }
     }
     suspend fun setMobileQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false,
-        qishui: Boolean = false) {
+        qishui: Boolean = false, bilibili: Boolean = false) {
         store.edit {
             when {
+                bilibili -> it[biliMobileQuality] = value.value
                 qishui -> it[qishuiMobileQuality] = value.value
                 kugou -> it[kugouMobileQuality] = value.value
                 qq -> it[qqMobileQuality] = value.value
@@ -378,9 +385,10 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         }
     }
     suspend fun setWirelessQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false,
-        qishui: Boolean = false) {
+        qishui: Boolean = false, bilibili: Boolean = false) {
         store.edit {
             when {
+                bilibili -> it[biliWirelessQuality] = value.value
                 qishui -> it[qishuiWirelessQuality] = value.value
                 kugou -> it[kugouWirelessQuality] = value.value
                 qq -> it[qqWirelessQuality] = value.value

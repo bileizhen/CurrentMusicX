@@ -4,6 +4,8 @@ package io.github.currencortex.music.data.bilibili
 import io.github.currencortex.music.core.alt.BiliAuth
 import io.github.currencortex.music.core.alt.BiliMediaApi
 import io.github.currencortex.music.core.alt.BiliPlayback
+import io.github.currencortex.music.core.media.AudioQuality
+import io.github.currencortex.music.core.media.AudioStreamInfo
 import io.github.currencortex.music.core.media.sourceCacheKey
 import io.github.currencortex.music.data.song.AudioSource
 import io.github.currencortex.music.core.network.ApiException
@@ -12,6 +14,7 @@ import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.bilibili.playBiliRecommendation
 import io.github.currencortex.music.feature.lyrics.parser.LrcParser
+import io.github.currencortex.music.feature.player.biliQualityFallbackNotice
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.coroutines.cancel
@@ -107,7 +110,115 @@ class BiliMediaTest {
             if (url == "b") 206 else 403
         }
         assertEquals("b", result.url)
-        assertEquals(listOf("/x/player/wbi/playurl:16"), calls)
+        assertEquals(listOf("/x/player/wbi/playurl:4048"), calls)
+    }
+
+    @Test fun dashAudioSelectsDolbyHiResAndAacTiersByQualityAndCapability() {
+        val fullDash = """{"code":0,"data":{"dash":{
+            "dolby":{"type":2,"audio":[{"id":30250,"baseUrl":"https://cdn.bilivideo.com/dolby.m4s","codecs":"ec-3","mimeType":"audio/mp4","bandwidth":384000}]},
+            "flac":{"display":true,"audio":{"id":30251,"baseUrl":"https://cdn.bilivideo.com/hires.m4s","codecs":"fLaC","mimeType":"audio/mp4","bandwidth":1520000}},
+            "audio":[
+                {"id":30216,"baseUrl":"https://cdn.bilivideo.com/64k.m4s","codecs":"mp4a.40.2","mimeType":"audio/mp4","bandwidth":64000},
+                {"id":30232,"baseUrl":"https://cdn.bilivideo.com/132k.m4s","codecs":"mp4a.40.2","mimeType":"audio/mp4","bandwidth":132000},
+                {"id":30280,"baseUrl":"https://cdn.bilivideo.com/192k.m4s","codecs":"mp4a.40.2","mimeType":"audio/mp4","bandwidth":192000}
+            ]
+        }}}"""
+        val media = BiliMediaApi { _, params, _ ->
+            assertEquals("4048", params["fnval"])
+            assertEquals("127", params["qn"])
+            fullDash
+        }
+
+        val autoDolby = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.AUTO, supportsDolby = true) { _, _ -> 206 }
+        assertEquals("https://cdn.bilivideo.com/dolby.m4s", autoDolby.url)
+        assertEquals(AudioQuality.DOLBY, autoDolby.quality)
+        assertEquals("atmos", autoDolby.format)
+        assertEquals(384000L, autoDolby.bitrate)
+        assertTrue(autoDolby.capabilities.videoHasDolby)
+        assertTrue(autoDolby.capabilities.videoHasHiRes)
+
+        val autoNoDolby = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.AUTO, supportsDolby = false) { _, _ -> 206 }
+        assertEquals("https://cdn.bilivideo.com/hires.m4s", autoNoDolby.url)
+        assertEquals(AudioQuality.HIRES, autoNoDolby.quality)
+        assertEquals("flac", autoNoDolby.format)
+        assertEquals(1520000L, autoNoDolby.bitrate)
+
+        val explicitDolby = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.DOLBY, supportsDolby = false) { _, _ -> 206 }
+        assertEquals("https://cdn.bilivideo.com/dolby.m4s", explicitDolby.url)
+        assertEquals(AudioQuality.DOLBY, explicitDolby.quality)
+
+        val explicitHiRes = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.HIRES, supportsDolby = true) { _, _ -> 206 }
+        assertEquals("https://cdn.bilivideo.com/hires.m4s", explicitHiRes.url)
+        assertEquals(AudioQuality.HIRES, explicitHiRes.quality)
+
+        val exhigh = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.EXHIGH, supportsDolby = true) { _, _ -> 206 }
+        assertEquals("https://cdn.bilivideo.com/192k.m4s", exhigh.url)
+        assertEquals(AudioQuality.EXHIGH, exhigh.quality)
+        assertEquals("aac", exhigh.format)
+
+        val higher = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.HIGHER, supportsDolby = true) { _, _ -> 206 }
+        assertEquals("https://cdn.bilivideo.com/132k.m4s", higher.url)
+        assertEquals(AudioQuality.HIGHER, higher.quality)
+
+        val standard = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.STANDARD, supportsDolby = true) { _, _ -> 206 }
+        assertEquals("https://cdn.bilivideo.com/64k.m4s", standard.url)
+        assertEquals(AudioQuality.STANDARD, standard.quality)
+    }
+
+    @Test fun dashFallbackReachesLowerTiersEvenWhenMultipleHigherUrlsReturn403() {
+        val media = BiliMediaApi { _, _, _ ->
+            """{"code":0,"data":{"dash":{
+                "dolby":{"type":1,"audio":[{"id":30255,"baseUrl":"https://a/dolby1","backupUrl":["https://b/dolby2","https://c/dolby3"],"codecs":"ec-3","bandwidth":256000}]},
+                "flac":{"display":true,"audio":{"id":30251,"baseUrl":"https://a/flac1","backupUrl":["https://b/flac2"],"codecs":"fLaC","bandwidth":1400000}},
+                "audio":[{"id":30280,"baseUrl":"https://a/192k","codecs":"mp4a.40.2","bandwidth":192000}]
+            }}}"""
+        }
+        val result = BiliPlayback.resolveAudio("BV1", "2", "vip", media,
+            requested = AudioQuality.DOLBY, supportsDolby = true) { url, _ ->
+            if (url == "https://a/192k") 206 else 403
+        }
+        assertEquals("https://a/192k", result.url)
+        assertEquals(AudioQuality.EXHIGH, result.quality)
+        assertEquals("aac", result.format)
+    }
+
+    @Test fun nonVipCapabilitiesRecordVideoDolbyAndHiResWhilePlaying192kAac() {
+        val media = BiliMediaApi { _, _, _ ->
+            """{"code":0,"data":{"dash":{
+                "dolby":{"type":2,"audio":null},
+                "flac":{"display":true,"audio":null},
+                "audio":[
+                    {"id":30216,"baseUrl":"https://a/64k","codecs":"mp4a.40.2","bandwidth":64000},
+                    {"id":30280,"baseUrl":"https://a/192k","codecs":"mp4a.40.2","bandwidth":192000}
+                ]
+            }}}"""
+        }
+        val resolved = BiliPlayback.resolveAudio("BV1", "2", "normal", media,
+            requested = AudioQuality.DOLBY, supportsDolby = true) { _, _ -> 206 }
+        assertEquals("https://a/192k", resolved.url)
+        assertEquals(AudioQuality.EXHIGH, resolved.quality)
+        assertTrue(resolved.capabilities.videoHasDolby)
+        assertTrue(resolved.capabilities.videoHasHiRes)
+        assertEquals(setOf(AudioQuality.EXHIGH, AudioQuality.STANDARD), resolved.capabilities.playable)
+
+        val info = AudioStreamInfo("极高", level = "exhigh", requestedLevel = "dolby")
+        assertTrue(biliQualityFallbackNotice(true, AudioQuality.DOLBY, info, loggedIn = false, isVip = false,
+            capabilities = resolved.capabilities).orEmpty().contains("登录哔哩哔哩大会员"))
+        assertTrue(biliQualityFallbackNotice(true, AudioQuality.DOLBY, info, loggedIn = true, isVip = false,
+            capabilities = resolved.capabilities).orEmpty().contains("需哔哩哔哩大会员权限"))
+        assertTrue(biliQualityFallbackNotice(true, AudioQuality.HIRES, info, loggedIn = true, isVip = false,
+            capabilities = resolved.capabilities).orEmpty().contains("Hi-Res 无损"))
+        assertNull(biliQualityFallbackNotice(true, AudioQuality.AUTO, info, loggedIn = false, isVip = false,
+            capabilities = resolved.capabilities))
+        assertNull(biliQualityFallbackNotice(true, AudioQuality.EXHIGH, info, loggedIn = false, isVip = false,
+            capabilities = resolved.capabilities))
     }
 
     @Test fun dashCacheSeparatesTracksButReusesMirrorsAndRenewedUrls() {
@@ -143,7 +254,7 @@ class BiliMediaTest {
         val probes = mutableListOf<String>()
         val media = BiliMediaApi { _, params, _ ->
             when (params["fnval"]) {
-                "16" -> """{"code":0,"data":{"dash":{"audio":[]}}}"""
+                "4048" -> """{"code":0,"data":{"dash":{"audio":[]}}}"""
                 "1" -> """{"code":0,"data":{"durl":[{"order":1,"url":"part1","backup_url":["mirror1"]},{"order":2,"url":"part2"}]}}"""
                 else -> """{"code":0,"data":{"durl":[{"url":"full","backup_url":["fullMirror"]}]}}"""
             }
@@ -183,7 +294,7 @@ class BiliMediaTest {
             assertEquals("account", cookie)
             calls.add(params.getValue("fnval") + ":" + params.getValue("platform"))
             when (params["fnval"]) {
-                "16" -> """{"code":0,"data":{"dash":{"audio":null}}}"""
+                "4048" -> """{"code":0,"data":{"dash":{"audio":null}}}"""
                 "1" -> """{"code":0,"data":{"durl":[{"url":"first"}]}}"""
                 else -> """{"code":0,"data":{"durl":[{"url":"second"}]}}"""
             }
@@ -192,7 +303,7 @@ class BiliMediaTest {
             if (url == "second") 200 else 403
         }
         assertEquals("second", result.url)
-        assertEquals(listOf("16:pc", "1:pc", "0:html5"), calls)
+        assertEquals(listOf("4048:pc", "1:pc", "0:html5"), calls)
     }
 
     private fun assertKind(expected: ErrorKind, block: () -> Unit) {
@@ -214,7 +325,7 @@ class BiliMediaTest {
 
     @Test fun transientProbeFailureWinsOverFallbackDenial() {
         val media = BiliMediaApi { _, params, _ ->
-            if (params["fnval"] == "16") """{"code":0,"data":{"dash":{"audio":[{"baseUrl":"url"}]}}}"""
+            if (params["fnval"] == "4048") """{"code":0,"data":{"dash":{"audio":[{"baseUrl":"url"}]}}}"""
             else """{"code":-403}"""
         }
         assertKind(ErrorKind.Server) { BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> 503 } }

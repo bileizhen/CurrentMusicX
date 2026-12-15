@@ -87,8 +87,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val playbackNetworkStatus by vm.container.playbackNetworkStatus.collectAsStateWithLifecycle()
     val requestedQuality = settings.qualityFor(queue.current?.musicSource, playbackNetworkStatus.kind)
     val displayedQuality = if (state.song?.privateLibrary == true) state.song?.originalQualityLabel.orEmpty()
-        else if (isBilibili) "视频音轨"
-        else state.audioInfo?.label ?: requestedQuality.qualityLabel(isQq, isKugou, isQishui)
+        else state.audioInfo?.label?.takeIf(String::isNotBlank)
+            ?: requestedQuality.qualityLabel(isQq, isKugou, isQishui, isBilibili)
     val playbackSource = state.audioInfo?.takeIf { state.song == queue.current && !state.resolving && queue.current?.video == false }?.let { info ->
         val platform = musicSourceLabelRes(state.song?.musicSource)?.let { stringResource(it) }
         val provider = if (info.fromDownload) "已下载" else info.lxSourceId?.let { id ->
@@ -831,12 +831,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 onNetwork = onNetwork, song = queue.current, insights = vm.container.musicRepository.insights,
                 audioInfo = state.audioInfo, sourceSummary = playbackSource, onRefresh = if (state.mode == PlayerMode.LOCAL && !state.resolving &&
                     state.song?.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NETEASE,
-                        io.github.currencortex.music.data.song.MusicSource.QISHUI))
+                        io.github.currencortex.music.data.song.MusicSource.QISHUI,
+                        io.github.currencortex.music.data.song.MusicSource.BILIBILI))
                     ({ vm.container.playerController.refreshSource() }) else null, container = vm.container,
                 onEffects = if (onEqualizer != null) ({ dismiss(); onEqualizer() }) else null,
-                onAccount = if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) ({
-                    dismiss(); onAiNavigate("qishui/account")
-                }) else null)
+                onAccount = when (queue.current?.musicSource) {
+                    io.github.currencortex.music.data.song.MusicSource.QISHUI -> ({ dismiss(); onAiNavigate("qishui/account") })
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI -> ({ dismiss(); onAiNavigate("bili/account") })
+                    else -> null
+                })
             PlayerOverlay.ACTIONS -> if (queue.current != null) MusicChoiceDialog("歌曲操作", dismiss) { actions?.invoke(queue.current!!) }
             PlayerOverlay.OPTIONS -> MusicChoiceDialog("播放与歌词", dismiss) {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {

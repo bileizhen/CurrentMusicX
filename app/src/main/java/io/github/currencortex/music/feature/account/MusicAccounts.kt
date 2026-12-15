@@ -61,10 +61,17 @@ internal fun musicAccounts(container: AppContainer): List<MusicAccount> {
     val qishui by container.qishui.state.collectAsStateWithLifecycle()
     val biliRevision by container.biliSession.revision.collectAsStateWithLifecycle()
     val biliProfile = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.profile }
+    val biliLoggedIn = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.loggedIn }
+    val biliExpired = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.expired }
     fun status(loggedIn: Boolean) = if (loggedIn) AccountStatus.SignedIn else AccountStatus.SignedOut
     val qishuiStatus = when {
         qishui.authorizationError != null || qishui.mobileAuthorizationError != null -> AccountStatus.Expired
         qishui.loggedIn || qishui.mobileLoggedIn -> AccountStatus.SignedIn
+        else -> AccountStatus.SignedOut
+    }
+    val biliStatus = when {
+        biliExpired -> AccountStatus.Expired
+        biliLoggedIn -> AccountStatus.SignedIn
         else -> AccountStatus.SignedOut
     }
     return listOf(
@@ -77,7 +84,7 @@ internal fun musicAccounts(container: AppContainer): List<MusicAccount> {
             qishui.nickname.ifBlank { qishui.mobileNickname },
             qishui.avatar.ifBlank { qishui.mobileAvatar },
         ),
-        MusicAccount(MusicPlatform.BILIBILI, status(container.biliSession.loggedIn),
+        MusicAccount(MusicPlatform.BILIBILI, biliStatus,
             biliProfile?.uname.orEmpty(), biliProfile?.face.orEmpty()),
     )
 }

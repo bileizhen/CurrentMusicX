@@ -79,6 +79,29 @@ class AudioSourceResolverTest {
         assertEquals("https://cdn.example/audio", resolver.resolve(request).source.url)
     }
 
+    @Test fun bilibiliAutoSkipsCachedDolbyWhenDeviceDoesNotSupportDolby() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val biliSong = song.copy(musicSource = MusicSource.BILIBILI)
+        val provider = "bilibili:42:account:42:hash:vip"
+        val dolbyReq = AudioRequest(biliSong.id, AudioQuality.AUTO, 42L, session, provider, biliSong, supportsDolby = true)
+        val dolbySource = AudioSource("https://cdn.bilivideo.com/dolby.m4s", AudioQuality.DOLBY.value, 0, 0,
+            format = "atmos", source = "bilibili", trackIdentity = "dolby-id")
+        val dolbyKey = sourceCacheKey(dolbyReq.key, dolbySource)
+        cache.putComplete(dolbyKey, dolbySource)
+        cache.rememberSelection(dolbyReq.key, dolbyKey)
+
+        val resolver = AudioSourceResolver(cache, { session }, currentProvider = { provider }) { _, _, _ ->
+            AudioSource("https://cdn.bilivideo.com/hires.m4s", AudioQuality.HIRES.value, 0, 0,
+                format = "flac", source = "bilibili", trackIdentity = "hires-id")
+        }
+
+        val noDolbyReq = AudioRequest(biliSong.id, AudioQuality.AUTO, 42L, session, provider, biliSong, supportsDolby = false)
+        assertNull(resolver.resolveOfflineFallback(noDolbyReq))
+        val resolved = resolver.resolve(noDolbyReq)
+        assertEquals(AudioQuality.HIRES.value, resolved.source.level)
+        assertEquals("flac", resolved.source.format)
+    }
+
     @Test
     fun `downloaded lossless song plays directly without network calls online and offline`() = runBlocking {
         val cache = FakeAudioCacheStore()

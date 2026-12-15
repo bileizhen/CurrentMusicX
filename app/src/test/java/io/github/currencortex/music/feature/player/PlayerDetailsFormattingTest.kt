@@ -34,6 +34,9 @@ class PlayerDetailsFormattingTest {
         assertEquals("ATMOS", formatAudioCodecBadge("audio/eac3-joc", "eac3"))
         assertEquals("FLAC", formatAudioCodecBadge(null, "flac"))
         assertEquals("DD+", formatAudioCodecBadge(null, "ec3"))
+        assertEquals("ATMOS", formatAudioCodecBadge(null, "atmos"))
+        assertEquals("AC-3", formatAudioCodecBadge(null, "ac3"))
+        assertEquals("AC-4", formatAudioCodecBadge(null, "ac4"))
         assertNull(formatAudioCodecBadge(null, ""))
     }
 

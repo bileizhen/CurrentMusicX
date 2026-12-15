@@ -440,7 +440,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             val accountId = biliSession.profile?.mid ?: 0L
             return AudioRequest(song.id, quality, accountId,
                 RequestSession("https://api.bilibili.com/", null, biliSession.revision.value),
-                "bilibili:$accountId:${biliSession.audioIdentity}", song)
+                "bilibili:$accountId:${biliSession.audioIdentity}", song,
+                supportsDolby = supportsDolby && quality == AudioQuality.AUTO)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
             return AudioRequest(song.id, quality, 0L, navidrome.session(), "navidrome:" + navidrome.state.value.identity, song)
