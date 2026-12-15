@@ -8,9 +8,18 @@
 **流声音乐，让每一份热爱，都有回响。**
 
 **简体中文** · [English](README-en.md)
-
-[![最新正式版](https://img.shields.io/github/v/release/bileizhen/CurrentMusicX?label=Release&style=flat-square&color=1677FF)](https://github.com/bileizhen/CurrentMusicX/releases/latest)
-![Android 8.0 及以上](https://img.shields.io/badge/Android-8.0%2B-247A54?style=flat-square)
+<p>
+  <a href="https://github.com/bileizhen/CurrentMusicX/releases">
+    <img alt="Downloads" src="https://img.shields.io/github/downloads/bileizhen/CurrentMusicX/total?style=social" />
+  </a>
+  <a href="https://github.com/bileizhen/CurrentMusicX/releases/latest">
+    <img alt="Stable release" src="https://img.shields.io/github/v/release/bileizhen/CurrentMusicX?label=Release" />
+  </a>
+  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white" />
+  <a href="https://qm.qq.com/q/TwdlgEQMk6">
+    <img alt="QQ群" src="https://img.shields.io/badge/QQ群-946064821-blue" />
+  </a>
+</p>
 
 **[下载 APK](https://github.com/bileizhen/CurrentMusicX/releases/latest)** · [更新记录](https://github.com/bileizhen/CurrentMusicX/releases) · [反馈问题](https://github.com/bileizhen/CurrentMusicX/issues)
 

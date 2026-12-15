@@ -105,7 +105,7 @@ jobs:
         run: ./gradlew :app:compileReleaseJavaWithJavac -PciPrArm64Only=true -Plei.officialRepositoriesFirst=true --build-cache --no-daemon --stacktrace --profile
       - name: Upload PR Gradle performance report
         if: always() && needs.scope.outputs.required == 'true'
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: gradle-pr-compile-profile
           path: '**/build/reports/profile/*.html'
@@ -149,7 +149,7 @@ jobs:
         run: ./gradlew :app:lintRelease -PciPrArm64Only=true -Plei.officialRepositoriesFirst=true --build-cache --no-daemon --stacktrace --profile
       - name: Upload lint report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: lint-report
           path: app/build/reports/lint-results-*
@@ -157,7 +157,7 @@ jobs:
           retention-days: 7
       - name: Upload Lint performance report
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: gradle-pr-lint-profile
           path: '**/build/reports/profile/*.html'
