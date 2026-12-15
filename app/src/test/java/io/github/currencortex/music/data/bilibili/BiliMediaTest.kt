@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.currencortex.music.data.bilibili
+
+import io.github.currencortex.music.core.alt.BiliAuth
+import io.github.currencortex.music.core.alt.BiliMediaApi
+import io.github.currencortex.music.core.alt.BiliPlayback
+import io.github.currencortex.music.core.media.sourceCacheKey
+import io.github.currencortex.music.data.song.AudioSource
+import io.github.currencortex.music.core.network.ApiException
+import io.github.currencortex.music.core.network.ErrorKind
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.feature.bilibili.playBiliRecommendation
+import io.github.currencortex.music.feature.lyrics.parser.LrcParser
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class BiliMediaTest {
+    @Test fun recommendationTogglesOnlyTheCurrentSongWithoutReplacingQueue() {
+        val song = Song(1, "current", musicSource = MusicSource.BILIBILI)
+        val picks = listOf(song, song.copy(id = 2))
+        var toggles = 0
+        val starts = mutableListOf<Int>()
+        fun tap(index: Int, current: Song?) {
+            playBiliRecommendation(picks, index, current, { toggles++ }) { songs, start ->
+                assertSame(picks, songs)
+                starts.add(start)
+            }
+        }
+        tap(0, song.copy(name = "updated"))
+        tap(0, song)
+        assertEquals(2, toggles)
+        assertTrue(starts.isEmpty())
+        tap(1, song)
+        tap(0, null)
+        tap(0, song.copy(musicSource = MusicSource.QISHUI))
+        tap(9, song)
+        assertEquals(listOf(1, 0, 0), starts)
+        assertEquals(2, toggles)
+    }
+
+    @Test fun multilineCaptionsKeepTextAndTimingThroughLrcParser() {
+        val rows = Json.parseToJsonElement("""[
+            {"from":1.25,"content":"first caption\r\n 第二行 \n\nthird"},
+            {"from":2,"content":" \r\n "},
+            {"from":3,"content":"下一句\rnext"}
+        ]""").jsonArray
+        val lines = LrcParser.parse(BiliAuth.subtitleRows(rows)).lines
+        assertEquals(listOf("first caption 第二行 third", "下一句 next"), lines.map { it.text })
+        assertEquals(listOf(1250L, 3000L), lines.map { it.startTimeMs })
+    }
+
+    @Test fun oldMultilineCacheWorksOfflineWithoutLosingNextCue() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-old-subtitles").toFile()
+        try {
+            BiliSubtitleCache(dir).load("BV1", null, true, { "11" }) {
+                "[00:01.25]first caption\r\nsecond caption\n[00:03.00]next\n"
+            }
+            val cached = BiliSubtitleCache(dir).load("BV1", null, true, { error("offline") }) { error("offline") }
+            val lines = LrcParser.parse(requireNotNull(cached)).lines
+            assertEquals(listOf("first caption second caption", "next"), lines.map { it.text })
+            assertEquals(listOf(1250L, 3000L), lines.map { it.startTimeMs })
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun subtitlesSurviveRestartWithoutMetadataOrNetwork() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-subtitles").toFile()
+        try {
+            val cache = BiliSubtitleCache(dir)
+            assertEquals("中文", cache.load("BV1", null, true, { "11" }) { "中文" })
+            assertEquals("part2", cache.load("BV1", "22", true, { error("explicit part") }) { "part2" })
+            val offline = BiliSubtitleCache(dir)
+            assertEquals("中文", offline.load("BV1", null, true, { error("offline") }) { error("offline") })
+            assertEquals("part2", offline.load("BV1", "22", true, { error("offline") }) { error("offline") })
+            assertNull(offline.load("BV1", null, false, { null }) { error("offline") })
+            assertNull(offline.load("BV2", null, true, { null }) { error("offline") })
+            assertNull(offline.load("BV1", "33", true, { error("explicit part") }) { null })
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun viewUsesSignedMetadataEndpoint() {
+        val media = BiliMediaApi { path, params, cookie ->
+            assertEquals("/x/web-interface/wbi/view", path)
+            assertEquals(mapOf("bvid" to "BVexample"), params)
+            assertEquals("account", cookie)
+            """{"code":0,"data":{"aid":1,"cid":2,"stat":{"reply":3}}}"""
+        }
+        val view = requireNotNull(media.view("BVexample", "account"))
+        assertTrue(view.keys.containsAll(listOf("aid", "cid", "stat")))
+        assertKind(ErrorKind.Unauthorized) {
+            BiliMediaApi { _, _, _ -> """{"code":-101,"data":{}}""" }.view("BVexample", "")
+        }
+    }
+
+    @Test fun dashBackupPreventsRedundantFallbackRequests() {
+        val calls = mutableListOf<String>()
+        val media = BiliMediaApi { path, params, _ ->
+            calls.add(path + ":" + params["fnval"])
+            """{"code":0,"data":{"dash":{"audio":[{"base_url":"a","backup_url":["b"]}]}}}"""
+        }
+        val result = BiliPlayback.resolveAudio("BVexample", "2", "", media) { url, _ ->
+            if (url == "b") 206 else 403
+        }
+        assertEquals("b", result.url)
+        assertEquals(listOf("/x/player/wbi/playurl:16"), calls)
+    }
+
+    @Test fun dashCacheSeparatesTracksButReusesMirrorsAndRenewedUrls() {
+        fun key(readable: String, ticket: String): String {
+            val media = BiliMediaApi { _, _, _ ->
+                """{"code":0,"data":{"dash":{"audio":[
+                    {"id":30280,"baseUrl":"https://a/high?t=$ticket","backupUrl":["https://b/high"]},
+                    {"id":30216,"baseUrl":"https://a/low"}
+                ]}}}"""
+            }
+            val result = BiliPlayback.resolveAudio("BVexample", "2", "", media) { url, _ ->
+                if (url.startsWith(readable)) 206 else 403
+            }
+            return sourceCacheKey("request", AudioSource(result.url!!, "standard", 44100, 2,
+                format = "aac", source = "bilibili", trackIdentity = result.trackIdentity))
+        }
+        val high = key("https://a/high", "first")
+        assertEquals(high, key("https://b/high", "second"))
+        assertNotEquals(high, key("https://a/low", "first"))
+        assertFalse(high.contains("first"))
+    }
+
+    @Test fun unknownHeartNeverRemovesAnExistingLike() {
+        val tap = biliLikeTarget(null)
+        assertTrue(tap)
+        assertTrue(biliLikeTarget(true, tap))
+        assertTrue(biliLikeTarget(false))
+        assertFalse(biliLikeTarget(true))
+        assertFalse(biliLikeTarget(null, false))
+    }
+
+    @Test fun splitDurlSkipsEverySegmentAndUsesCompleteHtml5Mirror() {
+        val probes = mutableListOf<String>()
+        val media = BiliMediaApi { _, params, _ ->
+            when (params["fnval"]) {
+                "16" -> """{"code":0,"data":{"dash":{"audio":[]}}}"""
+                "1" -> """{"code":0,"data":{"durl":[{"order":1,"url":"part1","backup_url":["mirror1"]},{"order":2,"url":"part2"}]}}"""
+                else -> """{"code":0,"data":{"durl":[{"url":"full","backup_url":["fullMirror"]}]}}"""
+            }
+        }
+        val audio = BiliPlayback.resolveAudio("BV", "2", "", media) { url, _ ->
+            probes.add(url)
+            if (url == "full") 403 else 206
+        }
+        assertEquals("fullMirror", audio.url)
+        assertEquals(listOf("full", "fullMirror"), probes)
+    }
+
+    @Test fun splitHdCanFallBackToCompleteLowQualityFile() {
+        val media = BiliMediaApi { _, params, _ ->
+            if (params["qn"] == "16" && params["platform"] == "html5")
+                """{"code":0,"data":{"durl":[{"url":"complete"}]}}"""
+            else """{"code":0,"data":{"durl":[{"url":"part1"},{"url":"part2"}]}}"""
+        }
+        assertEquals("complete", BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> 200 }.url)
+    }
+
+    @Test fun segmentedOnlyResponseNeverExposesPartialAudio() {
+        val media = BiliMediaApi { _, _, _ ->
+            """{"code":0,"data":{"durl":[{"url":"part1"},{"url":"part2"}]}}"""
+        }
+        assertKind(ErrorKind.Server) {
+            BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> error("partial file probed") }
+        }
+    }
+
+    @Test fun everyFallbackKeepsIdentityAndSignedEndpoint() {
+        val calls = mutableListOf<String>()
+        val media = BiliMediaApi { path, params, cookie ->
+            assertEquals("/x/player/wbi/playurl", path)
+            assertEquals("BVexample", params["bvid"])
+            assertEquals("2", params["cid"])
+            assertEquals("account", cookie)
+            calls.add(params.getValue("fnval") + ":" + params.getValue("platform"))
+            when (params["fnval"]) {
+                "16" -> """{"code":0,"data":{"dash":{"audio":null}}}"""
+                "1" -> """{"code":0,"data":{"durl":[{"url":"first"}]}}"""
+                else -> """{"code":0,"data":{"durl":[{"url":"second"}]}}"""
+            }
+        }
+        val result = BiliPlayback.resolveAudio("BVexample", "2", "account", media) { url, _ ->
+            if (url == "second") 200 else 403
+        }
+        assertEquals("second", result.url)
+        assertEquals(listOf("16:pc", "1:pc", "0:html5"), calls)
+    }
+
+    private fun assertKind(expected: ErrorKind, block: () -> Unit) {
+        try {
+            block()
+            fail("Expected $expected")
+        } catch (e: ApiException) {
+            assertEquals(expected, e.kind)
+        }
+    }
+
+    @Test fun cidFailurePreservesRetryability() {
+        assertKind(ErrorKind.Timeout) { BiliMediaApi { _, _, _ -> throw java.net.SocketTimeoutException() }.cid("BV", "") }
+        assertKind(ErrorKind.Network) { BiliMediaApi { _, _, _ -> throw java.io.IOException() }.cid("BV", "") }
+        assertKind(ErrorKind.Server) { BiliMediaApi { _, _, _ -> null }.cid("BV", "") }
+        assertKind(ErrorKind.Server) { BiliMediaApi { _, _, _ -> """{"code":0,"data":{}}""" }.cid("BV", "") }
+        assertKind(ErrorKind.NotFound) { BiliMediaApi { _, _, _ -> """{"code":-404}""" }.cid("BV", "") }
+    }
+
+    @Test fun transientProbeFailureWinsOverFallbackDenial() {
+        val media = BiliMediaApi { _, params, _ ->
+            if (params["fnval"] == "16") """{"code":0,"data":{"dash":{"audio":[{"baseUrl":"url"}]}}}"""
+            else """{"code":-403}"""
+        }
+        assertKind(ErrorKind.Server) { BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> 503 } }
+        assertKind(ErrorKind.Timeout) {
+            BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> throw java.net.SocketTimeoutException() }
+        }
+    }
+
+    @Test fun accountSwitchDuringLookupPreventsPost() = runBlocking {
+        var revision = 1L
+        try {
+            guardedBiliCommentWrite(1, { revision }, { revision++; "aid" }) { throw AssertionError("unexpected POST") }
+            fail("Stale session was accepted")
+        } catch (error: ApiException) {
+            assertEquals(ErrorKind.Unauthorized, error.kind)
+        }
+    }
+
+    @Test fun cancelledLookupPreventsPost() = runBlocking {
+        var sent = false
+        val job = launch {
+            guardedBiliCommentWrite(1, { 1 }, { cancel(); "aid" }) { sent = true; true }
+        }
+        job.join()
+        assertTrue(job.isCancelled)
+        assertFalse(sent)
+    }
+
+    @Test fun unchangedOwnerPostsOnce() = runBlocking {
+        val sent = mutableListOf<String>()
+        assertTrue(guardedBiliCommentWrite(1, { 1 }, { "aid" }) { sent.add(it) })
+        assertEquals(listOf("aid"), sent)
+    }
+}

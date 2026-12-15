@@ -63,6 +63,7 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
+        MusicSource.BILIBILI -> AudioQuality.STANDARD
         MusicSource.QISHUI -> if (network == PlaybackNetworkKind.WIRELESS) qishuiWirelessQuality else qishuiMobileQuality
         else -> if (network == PlaybackNetworkKind.WIRELESS) wirelessQuality else mobileQuality
     }
@@ -76,7 +77,7 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
 }
 
 enum class MusicPlatform(val label: String) {
-    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐"), KUGOU("酷狗音乐"), QISHUI("汽水音乐");
+    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐"), KUGOU("酷狗音乐"), QISHUI("汽水音乐"), BILIBILI("哔哩哔哩");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: NETEASE }
 }
 

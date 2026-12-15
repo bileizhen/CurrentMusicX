@@ -70,6 +70,7 @@ internal fun MusicAccountScreen(
             MusicPlatform.QQ_MUSIC -> QqAccountScreen(container, page, qqCooldown)
             MusicPlatform.KUGOU -> KugouAccountScreen(container, page, kugouCooldown)
             MusicPlatform.QISHUI -> QishuiAccountScreen(container, page)
+            MusicPlatform.BILIBILI -> io.github.currencortex.music.feature.bilibili.BilibiliAccountScreen(container, page)
         }
     }
 }
@@ -139,6 +140,7 @@ private fun AccountTabs(
                     MusicPlatform.QQ_MUSIC -> R.string.music_account_qq
                     MusicPlatform.KUGOU -> R.string.music_account_kugou
                     MusicPlatform.QISHUI -> R.string.music_account_qishui
+                    MusicPlatform.BILIBILI -> R.string.music_account_bilibili
                 })
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(18.dp))

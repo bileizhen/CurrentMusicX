@@ -19,6 +19,7 @@
     <string name="widget_source_qq">QQ Music</string>
     <string name="widget_source_kugou">KuGou Music</string>
     <string name="widget_source_qishui">Qishui Music</string>
+    <string name="widget_source_bilibili">Bilibili</string>
     <string name="widget_source_navidrome">Navidrome</string>
     <string name="widget_source_emby">Emby</string>
     <string name="widget_source_local">On this device</string>

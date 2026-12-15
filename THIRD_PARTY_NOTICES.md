@@ -531,3 +531,35 @@ These adaptations were made for CurrentMusic in November 2026. Original authors
 retain their copyright. Reference players, their renderers and their runtimes are
 not bundled. Corresponding modified source and build instructions are available
 from this application's configured GitHub source link.
+
+## Bilibili WBI signing reference
+
+The WBI mixin-key table and signing flow in `core/alt/BiliWbi.kt` follow Bilight's
+`core/BiliHttp.kt`, MIT, Copyright (c) 2026 Bilight contributors. The MIT notice is
+retained here for this protocol reference. The Bilibili brand vector references the
+Simple Icons Bilibili mark, CC0. The protocol runs through CurrentMusic's shared source pipeline.
+Sources are [Bilight](https://github.com/Ownhelm/Bilight) and [Simple Icons](https://github.com/simple-icons/simple-icons).
+
+```text
+MIT License
+
+Copyright (c) 2026 Bilight contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

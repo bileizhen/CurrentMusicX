@@ -815,6 +815,7 @@ internal fun songPlatformId(song: Song): String? = when (song.musicSource) {
     MusicSource.QISHUI -> song.qishui?.id?.takeIf(String::isNotBlank)
         ?: song.externalIds.qishuiId?.takeIf(String::isNotBlank)
         ?: song.id.takeIf { it > 0L }?.toString()
+    MusicSource.BILIBILI -> song.externalIds.bilibiliBvid?.takeIf(String::isNotBlank)
     MusicSource.NAVIDROME -> song.navidrome?.id?.takeIf(String::isNotBlank) ?: song.id.toString()
     MusicSource.EMBY -> song.emby?.id?.takeIf(String::isNotBlank) ?: song.id.toString()
     MusicSource.APPLE_MUSIC -> song.externalIds.appleMusicId?.takeIf(String::isNotBlank) ?: song.id.takeIf { it > 0L }?.toString()

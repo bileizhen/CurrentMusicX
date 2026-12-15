@@ -31,6 +31,7 @@ import io.github.currencortex.music.feature.lyrics.ui.*
     val settings by vm.settings.collectAsStateWithLifecycle()
     val clock = rememberLyricsPosition(if (active) player else player.copy(playing = false))
     val timeline = remember(lyrics.document) { LyricsSynchronizer(lyrics.document) }
+    val bili = song?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI
     val matches = lyrics.matches(song) && lyrics.matches(player.song)
     val totalOffset = settings.lyricsOffsetMs - lyrics.songOffsetMs
     val index by remember(timeline, clock, matches, totalOffset) { derivedStateOf {
@@ -48,8 +49,8 @@ import io.github.currencortex.music.feature.lyrics.ui.*
                 val focused = slot == 0
                 val text = if (matches && current >= 0) lyrics.document.lines.getOrNull(current + slot)?.text.orEmpty()
                     else if (!focused) "" else when {
-                        lyrics.loading || !matches -> "正在加载歌词"
-                        lyrics.document.lines.isEmpty() -> "暂无歌词"
+                        lyrics.loading || !matches -> if (bili) "正在加载字幕" else "正在加载歌词"
+                        lyrics.document.lines.isEmpty() -> if (bili) "暂无字幕" else "暂无歌词"
                         else -> timeline.interlude(LyricsSynchronizer.lyricPosition(clock.value, totalOffset))?.label ?: "音乐正在继续"
                     }
                 val weight = lyricsFontWeight(settings.lyricsWeight, focused, settings.lyricsDisplay.fontWeight)

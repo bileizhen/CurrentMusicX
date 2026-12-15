@@ -73,7 +73,7 @@ internal fun AccountSmsForm(
         MusicPlatform.NETEASE -> SmsFormSpec.Netease
         MusicPlatform.KUGOU -> SmsFormSpec.Kugou
         MusicPlatform.QQ_MUSIC -> SmsFormSpec.Qq
-        MusicPlatform.QISHUI -> return // QR login only.
+        MusicPlatform.QISHUI, MusicPlatform.BILIBILI -> return // QR login only.
     }
     val focus = LocalFocusManager.current
     val submitEnabled = canSubmit && !busy

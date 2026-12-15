@@ -267,6 +267,12 @@ internal val PlayerSeekVisuals = SemanticsPropertyKey<PlayerSeekVisual>("PlayerS
 
 internal enum class PlayerIcon { COLLAPSE, MORE, SHARE, EFFECTS, LYRICS, QUEUE, LIKE, COMMENT, ALARM, REPEAT, REPEAT_ONE, SHUFFLE, HEART_MODE, VIDEO }
 
+internal fun playerCountText(count: Long?, label: String?): String? {
+    val display = label?.trim()?.takeUnless { it.isEmpty() || it == "—" }
+    if (display != null) return display.takeUnless { (it.toLongOrNull() ?: 1L) <= 0 }
+    return count?.takeIf { it > 0 }?.let(::formatNeteaseCount)
+}
+
 @Composable internal fun PlayerIconButton(icon: PlayerIcon, label: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, selected: Boolean = false, count: Long? = null, countLabel: String? = null,
     showCount: Boolean = false,
@@ -309,9 +315,20 @@ internal enum class PlayerIcon { COLLAPSE, MORE, SHARE, EFFECTS, LYRICS, QUEUE, 
             PlayerIcon.HEART_MODE -> R.drawable.player_symbol_ecg_heart
             PlayerIcon.VIDEO -> R.drawable.player_symbol_mv
         }), null, iconModifier, colorFilter = ColorFilter.tint(ink))
-        if (showCount) Text(countLabel ?: count?.let(::formatNeteaseCount) ?: "—", fontSize = 9.sp,
-            color = Color.White.copy(alpha = .8f), maxLines = 1,
-            modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp).testTag("${icon.name.lowercase()}_count"))
+        if (showCount) playerCountText(count, countLabel)?.let { value ->
+            val tag = "${icon.name.lowercase()}_count"
+            val corner = Modifier.align(Alignment.TopEnd)
+            if (value.length <= 2 && value.all(Char::isDigit)) {
+                // Keep a stable optical center when 9 becomes 10. The 48dp touch target never moves.
+                val size = with(LocalDensity.current) { minOf(10f, 12.dp.toSp().value).sp }
+                Box(corner.padding(top = 3.dp).width(18.dp), contentAlignment = Alignment.Center) {
+                    Text(value, fontSize = size, lineHeight = size * 1.15f,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                        color = Color.White.copy(alpha = .86f), maxLines = 1, modifier = Modifier.testTag(tag))
+                }
+            } else Text(value, fontSize = 9.sp, color = Color.White.copy(alpha = .8f), maxLines = 1,
+                modifier = corner.padding(top = 2.dp).testTag(tag))
+        }
     }
 }
 

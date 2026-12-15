@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-only
+package io.github.currencortex.music.feature.bilibili
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import io.github.currencortex.music.data.bilibili.BiliFolder
+import io.github.suqi8.coui.kmp.basic.Text
+import kotlinx.coroutines.async
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.core.media.PlayerState
+import io.github.currencortex.music.core.network.AppResult
+import io.github.currencortex.music.core.network.appResult
+import io.github.currencortex.music.data.bilibili.BiliHome
+import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.feature.home.DailyRecommendationHero
+import io.github.currencortex.music.feature.home.HomeSectionHeader
+import io.github.currencortex.music.feature.home.HomeShortcut
+import io.github.currencortex.music.feature.home.HomePersonalRoamingEntry
+import io.github.currencortex.music.feature.library.LibraryViewModel
+import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.component.nativeui.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+internal fun playBiliRecommendation(
+    picks: List<Song>, index: Int, current: Song?, toggle: () -> Unit, play: (List<Song>, Int) -> Unit,
+) {
+    val selected = picks.getOrNull(index) ?: return
+    if (current?.id == selected.id && current.musicSource == selected.musicSource) toggle()
+    else play(picks, index)
+}
+
+@Composable
+internal fun BilibiliHomeScreen(
+    container: AppContainer,
+    libraryVm: LibraryViewModel,
+    play: (List<Song>, Int) -> Unit,
+    searchQuery: String,
+    hideSearch: Boolean,
+    onSearch: () -> Unit,
+    onSearchBounds: (Rect) -> Unit,
+    onSearchSubmit: () -> Unit,
+    onProfile: () -> Unit,
+    navigate: (String) -> Unit,
+) {
+    val preferences by container.musicSettings.state.collectAsStateWithLifecycle()
+    val revision by container.biliSession.revision.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    val bottom = LocalMusicBottomInset.current
+    var content by remember(revision) { mutableStateOf<BiliHome?>(null) }
+    var error by remember(revision) { mutableStateOf<String?>(null) }
+    var loading by remember(revision) { mutableStateOf(true) }
+    var page by remember(revision) { mutableIntStateOf(1) }
+    val playback by remember(container) {
+        container.playerController.state.map {
+            PlayerState(song = it.song, playing = it.playing, loading = it.loading,
+                playRequested = it.playRequested, error = it.error, mode = it.mode, canControlPlayback = it.canControlPlayback)
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = PlayerState())
+    LaunchedEffect(revision, page) {
+        loading = true
+        error = null
+        when (val result = appResult { container.bilibili.home(revision, page) }) {
+            is AppResult.Success -> content = result.value
+            is AppResult.Failure -> error = result.message
+        }
+        loading = false
+    }
+    fun reload() { if (!loading) page++ }
+    val recentRevision by container.biliRecent.revision.collectAsStateWithLifecycle()
+    val folderRevision by container.bilibili.changes.collectAsStateWithLifecycle()
+    val owner = container.biliSession.profile?.mid?.toString().orEmpty()
+    var localRecent by remember(revision) { mutableStateOf(container.biliRecent.cachedSongs(owner, 100)) }
+    var history by remember(revision) { mutableStateOf(emptyList<Song>()) }
+    var folders by remember(revision) { mutableStateOf(emptyList<BiliFolder>()) }
+    var folderError by remember(revision) { mutableStateOf(false) }
+    var foldersLoading by remember(revision) { mutableStateOf(false) }
+    LaunchedEffect(recentRevision, revision) { localRecent = container.biliRecent.loadSongs(owner, 100) }
+    LaunchedEffect(revision, page) {
+        if (container.biliSession.loggedIn) {
+            val result = appResult { container.bilibili.library("bili/history", 1, revision) }
+            if (result is AppResult.Success) history = result.value.songs
+        }
+    }
+    LaunchedEffect(revision, folderRevision, page) {
+        if (container.biliSession.loggedIn) {
+            foldersLoading = true
+            val saved = async { appResult { container.bilibili.playlists(1, revision, created = false) } }
+            val own = appResult { container.bilibili.playlists(1, revision, created = true) }
+            val collected = saved.await()
+            folderError = own is AppResult.Failure || collected is AppResult.Failure
+            folders = ((collected as? AppResult.Success)?.value?.rows.orEmpty() +
+                (own as? AppResult.Success)?.value?.rows.orEmpty()).distinctBy { it.route }
+            foldersLoading = false
+        }
+    }
+    val recent = (localRecent + history).distinctBy(Song::id)
+    val picks = content?.picks.orEmpty()
+    val chart = content?.chart.orEmpty()
+    val fresh = content?.latest.orEmpty()
+    SettingsUiScope {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val cardWidth = (maxWidth.coerceAtMost(840.dp) - 64.dp) / 2.5f
+            SettingsScrollLayout(Modifier.widthIn(max = 840.dp).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter), glassOverContent = false, topBar = {
+                SettingsRootTopBar("Current Music", Modifier.testTag("bilibili_home_toolbar"),
+                    titleContent = { HomeBrandTitle() }) {
+                    HomeProfileAvatar(container.biliSession.profile?.face, ready = true, onOpen = { _, _ -> onProfile() })
+                }
+            }) { topInset ->
+                MusicPullToRefresh(loading, ::reload, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset)) {
+                    SpringLazyColumn(Modifier.fillMaxSize().testTag("bilibili_home"),
+                        contentPadding = PaddingValues(16.dp, topInset + 8.dp, 16.dp, bottom + 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        rootMotionItems {
+                            item("search") {
+                                MusicSearchBar(searchQuery, onSearchSubmit,
+                                    Modifier.fillMaxWidth().testTag("open_bilibili_home_search")
+                                        .onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
+                                        .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
+                                    placeholder = "搜索视频、UP 主或 BV 号", inputTag = "home_search_field",
+                                    onActivate = onSearch, leadingContent = {
+                                        MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
+                                            scope.launch { container.musicSettings.setMusicPlatform(platform) }
+                                        }, enabled = !hideSearch)
+                                    })
+                            }
+                            item("recommendations") {
+                                DailyRecommendationHero(picks, loading && picks.isEmpty(), error, !container.biliSession.loggedIn,
+                                    playback, onPlay = { index ->
+                                        val player = container.playerController
+                                        playBiliRecommendation(picks, index, player.state.value.song, { player.toggle() }, play)
+                                    }, onOpen = { navigate("bili/daily") },
+                                    onRetry = ::reload, onConnect = { navigate("bili/account") }, discoveryProvider = "哔哩哔哩",
+                                    dateLabel = "哔哩哔哩音乐", connectTag = "bilibili_home_account")
+                            }
+                            item("personal-roaming") {
+                                HomePersonalRoamingEntry({ navigate("bili/roaming") }, guessYouLike = true)
+                            }
+                            item("shortcuts") {
+                                SettingsGroup {
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
+                                        HomeShortcut("收藏夹", MusicIcons.Heart, "bili_favorites", { navigate("bili/folders") }, Modifier.weight(1f))
+                                        HomeShortcut("歌单", MusicIcons.List, "open_playlists", { navigate("bili/playlists") }, Modifier.weight(1f))
+                                        HomeShortcut("稍后再看", MusicIcons.Headphones, "bili_later", { navigate("bili/later") }, Modifier.weight(1f))
+                                        HomeShortcut("最近播放", MusicIcons.Update, "bili_recent", { navigate("bili/recent") }, Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                            if (error != null && picks.isNotEmpty()) item("retry") { MusicTextAction("刷新失败，重试", ::reload) }
+                            if (container.biliSession.loggedIn) {
+                                item("folders-title") { HomeSectionHeader("我的哔哩哔哩歌单", "全部") { navigate("bili/playlists") } }
+                                item("folders") {
+                                    when {
+                                        folders.isNotEmpty() -> ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                                            items(folders, key = { it.route }) { folder ->
+                                                MusicArtworkCard(folder.cover, folder.name, "${folder.count} 首",
+                                                    { navigate(folder.route) }, Modifier.width(cardWidth))
+                                            }
+                                        }
+                                        foldersLoading -> LoadingArtworkCards(cardWidth)
+                                        folderError -> MusicTextAction("歌单加载失败，重试", ::reload)
+                                        else -> Text("暂无收藏歌单")
+                                    }
+                                }
+                            }
+                            if (recent.isNotEmpty()) {
+                                item("recent-title") { HomeSectionHeader("最近播放", "全部") { navigate("bili/recent") } }
+                                itemsIndexed(recent.take(8), key = { _, song -> "recent-${song.id}" }) { index, _ ->
+                                    BiliSongRow(libraryVm, recent, index, play, navigate)
+                                }
+                            }
+                            if (chart.isNotEmpty()) {
+                                item("chart-title") { HomeSectionHeader("音乐热榜", "全部") { navigate("bili/chart") } }
+                                item("chart") {
+                                    ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                                        itemsIndexed(chart, key = { _, song -> song.id }) { index, song ->
+                                            MusicArtworkCard(song.cover, song.name, song.artists, { play(chart, index) },
+                                                Modifier.width(cardWidth).testTag("bili_chart_${song.id}"))
+                                        }
+                                    }
+                                }
+                            }
+                            if (fresh.isNotEmpty()) {
+                                item("new-title") { HomeSectionHeader("音乐区上新", "全部") { navigate("bili/new") } }
+                                itemsIndexed(fresh.take(8), key = { _, song -> "new-${song.id}" }) { index, _ ->
+                                    BiliSongRow(libraryVm, fresh, index, play, navigate)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -13,13 +13,14 @@ object LyricsMatcher {
         val ids = song.externalIds
         val values = linkedMapOf(MusicSource.NETEASE to (ids.neteaseId ?: song.id.takeIf { it > 0 && song.musicSource == MusicSource.NETEASE }?.toString()),
             MusicSource.QQ_MUSIC to ids.qqMusicId, MusicSource.QISHUI to ids.qishuiId,
-            MusicSource.APPLE_MUSIC to ids.appleMusicId, MusicSource.SPOTIFY to ids.spotifyId)
+            MusicSource.APPLE_MUSIC to ids.appleMusicId, MusicSource.SPOTIFY to ids.spotifyId,
+            MusicSource.BILIBILI to ids.bilibiliBvid)
         return (listOf(song.musicSource) + MusicSource.entries).distinct().mapNotNull { source ->
             values[source]?.takeIf { it.matches(Regex("[A-Za-z0-9_-]{1,128}")) && it != "0" }?.let { LyricsKey(source, it) }
         }
     }
     fun matches(documentIds: Map<String, List<String>>, key: LyricsKey): Boolean {
-        val field = when (key.source) { MusicSource.NETEASE -> "ncmMusicId"; MusicSource.QQ_MUSIC -> "qqMusicId"; MusicSource.APPLE_MUSIC -> "appleMusicId"; MusicSource.SPOTIFY -> "spotifyId"; MusicSource.NAVIDROME -> "navidromeId"; MusicSource.EMBY, MusicSource.LOCAL, MusicSource.SERVICE, MusicSource.KUGOU, MusicSource.QISHUI -> return false }
+        val field = when (key.source) { MusicSource.NETEASE -> "ncmMusicId"; MusicSource.QQ_MUSIC -> "qqMusicId"; MusicSource.APPLE_MUSIC -> "appleMusicId"; MusicSource.SPOTIFY -> "spotifyId"; MusicSource.NAVIDROME -> "navidromeId"; MusicSource.EMBY, MusicSource.LOCAL, MusicSource.SERVICE, MusicSource.KUGOU, MusicSource.QISHUI, MusicSource.BILIBILI -> return false }
         // Older files omit metadata. When present, the id must agree with the indexed path.
         return documentIds[field].let { it.isNullOrEmpty() || key.songId in it }
     }

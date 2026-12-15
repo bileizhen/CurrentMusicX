@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.search
 
+import io.github.currencortex.music.data.bilibili.biliCreatorRoute
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -41,6 +42,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     qqMusic: Boolean = false,
     kugouMusic: Boolean = false,
     qishuiMusic: Boolean = false,
+    bilibiliMusic: Boolean = false,
     onPlay: (Song) -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val platform by vm.platform.collectAsStateWithLifecycle()
@@ -76,7 +78,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
     var inputFocused by remember { mutableStateOf(false) }
     var target by remember { mutableStateOf<Rect?>(null) }
-    LaunchedEffect(roomName != null, ownerRevision, qqMusic, kugouMusic, qishuiMusic) {
+    LaunchedEffect(roomName != null, ownerRevision, qqMusic, kugouMusic, qishuiMusic, bilibiliMusic) {
         if (state.category !in categories) vm.select(categories.first())
         // The app's platform flag can update before the ViewModel has cleared the previous
         // owner's results. Wait for the matching owner revision before starting landing work.
@@ -84,6 +86,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             kugouMusic -> MusicPlatform.KUGOU
             qqMusic -> MusicPlatform.QQ_MUSIC
             qishuiMusic -> MusicPlatform.QISHUI
+            bilibiliMusic -> MusicPlatform.BILIBILI
             else -> MusicPlatform.NETEASE
         }
         if (roomName == null && expectedPlatform == platform) vm.loadLanding()
@@ -133,6 +136,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 translationY = (source.top - end.top) * (1f - p)
                             }
                         }.testTag("search_header_field"), onInput = vm::input, requester = requester,
+                        placeholder = if (bilibiliMusic) "搜索视频、UP 主或 BV 号" else "搜索歌曲、歌手或歌词",
                         onInputFocus = { inputFocused = it }, onCancel = ::back)
                 }
             }
@@ -165,7 +169,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             val count = when (category) {
                 SearchCategory.SONG -> "${page.total} 首歌曲"
                 SearchCategory.LYRIC -> "${page.total} 首歌词匹配歌曲"
-                SearchCategory.ARTIST -> "${page.total} 位${if (platform != MusicPlatform.NETEASE) "歌手" else "作者"}"
+                SearchCategory.ARTIST -> "${page.total} 位${category.labelFor(platform)}"
                 SearchCategory.ALBUM -> "${page.total} 张专辑"
                 SearchCategory.PLAYLIST -> "${page.total} 个歌单"
             }
@@ -182,7 +186,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             val entryId = entry.stableId
             val hasEntryId = entry.remoteId.isNotBlank() || entry.id > 0
             Row(Modifier.fillMaxWidth().clickable(enabled = hasEntryId, role = Role.Button) {
-                if (platform == MusicPlatform.KUGOU) navigate("kugou/${category.route}/$entryId")
+                if (platform == MusicPlatform.BILIBILI) navigate("bili/creator/$entryId")
+                else if (platform == MusicPlatform.KUGOU) navigate("kugou/${category.route}/$entryId")
                 else if (platform == MusicPlatform.QQ_MUSIC) navigate(qqRoute(category.route, entryId))
                 else if (platform == MusicPlatform.QISHUI) navigate(
                     "qishui/playlist/${java.net.URLEncoder.encode(entryId, Charsets.UTF_8.name())}")
@@ -193,7 +198,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Text(searchMatchText(entry.name, state.submitted, colors.primary), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(entry.subtitle.ifBlank { when (category) {
-                        SearchCategory.ARTIST -> if (platform != MusicPlatform.NETEASE) "歌手" else "艺人"
+                        SearchCategory.ARTIST -> category.labelFor(platform)
                         SearchCategory.PLAYLIST -> when (platform) {
                             MusicPlatform.KUGOU -> "酷狗歌单"
                             MusicPlatform.QQ_MUSIC -> "QQ 音乐歌单"
@@ -211,6 +216,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Column(Modifier.testTag("search_song_${song.id}")) {
                 SearchResultSongRow(song, state.submitted, playing.first == song.id && playing.second,
                     onPlay = { onPlay(song) },
+                    onCreator = if (bilibiliMusic) ({ navigate(song.biliCreatorRoute()) }) else null,
                     onNext = { from -> if (player.add(song, next = true)) onQueuedNext(song, from) },
                     onQueue = { player.add(song) },
                     lyric = page.matchedLyrics[song.id].takeIf { category == SearchCategory.LYRIC },

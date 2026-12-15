@@ -263,6 +263,8 @@ class MusicService : MediaSessionService() {
         if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) container.qqMusic.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) container.kugou.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.session()
+        else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
+            RequestSession("https://api.bilibili.com/", null, container.biliSession.revision.value)
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY) container.emby.session()
         else container.musicSession()
@@ -295,6 +297,7 @@ class MusicService : MediaSessionService() {
     }
     private fun recordRecentPlayback(song: Song) {
         when (song.musicSource) {
+            MusicSource.BILIBILI -> container.biliRecent.add(song, container.biliSession.profile?.mid?.toString().orEmpty())
             MusicSource.QQ_MUSIC -> container.qqRecent.add(song, container.qqMusic.state.value.uin)
             MusicSource.KUGOU -> container.kugouRecent.add(song,
                 container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty())
@@ -312,7 +315,8 @@ class MusicService : MediaSessionService() {
         listening.update(SystemClock.elapsedRealtime(), isPlaying)
         recentPlayback.onPlaybackUpdate(song, owner, isPlaying)
         if (isPlaying && !recorded && song != null && !song.video &&
-            (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.accepts(song)
+            (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) false
+            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.accepts(song)
             else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.accepts(song)
             else container.accountRepository.token != null ||
                 container.nativeNetease != null && container.neteaseSessions.state.value.loggedIn && !container.neteaseSessions.state.value.stale)) {

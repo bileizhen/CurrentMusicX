@@ -331,10 +331,11 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                     ProfileStatsBlock(stats,
                         likesLabel = if (privateOwnProfile) "喜欢" else "点赞",
                         likesValue = if (privateOwnProfile) platformLikedCount?.toString() ?: "—" else "${stats.likes}",
-                        onLikes = if (privateOwnProfile) ({ navigate(when (platform) {
+                        onLikes = if (privateOwnProfile && platform != MusicPlatform.BILIBILI) ({ navigate(when (platform) {
                             MusicPlatform.QQ_MUSIC -> "qq/likes"
                             MusicPlatform.KUGOU -> "kugou/likes"
                             MusicPlatform.QISHUI -> "qishui/likes"
+                            MusicPlatform.BILIBILI -> "bili/likes"
                             MusicPlatform.NETEASE -> "lib/likes"
                         }) }) else null,
                         onListening = if (privateOwnProfile) ({ navigate("user/listening") }) else null)

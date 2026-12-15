@@ -47,6 +47,12 @@ class QishuiRoamingSessionStore(private val store: StateFlow<io.github.currencor
     }
 }
 
+class BiliRoamingSessionStore(private val store: io.github.currencortex.music.core.alt.BiliSessionStore) : RoamingSessionStore {
+    override val ready = CompletableDeferred(Unit)
+    override val state = store.revision.map { snapshot }
+    override val snapshot get() = RoamingSessionState(store.loggedIn, false, store.revision.value, store.profile?.mid ?: 0L)
+}
+
 class RoamingShortcut(val key: String)
 
 data class RoamingState(val catalog: RoamingCatalog = RoamingCatalog.fallback, val catalogLoading: Boolean = false,

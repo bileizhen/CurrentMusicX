@@ -1,6 +1,8 @@
 package io.github.currencortex.music.core.media
 
 import android.net.Uri
+import io.github.currencortex.music.core.alt.BiliMediaApi
+import io.github.currencortex.music.core.alt.BiliPlayback
 import io.github.currencortex.music.core.download.DownloadedSongRecord
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
@@ -54,6 +56,28 @@ class AudioSourceResolverTest {
 
     private val session = RequestSession("https://music.example.test", "token-1")
     private val song = Song(id = 471385043L, name = "暧昧", artists = "薛之谦")
+
+    @Test fun bilibiliRetryAfterDisconnectUsesSameRequestWithoutForcedRefresh() = runBlocking {
+        var online = false
+        val api = BiliMediaApi { _, _, _ ->
+            if (!online) throw IOException("offline")
+            """{"code":0,"data":{"dash":{"audio":[{"baseUrl":"https://cdn.example/audio"}]}}}"""
+        }
+        val request = AudioRequest(song.id, AudioQuality.STANDARD, 7L, session, "bilibili",
+            song.copy(musicSource = MusicSource.BILIBILI))
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }, currentProvider = { "bilibili" }) { _, _, _ ->
+            val resolved = BiliPlayback.resolveAudio("BV", "2", "", api) { _, _ -> 206 }
+            AudioSource(requireNotNull(resolved.url), "standard", 44100, 2)
+        }
+        try {
+            resolver.resolve(request)
+            fail("Expected an offline error")
+        } catch (e: ApiException) {
+            assertEquals(ErrorKind.Network, e.kind)
+        }
+        online = true
+        assertEquals("https://cdn.example/audio", resolver.resolve(request).source.url)
+    }
 
     @Test
     fun `downloaded lossless song plays directly without network calls online and offline`() = runBlocking {

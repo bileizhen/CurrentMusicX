@@ -80,7 +80,7 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
     }
 }
 
-@Composable internal fun QishuiArtistHeader(state: ArtistUiState) {
+@Composable internal fun MusicArtistHeader(state: ArtistUiState, defaultTitle: String) {
     val artist = state.displayArtist
     val colors = COUITheme.colorScheme
     val avatarSize = 100.dp
@@ -97,17 +97,19 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
                 cornerRadius = avatarRadius, contentDescription = "音乐人头像")
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(artist?.name ?: "汽水音乐人", Modifier.testTag("artist_name"),
+            Text(artist?.name ?: defaultTitle, Modifier.testTag("artist_name"),
                 fontSize = 26.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold,
                 color = colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val count = artist?.songTotal?.takeIf { it > 0 }
             val subtitle = when {
+                count != null && defaultTitle == "UP 主" -> "$count 个投稿"
                 count != null -> "$count 首歌曲"
                 state.songs.isNotEmpty() && state.moreSongs -> "已加载 ${state.songs.size} 首"
                 state.songs.isNotEmpty() -> "${state.songs.size} 首歌曲"
                 else -> null
             }
             subtitle?.let { Text(it, fontSize = 13.sp, color = colors.labelSecondaryVariant) }
+            state.fans?.fans?.takeIf { it > 0 }?.let { Text("$it 粉丝", fontSize = 13.sp, color = colors.labelSecondaryVariant) }
         }
     }
 }

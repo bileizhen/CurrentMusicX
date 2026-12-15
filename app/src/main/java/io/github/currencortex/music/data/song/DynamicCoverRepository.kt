@@ -116,7 +116,7 @@ class DynamicCoverRepository(
                     MusicSource.KUGOU -> resolveWithFallback(song) { resolveKugou(song) }
                     MusicSource.APPLE_MUSIC, MusicSource.SPOTIFY, MusicSource.QISHUI, MusicSource.NAVIDROME,
                     MusicSource.LOCAL, MusicSource.EMBY -> resolveCrossPlatformFallback(song)
-                    MusicSource.SERVICE -> null
+                    MusicSource.SERVICE, MusicSource.BILIBILI -> null
                 }
             }
             val ttl = if (resolved != null) POSITIVE_TTL_MS else NEGATIVE_TTL_MS

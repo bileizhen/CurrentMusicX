@@ -8,6 +8,7 @@
     <string name="music_account_qq">QQ Music</string>
     <string name="music_account_kugou">KuGou</string>
     <string name="music_account_qishui">Qishui</string>
+    <string name="music_account_bilibili">Bilibili</string>
     <string name="music_account_cancel">Cancel</string>
     <string name="music_account_relogin">Sign in again</string>
     <string name="music_account_logout">Sign out</string>

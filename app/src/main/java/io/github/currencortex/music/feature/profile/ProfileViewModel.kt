@@ -134,6 +134,7 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
                     if (!container.qishui.state.value.hasAccountSession) throw ApiException(ErrorKind.Unauthorized)
                     container.qishui.likedSongs(fresh = fresh).size
                 }
+                MusicPlatform.BILIBILI -> throw ApiException(ErrorKind.NotFound)
             }
         }
         if (generation == platformLikesGeneration &&

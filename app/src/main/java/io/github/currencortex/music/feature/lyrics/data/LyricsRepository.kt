@@ -35,6 +35,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
     private val localLyrics: (suspend (Song) -> SavedLyrics?)? = null,
     private val matchedCache: MatchedLyricsCache? = null,
     private val now: () -> Long = System::currentTimeMillis) {
+    var directBili: (suspend (Song) -> LyricsDocument?)? = null
     private val lock = Mutex()
     private data class MemoryEntry(val result: LyricsResult, val savedAtMillis: Long, val expiresAtMillis: Long?)
     private val memory = linkedMapOf<Pair<List<Any?>, List<LyricsKey>>, MemoryEntry>()
@@ -47,6 +48,15 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             return@withLock LyricsResult(aligned.timingAlignment?.applyTo(aligned.document) ?: aligned.document,
                 origin = aligned.origin, sourceDocument = aligned.document, timingAlignment = aligned.timingAlignment,
                 channel = channel)
+        }
+        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+            val document = try { directBili?.invoke(song) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            return@withLock if (document?.lines?.isNotEmpty() == true) {
+                val origin = LyricsOrigin("哔哩哔哩字幕", "bilibili", song.externalIds.bilibiliBvid.orEmpty())
+                LyricsResult(document, origin = origin, sourceDocument = document)
+            } else LyricsResult(error = "暂无字幕")
         }
         // Local metadata belongs to this exact recording and works without an online reference.
         // Manual imports above remain authoritative. Read afresh so edited file tags are visible.
