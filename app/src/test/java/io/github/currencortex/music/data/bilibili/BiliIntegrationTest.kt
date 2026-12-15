@@ -1,6 +1,8 @@
 package io.github.currencortex.music.data.bilibili
 
 import io.github.currencortex.music.core.alt.loadBiliSubtitle
+import io.github.currencortex.music.core.alt.parseBiliTracks
+import io.github.currencortex.music.core.alt.selectBiliTrack
 import io.github.currencortex.music.data.roaming.roamingTracks
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
@@ -16,6 +18,78 @@ import java.io.File
 
 class BiliIntegrationTest {
     private fun track(id: Long) = Song(id, "歌$id", "UP$id", musicSource = MusicSource.BILIBILI)
+
+    @Test fun subtitleOptionsFollowVideoLanguagesAndNeverSubstituteAnotherTrack() {
+        val tracks = parseBiliTracks("""{"data":{"subtitle":{"subtitles":[
+            {"lan":"zh-CN","lan_doc":"中文","subtitle_url":"//example.org/zh"},
+            {"lan":"ai-en","lan_doc":"英语","subtitle_url":"https://example.org/en"},
+            {"lan":"ai-ja","subtitle_url":"//example.org/ja"},
+            {"lan":"ai-fr","subtitle_url":""},
+            {"lan":"ai-en","subtitle_url":"//example.org/en2"},
+            {"lan":"ai-es","subtitle_url":"//example.org/es"}
+        ]}}}""")
+        assertEquals(listOf("zh-cn", "ai-en", "ai-ja", "ai-es"), tracks.map { it.code })
+        assertEquals("英语", selectBiliTrack(tracks, "ai-en", true)?.label)
+        assertEquals("https://example.org/ja", selectBiliTrack(tracks, "ai-ja", false)?.url)
+        assertNull(selectBiliTrack(tracks, "ai-fr", false))
+        assertNull(selectBiliTrack(tracks, "ai-zh", true))
+        assertNull(selectBiliTrack(emptyList(), "", true))
+        assertEquals("zh-cn", selectBiliTrack(tracks, "", true)?.code)
+        assertEquals("ai-en", selectBiliTrack(tracks, "", false)?.code)
+    }
+
+    @Test fun languageChoiceSurvivesRestartAndDoesNotChangeOtherSongsOrOffset() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-preference").toFile()
+        try {
+            val store = SongLyricsStore(dir)
+            store.setOffset(track(1), 500)
+            store.selectBiliSubtitle(track(1), "ai-en")
+            val restored = SongLyricsStore(dir)
+            val choice = restored.settings(track(1))
+            assertEquals("ai-en", choice.biliSubtitle)
+            assertNull(restored.settings(track(2)).biliSubtitle)
+            assertEquals(500L, choice.offsetMs)
+            restored.selectBiliSubtitle(track(1), "")
+            assertTrue(restored.settings(track(1)).contentRevision > choice.contentRevision)
+            assertEquals("", restored.settings(track(1)).biliSubtitle)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun missingSubtitlesIgnorePreviouslyMatchedLyricsButKeepUserImports() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-override").toFile()
+        try {
+            val store = SongLyricsStore(dir)
+            val song = track(9)
+            val document = io.github.currencortex.music.feature.lyrics.parser.LrcParser.parse("[00:01.00]test")
+            store.saveMatched(song, SavedLyrics(document, LyricsOrigin("match", "qq_music")))
+            val forbidden = LyricsProvider { throw AssertionError("unexpected external lyrics") }
+            val repo = LyricsRepository(forbidden, forbidden, LyricsCache(dir), overrides = store)
+            repo.directBili = { null }
+            assertEquals("暂无字幕", repo.load(song).error)
+            store.saveImported(song, SavedLyrics(document, LyricsOrigin("file", "imported")))
+            assertEquals("test", repo.load(song).document.lines.single().text)
+            store.selectBiliSubtitle(song, "ai-en")
+            assertEquals("暂无字幕", repo.load(song).error)
+            assertNotNull(store.settings(song).importedOrigin)
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun offlineCacheSeparatesAutoAndExplicitLanguages() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-languages").toFile()
+        try {
+            val cache = BiliSubtitleCache(dir)
+            val languages = mapOf("ai-en" to "英语", "ai-zh" to "中文")
+            cache.rememberTracks("BV1", "1", languages)
+            cache.load("BV1", null, true, { "1" }) { "中文" }
+            cache.load("BV1", "1", true, { error("explicit") }, "ai-en") { "English" }
+            val offline = BiliSubtitleCache(dir)
+            assertEquals(languages, offline.tracks("BV1", "1"))
+            assertTrue(offline.tracks("BV1", "2").isEmpty())
+            assertEquals("English", offline.load("BV1", null, false, { error("offline") }, "ai-en") { error("offline") })
+            assertEquals("中文", offline.load("BV1", null, true, { error("offline") }) { error("offline") })
+            assertNull(offline.load("BV1", "1", true, { error("explicit") }, "ai-ja") { null })
+        } finally { dir.deleteRecursively() }
+    }
 
     @Test fun actionCountBoundaries() {
         assertNull(playerCountText(null, null))
