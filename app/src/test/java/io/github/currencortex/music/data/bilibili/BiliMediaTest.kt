@@ -85,6 +85,41 @@ class BiliMediaTest {
         assertFalse(biliLikeTarget(null, false))
     }
 
+    @Test fun splitDurlSkipsEverySegmentAndUsesCompleteHtml5Mirror() {
+        val probes = mutableListOf<String>()
+        val media = BiliMediaApi { _, params, _ ->
+            when (params["fnval"]) {
+                "16" -> """{"code":0,"data":{"dash":{"audio":[]}}}"""
+                "1" -> """{"code":0,"data":{"durl":[{"order":1,"url":"part1","backup_url":["mirror1"]},{"order":2,"url":"part2"}]}}"""
+                else -> """{"code":0,"data":{"durl":[{"url":"full","backup_url":["fullMirror"]}]}}"""
+            }
+        }
+        val audio = BiliPlayback.resolveAudio("BV", "2", "", media) { url, _ ->
+            probes.add(url)
+            if (url == "full") 403 else 206
+        }
+        assertEquals("fullMirror", audio.url)
+        assertEquals(listOf("full", "fullMirror"), probes)
+    }
+
+    @Test fun splitHdCanFallBackToCompleteLowQualityFile() {
+        val media = BiliMediaApi { _, params, _ ->
+            if (params["qn"] == "16" && params["platform"] == "html5")
+                """{"code":0,"data":{"durl":[{"url":"complete"}]}}"""
+            else """{"code":0,"data":{"durl":[{"url":"part1"},{"url":"part2"}]}}"""
+        }
+        assertEquals("complete", BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> 200 }.url)
+    }
+
+    @Test fun segmentedOnlyResponseNeverExposesPartialAudio() {
+        val media = BiliMediaApi { _, _, _ ->
+            """{"code":0,"data":{"durl":[{"url":"part1"},{"url":"part2"}]}}"""
+        }
+        assertKind(ErrorKind.Server) {
+            BiliPlayback.resolveAudio("BV", "2", "", media) { _, _ -> error("partial file probed") }
+        }
+    }
+
     @Test fun everyFallbackKeepsIdentityAndSignedEndpoint() {
         val calls = mutableListOf<String>()
         val media = BiliMediaApi { path, params, cookie ->

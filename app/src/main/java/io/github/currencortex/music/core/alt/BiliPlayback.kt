@@ -293,10 +293,14 @@ object BiliPlayback {
         else -> "MP4"
     }
 
+    // durl entries are sequential segments. Only backup_url within a segment is a mirror.
+    private fun JsonObject.singleFile(): JsonObject? =
+        (get("durl") as? JsonArray)?.singleOrNull() as? JsonObject
+
     /** html5 通道：返回 mp4（自带音轨），哔哩哔哩 对这条通道的签名在本机可用 */
     private fun html5Mp4(bvid: String, cid: String, cookie: String, qn: Int = 80): Pair<String, String>? = runCatching {
         val data = media.play(bvid, cid, cookie, "0", qn, "html5")
-        val url = data["durl"]?.jsonArray?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.content
+        val url = data.singleFile()?.get("url")?.jsonPrimitive?.content
             ?: return null
         val q = data["quality"]?.jsonPrimitive?.content?.toIntOrNull()
         url to qualityLabel(q)
@@ -317,15 +321,23 @@ object BiliPlayback {
                 failure = error
         }
         // Request each fallback only when the previous format has no readable URL.
-        for (format in listOf("16", "1", "0")) {
+        var segmented = false
+        for ((format, quality) in listOf("16" to 80, "1" to 80, "0" to 80, "0" to 16)) {
+            // A smaller HTML5 rendition may fit in one file even when the HD stream is split.
+            if (quality == 16 && !segmented) continue
             val data = try {
-                api.play(bvid, cid, cookie, format, platform = if (format == "0") "html5" else "pc")
+                api.play(bvid, cid, cookie, format, qn = quality, platform = if (format == "0") "html5" else "pc")
             } catch (error: ApiException) {
                 rememberFailure(error)
                 continue
             }
-            val tracks = if (format == "16") (data["dash"] as? JsonObject)?.get("audio") else data["durl"]
-            val candidates = (tracks as? JsonArray).orEmpty().filterIsInstance<JsonObject>().flatMap { track ->
+            val tracks = if (format == "16") {
+                ((data["dash"] as? JsonObject)?.get("audio") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            } else {
+                if (((data["durl"] as? JsonArray)?.size ?: 0) > 1) segmented = true
+                listOfNotNull(data.singleFile())
+            }
+            val candidates = tracks.flatMap { track ->
                 val primary = track["baseUrl"] ?: track["base_url"] ?: track["url"]
                 val backups = (track["backupUrl"] ?: track["backup_url"]) as? JsonArray
                 val urls = listOfNotNull((primary as? JsonPrimitive)?.contentOrNull) +
@@ -434,7 +446,7 @@ object BiliPlayback {
             }
         }
         runCatching {
-            val durl = media.play(bvid, cid, cookie, "1").get("durl")?.jsonArray?.firstOrNull()?.jsonObject
+            val durl = media.play(bvid, cid, cookie, "1").singleFile()
             durl?.get("url")?.jsonPrimitive?.content?.let { VideoSource(it, "MP4") }
         }.getOrNull()
     }.getOrNull()
@@ -522,8 +534,7 @@ object BiliPlayback {
         }
 
         fun fromMp4(data: kotlinx.serialization.json.JsonObject): Plan? {
-            val durl = data["durl"]?.jsonArray ?: return null
-            val url = durl.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.content ?: return null
+            val url = data.singleFile()?.get("url")?.jsonPrimitive?.content ?: return null
             if (!url.contains(".mp4")) return null
             val q = data["quality"]?.jsonPrimitive?.content?.toIntOrNull()
             val label = when (q) { 6, 16 -> "360P"; 32 -> "480P"; 64, 74 -> "720P"; 80 -> "1080P"; else -> "MP4" }
