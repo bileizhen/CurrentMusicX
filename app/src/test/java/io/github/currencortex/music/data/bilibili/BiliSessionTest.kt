@@ -7,6 +7,8 @@ import io.github.currencortex.music.core.alt.BiliSessionStore
 import io.github.currencortex.music.core.security.TokenStore
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.core.storage.isLyrics
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -20,6 +22,28 @@ class BiliSessionTest {
     private val store = BiliSessionStore(storage)
     private val account = BiliAuth.Profile("A", "", 2, 1)
     private val cookies = mapOf("test" to "first")
+
+    @Test fun httpAudioUsesProbeHeadersWithoutAccountCookies() {
+        assertTrue(store.login(0, cookies, account))
+        val http = store.mediaHeaders("http://cdn.bilivideo.com/audio".toHttpUrl())
+        assertEquals("https://www.bilibili.com/", http["Referer"])
+        assertTrue(http["User-Agent"].orEmpty().isNotBlank())
+        assertFalse(http.containsKey("Cookie"))
+        val https = store.mediaHeaders("https://cdn.bilivideo.com/audio".toHttpUrl())
+        assertEquals("test=first", https["Cookie"])
+        assertEquals(http, https - "Cookie")
+        assertEquals(http, store.mediaHeaders("https://cdn.akamaized.net/audio".toHttpUrl()))
+        assertTrue(store.mediaHeaders("https://cdn.bilivideo.com.example.org/audio".toHttpUrl()).isEmpty())
+    }
+
+    @Test fun lyricsCleanupIncludesExistingBiliDirectoriesAndNamespaces() {
+        for (name in listOf("lyrics", "lyrics.alpha", "lyrics-bilibili", "lyrics-bilibili.alpha")) {
+            assertTrue(name, isLyrics(name))
+        }
+        for (name in listOf("lyrics-bilibili-other", "lyrics-old", "audio.alpha", "image_cache")) {
+            assertFalse(name, isLyrics(name))
+        }
+    }
 
     @Test fun logoutInvalidatesPendingLoginAndRefresh() {
         assertTrue(store.login(0, cookies, account))

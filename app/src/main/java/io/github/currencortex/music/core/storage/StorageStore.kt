@@ -9,6 +9,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** Both lyric stores support the default directory and a dot-separated storage namespace. */
+internal fun isLyrics(name: String) = name == "lyrics" || name.startsWith("lyrics.") ||
+    name == "lyrics-bilibili" || name.startsWith("lyrics-bilibili.")
+
 /** The clearable parts of the data cache, matching the rows on the storage page. */
 enum class DataCacheCategory(val label: String) {
     IMAGES("封面缓存"),
@@ -120,9 +124,6 @@ class StorageStore(private val context: Context, private val audioCache: AudioCa
             it.name !in setOf("song-downloads", "mv-downloads", "updates") }
 
     private fun isImages(name: String) = name == "image_cache"
-
-    /** LyricsCache writes one directory per storage namespace: `lyrics` or `lyrics.<ns>`. */
-    private fun isLyrics(name: String) = name == "lyrics" || name.startsWith("lyrics.")
 
     private fun otherCacheEntries(): List<File> = cacheEntries()
         .filterNot { isImages(it.name) || isLyrics(it.name) || it.name == "song-shares" || isManagedOtherCache(it.name) }

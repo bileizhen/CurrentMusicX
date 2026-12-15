@@ -95,15 +95,22 @@ object BiliPlayback {
 
     data class Danmaku(val timeMs: Long, val mode: Int, val fontScale: Float, val color: Int, val text: String)
 
+    internal fun mediaHeaders(host: String, https: Boolean, cookie: () -> String): Map<String, String> {
+        val bilibiliHost = host == "bilibili.com" || host.endsWith(".bilibili.com") ||
+            host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.cn") || host.endsWith(".hdslb.com")
+        val mediaCdn = host.endsWith(".akamaized.net") || host.endsWith(".akamaihd.net")
+        if (!bilibiliHost && !mediaCdn) return emptyMap()
+        return buildMap {
+            put("User-Agent", UA)
+            put("Referer", "https://www.bilibili.com/")
+            if (https && bilibiliHost) cookie().takeIf(String::isNotBlank)?.let { put("Cookie", it) }
+        }
+    }
+
     private fun open(url: String, cookie: String = ""): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Referer", "https://www.bilibili.com/")
-            val host = runCatching { URL(url).host.lowercase() }.getOrDefault("")
-            val trusted = host == "bilibili.com" || host.endsWith(".bilibili.com") ||
-                host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.cn") || host.endsWith(".hdslb.com")
-            if (url.startsWith("https://", ignoreCase = true) && trusted && cookie.isNotBlank())
-                setRequestProperty("Cookie", cookie)
+            mediaHeaders(this.url.host.lowercase(), this.url.protocol.equals("https", ignoreCase = true)) { cookie }
+                .forEach { (name, value) -> setRequestProperty(name, value) }
             connectTimeout = 12000; readTimeout = 15000
         }
 

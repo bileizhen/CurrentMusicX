@@ -249,18 +249,8 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
         return if (loggedIn) "account:${profile?.mid}:$digest" else "guest"
     }
 
-    fun mediaHeaders(url: okhttp3.HttpUrl): Map<String, String> {
-        val host = url.host.lowercase()
-        val bilibiliHost = url.isHttps && (host == "bilibili.com" || host.endsWith(".bilibili.com") ||
-            host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.cn") || host.endsWith(".hdslb.com"))
-        val mediaCdn = url.isHttps && (host.endsWith(".akamaized.net") || host.endsWith(".akamaihd.net"))
-        if (!bilibiliHost && !mediaCdn) return emptyMap()
-        return buildMap {
-            put("Referer", "https://www.bilibili.com/")
-            put("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36")
-            if (bilibiliHost) cookieHeader().takeIf(String::isNotBlank)?.let { put("Cookie", it) }
-        }
-    }
+    fun mediaHeaders(url: okhttp3.HttpUrl): Map<String, String> =
+        BiliPlayback.mediaHeaders(url.host, url.isHttps, ::cookieHeader)
 
     @Synchronized fun clear() {
         tokenStore.clear()
