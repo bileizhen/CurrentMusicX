@@ -41,7 +41,7 @@ jobs:
         with:
           script: |
             await require('./.github/scripts/release-draft.cjs').prepare({github, context, core});
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@v7
         with:
           name: release-notes
           path: release-draft.txt
