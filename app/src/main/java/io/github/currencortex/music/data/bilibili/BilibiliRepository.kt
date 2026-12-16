@@ -55,6 +55,44 @@ data class BiliFolderSelection(val aid: Long, val folders: List<BiliFolder>)
 // Only an explicitly filled heart can request removal. A late refresh must not invert a tap.
 internal fun biliLikeTarget(displayed: Boolean?, desired: Boolean? = null) = desired ?: (displayed != true)
 
+internal fun parseBiliFolders(data: JsonObject, requireFavState: Boolean): List<BiliFolder> =
+    (data["list"] as? JsonArray).orEmpty().map { entry ->
+        val row = entry.jsonObject
+        val selected = row["fav_state"]?.jsonPrimitive?.intOrNull
+        if (requireFavState && selected == null) throw ApiException(ErrorKind.Parse, userMessage = "无法确认收藏状态，请刷新")
+        val rawCover = row["cover"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        val cover = when {
+            rawCover.startsWith("//") -> "https:$rawCover"
+            rawCover.startsWith("http://") -> rawCover.replaceFirst("http://", "https://")
+            else -> rawCover
+        }
+        BiliFolder(
+            id = row.getValue("id").jsonPrimitive.long,
+            name = row.getValue("title").jsonPrimitive.content,
+            count = row["media_count"]?.jsonPrimitive?.intOrNull ?: 0,
+            selected = selected == 1,
+            cover = cover,
+        )
+    }
+
+internal fun biliFolderDealParams(
+    aid: Long,
+    original: List<BiliFolder>,
+    selected: Set<Long>,
+    csrf: String,
+): Map<String, String>? {
+    val previous = original.filter { it.selected }.map { it.id }.toSet()
+    if (previous == selected) return null
+    return linkedMapOf(
+        "rid" to aid.toString(),
+        "type" to "2",
+        "add_media_ids" to (selected - previous).joinToString(","),
+        "del_media_ids" to (previous - selected).joinToString(","),
+        "platform" to "web",
+        "csrf" to csrf,
+    )
+}
+
 internal suspend fun guardedBiliCommentWrite(
     revision: Long, currentRevision: () -> Long, lookupAid: () -> String, post: (String) -> Boolean,
 ): Boolean {
@@ -185,6 +223,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             .header("User-Agent", USER_AGENT)
         if (cookie.isNotBlank()) request.header("Cookie", cookie)
         if (form != null) {
+            request.header("Origin", "https://www.bilibili.com")
             val body = okhttp3.FormBody.Builder()
             form.forEach { (key, value) -> body.add(key, value) }
             request.post(body.build())
@@ -194,7 +233,16 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             val root = Json.parseToJsonElement(response.body?.string() ?: throw ApiException(ErrorKind.Parse)).jsonObject
             val code = root["code"]?.jsonPrimitive?.intOrNull
             if (code == -101 || code == -111) throw ApiException(ErrorKind.Unauthorized, userMessage = "请重新登录哔哩哔哩")
-            if (code != 0) throw ApiException(ErrorKind.Server, code ?: 0, "哔哩哔哩请求失败，请稍后重试")
+            if (code != 0) {
+                val message = when (code) {
+                    11203 -> "收藏夹已满，无法继续添加"
+                    10003 -> "该视频不存在或已被删除"
+                    -403 -> "没有权限操作该收藏夹"
+                    else -> root["message"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+                        ?: "哔哩哔哩请求失败，请稍后重试"
+                }
+                throw ApiException(ErrorKind.Server, code ?: 0, message)
+            }
             root["data"] as? JsonObject ?: JsonObject(emptyMap())
         }
     }
@@ -288,12 +336,13 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             val csrf = session.cookies["bili_jct"].orEmpty()
             requireRevision(revision)
             val bvid = requireBvid(song)
-            val before = videoStates.value[song.id]?.takeIf { it.revision == revision } ?: BiliVideoState(revision)
+            val before = videoStates.value[song.id]?.takeIf { session.isSameAuthSession(it.revision) }
+                ?: BiliVideoState(revision)
             val target = biliLikeTarget(before.liked, desiredLiked)
             requireRevision(revision)
             if (!BiliAuth.setLiked(cookie, bvid, target, csrf))
                 throw ApiException(ErrorKind.Server, userMessage = "视频点赞操作失败，请重试")
-            publish(song, before.copy(liked = target))
+            publish(song, before.copy(revision = revision, liked = target))
             target
         }
     }
@@ -303,18 +352,15 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val cookie = session.cookieHeader()
         val mid = session.profile?.mid ?: throw ApiException(ErrorKind.Unauthorized)
         requireRevision(revision)
-        val aid = if (song == null) 0L else BiliPlayback.videoInfo(requireBvid(song), cookie)?.aid?.toLongOrNull()
-            ?: throw ApiException(ErrorKind.NotFound)
+        val aid = if (song == null) 0L else {
+            val bvid = requireBvid(song)
+            BiliPlayback.videoInfo(bvid, cookie)?.aid?.toLongOrNull()
+                ?: runCatching { api("/x/web-interface/view?bvid=$bvid", cookie)["aid"]?.jsonPrimitive?.longOrNull }.getOrNull()
+                ?: throw ApiException(ErrorKind.NotFound, userMessage = "无法获取视频信息，请重试")
+        }
         val query = if (aid > 0) "&rid=$aid&type=2" else ""
         val data = api("/x/v3/fav/folder/created/list-all?up_mid=$mid$query", cookie)
-        val rows = (data["list"] as? JsonArray).orEmpty().map { entry ->
-            val row = entry.jsonObject
-            val selected = row["fav_state"]?.jsonPrimitive?.intOrNull
-            if (song != null && selected == null) throw ApiException(ErrorKind.Parse, userMessage = "无法确认收藏状态，请刷新")
-            BiliFolder(row.getValue("id").jsonPrimitive.long, row.getValue("title").jsonPrimitive.content,
-                row["media_count"]?.jsonPrimitive?.intOrNull ?: 0, selected == 1,
-                secureUrl(row["cover"]?.jsonPrimitive?.contentOrNull.orEmpty()))
-        }
+        val rows = parseBiliFolders(data, requireFavState = song != null)
         requireRevision(revision)
         BiliFolderSelection(aid, rows)
     }
@@ -379,13 +425,12 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 val cookie = session.cookieHeader()
                 val csrf = session.cookies["bili_jct"].orEmpty()
                 requireRevision(revision)
-                val previous = original.folders.filter { it.selected }.map { it.id }.toSet()
-                if (previous == selected) return@withLock
-                api("/x/v3/fav/resource/deal", cookie, mapOf("rid" to original.aid.toString(), "type" to "2",
-                    "add_media_ids" to (selected - previous).joinToString(","),
-                    "del_media_ids" to (previous - selected).joinToString(","), "csrf" to csrf))
-                val before = videoStates.value[song.id]?.takeIf { it.revision == revision } ?: BiliVideoState(revision)
-                publish(song, before.copy(favorite = selected.isNotEmpty()))
+                val params = biliFolderDealParams(original.aid, original.folders, selected, csrf)
+                    ?: return@withLock
+                api("/x/v3/fav/resource/deal", cookie, params)
+                val before = videoStates.value[song.id]?.takeIf { session.isSameAuthSession(it.revision) }
+                    ?: BiliVideoState(revision)
+                publish(song, before.copy(revision = revision, favorite = selected.isNotEmpty()))
                 libraryRevision.update { it + 1 }
             }
         }
@@ -715,7 +760,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
     }
 
     private fun requireRevision(expected: Long) {
-        if (expected != session.revision.value) throw ApiException(ErrorKind.Unauthorized,
+        if (!session.isSameAuthSession(expected)) throw ApiException(ErrorKind.Unauthorized,
             userMessage = "哔哩哔哩账号已切换，请刷新后重试")
     }
 

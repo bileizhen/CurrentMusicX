@@ -359,4 +359,40 @@ class BiliMediaTest {
         assertTrue(guardedBiliCommentWrite(1, { 1 }, { "aid" }) { sent.add(it) })
         assertEquals(listOf("aid"), sent)
     }
+
+    @Test fun favoriteFolderParsingAndDealParamsHandleAddRemoveAndNoOp() {
+        val data = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"list":[
+                {"id":101,"title":"默认收藏夹","media_count":12,"fav_state":1,"cover":"http://i0.hdslb.com/a.jpg"},
+                {"id":202,"title":"音乐精选","media_count":5,"fav_state":0,"cover":"//i0.hdslb.com/b.jpg"}
+            ]}""",
+        ) as kotlinx.serialization.json.JsonObject
+        val folders = parseBiliFolders(data, requireFavState = true)
+        assertEquals(2, folders.size)
+        assertTrue(folders[0].selected)
+        assertEquals("https://i0.hdslb.com/a.jpg", folders[0].cover)
+        assertFalse(folders[1].selected)
+        assertEquals("https://i0.hdslb.com/b.jpg", folders[1].cover)
+
+        assertNull(biliFolderDealParams(999L, folders, setOf(101L), "csrf-token"))
+
+        val addAndRemove = biliFolderDealParams(999L, folders, setOf(202L), "csrf-token")
+        assertNotNull(addAndRemove)
+        assertEquals("999", addAndRemove!!["rid"])
+        assertEquals("2", addAndRemove["type"])
+        assertEquals("202", addAndRemove["add_media_ids"])
+        assertEquals("101", addAndRemove["del_media_ids"])
+        assertEquals("web", addAndRemove["platform"])
+        assertEquals("csrf-token", addAndRemove["csrf"])
+
+        val multiSelect = biliFolderDealParams(999L, folders, setOf(101L, 202L), "csrf-token")
+        assertEquals("202", multiSelect!!["add_media_ids"])
+        assertEquals("", multiSelect["del_media_ids"])
+
+        val missingState = kotlinx.serialization.json.Json.parseToJsonElement(
+            """{"list":[{"id":101,"title":"默认收藏夹","media_count":12}]}""",
+        ) as kotlinx.serialization.json.JsonObject
+        assertKind(ErrorKind.Parse) { parseBiliFolders(missingState, requireFavState = true) }
+        assertEquals(1, parseBiliFolders(missingState, requireFavState = false).size)
+    }
 }

@@ -65,7 +65,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
     if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
         val states by vm.container.bilibili.states.collectAsStateWithLifecycle()
         val revision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
-        val state = states[song.id]?.takeIf { it.revision == revision }
+        val state = states[song.id]?.takeIf { vm.container.biliSession.isSameAuthSession(it.revision) }
         LaunchedEffect(song.id, revision) {
             io.github.currencortex.music.core.network.appResult { vm.container.bilibili.refreshVideo(song, revision) }
         }
@@ -73,7 +73,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
             GlassMenuItem("song_like_${song.id}", if (state?.liked == true) "取消点赞" else "点赞",
                 onClick = { if (vm.container.biliSession.loggedIn) vm.togglePrimaryLike(song) else navigate("bili/account") }),
             GlassMenuItem("bili_creator_${song.id}", "查看 UP 主", onClick = { navigate(song.biliCreatorRoute()) }),
-            GlassMenuItem("song_playlist_${song.id}", if (state?.favorite == true) "管理收藏夹" else "收藏到…",
+            GlassMenuItem("song_playlist_${song.id}", if (state?.favorite == true) "管理收藏夹" else "收藏到收藏夹",
                 onClick = { vm.choosePlaylist(song) }),
         )
     }

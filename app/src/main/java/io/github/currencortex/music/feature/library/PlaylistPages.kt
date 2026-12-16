@@ -286,7 +286,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val qishuiAccount by vm.container.qishui.state.collectAsStateWithLifecycle()
     val biliStates by vm.container.bilibili.states.collectAsStateWithLifecycle()
     val biliRevision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
-    fun biliLiked(song: Song) = biliStates[song.id]?.takeIf { it.revision == biliRevision }?.liked == true
+    fun biliLiked(song: Song) = biliStates[song.id]?.takeIf { vm.container.biliSession.isSameAuthSession(it.revision) }?.liked == true
     val qishuiFavorites = vm.route == "qishui/likes"
     if (qishuiFavorites) {
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
@@ -414,7 +414,9 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in neteaseLikes
                 else -> statuses[song.id]?.liked == true
             } },
-            onSave = if (localMusic != null) null else { song -> library.togglePrimaryLike(song, undoable = true) }, saveEnabled = !likeBusy,
+            onSave = if (localMusic != null) null else { song -> library.togglePrimaryLike(song, undoable = true) },
+            onSaveLongClick = if (localMusic != null) null else { song -> if (song.emby == null) library.choosePlaylist(song) },
+            saveEnabled = !likeBusy,
             onClose = { scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = false) } } })
         return
     }

@@ -3,6 +3,7 @@ package io.github.currencortex.music.feature.player
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -37,13 +38,16 @@ import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
         if (bili) {
             val revision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
             val states by vm.container.bilibili.states.collectAsStateWithLifecycle()
-            val video = states[queue.current?.id]?.takeIf { it.revision == revision }
+            val video = remember(states, queue.current?.id, revision) {
+                states[queue.current?.id]?.takeIf { vm.container.biliSession.isSameAuthSession(it.revision) }
+            }
             val selected = video?.liked == true
-            PlayerIconButton(PlayerIcon.LIKE, if (selected) "取消点赞" else "点赞",
+            val favSuffix = if (video?.favorite == true) "，已收藏" else ""
+            PlayerIconButton(PlayerIcon.LIKE, (if (selected) "取消点赞" else "点赞") + favSuffix,
                 { if (vm.container.biliSession.loggedIn) vm.togglePrimaryLike() else onBiliLogin() },
                 Modifier.testTag("player_like"), selected = selected, count = current?.likeCount,
                 countLabel = current?.likeCountLabel, showCount = true, enabled = !actions.liking,
-                onLongClick = onLike, onLongClickLabel = "收藏到歌单")
+                onLongClick = onLike, onLongClickLabel = "选择收藏夹")
         } else PlayerIconButton(PlayerIcon.LIKE, if (liked) "取消喜欢" else "喜欢", vm::togglePrimaryLike,
             Modifier.testTag("player_like"), selected = liked, count = current?.likeCount,
             countLabel = current?.likeCountLabel,

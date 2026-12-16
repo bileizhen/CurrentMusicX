@@ -53,7 +53,8 @@ import io.github.suqi8.coui.kmp.basic.TextField
 
 @Composable internal fun PlaylistRecordShelf(songs: List<Song>, canPlay: Boolean,
     onPlay: (Int) -> Unit, onClose: () -> Unit,
-    isSaved: (Song) -> Boolean = { false }, onSave: ((Song) -> Unit)? = null, saveEnabled: Boolean = true,
+    isSaved: (Song) -> Boolean = { false }, onSave: ((Song) -> Unit)? = null,
+    onSaveLongClick: ((Song) -> Unit)? = null, saveEnabled: Boolean = true,
     onPreview: (Song?) -> Unit = {},
     previewMode: RecordShelfPreviewMode = RecordShelfPreviewMode.ONCE,
     onPreviewModeChange: (RecordShelfPreviewMode) -> Unit = {},
@@ -208,7 +209,9 @@ import io.github.suqi8.coui.kmp.basic.TextField
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
             ShelfCircle(glassBackdrop, if (selected?.let(isSaved) == true) "取消喜欢" else "喜欢当前歌曲", "record_shelf_save", {
                 selected?.let { onSave?.invoke(it) }
-            }, enabled = selected != null && !selected.video && onSave != null && saveEnabled && !replacingResults, size = footerSize) {
+            }, enabled = selected != null && !selected.video && onSave != null && saveEnabled && !replacingResults, size = footerSize,
+                onLongClick = onSaveLongClick?.let { longClick -> { selected?.let(longClick) } },
+                onLongClickLabel = if (selected?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) "选择收藏夹" else "收藏到歌单") {
                 Icon(if (selected?.let(isSaved) == true) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     null, Modifier.size(24.dp), tint = Color(0xFFFF4D6D))
             }
@@ -255,8 +258,10 @@ import io.github.suqi8.coui.kmp.basic.TextField
 }
 
 @Composable private fun ShelfCircle(backdrop: Backdrop?, label: String, tag: String, onClick: () -> Unit,
-    enabled: Boolean = true, size: androidx.compose.ui.unit.Dp = 48.dp, content: @Composable () -> Unit) {
-    UpdateGlassButton(backdrop, tag, label, onClick, enabled = enabled, buttonSize = size, content = content)
+    enabled: Boolean = true, size: androidx.compose.ui.unit.Dp = 48.dp,
+    onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, content: @Composable () -> Unit) {
+    UpdateGlassButton(backdrop, tag, label, onClick, enabled = enabled, buttonSize = size,
+        onLongClick = onLongClick, onLongClickLabel = onLongClickLabel, content = content)
 }
 
 /** The four control silhouettes follow the reference, with native actions behind each one. */

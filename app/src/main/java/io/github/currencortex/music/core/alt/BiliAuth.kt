@@ -721,7 +721,10 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
     val revision: kotlinx.coroutines.flow.StateFlow<Long> = mutableRevision
     // Tracks the revision of the last credential transition (login/clear) so metadata-only
     // updates (refreshProfile/markExpired) do not invalidate an in-flight re-login flow.
-    private var lastAuthRevision: Long = 0L
+    @Volatile private var lastAuthRevision: Long = 0L
+    internal val authRevision: Long get() = lastAuthRevision
+    internal fun isSameAuthSession(expectedRevision: Long): Boolean =
+        expectedRevision in lastAuthRevision..revision.value
 
     val cookies get() = session.cookies
     val profile get() = session.profile

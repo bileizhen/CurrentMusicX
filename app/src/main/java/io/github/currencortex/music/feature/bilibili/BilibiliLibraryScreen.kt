@@ -12,6 +12,7 @@ import io.github.currencortex.music.feature.library.PlaylistIndexBody
 import kotlinx.coroutines.async
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.core.network.appResult
@@ -24,6 +25,7 @@ import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 
 @Composable
@@ -119,16 +121,18 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
     val account = vm.container.biliSession
     val repository = vm.container.bilibili
     val revision by account.revision.collectAsStateWithLifecycle()
+    val authRevision = remember(revision) { account.authRevision }
     val dismiss = { vm.selectedSong.value = null }
+    val ownerAuth = remember(song.id) { authRevision }
     val owner = remember(song.id) { revision }
-    if (owner != revision) {
-        LaunchedEffect(revision) { dismiss() }
+    if (ownerAuth != authRevision) {
+        LaunchedEffect(authRevision) { dismiss() }
         return
     }
     if (!account.loggedIn) {
-        MusicDialog("收藏到歌单", dismiss) {
-            Text("登录哔哩哔哩后收藏")
-            MusicDialogButton("扫码登录", { dismiss(); navigate("bili/account") })
+        MusicDialog("收藏到收藏夹", dismiss) {
+            Text("登录哔哩哔哩后即可选择收藏夹")
+            MusicDialogButton("登录哔哩哔哩", { dismiss(); navigate("bili/account") })
         }
         return
     }
@@ -149,57 +153,88 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
             }
         }
     }
-    MusicDialog("收藏到歌单", { if (!busy) dismiss() }) {
+    MusicDialog("收藏到收藏夹", { if (!busy) dismiss() }) {
         val snapshot = original
-        error?.let { Text(it) }
+        error?.let { Text(it, color = COUITheme.colorScheme.error, fontSize = 13.sp) }
         if (snapshot == null) {
-            if (error == null) Text("正在读取歌单…") else MusicDialogButton("重试", { retry++ })
+            if (error == null) Text("正在读取收藏夹…") else MusicDialogButton("重试", { retry++ })
             return@MusicDialog
         }
-        LazyColumn(Modifier.heightIn(max = 360.dp)) {
-            items(snapshot.folders, key = { it.id }) { folder ->
-                val checked = folder.id in selected
-                MusicDialogChoiceRow(folder.name, checked, {
-                    selected = if (checked) selected - folder.id else selected + folder.id
-                }, Modifier.testTag("collect_playlist_bilibili_${folder.id}"),
-                    summary = "哔哩哔哩 · ${folder.count} 首", enabled = !busy)
+        if (snapshot.folders.isEmpty() && newFolder == null) {
+            Text(
+                "暂无收藏夹，点击下方新建收藏夹",
+                fontSize = 13.sp,
+                color = COUITheme.colorScheme.labelSecondaryVariant,
+            )
+        } else {
+            LazyColumn(Modifier.heightIn(max = 360.dp)) {
+                items(snapshot.folders, key = { it.id }) { folder ->
+                    val checked = folder.id in selected
+                    MusicDialogChoiceRow(
+                        folder.name,
+                        checked,
+                        {
+                            selected = if (checked) selected - folder.id else selected + folder.id
+                        },
+                        Modifier.testTag("collect_playlist_bilibili_${folder.id}"),
+                        summary = "${folder.count} 个视频",
+                        enabled = !busy,
+                    )
+                }
             }
         }
         val name = newFolder
         if (name == null) {
-            MusicTextAction("新建歌单", { newFolder = "" }, enabled = !busy)
+            val selectionHint = when {
+                selected.isNotEmpty() -> "已选 ${selected.size} 个收藏夹"
+                snapshot.folders.any { it.selected } -> "未选择收藏夹，点击「完成」将取消收藏"
+                else -> "请选择要收藏到的收藏夹（支持多选）"
+            }
+            Text(selectionHint, fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+            MusicTextAction("新建收藏夹", { newFolder = "" }, Modifier.testTag("bili_favorite_new_folder"), enabled = !busy)
         } else {
             TextField(name, { newFolder = it.take(20) }, label = "私密收藏夹名称", singleLine = true, modifier = Modifier.fillMaxWidth())
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            MusicDialogButton("取消", { if (name != null) newFolder = null else dismiss() }, enabled = !busy)
-            MusicDialogButton(if (name == null) "完成" else "创建", {
-                busy = true
-                error = null
-                scope.launch {
-                    try {
-                        if (name != null) {
-                            when (val result = appResult { repository.createFolder(name, owner) }) {
-                                is AppResult.Failure -> error = result.message
-                                is AppResult.Success -> {
-                                    val folder = BiliFolder(result.value, name.trim(), 0, false)
-                                    original = snapshot.copy(folders = listOf(folder) + snapshot.folders)
-                                    selected = selected + folder.id
-                                    newFolder = null
+        val hasChanges = snapshot.folders.any { it.selected != (it.id in selected) }
+        MusicDialogActions {
+            MusicDialogButton(
+                "取消",
+                { if (name != null) newFolder = null else dismiss() },
+                Modifier.weight(1f).testTag("bili_favorite_cancel"),
+                enabled = !busy,
+            )
+            MusicDialogButton(
+                if (name == null) "完成" else "创建",
+                {
+                    busy = true
+                    error = null
+                    scope.launch {
+                        try {
+                            if (name != null) {
+                                when (val result = appResult { repository.createFolder(name, owner) }) {
+                                    is AppResult.Failure -> error = result.message
+                                    is AppResult.Success -> {
+                                        val folder = BiliFolder(result.value, name.trim(), 0, false)
+                                        original = snapshot.copy(folders = listOf(folder) + snapshot.folders)
+                                        selected = selected + folder.id
+                                        newFolder = null
+                                    }
+                                }
+                            } else {
+                                when (val result = appResult { repository.saveFolders(song, snapshot, selected, owner) }) {
+                                    is AppResult.Failure -> error = result.message
+                                    is AppResult.Success -> {
+                                        vm.message.value = if (selected.isEmpty()) "已取消收藏" else "已收藏到所选收藏夹"
+                                        dismiss()
+                                    }
                                 }
                             }
-                        } else {
-                            when (val result = appResult { repository.saveFolders(song, snapshot, selected, owner) }) {
-                                is AppResult.Failure -> error = result.message
-                                is AppResult.Success -> {
-                                    vm.message.value = if (selected.isEmpty()) "已取消收藏" else "已更新收藏夹"
-                                    dismiss()
-                                }
-                            }
-                        }
-                    } finally { busy = false }
-                }
-            }, enabled = !busy && (name?.isNotBlank() ?: snapshot.folders.any { it.selected != (it.id in selected) }))
+                        } finally { busy = false }
+                    }
+                },
+                Modifier.weight(1f).testTag("bili_favorite_confirm"),
+                enabled = !busy && (name?.isNotBlank() ?: hasChanges),
+            )
         }
     }
 }
