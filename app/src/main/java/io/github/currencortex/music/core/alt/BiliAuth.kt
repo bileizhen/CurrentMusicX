@@ -719,6 +719,9 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
     @Volatile private var session = readSession()
     private val mutableRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val revision: kotlinx.coroutines.flow.StateFlow<Long> = mutableRevision
+    // Tracks the revision of the last credential transition (login/clear) so metadata-only
+    // updates (refreshProfile/markExpired) do not invalidate an in-flight re-login flow.
+    private var lastAuthRevision: Long = 0L
 
     val cookies get() = session.cookies
     val profile get() = session.profile
@@ -727,21 +730,21 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
     fun cookieHeader(): String = BiliAuth.cookieHeader(cookies)
 
     @Synchronized internal fun login(expectedRevision: Long, cookies: Map<String, String>, profile: BiliAuth.Profile): Boolean {
-        if (revision.value != expectedRevision || cookies.isEmpty() || profile.mid <= 0) return false
-        updateSession(Session(cookies.toMap(), profile, expired = false))
+        if (expectedRevision !in lastAuthRevision..revision.value || cookies.isEmpty() || profile.mid <= 0) return false
+        updateSession(Session(cookies.toMap(), profile, expired = false), authTransition = true)
         return true
     }
 
     @Synchronized internal fun refreshProfile(expectedRevision: Long, profile: BiliAuth.Profile): Boolean {
-        if (revision.value != expectedRevision || !loggedIn || session.profile?.mid != profile.mid) return false
-        updateSession(session.copy(profile = profile, expired = false))
+        if (expectedRevision !in lastAuthRevision..revision.value || !loggedIn || session.profile?.mid != profile.mid) return false
+        updateSession(session.copy(profile = profile, expired = false), authTransition = false)
         return true
     }
 
     @Synchronized internal fun markExpired(expectedRevision: Long): Boolean {
         if (revision.value != expectedRevision || !loggedIn) return false
         if (session.expired) return true
-        updateSession(session.copy(expired = true))
+        updateSession(session.copy(expired = true), authTransition = false)
         return true
     }
 
@@ -759,10 +762,12 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
     @Synchronized fun clear() {
         tokenStore.clear()
         session = Session()
-        mutableRevision.value++
+        val next = mutableRevision.value + 1
+        lastAuthRevision = next
+        mutableRevision.value = next
     }
 
-    @Synchronized private fun updateSession(value: Session) {
+    @Synchronized private fun updateSession(value: Session, authTransition: Boolean) {
         val payload = org.json.JSONObject().apply {
             put("cookies", org.json.JSONObject(value.cookies))
             put("expired", value.expired)
@@ -786,7 +791,9 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
         }
         tokenStore.write(payload.toString())
         session = value
-        mutableRevision.value++
+        val next = mutableRevision.value + 1
+        if (authTransition) lastAuthRevision = next
+        mutableRevision.value = next
     }
 
     private fun readSession(): Session = runCatching {

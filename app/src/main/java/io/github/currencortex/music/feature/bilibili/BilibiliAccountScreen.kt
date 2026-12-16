@@ -131,6 +131,7 @@ internal fun BilibiliAccountScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var folderCount by remember(account?.mid) { mutableIntStateOf(0) }
+    var syncedMid by rememberSaveable { mutableStateOf<Long?>(null) }
 
     // SMS login state
     var countryCode by rememberSaveable { mutableStateOf("86") }
@@ -184,13 +185,20 @@ internal fun BilibiliAccountScreen(
     }
 
     // Silently sync rich account details (VIP, expiry, coins, exp, folders) once per signed-in account.
-    LaunchedEffect(loggedIn, account?.mid) {
-        if (!loggedIn || account == null) return@LaunchedEffect
+    // Pause/cancel background sync while re-login is open so it never races with pending authentication.
+    LaunchedEffect(loggedIn, account?.mid, relogin) {
+        if (!loggedIn || account == null || relogin || syncedMid == account.mid) return@LaunchedEffect
         val expected = store.revision.value
         val header = store.cookieHeader()
         when (val check = withContext(Dispatchers.IO) { BiliAuth.checkProfile(header) }) {
-            is BiliAuth.ProfileCheck.Valid -> store.refreshProfile(expected, check.profile)
-            BiliAuth.ProfileCheck.Expired -> store.markExpired(expected)
+            is BiliAuth.ProfileCheck.Valid -> {
+                store.refreshProfile(expected, check.profile)
+                syncedMid = account.mid
+            }
+            BiliAuth.ProfileCheck.Expired -> {
+                store.markExpired(expected)
+                syncedMid = account.mid
+            }
             is BiliAuth.ProfileCheck.Error -> Unit
         }
         val latestRevision = store.revision.value
@@ -203,7 +211,7 @@ internal fun BilibiliAccountScreen(
     }
 
     val qr = rememberLoginQr(
-        request = if (loginVisible && activeTab == BiliLoginTab.QR) platform else null,
+        request = if (loginVisible && activeTab == BiliLoginTab.QR) (platform to loggedIn) else null,
         generation = generation,
         start = {
             val expected = store.revision.value
@@ -241,6 +249,7 @@ internal fun BilibiliAccountScreen(
         pollIntervalMs = 1_500L,
         retryErrors = true,
         onSuccess = {
+            syncedMid = null
             resetLoginForm()
             relogin = false
         },
@@ -253,6 +262,7 @@ internal fun BilibiliAccountScreen(
         }
         if (profile != null && store.login(expectedRevision, completed, profile)) {
             val name = profile.uname.ifBlank { platform.label }
+            syncedMid = null
             resetLoginForm()
             relogin = false
             notice = String.format(signedInTemplate, name)
@@ -801,6 +811,7 @@ internal fun BilibiliAccountScreen(
             platform = platform,
             onDismiss = { confirmLogout = false },
             onConfirm = {
+                syncedMid = null
                 resetLoginForm()
                 relogin = false
                 folderCount = 0

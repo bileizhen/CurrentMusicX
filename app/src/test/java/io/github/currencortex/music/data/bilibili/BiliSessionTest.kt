@@ -89,6 +89,28 @@ class BiliSessionTest {
         assertEquals(other, BiliSessionStore(storage).profile)
     }
 
+    @Test fun metadataUpdatesDoNotInvalidatePendingRelogin() {
+        assertTrue(store.login(0, cookies, account))
+        val pendingRelogin = store.revision.value
+
+        assertTrue(store.refreshProfile(pendingRelogin, account.copy(level = 5, vipStatus = 1, vipType = 2)))
+        assertTrue(store.markExpired(store.revision.value))
+        assertTrue(store.expired)
+
+        val relogged = account.copy(mid = 99L, uname = "Relogged")
+        assertTrue(store.login(pendingRelogin, mapOf("SESSDATA" to "fresh"), relogged))
+        assertFalse(store.expired)
+        assertEquals(relogged, store.profile)
+
+        // A second stale login from before the completed re-login must still be rejected.
+        assertFalse(store.login(pendingRelogin, mapOf("SESSDATA" to "stale"), account))
+
+        // Logout still invalidates any login started before clear().
+        val beforeLogout = store.revision.value
+        store.clear()
+        assertFalse(store.login(beforeLogout, mapOf("SESSDATA" to "after-clear"), relogged))
+    }
+
     @Test fun downloadAvailabilityFollowsSongTypeAndSource() {
         val song = Song(1, "test")
         assertTrue(song.canDownload)
