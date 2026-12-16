@@ -68,7 +68,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     } else null
     val qishuiLoggedIn = qishuiAccount?.hasPlaybackSession == true
     val biliRevision = if (container != null && isBilibili) {
-        container.biliSession.revision.collectAsStateWithLifecycle().value
+        container.biliSession.profileRevision.collectAsStateWithLifecycle().value
     } else 0L
     val biliLoggedIn = remember(container, isBilibili, biliRevision) { container?.biliSession?.loggedIn == true }
     val biliIsVip = remember(container, isBilibili, biliRevision) { container?.biliSession?.profile?.isVip == true }

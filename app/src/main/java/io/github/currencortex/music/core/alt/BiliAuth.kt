@@ -717,14 +717,16 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
         io.github.currencortex.music.core.security.SecureTokenStore(context.applicationContext, ".bilibili$storageSuffix")
     )
     @Volatile private var session = readSession()
+    // Incremented only on credential transitions (login/clear) so metadata-only profile refreshes
+    // never invalidate in-flight playback resolution, re-login flows, or background requests.
     private val mutableRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val revision: kotlinx.coroutines.flow.StateFlow<Long> = mutableRevision
-    // Tracks the revision of the last credential transition (login/clear) so metadata-only
-    // updates (refreshProfile/markExpired) do not invalidate an in-flight re-login flow.
-    @Volatile private var lastAuthRevision: Long = 0L
-    internal val authRevision: Long get() = lastAuthRevision
-    internal fun isSameAuthSession(expectedRevision: Long): Boolean =
-        expectedRevision in lastAuthRevision..revision.value
+    // Incremented on every persisted state change (login/clear/refreshProfile/markExpired)
+    // for UI observers and audioIdentity (VIP tier) watchers.
+    private val mutableProfileRevision = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val profileRevision: kotlinx.coroutines.flow.StateFlow<Long> = mutableProfileRevision
+    internal val authRevision: Long get() = revision.value
+    internal fun isSameAuthSession(expectedRevision: Long): Boolean = expectedRevision == revision.value
 
     val cookies get() = session.cookies
     val profile get() = session.profile
@@ -733,13 +735,13 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
     fun cookieHeader(): String = BiliAuth.cookieHeader(cookies)
 
     @Synchronized internal fun login(expectedRevision: Long, cookies: Map<String, String>, profile: BiliAuth.Profile): Boolean {
-        if (expectedRevision !in lastAuthRevision..revision.value || cookies.isEmpty() || profile.mid <= 0) return false
+        if (revision.value != expectedRevision || cookies.isEmpty() || profile.mid <= 0) return false
         updateSession(Session(cookies.toMap(), profile, expired = false), authTransition = true)
         return true
     }
 
     @Synchronized internal fun refreshProfile(expectedRevision: Long, profile: BiliAuth.Profile): Boolean {
-        if (expectedRevision !in lastAuthRevision..revision.value || !loggedIn || session.profile?.mid != profile.mid) return false
+        if (revision.value != expectedRevision || !loggedIn || session.profile?.mid != profile.mid) return false
         updateSession(session.copy(profile = profile, expired = false), authTransition = false)
         return true
     }
@@ -765,9 +767,8 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
     @Synchronized fun clear() {
         tokenStore.clear()
         session = Session()
-        val next = mutableRevision.value + 1
-        lastAuthRevision = next
-        mutableRevision.value = next
+        mutableRevision.value++
+        mutableProfileRevision.value++
     }
 
     @Synchronized private fun updateSession(value: Session, authTransition: Boolean) {
@@ -794,9 +795,8 @@ class BiliSessionStore internal constructor(private val tokenStore: io.github.cu
         }
         tokenStore.write(payload.toString())
         session = value
-        val next = mutableRevision.value + 1
-        if (authTransition) lastAuthRevision = next
-        mutableRevision.value = next
+        if (authTransition) mutableRevision.value++
+        mutableProfileRevision.value++
     }
 
     private fun readSession(): Session = runCatching {

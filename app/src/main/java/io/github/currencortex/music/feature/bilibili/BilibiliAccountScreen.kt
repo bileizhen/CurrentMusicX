@@ -114,14 +114,15 @@ internal fun BilibiliAccountScreen(
     val platform = MusicPlatform.BILIBILI
     val store = container.biliSession
     val revision by store.revision.collectAsStateWithLifecycle()
+    val profileRevision by store.profileRevision.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     fun finishInput() { focus.clearFocus(); keyboard?.hide() }
 
-    val account = remember(store, revision) { store.profile }
-    val loggedIn = remember(store, revision) { store.loggedIn }
-    val expired = remember(store, revision) { store.expired }
+    val account = remember(store, profileRevision) { store.profile }
+    val loggedIn = remember(store, profileRevision) { store.loggedIn }
+    val expired = remember(store, profileRevision) { store.expired }
 
     var tabIndex by rememberSaveable { mutableIntStateOf(BiliLoginTab.QR.ordinal) }
     var relogin by rememberSaveable(account?.mid) { mutableStateOf(false) }

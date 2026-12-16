@@ -197,23 +197,23 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         ): Boolean = size > 32
     }
 
-    private fun capabilityKey(bvid: String, cid: String?, revision: Long): String =
-        "$revision:$bvid:${cid.orEmpty()}"
+    private fun capabilityKey(bvid: String, cid: String?, identity: String): String =
+        "$identity:$bvid:${cid.orEmpty()}"
 
-    private fun rememberCapabilities(bvid: String, cid: String, revision: Long, value: BiliPlayback.AudioCapabilities) {
+    private fun rememberCapabilities(bvid: String, cid: String, identity: String, value: BiliPlayback.AudioCapabilities) {
         synchronized(audioCapabilitiesLock) {
-            audioCapabilitiesCache[capabilityKey(bvid, cid, revision)] = value
-            audioCapabilitiesCache[capabilityKey(bvid, null, revision)] = value
+            audioCapabilitiesCache[capabilityKey(bvid, cid, identity)] = value
+            audioCapabilitiesCache[capabilityKey(bvid, null, identity)] = value
         }
     }
 
     fun cachedAudioCapabilities(song: Song): BiliPlayback.AudioCapabilities? {
         val bvid = song.externalIds.bilibiliBvid?.takeIf { it.matches(BVID) } ?: return null
-        val revision = session.revision.value
+        val identity = session.audioIdentity
         val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
         synchronized(audioCapabilitiesLock) {
-            return audioCapabilitiesCache[capabilityKey(bvid, cid, revision)]
-                ?: audioCapabilitiesCache[capabilityKey(bvid, null, revision)]
+            return audioCapabilitiesCache[capabilityKey(bvid, cid, identity)]
+                ?: audioCapabilitiesCache[capabilityKey(bvid, null, identity)]
         }
     }
 
@@ -630,12 +630,12 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         supportsDolby: Boolean = false,
     ): AudioSource = withContext(Dispatchers.IO) {
         val bvid = requireBvid(song)
-        val revision = session.revision.value
+        val audioIdentity = session.audioIdentity
         val cookie = session.cookieHeader()
         val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
             ?: BiliPlayback.playbackCid(bvid, cookie).also { lyricsCache.rememberDefault(bvid, it) }
         val resolved = BiliPlayback.resolve(bvid, cid, cookie, quality, supportsDolby)
-        rememberCapabilities(bvid, cid, revision, resolved.capabilities)
+        rememberCapabilities(bvid, cid, audioIdentity, resolved.capabilities)
         // A rejected CDN URL can expire independently of access to the underlying video.
         val url = resolved.url ?: throw ApiException(ErrorKind.Server,
             userMessage = if (resolved.needsLogin) "该视频需要登录哔哩哔哩后才能播放" else "哔哩哔哩暂时无法提供这条视频的音频")

@@ -92,15 +92,23 @@ class BiliSessionTest {
     @Test fun metadataUpdatesDoNotInvalidatePendingRelogin() {
         assertTrue(store.login(0, cookies, account))
         val pendingRelogin = store.revision.value
+        val profileRevBefore = store.profileRevision.value
 
         assertTrue(store.refreshProfile(pendingRelogin, account.copy(level = 5, vipStatus = 1, vipType = 2)))
+        assertEquals(pendingRelogin, store.revision.value)
+        assertTrue(store.profileRevision.value > profileRevBefore)
+        val profileRevAfterRefresh = store.profileRevision.value
+
         assertTrue(store.markExpired(store.revision.value))
         assertTrue(store.expired)
+        assertEquals(pendingRelogin, store.revision.value)
+        assertTrue(store.profileRevision.value > profileRevAfterRefresh)
 
         val relogged = account.copy(mid = 99L, uname = "Relogged")
         assertTrue(store.login(pendingRelogin, mapOf("SESSDATA" to "fresh"), relogged))
         assertFalse(store.expired)
         assertEquals(relogged, store.profile)
+        assertTrue(store.revision.value > pendingRelogin)
 
         // A second stale login from before the completed re-login must still be rejected.
         assertFalse(store.login(pendingRelogin, mapOf("SESSDATA" to "stale"), account))
@@ -108,6 +116,7 @@ class BiliSessionTest {
         // Logout still invalidates any login started before clear().
         val beforeLogout = store.revision.value
         store.clear()
+        assertTrue(store.revision.value > beforeLogout)
         assertFalse(store.login(beforeLogout, mapOf("SESSDATA" to "after-clear"), relogged))
     }
 

@@ -59,7 +59,7 @@ internal fun musicAccounts(container: AppContainer): List<MusicAccount> {
     val qq by container.qqMusic.state.collectAsStateWithLifecycle()
     val kugou by container.kugou.state.collectAsStateWithLifecycle()
     val qishui by container.qishui.state.collectAsStateWithLifecycle()
-    val biliRevision by container.biliSession.revision.collectAsStateWithLifecycle()
+    val biliRevision by container.biliSession.profileRevision.collectAsStateWithLifecycle()
     val biliProfile = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.profile }
     val biliLoggedIn = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.loggedIn }
     val biliExpired = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.expired }

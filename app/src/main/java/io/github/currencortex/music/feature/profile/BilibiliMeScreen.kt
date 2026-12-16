@@ -32,7 +32,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable
 internal fun BilibiliMeScreen(container: AppContainer, navigate: (String) -> Unit, onSettings: () -> Unit) {
-    val revision by container.biliSession.revision.collectAsStateWithLifecycle()
+    val revision by container.biliSession.profileRevision.collectAsStateWithLifecycle()
     val account = remember(container, revision) { container.biliSession.profile }
     val expired = remember(container, revision) { container.biliSession.expired }
     val defaultVip = stringResource(R.string.music_account_bili_vip_default)
