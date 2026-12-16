@@ -4,11 +4,13 @@
 //   2) 评论要按「aid（数字）」查，不是 bvid
 package io.github.currencortex.music.core.alt
 
+import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -16,6 +18,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.net.HttpURLConnection
 import java.net.URL
 import java.io.ByteArrayInputStream
+import java.util.Locale
 import java.util.zip.GZIPInputStream
 import java.util.zip.InflaterInputStream
 
@@ -97,7 +100,8 @@ object BiliPlayback {
 
     internal fun mediaHeaders(host: String, https: Boolean, cookie: () -> String): Map<String, String> {
         val bilibiliHost = host == "bilibili.com" || host.endsWith(".bilibili.com") ||
-            host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.cn") || host.endsWith(".hdslb.com")
+            host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.cn") ||
+            host.endsWith(".bilivideo.net") || host.endsWith(".hdslb.com")
         val mediaCdn = host.endsWith(".akamaized.net") || host.endsWith(".akamaihd.net")
         if (!bilibiliHost && !mediaCdn) return emptyMap()
         return buildMap {
@@ -266,13 +270,53 @@ object BiliPlayback {
         }.take(4_000).toList()
     }.getOrDefault(emptyList())
 
+    internal enum class AudioTier(val quality: AudioQuality) {
+        DOLBY(AudioQuality.DOLBY),
+        HIRES(AudioQuality.HIRES),
+        HIGH_192K(AudioQuality.EXHIGH),
+        MID_132K(AudioQuality.HIGHER),
+        LOW_64K(AudioQuality.STANDARD),
+    }
+
+    data class AudioCapabilities(
+        val playable: Set<AudioQuality> = emptySet(),
+        val videoHasDolby: Boolean = false,
+        val dolbyType: Int = 0,
+        val videoHasHiRes: Boolean = false,
+    )
+
+    internal data class DashAudioTrack(
+        val tier: AudioTier,
+        val id: Int,
+        val codecs: String,
+        val format: String,
+        val bandwidth: Long,
+        val size: Long,
+        val urls: List<String>,
+    )
+
+    internal data class ParsedDashAudio(
+        val tracks: List<DashAudioTrack> = emptyList(),
+        val capabilities: AudioCapabilities = AudioCapabilities(),
+    )
+
     /**
      * 取可播放地址：
-     *  - 先试 dash 的纯音频（体积小、音质好）
-     *  - 没有音轨（部分视频/直播回放）就退到 durl 的 mp4
+     *  - 先以 fnval=4048 请求完整 DASH（含杜比全景声 / Hi-Res 无损 FLAC / 192K / 132K / 64K AAC）
+     *  - 按目标音质与设备杜比能力排序，并在高音质不可读或未授权时逐级回退
+     *  - 没有音轨（部分视频/直播回放）就退到 durl 的完整 mp4
      * 新版视频的地址绑定会话（x-upsig），不带登录 Cookie 会 403，所以要逐个探测再返回。
      */
-    data class Resolved(val url: String?, val needsLogin: Boolean, val trackIdentity: String = "")
+    data class Resolved(
+        val url: String?,
+        val needsLogin: Boolean,
+        val trackIdentity: String = "",
+        val quality: AudioQuality = AudioQuality.STANDARD,
+        val format: String = "aac",
+        val bitrate: Long = 0L,
+        val dolbyType: Int = 0,
+        val capabilities: AudioCapabilities = AudioCapabilities(),
+    )
 
     /** 探测地址是否可读：带 Cookie 请求第一个字节 */
     private fun probe(url: String, cookie: String): Int = mediaRequest {
@@ -297,6 +341,125 @@ object BiliPlayback {
     private fun JsonObject.singleFile(): JsonObject? =
         (get("durl") as? JsonArray)?.singleOrNull() as? JsonObject
 
+    private fun extractTrackUrls(track: JsonObject): List<String> {
+        val primary = track["baseUrl"] ?: track["base_url"] ?: track["url"]
+        val backups = (track["backupUrl"] ?: track["backup_url"]) as? JsonArray
+        return (listOfNotNull((primary as? JsonPrimitive)?.contentOrNull) +
+            backups.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull })
+            .filter(String::isNotBlank)
+            .distinct()
+    }
+
+    private fun jsonObjectsOf(element: kotlinx.serialization.json.JsonElement?): List<JsonObject> = when (element) {
+        is JsonArray -> element.filterIsInstance<JsonObject>()
+        is JsonObject -> listOf(element)
+        else -> emptyList()
+    }
+
+    internal fun parseDashAudio(data: JsonObject): ParsedDashAudio {
+        val dash = data["dash"] as? JsonObject ?: return ParsedDashAudio()
+        val dolbyObj = dash["dolby"] as? JsonObject
+        val dolbyType = dolbyObj?.get("type")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+        val flacObj = dash["flac"] as? JsonObject
+        val flacDisplay = flacObj?.get("display")?.jsonPrimitive?.booleanOrNull == true
+
+        fun parseTrack(track: JsonObject, fromDolby: Boolean, fromFlac: Boolean): DashAudioTrack? {
+            val urls = extractTrackUrls(track)
+            if (urls.isEmpty()) return null
+            val id = track["id"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            val codecs = track["codecs"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val mimeType = (track["mimeType"] ?: track["mime_type"])?.jsonPrimitive?.contentOrNull.orEmpty()
+            val bandwidth = track["bandwidth"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            val size = track["size"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L
+            val lowerCodec = codecs.trim().lowercase(Locale.ROOT)
+            val lowerMime = mimeType.trim().lowercase(Locale.ROOT)
+            val isFlacCodec = lowerCodec.contains("flac") || lowerMime.contains("flac")
+            val isDolbyCodec = lowerCodec.startsWith("ec-3") || lowerCodec.startsWith("ec+3") ||
+                lowerCodec.contains("eac3") || lowerCodec.startsWith("ac-3") ||
+                lowerCodec.contains("ac3") || lowerCodec.startsWith("ac-4") || lowerCodec.contains("ac4")
+            val tier = when {
+                fromFlac || id == 30251 || isFlacCodec -> AudioTier.HIRES
+                fromDolby || id == 30250 || id == 30255 || isDolbyCodec -> AudioTier.DOLBY
+                id == 30280 -> AudioTier.HIGH_192K
+                id == 30232 -> AudioTier.MID_132K
+                id == 30216 -> AudioTier.LOW_64K
+                bandwidth >= 160_000L -> AudioTier.HIGH_192K
+                bandwidth >= 96_000L -> AudioTier.MID_132K
+                else -> AudioTier.LOW_64K
+            }
+            val format = when {
+                isFlacCodec || id == 30251 -> "flac"
+                lowerCodec.startsWith("ec-3") || lowerCodec.startsWith("ec+3") || lowerCodec.contains("eac3") ->
+                    if (dolbyType == 2 || id == 30250) "atmos" else "eac3"
+                lowerCodec.startsWith("ac-3") || lowerCodec.contains("ac3") -> "ac3"
+                lowerCodec.startsWith("ac-4") || lowerCodec.contains("ac4") -> "ac4"
+                lowerCodec.startsWith("opus") || lowerMime.contains("opus") -> "opus"
+                lowerCodec.startsWith("mp4a") || lowerMime.contains("aac") -> "aac"
+                tier == AudioTier.HIRES -> "flac"
+                tier == AudioTier.DOLBY -> if (dolbyType == 2 || id == 30250) "atmos" else "eac3"
+                else -> "aac"
+            }
+            return DashAudioTrack(tier, id, codecs, format, bandwidth, size, urls)
+        }
+
+        val tracks = buildList {
+            jsonObjectsOf(dolbyObj?.get("audio")).mapNotNullTo(this) { parseTrack(it, fromDolby = true, fromFlac = false) }
+            jsonObjectsOf(flacObj?.get("audio")).mapNotNullTo(this) { parseTrack(it, fromDolby = false, fromFlac = true) }
+            jsonObjectsOf(dash["audio"]).mapNotNullTo(this) { parseTrack(it, fromDolby = false, fromFlac = false) }
+        }
+        val playable = tracks.map { it.tier.quality }.toSet()
+        return ParsedDashAudio(
+            tracks = tracks,
+            capabilities = AudioCapabilities(
+                playable = playable,
+                videoHasDolby = dolbyType > 0 || AudioQuality.DOLBY in playable,
+                dolbyType = dolbyType,
+                videoHasHiRes = flacDisplay || AudioQuality.HIRES in playable,
+            ),
+        )
+    }
+
+    internal fun orderDashAudioTracks(
+        tracks: List<DashAudioTrack>,
+        requested: AudioQuality,
+        supportsDolby: Boolean,
+    ): List<DashAudioTrack> {
+        if (tracks.isEmpty()) return emptyList()
+        val tierOrder = when (requested) {
+            AudioQuality.AUTO -> if (supportsDolby) {
+                listOf(AudioTier.DOLBY, AudioTier.HIRES, AudioTier.HIGH_192K, AudioTier.MID_132K, AudioTier.LOW_64K)
+            } else {
+                listOf(AudioTier.HIRES, AudioTier.HIGH_192K, AudioTier.MID_132K, AudioTier.LOW_64K)
+            }
+            AudioQuality.DOLBY -> listOf(
+                AudioTier.DOLBY, AudioTier.HIRES, AudioTier.HIGH_192K, AudioTier.MID_132K, AudioTier.LOW_64K,
+            )
+            AudioQuality.HIRES, AudioQuality.LOSSLESS, AudioQuality.JYMASTER, AudioQuality.JYEFFECT -> listOf(
+                AudioTier.HIRES, AudioTier.HIGH_192K, AudioTier.MID_132K, AudioTier.LOW_64K,
+            )
+            AudioQuality.EXHIGH -> listOf(
+                AudioTier.HIGH_192K, AudioTier.MID_132K, AudioTier.LOW_64K, AudioTier.HIRES,
+            )
+            AudioQuality.HIGHER -> listOf(
+                AudioTier.MID_132K, AudioTier.LOW_64K, AudioTier.HIGH_192K, AudioTier.HIRES,
+            )
+            AudioQuality.STANDARD -> listOf(
+                AudioTier.LOW_64K, AudioTier.MID_132K, AudioTier.HIGH_192K, AudioTier.HIRES,
+            )
+            else -> listOf(
+                AudioTier.HIRES, AudioTier.HIGH_192K, AudioTier.MID_132K, AudioTier.LOW_64K,
+            )
+        }
+        val grouped = tracks.groupBy { it.tier }
+        return tierOrder.flatMap { tier ->
+            grouped[tier].orEmpty().sortedWith(
+                compareBy<DashAudioTrack> { if (tier == AudioTier.DOLBY && it.id == 30250) 0 else 1 }
+                    .thenByDescending { it.bandwidth }
+                    .thenByDescending { it.id },
+            )
+        }
+    }
+
     /** html5 通道：返回 mp4（自带音轨），哔哩哔哩 对这条通道的签名在本机可用 */
     private fun html5Mp4(bvid: String, cid: String, cookie: String, qn: Int = 80): Pair<String, String>? = runCatching {
         val data = media.play(bvid, cid, cookie, "0", qn, "html5")
@@ -306,15 +469,27 @@ object BiliPlayback {
         url to qualityLabel(q)
     }.getOrNull()
 
-    fun resolve(bvid: String, cid: String, cookie: String = ""): Resolved {
-        return resolveAudio(bvid, cid, cookie, media, ::probe)
-    }
+    fun resolve(
+        bvid: String,
+        cid: String,
+        cookie: String = "",
+        requested: AudioQuality = AudioQuality.AUTO,
+        supportsDolby: Boolean = false,
+    ): Resolved = resolveAudio(bvid, cid, cookie, media, requested, supportsDolby, ::probe)
 
-    internal fun resolveAudio(bvid: String, cid: String, cookie: String, api: BiliMediaApi,
-        checkUrl: (String, String) -> Int): Resolved {
+    internal fun resolveAudio(
+        bvid: String,
+        cid: String,
+        cookie: String,
+        api: BiliMediaApi,
+        requested: AudioQuality = AudioQuality.AUTO,
+        supportsDolby: Boolean = false,
+        checkUrl: (String, String) -> Int,
+    ): Resolved {
         val checked = mutableSetOf<String>()
         var denied = false
         var failure: ApiException? = null
+        var capabilities = AudioCapabilities()
         fun rememberFailure(error: ApiException) {
             // A transient failure on any viable route must not become a permanent cache denial.
             if (failure == null || error.kind in setOf(ErrorKind.Network, ErrorKind.Timeout, ErrorKind.Server))
@@ -322,7 +497,7 @@ object BiliPlayback {
         }
         // Request each fallback only when the previous format has no readable URL.
         var segmented = false
-        for ((format, quality) in listOf("16" to 80, "1" to 80, "0" to 80, "0" to 16)) {
+        for ((format, quality) in listOf("4048" to 127, "1" to 80, "0" to 80, "0" to 16)) {
             // A smaller HTML5 rendition may fit in one file even when the HD stream is split.
             if (quality == 16 && !segmented) continue
             val data = try {
@@ -331,42 +506,78 @@ object BiliPlayback {
                 rememberFailure(error)
                 continue
             }
-            val tracks = if (format == "16") {
-                ((data["dash"] as? JsonObject)?.get("audio") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
+            if (format == "4048") {
+                val parsed = parseDashAudio(data)
+                capabilities = parsed.capabilities
+                val ordered = orderDashAudioTracks(parsed.tracks, requested, supportsDolby)
+                for (track in ordered) {
+                    val path = track.urls.firstOrNull()?.substringBefore('?')?.substringAfter("://")?.substringAfter('/')
+                    val identity = listOf(
+                        bvid, cid, format, track.tier.name, track.id, track.codecs,
+                        track.bandwidth, track.size, path,
+                    ).joinToString("|")
+                    for (url in track.urls.asSequence().filter { checked.add(it) }.take(3)) {
+                        val status = try {
+                            mediaRequest { checkUrl(url, cookie) }
+                        } catch (error: ApiException) {
+                            rememberFailure(error)
+                            continue
+                        }
+                        when (status) {
+                            in 200..299 -> return Resolved(
+                                url = url,
+                                needsLogin = false,
+                                trackIdentity = identity,
+                                quality = track.tier.quality,
+                                format = track.format,
+                                bitrate = track.bandwidth,
+                                dolbyType = if (track.tier == AudioTier.DOLBY) capabilities.dolbyType else 0,
+                                capabilities = capabilities,
+                            )
+                            401, 403 -> denied = true
+                            408, 504 -> rememberFailure(ApiException(ErrorKind.Timeout, status))
+                            in 100..599 -> rememberFailure(ApiException(ErrorKind.Server, status))
+                            else -> rememberFailure(ApiException(ErrorKind.Network))
+                        }
+                    }
+                }
             } else {
                 if (((data["durl"] as? JsonArray)?.size ?: 0) > 1) segmented = true
-                listOfNotNull(data.singleFile())
-            }
-            val candidates = tracks.flatMap { track ->
-                val primary = track["baseUrl"] ?: track["base_url"] ?: track["url"]
-                val backups = (track["backupUrl"] ?: track["backup_url"]) as? JsonArray
-                val urls = listOfNotNull((primary as? JsonPrimitive)?.contentOrNull) +
-                    backups.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                // Mirrors and renewed CDN signatures serve the same representation.
-                val path = urls.firstOrNull { it.isNotBlank() }?.substringBefore('?')?.substringAfter("://")?.substringAfter('/')
-                val identity = listOf(bvid, cid, format, data["quality"], track["id"], track["codecs"],
-                    track["bandwidth"], track["size"], path).joinToString("|")
-                urls.map { it to identity }
-            }
-            for ((url, identity) in candidates.asSequence().filter { (url, _) -> url.isNotBlank() && checked.add(url) }.take(4)) {
-                val status = try {
-                    mediaRequest { checkUrl(url, cookie) }
-                } catch (error: ApiException) {
-                    rememberFailure(error)
-                    continue
-                }
-                when (status) {
-                    in 200..299 -> return Resolved(url, needsLogin = false, trackIdentity = identity)
-                    401, 403 -> denied = true
-                    408, 504 -> rememberFailure(ApiException(ErrorKind.Timeout, status))
-                    in 100..599 -> rememberFailure(ApiException(ErrorKind.Server, status))
-                    else -> rememberFailure(ApiException(ErrorKind.Network))
+                val single = data.singleFile() ?: continue
+                val urls = extractTrackUrls(single)
+                val path = urls.firstOrNull()?.substringBefore('?')?.substringAfter("://")?.substringAfter('/')
+                val identity = listOf(
+                    bvid, cid, format, data["quality"], single["id"], single["codecs"],
+                    single["bandwidth"], single["size"], path,
+                ).joinToString("|")
+                for (url in urls.asSequence().filter { checked.add(it) }.take(4)) {
+                    val status = try {
+                        mediaRequest { checkUrl(url, cookie) }
+                    } catch (error: ApiException) {
+                        rememberFailure(error)
+                        continue
+                    }
+                    when (status) {
+                        in 200..299 -> return Resolved(
+                            url = url,
+                            needsLogin = false,
+                            trackIdentity = identity,
+                            quality = AudioQuality.STANDARD,
+                            format = if (url.contains(".mp4", ignoreCase = true)) "mp4" else "aac",
+                            bitrate = 0L,
+                            capabilities = capabilities,
+                        )
+                        401, 403 -> denied = true
+                        408, 504 -> rememberFailure(ApiException(ErrorKind.Timeout, status))
+                        in 100..599 -> rememberFailure(ApiException(ErrorKind.Server, status))
+                        else -> rememberFailure(ApiException(ErrorKind.Network))
+                    }
                 }
             }
         }
         failure?.let { throw it }
         if (!denied) throw ApiException(ErrorKind.Server, userMessage = "哔哩哔哩暂时无法提供音频，请稍后重试")
-        return Resolved(null, needsLogin = cookie.isBlank())
+        return Resolved(null, needsLogin = cookie.isBlank(), capabilities = capabilities)
     }
 
     fun playable(bvid: String, cid: String, cookie: String = ""): String? = resolve(bvid, cid, cookie).url

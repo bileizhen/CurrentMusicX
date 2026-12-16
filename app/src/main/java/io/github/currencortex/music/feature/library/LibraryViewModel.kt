@@ -279,7 +279,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
             viewModelScope.launch {
                 try {
                     val result = appResult { container.bilibili.toggleLike(song, revision, desiredLiked) }
-                    if (revision == container.biliSession.revision.value) message.value = when (result) {
+                    if (container.biliSession.isSameAuthSession(revision)) message.value = when (result) {
                         is AppResult.Success -> if (result.value) "已点赞" else "已取消点赞"
                         is AppResult.Failure -> result.message
                     }

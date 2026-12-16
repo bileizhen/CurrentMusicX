@@ -74,7 +74,7 @@ class MusicRepository(private val api: ApiClient,
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
                 else requireNotNull(qishui).source(song, quality, refresh)
         }
-        if (song.musicSource == MusicSource.BILIBILI) return requireNotNull(bilibili).source(song)
+        if (song.musicSource == MusicSource.BILIBILI) return requireNotNull(bilibili).source(song, quality, supportsDolby)
         if (song.musicSource == MusicSource.NAVIDROME) return requireNotNull(navidrome).source(song, quality)
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
         if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,

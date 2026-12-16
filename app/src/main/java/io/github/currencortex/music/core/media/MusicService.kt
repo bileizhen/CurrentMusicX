@@ -592,6 +592,15 @@ class MusicService : MediaSessionService() {
                 }
             }
         }
+        scope.launch {
+            container.ready.await()
+            container.biliSession.profileRevision.map { container.biliSession.audioIdentity }.distinctUntilChanged().drop(1).collect {
+                if (container.playbackQueue.state.value.current?.musicSource ==
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+                    container.playerController.qualityChanged()
+                }
+            }
+        }
         scope.launch(Dispatchers.Default) {
             queueCheckpoints.writeTo(
                 save = { snapshot ->
@@ -656,6 +665,7 @@ class MusicService : MediaSessionService() {
             }.combine(container.playbackNetworkStatus) { data, _ -> data }
             .combine(container.audioSettings.state) { data, _ -> data }
             .combine(container.neteaseSessions.state) { data, _ -> data }
+            .combine(container.biliSession.profileRevision.map { container.biliSession.audioIdentity }.distinctUntilChanged()) { data, _ -> data }
             .combine(container.navidrome.state) { data, _ -> data }
             .combine(container.emby.state) { data, _ -> data }
             .combine(dolbyAvailable) { data, _ -> data }

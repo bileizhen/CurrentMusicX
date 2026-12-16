@@ -54,6 +54,7 @@ internal fun MusicAccountScreen(
     var selected by rememberSaveable(initial) { mutableStateOf(initial) }
     val qqCooldown = rememberSaveable { mutableLongStateOf(0L) }
     val kugouCooldown = rememberSaveable { mutableLongStateOf(0L) }
+    val biliCooldown = rememberSaveable { mutableLongStateOf(0L) }
     val focus = LocalFocusManager.current
     val page = AccountPage(container, selected, onBack, backOverride) {
         focus.clearFocus()
@@ -70,7 +71,7 @@ internal fun MusicAccountScreen(
             MusicPlatform.QQ_MUSIC -> QqAccountScreen(container, page, qqCooldown)
             MusicPlatform.KUGOU -> KugouAccountScreen(container, page, kugouCooldown)
             MusicPlatform.QISHUI -> QishuiAccountScreen(container, page)
-            MusicPlatform.BILIBILI -> io.github.currencortex.music.feature.bilibili.BilibiliAccountScreen(container, page)
+            MusicPlatform.BILIBILI -> io.github.currencortex.music.feature.bilibili.BilibiliAccountScreen(container, page, biliCooldown)
         }
     }
 }

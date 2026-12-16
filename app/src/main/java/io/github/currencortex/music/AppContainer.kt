@@ -440,7 +440,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             val accountId = biliSession.profile?.mid ?: 0L
             return AudioRequest(song.id, quality, accountId,
                 RequestSession("https://api.bilibili.com/", null, biliSession.revision.value),
-                "bilibili:$accountId:${biliSession.audioIdentity}", song)
+                "bilibili:$accountId:${biliSession.audioIdentity}", song,
+                supportsDolby = supportsDolby && quality == AudioQuality.AUTO)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
             return AudioRequest(song.id, quality, 0L, navidrome.session(), "navidrome:" + navidrome.state.value.identity, song)
@@ -538,9 +539,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 }
             }
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI }?.let {
-            val accountId = biliSession.profile?.mid ?: 0L
-            request.session.neteaseRevision == biliSession.revision.value && request.accountId == accountId &&
-                request.providerIdentity == "bilibili:$accountId:${biliSession.audioIdentity}"
+            validateBilibiliAudioRequest(request, biliSession)
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU }?.let {
             if (!kugou.accepts(it) || request.session != kugou.session()) false
             else {
@@ -1255,4 +1254,19 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         bannerVideoCache.close()
         trackLoudnessStore.close()
     }
+}
+
+internal fun validateBilibiliAudioRequest(
+    request: io.github.currencortex.music.core.media.AudioRequest,
+    biliSession: io.github.currencortex.music.core.alt.BiliSessionStore,
+): Boolean {
+    val accountId = biliSession.profile?.mid ?: 0L
+    val expectedRevision = request.session.neteaseRevision ?: return false
+    if (!biliSession.isSameAuthSession(expectedRevision) || request.accountId != accountId) {
+        return false
+    }
+    if (request.providerIdentity != "bilibili:$accountId:${biliSession.audioIdentity}") {
+        throw ApiException(ErrorKind.AudioSourceChanged)
+    }
+    return true
 }

@@ -39,8 +39,11 @@ import io.github.currencortex.music.ui.component.nativeui.*
     }
     val biliStates by vm.container.bilibili.states.collectAsStateWithLifecycle()
     val biliRevision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
+    val biliState = remember(biliStates, song.id, biliRevision) {
+        biliStates[song.id]?.takeIf { vm.container.biliSession.isSameAuthSession(it.revision) }
+    }
     val liked = when (song.musicSource) {
-        MusicSource.BILIBILI -> biliStates[song.id]?.takeIf { it.revision == biliRevision }?.liked == true
+        MusicSource.BILIBILI -> biliState?.liked == true
         MusicSource.QQ_MUSIC -> song.id in qqLikes
         MusicSource.KUGOU -> song.id in kugouLikes
         MusicSource.QISHUI -> song.id in qishuiLikes
@@ -56,7 +59,11 @@ import io.github.currencortex.music.ui.component.nativeui.*
             if (download != null) add(GlassMenuItem("song_download", "下载歌曲", MusicIcons.Download, onClick = { download(song) }))
             add(GlassMenuItem("song_share", "分享歌曲", onClick = { share(song) }))
         }
-        addAll(libraryActions.filterNot { (!roomRequest && it.id == like?.id) || it.id == "bili_creator_${song.id}" })
+        addAll(libraryActions.filterNot {
+            (!roomRequest && it.id == like?.id) ||
+                it.id == "bili_creator_${song.id}" ||
+                (song.musicSource == MusicSource.BILIBILI && it.id == "song_playlist_${song.id}")
+        })
         addAll(insights)
     }
     MusicArtworkPreview(song.cover, song.name, anchor,
@@ -87,6 +94,9 @@ import io.github.currencortex.music.ui.component.nativeui.*
                     add(GlassMenuItem("album", "查看专辑", onClick = { navigate("kugou/album/$albumId") }))
                 }
             } else if (song.musicSource == MusicSource.BILIBILI) {
+                add(GlassMenuItem("song_playlist_${song.id}",
+                    if (biliState?.favorite == true) "管理收藏夹" else "收藏到收藏夹",
+                    onClick = { vm.choosePlaylist(song) }))
                 add(GlassMenuItem("artist", "查看 UP 主", onClick = { navigate(song.biliCreatorRoute()) }))
             } else if (song.musicSource == MusicSource.QISHUI) {
                 val ids = song.qishui?.artistIds.orEmpty()

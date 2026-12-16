@@ -206,7 +206,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     val biliLike = if (song.musicSource == MusicSource.BILIBILI) {
         val states by vm.container.bilibili.states.collectAsStateWithLifecycle()
         val revision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
-        val known = states[song.id]?.takeIf { it.revision == revision }?.liked
+        val known = states[song.id]?.takeIf { vm.container.biliSession.isSameAuthSession(it.revision) }?.liked
         LaunchedEffect(song.id, revision, showLike) {
             if (showLike && known == null && vm.container.biliSession.loggedIn) {
                 io.github.currencortex.music.core.network.appResult { vm.container.bilibili.refreshVideo(song, revision) }
@@ -242,7 +242,9 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                     else -> "未喜欢"
                 }
             },
-            enabled = !liking && !pending, accent = liked, grouped = true) {
+            enabled = !liking && !pending, accent = liked, grouped = true,
+            onLongClick = if (song.emby == null) ({ vm.choosePlaylist(song) }) else null,
+            onLongClickLabel = if (song.musicSource == MusicSource.BILIBILI) "选择收藏夹" else "收藏到歌单") {
                 vm.togglePrimaryLike(song, desiredLiked = if (song.musicSource == MusicSource.BILIBILI) biliLikeTarget(biliLike) else true.takeIf {
                     qqStateUnknown || kugouStateUnknown || qishuiStateUnknown
                 })
@@ -270,14 +272,17 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
 }
 
 @Composable private fun SearchResultIconAction(icon: ImageVector, description: String, modifier: Modifier = Modifier,
-    enabled: Boolean = true, accent: Boolean = false, grouped: Boolean = false, onClick: () -> Unit) {
+    enabled: Boolean = true, accent: Boolean = false, grouped: Boolean = false,
+    onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, onClick: () -> Unit) {
     val colors = COUITheme.colorScheme
     val content: @Composable () -> Unit = {
         Icon(icon, null, Modifier.size(21.dp),
             tint = (if (accent) colors.primary else colors.labelSecondaryVariant).let { it.copy(alpha = it.alpha * if (enabled) 1f else .38f) })
     }
-    if (grouped) GlassGroupIconButton(onClick, description, modifier, enabled = enabled, content = content)
-    else GlassIconButton(onClick, description, modifier, enabled = enabled, content = content)
+    if (grouped) GlassGroupIconButton(onClick, description, modifier, enabled = enabled,
+        onLongClick = onLongClick, onLongClickLabel = onLongClickLabel, content = content)
+    else GlassIconButton(onClick, description, modifier, enabled = enabled,
+        onLongClick = onLongClick, onLongClickLabel = onLongClickLabel, content = content)
 }
 
 private val playlistAddIcon = ImageVector.Builder("SearchPlaylistAdd", 24.dp, 24.dp, 24f, 24f).apply {

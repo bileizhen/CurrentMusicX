@@ -1,9 +1,13 @@
 package io.github.currencortex.music.core.media
 
 import android.net.Uri
+import io.github.currencortex.music.core.alt.BiliAuth
 import io.github.currencortex.music.core.alt.BiliMediaApi
 import io.github.currencortex.music.core.alt.BiliPlayback
+import io.github.currencortex.music.core.alt.BiliSessionStore
 import io.github.currencortex.music.core.download.DownloadedSongRecord
+import io.github.currencortex.music.core.security.TokenStore
+import io.github.currencortex.music.validateBilibiliAudioRequest
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.core.network.RequestSession
@@ -77,6 +81,95 @@ class AudioSourceResolverTest {
         }
         online = true
         assertEquals("https://cdn.example/audio", resolver.resolve(request).source.url)
+    }
+
+    @Test fun bilibiliAutoSkipsCachedDolbyWhenDeviceDoesNotSupportDolby() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val biliSong = song.copy(musicSource = MusicSource.BILIBILI)
+        val provider = "bilibili:42:account:42:hash:vip"
+        val dolbyReq = AudioRequest(biliSong.id, AudioQuality.AUTO, 42L, session, provider, biliSong, supportsDolby = true)
+        val dolbySource = AudioSource("https://cdn.bilivideo.com/dolby.m4s", AudioQuality.DOLBY.value, 0, 0,
+            format = "atmos", source = "bilibili", trackIdentity = "dolby-id")
+        val dolbyKey = sourceCacheKey(dolbyReq.key, dolbySource)
+        cache.putComplete(dolbyKey, dolbySource)
+        cache.rememberSelection(dolbyReq.key, dolbyKey)
+
+        val resolver = AudioSourceResolver(cache, { session }, currentProvider = { provider }) { _, _, _ ->
+            AudioSource("https://cdn.bilivideo.com/hires.m4s", AudioQuality.HIRES.value, 0, 0,
+                format = "flac", source = "bilibili", trackIdentity = "hires-id")
+        }
+
+        val noDolbyReq = AudioRequest(biliSong.id, AudioQuality.AUTO, 42L, session, provider, biliSong, supportsDolby = false)
+        assertNull(resolver.resolveOfflineFallback(noDolbyReq))
+        val resolved = resolver.resolve(noDolbyReq)
+        assertEquals(AudioQuality.HIRES.value, resolved.source.level)
+        assertEquals("flac", resolved.source.format)
+    }
+
+    @Test fun bilibiliMetadataSyncDoesNotInvalidateInFlightAudioResolution() = runBlocking {
+        val storage = object : TokenStore {
+            var value: String? = null
+            override fun read() = value
+            override fun write(token: String) { value = token }
+            override fun clear() { value = null }
+        }
+        val biliSession = BiliSessionStore(storage)
+        val initial = BiliAuth.Profile("User", "", 5, 42L)
+        assertTrue(biliSession.login(0, mapOf("SESSDATA" to "sess-1", "bili_jct" to "csrf-1"), initial))
+        val biliSong = song.copy(musicSource = MusicSource.BILIBILI)
+
+        fun buildRequest() = AudioRequest(
+            biliSong.id,
+            AudioQuality.AUTO,
+            biliSession.profile?.mid ?: 0L,
+            RequestSession("https://api.bilibili.com/", null, biliSession.revision.value),
+            "bilibili:${biliSession.profile?.mid ?: 0L}:${biliSession.audioIdentity}",
+            biliSong,
+        )
+
+        // Metadata-only refresh (coins/exp/synced) while resolving must not reject the resolved audio.
+        val metadataResolver = AudioSourceResolver(
+            FakeAudioCacheStore(),
+            { RequestSession("https://api.bilibili.com/", null, biliSession.revision.value) },
+            validateRequest = { req -> validateBilibiliAudioRequest(req, biliSession) },
+        ) { _, _, _ ->
+            assertTrue(biliSession.refreshProfile(biliSession.revision.value, initial.copy(coins = 88.0, currentExp = 12000, synced = true)))
+            AudioSource("https://cdn.bilivideo.com/192k.m4s", AudioQuality.EXHIGH.value, 0, 0, format = "aac", source = "bilibili")
+        }
+        val resolved = metadataResolver.resolve(buildRequest())
+        assertEquals("https://cdn.bilivideo.com/192k.m4s", resolved.source.url)
+
+        // VIP tier upgrade changes audioIdentity and surfaces AudioSourceChanged so playback reloads cleanly.
+        val vipResolver = AudioSourceResolver(
+            FakeAudioCacheStore(),
+            { RequestSession("https://api.bilibili.com/", null, biliSession.revision.value) },
+            validateRequest = { req -> validateBilibiliAudioRequest(req, biliSession) },
+        ) { _, _, _ ->
+            assertTrue(biliSession.refreshProfile(biliSession.revision.value, initial.copy(vipStatus = 1, vipType = 2, synced = true)))
+            AudioSource("https://cdn.bilivideo.com/192k.m4s", AudioQuality.EXHIGH.value, 0, 0, format = "aac", source = "bilibili")
+        }
+        try {
+            vipResolver.resolve(buildRequest())
+            fail("Expected AudioSourceChanged when VIP entitlement changes mid-resolution")
+        } catch (e: ApiException) {
+            assertEquals(ErrorKind.AudioSourceChanged, e.kind)
+        }
+
+        // Logout still fails the in-flight request with Unauthorized.
+        val logoutResolver = AudioSourceResolver(
+            FakeAudioCacheStore(),
+            { RequestSession("https://api.bilibili.com/", null, biliSession.revision.value) },
+            validateRequest = { req -> validateBilibiliAudioRequest(req, biliSession) },
+        ) { _, _, _ ->
+            biliSession.clear()
+            AudioSource("https://cdn.bilivideo.com/hires.m4s", AudioQuality.HIRES.value, 0, 0, format = "flac", source = "bilibili")
+        }
+        try {
+            logoutResolver.resolve(buildRequest())
+            fail("Expected Unauthorized after logout")
+        } catch (e: ApiException) {
+            assertEquals(ErrorKind.Unauthorized, e.kind)
+        }
     }
 
     @Test
