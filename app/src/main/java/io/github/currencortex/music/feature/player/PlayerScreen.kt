@@ -725,12 +725,27 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 }
             }
             if (!widePlayer) {
-                PlayerControlsRegion({ (1f - controlsVisibility()) * revealHintAlpha.value }) {
-                    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                PlayerControlsRegion({ 1f - controlsVisibility() }) {
+                    val hintAlpha = revealHintAlpha.value.coerceIn(0f, 1f)
+                    val hintEnabled = hintAlpha > .5f
+                    Box(Modifier.fillMaxWidth().height(48.dp)
+                        .then(if (!hintEnabled) Modifier.pointerInput(coverAutoHide) {
+                            detectTapGestures(onTap = {
+                                if (pager.settledPage == PlayerContent.COVER.ordinal && coverAutoHide) {
+                                    controlsAutoHidden = false; controlsRevealed = true; revealHintHidden = false
+                                } else {
+                                    revealHintHidden = false
+                                }
+                            })
+                        } else Modifier),
+                        contentAlignment = Alignment.Center) {
                         Text("显示控制面板", color = Color.White.copy(alpha = .65f), fontSize = 12.sp,
-                            modifier = Modifier.testTag("lyrics_reveal_controls").clickable(role = Role.Button) {
-                                controlsHidden = false; controlsAutoHidden = false; controlsRevealed = true; revealHintHidden = false
-                            }
+                            modifier = Modifier.testTag("lyrics_reveal_controls")
+                                .then(if (hintEnabled) Modifier else Modifier.clearAndSetSemantics {})
+                                .graphicsLayer { alpha = hintAlpha }
+                                .clickable(enabled = hintEnabled, role = Role.Button) {
+                                    controlsHidden = false; controlsAutoHidden = false; controlsRevealed = true; revealHintHidden = false
+                                }
                                 .padding(horizontal = 24.dp, vertical = 14.dp))
                     }
                 }
