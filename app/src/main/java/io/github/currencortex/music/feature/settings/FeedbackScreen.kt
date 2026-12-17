@@ -58,7 +58,7 @@ import kotlinx.coroutines.withContext
 
 internal const val FEEDBACK_ROUTE = "app-feedback"
 
-private data class FeedbackConfirmation(val content: String, val attachLogs: Boolean, val attachAudioDiagnostics: Boolean, val requestId: String)
+private data class FeedbackConfirmation(val content: String, val attachLogs: Boolean, val attachAudioDiagnostics: Boolean, val requestId: String, val anonymous: Boolean = true)
 
 internal data class FeedbackFormState(
     val template: FeedbackTemplate = FeedbackTemplate.BUG,
@@ -66,6 +66,7 @@ internal data class FeedbackFormState(
     val checked: Boolean = false,
     val attachLogs: Boolean = true,
     val attachAudioDiagnostics: Boolean = false,
+    val anonymous: Boolean = false,
     val requestId: String = UUID.randomUUID().toString().replace("-", ""),
     val media: List<MediaSlot> = emptyList(),
 )
@@ -74,6 +75,7 @@ internal data class FeedbackFormState(
 internal fun FeedbackScreen(vm: FeedbackViewModel, owner: FeedbackOwner?, logger: AppLogger, onBack: () -> Unit, onLogin: () -> Unit) {
     val state by vm.state.collectAsStateWithLifecycle()
     val forms by vm.formState.collectAsStateWithLifecycle()
+    val account by vm.username.collectAsStateWithLifecycle()
     val attempt = state[owner]
     val form = forms[owner] ?: FeedbackFormState()
     val draft = form.drafts[form.template] ?: initialFeedbackDraft(form.template)
@@ -131,7 +133,7 @@ internal fun FeedbackScreen(vm: FeedbackViewModel, owner: FeedbackOwner?, logger
     SettingsPage("意见反馈", "feedback_screen", onBack) {
         if (owner != null && !restoring && !restoreFailed && attempt == null) {
             feedbackForm(
-                draft, form.checked, form.attachLogs, form.attachAudioDiagnostics, form.media, { template ->
+                draft, form.checked, form.attachLogs, form.attachAudioDiagnostics, form.anonymous, account, form.media, { template ->
                     focusManager.clearFocus()
                     keyboard?.hide()
                     vm.editForm(owner) { it.copy(template = template) }
@@ -149,6 +151,7 @@ internal fun FeedbackScreen(vm: FeedbackViewModel, owner: FeedbackOwner?, logger
                 { checked -> vm.editForm(owner) { it.copy(checked = checked) } },
                 { attachLogs -> vm.editForm(owner) { it.copy(attachLogs = attachLogs) } },
                 { attachAudio -> vm.editForm(owner) { it.copy(attachAudioDiagnostics = attachAudio) } },
+                { anonymous -> vm.editForm(owner) { it.copy(anonymous = anonymous) } },
                 { imagePicker.launch(arrayOf("image/jpeg", "image/png")) },
                 { videoPicker.launch(arrayOf("video/mp4")) },
                 { slot -> vm.removeMedia(owner, form.requestId, slot) },
@@ -160,7 +163,7 @@ internal fun FeedbackScreen(vm: FeedbackViewModel, owner: FeedbackOwner?, logger
                 confirmation = FeedbackConfirmation(
                     draft.content(), bug && form.attachLogs,
                     bug && draft.values["module"] == FEEDBACK_AUDIO_OUTPUT_MODULE && form.attachAudioDiagnostics,
-                    form.requestId,
+                    form.requestId, form.anonymous,
                 )
             }
         } else item("feedback") {
@@ -184,7 +187,7 @@ internal fun FeedbackScreen(vm: FeedbackViewModel, owner: FeedbackOwner?, logger
                             if (attempt.canEdit) {
                                 val next = FeedbackDraft.fromContent(attempt.content)
                                 it.copy(template = next.template, drafts = it.drafts + (next.template to next),
-                                    checked = false, attachLogs = attempt.attachLogs,
+                                    checked = false, attachLogs = attempt.attachLogs, anonymous = attempt.anonymous,
                                     attachAudioDiagnostics = attempt.attachAudioDiagnostics)
                             } else {
                                 FeedbackFormState(drafts = it.drafts - it.template)
@@ -218,6 +221,9 @@ internal fun FeedbackScreen(vm: FeedbackViewModel, owner: FeedbackOwner?, logger
                 }
                 buildString {
                     append("服务端会脱敏并使用 AI 整理反馈，再发布到公开的 CurrentMusicX Issues。AI 暂不可用时，服务端可能直接发布脱敏后的原文。")
+                    if (!current.anonymous) {
+                        append("\n\n本次提交将附带当前用户名（${account?.username ?: "未知"}）公开发布到 GitHub。")
+                    }
                     if (current.attachLogs || current.attachAudioDiagnostics) {
                         append("\n\n脱敏后的${attachments}和设备信息仅供项目管理员查看，服务端保留七天。线路不支持上传时，可在回执页导出。")
                     }
@@ -226,7 +232,7 @@ internal fun FeedbackScreen(vm: FeedbackViewModel, owner: FeedbackOwner?, logger
             positiveText = "确认提交",
             onPositive = {
                 pending?.let {
-                    vm.submit(owner, it.content, it.attachLogs, it.attachAudioDiagnostics, it.requestId)
+                    vm.submit(owner, it.content, it.attachLogs, it.attachAudioDiagnostics, it.requestId, it.anonymous)
                 }
                 confirmation = null
             },
@@ -319,12 +325,15 @@ private fun LazyListScope.feedbackForm(
     checked: Boolean,
     attachLogs: Boolean,
     attachAudioDiagnostics: Boolean,
+    anonymous: Boolean,
+    account: FeedbackUsername?,
     media: List<MediaSlot>,
     onTemplate: (FeedbackTemplate) -> Unit,
     onEdit: (String, String) -> Unit,
     onCheck: (Boolean) -> Unit,
     onAttachLogs: (Boolean) -> Unit,
     onAttachAudioDiagnostics: (Boolean) -> Unit,
+    onAnonymous: (Boolean) -> Unit,
     onPickImages: () -> Unit,
     onPickVideo: () -> Unit,
     onRemoveMedia: (Int) -> Unit,
@@ -361,7 +370,8 @@ private fun LazyListScope.feedbackForm(
         }
     }
     item("feedback_submit") {
-        val length = draft.content().feedbackContentLength()
+        val length = draft.content().feedbackContentLength() +
+            if (anonymous || account == null) 0 else account.attribution.length
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (bug) SettingsListSection("提交选项") {
                 SettingsToggle("随反馈上传诊断日志", attachLogs, onAttachLogs,
@@ -376,6 +386,12 @@ private fun LazyListScope.feedbackForm(
                 SettingsDivider()
                 SettingsToggle("提交前确认", checked, onCheck,
                     summary = "我已搜索已有 Issue，并检查内容中没有密码、令牌或其他敏感信息。")
+            }
+            SettingsListSection("提交身份") {
+                SettingsToggle("匿名提交", anonymous, onAnonymous,
+                    summary = if (anonymous) "反馈中不附带当前用户名。"
+                        else "反馈将附带当前用户名（${account?.username ?: "未知"}）公开发布到 GitHub。",
+                    modifier = Modifier.testTag("feedback_anonymous"))
             }
             if (bug) SettingsListSection("附件") {
                 FeedbackLink("添加截图", onPickImages, "最多 3 张 PNG 或 JPEG")
