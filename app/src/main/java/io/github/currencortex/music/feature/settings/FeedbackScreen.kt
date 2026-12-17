@@ -371,7 +371,7 @@ private fun LazyListScope.feedbackForm(
     }
     item("feedback_submit") {
         val length = draft.content().feedbackContentLength() +
-            if (anonymous || account == null) 0 else account.attribution.length
+            if (anonymous || account == null) 0 else account.attribution.feedbackContentLength()
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (bug) SettingsListSection("提交选项") {
                 SettingsToggle("随反馈上传诊断日志", attachLogs, onAttachLogs,
