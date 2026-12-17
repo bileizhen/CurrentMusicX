@@ -104,9 +104,12 @@ internal class FeedbackRepository(private val api: ApiClient) {
         diagnostics: ByteArray? = null,
         limits: FeedbackDiagnosticsLimits? = null,
         media: List<FeedbackMedia> = emptyList(),
+        attribution: String? = null,
     ): FeedbackReceipt {
         validateRequestId(requestId)
-        val text = content.trimFeedbackContent()
+        // 非匿名署名只随纯文字请求发送；带诊断 ZIP 的 multipart 字段白名单固定，拒绝静默丢弃署名。
+        require(attribution == null || diagnostics == null) { "署名不能随诊断附件提交" }
+        val text = (content.trimFeedbackContent() + attribution.orEmpty()).trimFeedbackContent()
         require(text.codePointCount(0, text.length) in FEEDBACK_CONTENT_LENGTH) { "反馈内容须为 8 至 2000 字" }
         val mediaManifest = media.takeIf { it.isNotEmpty() }?.let(::buildMediaManifest)
         val attachments = diagnostics?.let {
