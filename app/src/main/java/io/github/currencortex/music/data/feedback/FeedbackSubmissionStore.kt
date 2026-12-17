@@ -19,6 +19,7 @@ internal data class FeedbackSubmission(
     val includeAppLogs: Boolean? = null,
     val includeAudioDiagnostics: Boolean = false,
     val anonymous: Boolean = true,
+    val attribution: String? = null,
 )
 
 internal data class FeedbackOwner(val server: String, val accountId: Long)

@@ -156,6 +156,7 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
         if ((attachLogs || attachAudioDiagnostics) && !text.startsWith("[Bug] ")) return
         if (attachAudioDiagnostics && FeedbackDraft.fromContent(text).values["module"] != FEEDBACK_AUDIO_OUTPUT_MODULE) return
         // 诊断 ZIP 走 multipart 且字段白名单固定，置于正文的用户名署名只能随纯文字请求携带；带附件时直接拒绝，避免静默丢弃署名。
+        // 界面已禁用该组合的提交按钮，此 guard 仅作防御兜底。
         if (!anonymous && (attachLogs || attachAudioDiagnostics)) return
         val attempt = FeedbackAttempt(requestId, text, attachLogs = attachLogs, anonymous = anonymous)
         run(owner, session, attempt.copy(attachAudioDiagnostics = attachAudioDiagnostics))
@@ -217,6 +218,8 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
                                 includeAppLogs = attempt.attachLogs,
                                 includeAudioDiagnostics = attempt.attachAudioDiagnostics,
                                 anonymous = attempt.anonymous,
+                                // 署名快照随回执落盘：重试复用首次确认的署名，不受期间昵称变更影响，也不会超限。
+                                attribution = if (attempt.anonymous) null else username.value?.attribution,
                             ).also { store.write(owner, it) }
                         }
                         attempt = attempt.copy(exportLogs = submission.exportLogs)
@@ -231,8 +234,8 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
                         val refreshedMedia = mediaStore.list(owner, submission.requestId)
                         val uploaded = refreshedMedia.filter { it.uploadedSha256 != null }
                         if (uploaded.size != refreshedMedia.size) throw ApiException(ErrorKind.Unknown, 409, "附件尚未上传完成")
-                        // 非匿名署名只随纯文字请求发送：正文保存的仍是未署名原文，发送时追加当前用户名。
-                        val signed = if (submission.anonymous) null else username.value?.attribution
+                        // 非匿名署名只随纯文字请求发送：正文保存的仍是未署名原文，发送时追加回执里快照的署名。
+                        val signed = submission.attribution
                         repository.submit(session, submission.requestId, submission.content, zip, limits,
                             uploaded.map(::localToApiMedia), signed)
                     }

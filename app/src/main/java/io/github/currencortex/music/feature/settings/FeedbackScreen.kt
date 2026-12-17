@@ -389,8 +389,12 @@ private fun LazyListScope.feedbackForm(
             }
             SettingsListSection("提交身份") {
                 SettingsToggle("匿名提交", anonymous, onAnonymous,
-                    summary = if (anonymous) "反馈中不附带当前用户名。"
-                        else "反馈将附带当前用户名（${account?.username ?: "未知"}）公开发布到 GitHub。",
+                    summary = when {
+                        anonymous -> "反馈中不附带当前用户名。"
+                        attachLogs || attachAudioDiagnostics ->
+                            "署名仅随纯文字反馈发送；当前附带诊断附件，请关闭诊断上传或开启匿名提交。"
+                        else -> "反馈将附带当前用户名（${account?.username ?: "未知"}）公开发布到 GitHub。"
+                    },
                     modifier = Modifier.testTag("feedback_anonymous"))
             }
             if (bug) SettingsListSection("附件") {
@@ -410,7 +414,8 @@ private fun LazyListScope.feedbackForm(
             SettingsHint("标 * 的字段必填。反馈将公开发布在 GitHub。\n正文含字段名共 $length / ${FEEDBACK_CONTENT_LENGTH.last} 字。",
                 error = length > FEEDBACK_CONTENT_LENGTH.last)
             SettingsActionButton("提交反馈", onSubmit, Modifier.testTag("feedback_submit"), primary = true,
-                enabled = draft.complete && (!bug || checked) && length in FEEDBACK_CONTENT_LENGTH)
+                enabled = draft.complete && (!bug || checked) && length in FEEDBACK_CONTENT_LENGTH &&
+                    (anonymous || !attachLogs && !attachAudioDiagnostics || !bug))
         }
     }
 }
