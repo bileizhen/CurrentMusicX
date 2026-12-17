@@ -267,6 +267,11 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
                         attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
                             error = if (status == 413) "诊断包超过大小上限。可减少附件后重新提交。"
                                 else "此反馈未被接受，请检查内容和诊断附件后重新提交。")
+                    // 仓库层本地校验失败（正文超限等参数错误）本地拦截、无回执；置 REJECTED 使 canEdit 为真，
+                    // 用户可缩短正文后重新提交——且只在尚未产生回执（非 queryOnly）时成立，不掩盖服务端已接收后的异常。
+                    error is IllegalArgumentException && status == null && !attempt.queryOnly && !lookupOnly ->
+                        attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
+                            error = error.message ?: "反馈内容不符合要求，请检查后重新提交。")
                     preparing ->
                         attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
                             error = "暂时无法准备诊断附件。可重新提交，或移除附件后提交文字。")

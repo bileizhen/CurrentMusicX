@@ -370,8 +370,9 @@ private fun LazyListScope.feedbackForm(
         }
     }
     item("feedback_submit") {
+        // 署名前导换行是正文与署名之间的分隔符，仓库层发送时保留，必须计入（trim 会吞掉这两格）。
         val length = draft.content().feedbackContentLength() +
-            if (anonymous || account == null) 0 else account.attribution.feedbackContentLength()
+            if (anonymous || account == null) 0 else account.attribution.codePointCount(0, account.attribution.length)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (bug) SettingsListSection("提交选项") {
                 SettingsToggle("随反馈上传诊断日志", attachLogs, onAttachLogs,
