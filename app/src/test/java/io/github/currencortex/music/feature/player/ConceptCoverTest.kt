@@ -31,6 +31,12 @@ class ConceptCoverTest {
         val square = """"motionDetailSquare":{"previewFrame":{"bgColor":"151213"}}"""
         assertEquals(0xff151213.toInt(), color("{$tall,$square}"))
         assertEquals(0xff19181a.toInt(), color("{$tall}"))
+        val legacySquare = square.replace("motionDetailSquare", "motionSquareVideo1x1")
+        val legacyTall = tall.replace("motionDetailTall", "motionTallVideo3x4")
+        assertEquals(0xff151213.toInt(), color("{$legacySquare}"))
+        assertEquals(0xff19181a.toInt(), color("{$legacyTall}"))
+        assertEquals(0xff151213.toInt(), color("{$tall,$legacySquare}"))
+        assertEquals(0xff19181a.toInt(), color("""{"motionDetailSquare":{},$legacyTall}"""))
         assertNull(color("{}"))
         assertNull(color("""{"motionDetailSquare":{"previewFrame":{"bgColor":"invalid"}}}"""))
     }

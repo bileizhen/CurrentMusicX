@@ -614,11 +614,13 @@ class DynamicCoverRepository(
         ): DynamicCoverMedia? = apple() ?: native()
 
         // QsMusic MotionArtworkRepository: prefer the square preview even for a tall stream.
-        internal fun motionPreviewColor(video: JsonObject): Int? {
-            val frame = (video["motionDetailSquare"] ?: video["motionDetailTall"]) as? JsonObject
-            val preview = frame?.get("previewFrame") as? JsonObject
-            return (preview?.get("bgColor") as? JsonPrimitive)?.contentOrNull?.let(::parsePreviewColor)
-        }
+        internal fun motionPreviewColor(video: JsonObject): Int? =
+            listOf("motionDetailSquare", "motionSquareVideo1x1", "motionDetailTall", "motionTallVideo3x4")
+                .firstNotNullOfOrNull { key ->
+                    val frame = video[key] as? JsonObject
+                    val preview = frame?.get("previewFrame") as? JsonObject
+                    (preview?.get("bgColor") as? JsonPrimitive)?.contentOrNull?.let(::parsePreviewColor)
+                }
 
         internal fun parsePreviewColor(value: String): Int? = value.trim().removePrefix("#")
             .takeIf { it.matches(Regex("[a-fA-F0-9]{6}")) }?.toInt(16)?.or(0xff000000.toInt())
