@@ -28,6 +28,20 @@ class ConceptCoverTest {
         assertEquals(0xff0123ab.toInt(), DynamicCoverRepository.parsePreviewColor("#0123ab"))
     }
 
+    @Test fun portraitVideoClearsBeforeRaisedTitleWithoutChangingTheCrop() {
+        val video = conceptHeight(450f, 600f, .35f, tall = true)
+        assertEquals(600f, video, .001f)
+        val boundary = 600f * .35f
+        val mask = portraitVideoMaskHeight(video, boundary)
+        assertEquals(boundary, mask * PortraitVideoClearStop, .001f)
+    }
+
+    @Test fun portraitVideoMaskHandlesLargeTextAndPreservesUnconstrainedFade() {
+        assertEquals(0f, portraitVideoMaskHeight(600f, 0f), .001f)
+        assertEquals(60f, portraitVideoMaskHeight(600f, 60f) * PortraitVideoClearStop, .001f)
+        assertEquals(600f, portraitVideoMaskHeight(600f, 600f), .001f)
+    }
+
     @Test fun motionUsesSquarePreviewEvenWhenTallIsPlaying() {
         fun color(nodes: String) = DynamicCoverRepository.motionPreviewColor(
             kotlinx.serialization.json.Json.parseToJsonElement(nodes) as kotlinx.serialization.json.JsonObject)

@@ -1126,16 +1126,22 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             .drawWithContent {
                 drawContent()
                 if (conceptAlpha != null && !wideViewport) {
+                    val maskHeight = portraitVideoMaskHeight(size.height, fadeEndPx)
+                    if (maskHeight <= 0f) {
+                        drawRect(Color.Transparent, blendMode = BlendMode.Clear)
+                        return@drawWithContent
+                    }
                     drawRect(Brush.verticalGradient(
                         listOf(Color.Black.copy(alpha = if (bright) .4f else .32f), Color.Transparent),
                         endY = 90.dp.toPx(),
                     ))
                     drawRect(Brush.verticalGradient(
                         0f to Color.Transparent,
-                        (56.dp.toPx() / size.height).coerceAtMost(.44f) to Color.White,
+                        (56.dp.toPx() / maskHeight).coerceAtMost(.44f) to Color.White,
                         .45f to Color.White,
                         .70f to Color.White.copy(alpha = .30f),
-                        .95f to Color.Transparent,
+                        PortraitVideoClearStop to Color.Transparent,
+                        endY = maskHeight,
                     ), blendMode = BlendMode.DstIn)
                     return@drawWithContent
                 }

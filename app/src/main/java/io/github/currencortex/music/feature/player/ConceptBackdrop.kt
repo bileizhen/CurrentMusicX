@@ -275,6 +275,13 @@ internal fun conceptHeight(width: Float, height: Float, title: Float, tall: Bool
     return target.coerceIn(native, native * 1.3f).coerceAtMost(height)
 }
 
+// The final transparent stop is at 95% of the gradient, not of the video.
+// Clamp the mask independently of the minimum height needed for the artwork crop.
+internal const val PortraitVideoClearStop = .95f
+
+internal fun portraitVideoMaskHeight(videoHeight: Float, fadeEndPx: Float): Float =
+    minOf(videoHeight, fadeEndPx / PortraitVideoClearStop).coerceAtLeast(0f)
+
 internal fun conceptMask(wide: Boolean, start: Float, extent: Float, boundary: Float, progress: Float): Brush {
     val edge = boundary.coerceIn(.32f, .95f)
     val amount = progress.coerceIn(0f, 1f)
