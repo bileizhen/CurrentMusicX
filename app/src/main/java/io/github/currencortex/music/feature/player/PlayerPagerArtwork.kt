@@ -306,7 +306,8 @@ internal fun Modifier.playerSharedText(role: PlayerPagerArtworkRole?, subtitle: 
 }
 
 /** One artwork and one pair of text layers bridge cover, lyrics and queue, including reversed drags. */
-@Composable internal fun PlayerPagerArtwork(transfer: PlayerPagerArtworkTransition, song: Song?, drawText: Boolean = true) {
+@Composable internal fun PlayerPagerArtwork(transfer: PlayerPagerArtworkTransition, song: Song?, drawText: Boolean = true,
+    concept: Boolean = false, videoAlpha: () -> Float = { 0f }) {
     val sheet = LocalPlayerArtworkTransition.current
     val sheetText = LocalPlayerSheetText.current
     SideEffect { sheetText?.target = transfer }
@@ -357,6 +358,7 @@ internal fun Modifier.playerSharedText(role: PlayerPagerArtworkRole?, subtitle: 
             radius = { visual.value?.let { f -> f.bounds.size.minDimension / 2 * (1 - f.progress) +
                 transfer.cornerRadius(f.bounds, queueRadius) * f.progress } ?: 0f },
             immersion = { transfer.immersion() * (visual.value?.progress ?: 1f) },
+            concept = concept, alpha = { if (concept) 1f - videoAlpha() * transfer.immersion() else 1f },
             contentBoundary = { transfer.coverFadeEndFraction(contentGap) ?: .52f })
         if (drawText) PlayerPagerSongText(transfer)
         return

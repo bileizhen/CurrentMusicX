@@ -1,6 +1,9 @@
 package io.github.currencortex.music.feature.player
 
 import io.github.currencortex.music.feature.mv.mvRendition
+import io.github.currencortex.music.data.settings.PlayerCoverStyle
+import io.github.currencortex.music.data.song.DynamicCoverMedia
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
@@ -275,8 +278,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var controlsCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val sheetProgress = LocalPlayerSheetProgress.current
     val expanded by remember(sheetProgress) { derivedStateOf { sheetProgress() >= .995f } }
+    val puzzleCover = roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD"
+    val concept = !puzzleCover && appearance.playerCoverStyle == PlayerCoverStyle.CONCEPT
     val backgroundSpeed = rememberPlayerFluidSpeed(vm.container.dockAudioLevel, state.playing,
-        expanded && !sidePage.active && backgroundImage == null && appearance.playerDynamicBackground,
+        !concept && expanded && !sidePage.active && backgroundImage == null && appearance.playerDynamicBackground,
         queue.current, state.playbackSpeed)
     val sheetSettled by remember(sheetProgress) { derivedStateOf { sheetProgress() >= 1f } }
     val sheetDrag = LocalPlayerSheetDrag.current
@@ -324,14 +329,24 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 listOfNotNull(lyricsCoordinates, previewCoordinates)
             } else Modifier)) {
         val widePlayer = maxWidth > maxHeight
-        val puzzleCover = roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD"
-        val immersiveCover = appearance.playerCoverStyle == io.github.currencortex.music.data.settings.PlayerCoverStyle.IMMERSIVE &&
-            !puzzleCover
+        val currentSong = queue.current
+        val allowMotion = appearance.playerDynamicCover && !puzzleCover
+        var appleFailed by remember(currentSong, concept, allowMotion) { mutableStateOf(false) }
+        val media by key(currentSong, concept, allowMotion, appleFailed) {
+            produceState<DynamicCoverMedia?>(null) {
+                val song = currentSong ?: return@produceState
+                if (!allowMotion) return@produceState
+                val covers = vm.container.dynamicCovers
+                value = if (appleFailed) covers.resolveCompactCover(song) else covers.resolve(song, concept)
+            }
+        }
+        val fullMotion = concept && media?.isAppleMotion == true
+        val immersiveCover = fullMotion || (!puzzleCover && appearance.playerCoverStyle == PlayerCoverStyle.IMMERSIVE)
         val coverMotion = rememberPlayerCoverMotion(queue.current, enabled = expanded && !immersiveCover &&
             !puzzleCover &&
             (widePlayer || pager.currentPage == 0) && !pager.isScrollInProgress &&
             queueMotion.progress == 0f && overlay == PlayerOverlay.NONE && !sidePage.active)
-        val squareCover = appearance.playerCoverStyle == io.github.currencortex.music.data.settings.PlayerCoverStyle.SQUARE
+        val squareCover = (concept && !fullMotion) || appearance.playerCoverStyle == PlayerCoverStyle.SQUARE
         val artworkTransition = LocalPlayerArtworkTransition.current
         SideEffect {
             pagerArtwork.square = squareCover
@@ -340,15 +355,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             pagerArtwork.updateBounds()
         }
         val pageActive = LocalMusicPageActive.current
-        val currentSong = queue.current
-        val dynamicCoverState by produceState<Pair<io.github.currencortex.music.data.song.Song?, io.github.currencortex.music.data.song.DynamicCoverMedia?>>(
-            null to null, currentSong, appearance.playerDynamicCover, puzzleCover) {
-            val song = currentSong
-            value = song to if (appearance.playerDynamicCover && song != null && !puzzleCover) {
-                vm.container.dynamicCovers.resolve(song)
-            } else null
+        val dynamicCoverUrl = media?.urlFor(immersiveCover)
+        val onMotionFailure: (String) -> Unit = { failedUrl ->
+            if (failedUrl == dynamicCoverUrl) {
+                vm.container.dynamicCovers.invalidate(currentSong)
+                if (fullMotion) appleFailed = true
+            }
         }
-        val dynamicCoverUrl = dynamicCoverState.takeIf { it.first == currentSong }?.second?.urlFor(immersiveCover)
+        val conceptVideoAlpha = remember(dynamicCoverUrl) { mutableFloatStateOf(0f) }
         val dynamicCoverMotionAtRest by remember(widePlayer, pager, queueMotion, sidePage, sheetProgress, sheetDrag, artworkTransition) {
             derivedStateOf {
                 sheetProgress() >= .995f && artworkTransition?.moving != true &&
@@ -536,7 +550,12 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     )
                 }
             }) {
-        PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
+        if (concept && backgroundImage == null) {
+            ConceptBackdrop(currentSong?.cover.orEmpty(), vm.container.dockAudioLevel,
+                state.playing && !(fullMotion && dynamicCoverActive) && pageActive && expanded && !sidePage.active && !queueGesture &&
+                    overlay == PlayerOverlay.NONE && appearance.playerDynamicBackground && !mvBackground,
+                Modifier.matchParentSize())
+        } else PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
             active = expanded && !sidePage.active, dynamicBackground = appearance.playerDynamicBackground,
             motionSpeed = { backgroundSpeed.value })
         val mvFrame = mvSource
@@ -556,12 +575,18 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         CompositionLocalProvider(LocalIndication provides indication) {
         CompositionLocalProvider(LocalPlayerPagerArtwork provides pagerArtwork, LocalPlayerCoverMotion provides coverMotion) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { pagerArtwork.root = it; pagerArtwork.updateBounds() }) {
-        if (immersiveCover && !widePlayer) PlayerPagerArtwork(pagerArtwork, queue.current, drawText = false)
+        if (immersiveCover && !widePlayer) PlayerPagerArtwork(pagerArtwork, queue.current, drawText = false,
+            concept = concept, videoAlpha = { conceptVideoAlpha.floatValue })
         if (immersiveCover && !widePlayer && dynamicCoverUrl != null) {
             val rootWidthPx = with(density) { this@BoxWithConstraints.maxWidth.toPx() }
             val rootHeightPx = with(density) { this@BoxWithConstraints.maxHeight.toPx() }
-            val imageHeightPx = minOf(rootHeightPx, rootWidthPx * 1.55f)
             val boundary = pagerArtwork.coverFadeEndFraction(with(density) { 12.dp.toPx() }) ?: .52f
+            val imageHeightPx = if (concept) conceptHeight(rootWidthPx, rootHeightPx, boundary,
+                dynamicCoverUrl == media?.tallUrl) else minOf(rootHeightPx, rootWidthPx * 1.55f)
+            if (concept && backgroundImage == null && !mvBackground) {
+                MotionBase(media?.previewColor, rootHeightPx * boundary,
+                    { conceptVideoAlpha.floatValue * playerSheetContentAlpha(sheetProgress()) }, Modifier.matchParentSize())
+            }
             ImmersiveDynamicCoverLayer(
                 videoUrl = dynamicCoverUrl,
                 active = dynamicCoverActive,
@@ -570,7 +595,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 alpha = { playerSheetContentAlpha(sheetProgress()) },
                 fadeEndPx = minOf(imageHeightPx, rootHeightPx * boundary),
                 wideViewport = false,
-                onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                conceptAlpha = conceptVideoAlpha.takeIf { concept },
+                bright = media?.previewColor?.let { Color(it).luminance() > .55f } == true,
+                playing = !concept || state.playing,
+                onPlaybackError = onMotionFailure,
                 modifier = Modifier.fillMaxWidth().height(with(density) { imageHeightPx.toDp() }),
             )
         }
@@ -579,11 +607,17 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         if (widePlayer && immersiveCover) {
             PlayerImmersiveCover(queue.current?.cover.orEmpty(),
                 Modifier.fillMaxSize().testTag("player_wide_immersive_cover"), bounds = { null }, radius = { 0f },
-                immersion = { 1f }, alpha = { playerSheetContentAlpha(sheetProgress()) }, wideViewport = true)
+                immersion = { 1f }, concept = concept,
+                alpha = { playerSheetContentAlpha(sheetProgress()) * (if (concept) 1f - conceptVideoAlpha.floatValue else 1f) },
+                wideViewport = true)
             if (dynamicCoverUrl != null) {
                 val rootWidthPx = with(density) { this@BoxWithConstraints.maxWidth.toPx() }
                 val rootHeightPx = with(density) { this@BoxWithConstraints.maxHeight.toPx() }
-                val imageWidthPx = minOf(rootWidthPx * .7f, rootHeightPx * 1.4f)
+                val imageWidthPx = if (concept) rootWidthPx else minOf(rootWidthPx * .7f, rootHeightPx * 1.4f)
+                if (concept && backgroundImage == null) {
+                    MotionBase(media?.previewColor, 0f,
+                        { conceptVideoAlpha.floatValue * playerSheetContentAlpha(sheetProgress()) }, Modifier.matchParentSize())
+                }
                 ImmersiveDynamicCoverLayer(
                     videoUrl = dynamicCoverUrl,
                     active = dynamicCoverActive,
@@ -592,7 +626,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     alpha = { playerSheetContentAlpha(sheetProgress()) },
                     fadeEndPx = minOf(imageWidthPx, rootWidthPx * .5f),
                     wideViewport = true,
-                    onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                    conceptAlpha = conceptVideoAlpha.takeIf { concept },
+                    bright = media?.previewColor?.let { Color(it).luminance() > .55f } == true,
+                    playing = !concept || state.playing,
+                    onPlaybackError = onMotionFailure,
                     modifier = Modifier.width(with(density) { imageWidthPx.toDp() }).fillMaxHeight(),
                 )
             }
@@ -768,7 +805,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         visible = dynamicCoverActive && tossSettled,
                         instantHide = !dynamicCoverAtRest,
                         httpClient = vm.container.dynamicCovers.mediaHttpClient,
-                        onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                        onPlaybackError = onMotionFailure,
                         modifier = Modifier
                             .offset { IntOffset(settledBounds.left.roundToInt(), settledBounds.top.roundToInt()) }
                             .size(
@@ -1067,6 +1104,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     alpha: () -> Float,
     fadeEndPx: Float,
     wideViewport: Boolean,
+    conceptAlpha: MutableFloatState?,
+    bright: Boolean,
+    playing: Boolean,
     onPlaybackError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1074,6 +1114,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         videoUrl = videoUrl,
         active = active,
         instantHide = instantHide,
+        playing = playing,
+        frameAlpha = conceptAlpha,
         httpClient = httpClient,
         onPlaybackError = onPlaybackError,
         modifier = modifier
@@ -1083,6 +1125,20 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             }
             .drawWithContent {
                 drawContent()
+                if (conceptAlpha != null && !wideViewport) {
+                    drawRect(Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = if (bright) .4f else .32f), Color.Transparent),
+                        endY = 90.dp.toPx(),
+                    ))
+                    drawRect(Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        (56.dp.toPx() / size.height).coerceAtMost(.44f) to Color.White,
+                        .45f to Color.White,
+                        .70f to Color.White.copy(alpha = .30f),
+                        .95f to Color.Transparent,
+                    ), blendMode = BlendMode.DstIn)
+                    return@drawWithContent
+                }
                 drawRect(
                     brush = Brush.verticalGradient(
                         listOf(Color.Black.copy(alpha = .18f), Color.Transparent),
@@ -1092,7 +1148,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     size = size,
                 )
                 if (fadeEndPx > 0f) {
-                    val brush = if (wideViewport) {
+                    val brush = if (conceptAlpha != null) {
+                        val extent = if (wideViewport) size.width else size.height
+                        conceptMask(wideViewport, 0f, extent, fadeEndPx / extent.coerceAtLeast(1f), 1f)
+                    } else if (wideViewport) {
                         Brush.horizontalGradient(
                             *ImmersiveCoverFadeStops,
                             startX = fadeEndPx * .4f,
