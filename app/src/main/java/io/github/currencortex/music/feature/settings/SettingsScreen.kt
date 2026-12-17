@@ -1,11 +1,16 @@
 package io.github.currencortex.music.feature.settings
 
 import android.os.Build
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -13,7 +18,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -21,23 +25,31 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.R
 import io.github.currencortex.music.feature.update.UpdatePageOrigin
 import io.github.currencortex.music.ui.component.DecoratedAvatar
 import io.github.currencortex.music.ui.component.LocalPageContainerSource
+import io.github.currencortex.music.ui.component.LocalRootTabSwipe
 import io.github.currencortex.music.ui.component.PageContainerOrigin
 import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.*
@@ -58,6 +70,121 @@ import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.overScrollVertical
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+internal val SettingsHeaderTitleHeight = TopAppBarDefaults.ExpandedHeight
+internal val SettingsHeaderContentTopGap = 12.dp
+private const val SETTINGS_TITLE_SPACER_KEY = "settings_title_spacer"
+private const val SETTINGS_TITLE_FADE_END_FRACTION = 0.50f
+private const val SETTINGS_TITLE_END_SCALE = 0.70f
+
+internal data class SettingsHeaderMotion(
+    val scrollCollapseFraction: Float,
+    val effectiveCollapseFraction: Float,
+    val effectiveCollapsePx: Float,
+    val visibleTitleHeightPx: Int,
+    val titleAlpha: Float,
+    val titleScale: Float,
+    val glowScrollOffsetPx: Float,
+)
+
+internal fun computeSettingsScrollCollapsePx(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    titleHeightPx: Float,
+): Float {
+    if (titleHeightPx <= 0f) return 0f
+    return if (firstVisibleItemIndex == 0) {
+        firstVisibleItemScrollOffset.toFloat().coerceIn(0f, titleHeightPx)
+    } else {
+        titleHeightPx
+    }
+}
+
+internal fun computeSettingsMainGlowOffsetPx(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    titleHeightPx: Float,
+    contentTopGapPx: Float,
+    glowThresholdPx: Float,
+): Float {
+    if (glowThresholdPx <= 0f) return 0f
+    val raw = when {
+        firstVisibleItemIndex == 0 -> (firstVisibleItemScrollOffset - titleHeightPx).coerceAtLeast(0f)
+        firstVisibleItemIndex == 1 -> contentTopGapPx + firstVisibleItemScrollOffset.coerceAtLeast(0)
+        else -> glowThresholdPx
+    }
+    return raw.coerceIn(0f, glowThresholdPx)
+}
+
+internal fun computeSettingsResultsGlowOffsetPx(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    glowThresholdPx: Float,
+): Float {
+    if (glowThresholdPx <= 0f) return 0f
+    val raw = if (firstVisibleItemIndex == 0) firstVisibleItemScrollOffset.toFloat() else glowThresholdPx
+    return raw.coerceIn(0f, glowThresholdPx)
+}
+
+internal fun computeSettingsHeaderMotion(
+    scrollCollapsePx: Float,
+    titleHeightPx: Float,
+    searchProgress: Float,
+    searchContentAlpha: Float,
+    mainGlowOffsetPx: Float,
+    resultsGlowOffsetPx: Float,
+    glowThresholdPx: Float,
+): SettingsHeaderMotion {
+    val safeTitlePx = titleHeightPx.coerceAtLeast(0f)
+    val clampedSearchProgress = searchProgress.coerceIn(0f, 1f)
+    val scrollFraction = if (safeTitlePx > 0f) (scrollCollapsePx / safeTitlePx).coerceIn(0f, 1f) else 0f
+    val effectiveFraction = maxOf(scrollFraction, clampedSearchProgress)
+    val effectiveCollapsePx = effectiveFraction * safeTitlePx
+    val visibleTitleHeightPx = (safeTitlePx - effectiveCollapsePx).roundToInt().coerceAtLeast(0)
+    val titleFade = (effectiveFraction / SETTINGS_TITLE_FADE_END_FRACTION).coerceIn(0f, 1f)
+    val titleAlpha = ((1f - titleFade) * searchContentAlpha.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+    val titleScale = 1f - (1f - SETTINGS_TITLE_END_SCALE) * titleFade
+    val blendedGlow = mainGlowOffsetPx + (resultsGlowOffsetPx - mainGlowOffsetPx) * clampedSearchProgress
+    val glowOffsetPx = if (glowThresholdPx > 0f) blendedGlow.coerceIn(0f, glowThresholdPx) else 0f
+    return SettingsHeaderMotion(
+        scrollCollapseFraction = scrollFraction,
+        effectiveCollapseFraction = effectiveFraction,
+        effectiveCollapsePx = effectiveCollapsePx,
+        visibleTitleHeightPx = visibleTitleHeightPx,
+        titleAlpha = titleAlpha,
+        titleScale = titleScale,
+        glowScrollOffsetPx = glowOffsetPx,
+    )
+}
+
+internal fun computeSettingsHeaderSnapTargetPx(
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    collapseLimitPx: Int,
+    canScrollForward: Boolean,
+    remainingForwardScrollPx: Int?,
+): Int? {
+    if (firstVisibleItemIndex != 0 || collapseLimitPx <= 0) return null
+    if (firstVisibleItemScrollOffset <= 0 || firstVisibleItemScrollOffset >= collapseLimitPx) return null
+    val wantCollapse = firstVisibleItemScrollOffset >= collapseLimitPx / 2
+    if (!wantCollapse) return 0
+    val neededPx = collapseLimitPx - firstVisibleItemScrollOffset
+    val canReachCollapse = canScrollForward && (remainingForwardScrollPx == null || remainingForwardScrollPx >= neededPx)
+    return if (canReachCollapse) collapseLimitPx else 0
+}
+
+private fun LazyListState.remainingForwardScrollPx(): Int? {
+    val info = layoutInfo
+    if (info.totalItemsCount == 0) return 0
+    val lastVisible = info.visibleItemsInfo.lastOrNull() ?: return null
+    if (lastVisible.index < info.totalItemsCount - 1) return null
+    return (lastVisible.offset + lastVisible.size + info.afterContentPadding - info.viewportEndOffset)
+        .coerceAtLeast(0)
+}
 
 private data class SettingsDestination(
     val key: String,
@@ -93,44 +220,119 @@ fun SettingsScreen(
     onCommentBlocks: () -> Unit = {},
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val searchState = rememberTopAppBarSearchState(active = searching)
     val settingsListState = rememberLazyListState()
+    val resultsListState = rememberLazyListState()
     val springChainState = rememberSpringChainState(settingsListState)
     val density = LocalDensity.current
-    val titleHeight = 116.dp
+    val titleHeight = SettingsHeaderTitleHeight
+    val contentTopGap = SettingsHeaderContentTopGap
     val titleHeightPx = with(density) { titleHeight.toPx() }
-    var headerCollapsePx by remember { mutableFloatStateOf(0f) }
-    val searchLift by animateFloatAsState(
-        targetValue = if (searching) 1f else 0f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 800f),
-        label = "settings_search_lift",
-    )
-    val collapseFraction = maxOf(
-        if (titleHeightPx > 0f) (headerCollapsePx / titleHeightPx).coerceIn(0f, 1f) else 0f,
-        searchLift,
-    )
-    val headerConnection = remember(titleHeightPx, searching) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (searching) return Offset.Zero
-                return if (available.y < 0f) {
-                    val delta = (-available.y).coerceAtMost(titleHeightPx - headerCollapsePx)
-                    if (delta <= 0f) Offset.Zero else {
-                        headerCollapsePx += delta
-                        Offset(0f, -delta)
-                    }
-                } else {
-                    val delta = available.y.coerceAtMost(headerCollapsePx)
-                    if (delta <= 0f) Offset.Zero else {
-                        headerCollapsePx -= delta
-                        Offset(0f, delta)
+    val contentTopGapPx = with(density) { contentTopGap.toPx() }
+    val glowThresholdPx = with(density) { TopAppBarGlowDefaults.AlphaScrollThreshold.toPx() }
+    val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    var searchBarHeightPx by remember { mutableIntStateOf(0) }
+    val searchBarHeight = if (searchBarHeightPx > 0) {
+        with(density) { searchBarHeightPx.toDp() }
+    } else {
+        TopAppBarDefaults.SearchSlotHeight
+    }
+    val collapsedHeaderHeight = statusBarInset + searchBarHeight
+
+    // Drive header collapse, title dissolve and glow directly from the list scroll position
+    // and COUI's search transition progress. Avoiding a competing NestedScrollConnection keeps
+    // COUI's springChain overscroll from deadlocking downward expansion when collapsed.
+    val headerMotionState = remember(
+        settingsListState,
+        resultsListState,
+        searchState,
+        titleHeightPx,
+        contentTopGapPx,
+        glowThresholdPx,
+    ) {
+        derivedStateOf {
+            val scrollCollapsePx = computeSettingsScrollCollapsePx(
+                firstVisibleItemIndex = settingsListState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = settingsListState.firstVisibleItemScrollOffset,
+                titleHeightPx = titleHeightPx,
+            )
+            val mainGlow = computeSettingsMainGlowOffsetPx(
+                firstVisibleItemIndex = settingsListState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = settingsListState.firstVisibleItemScrollOffset,
+                titleHeightPx = titleHeightPx,
+                contentTopGapPx = contentTopGapPx,
+                glowThresholdPx = glowThresholdPx,
+            )
+            val resultsGlow = computeSettingsResultsGlowOffsetPx(
+                firstVisibleItemIndex = resultsListState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = resultsListState.firstVisibleItemScrollOffset,
+                glowThresholdPx = glowThresholdPx,
+            )
+            computeSettingsHeaderMotion(
+                scrollCollapsePx = scrollCollapsePx,
+                titleHeightPx = titleHeightPx,
+                searchProgress = searchState.progress,
+                searchContentAlpha = searchState.contentAlpha,
+                mainGlowOffsetPx = mainGlow,
+                resultsGlowOffsetPx = resultsGlow,
+                glowThresholdPx = glowThresholdPx,
+            )
+        }
+    }
+
+    // Snap cleanly to either expanded or pinned-search state when a drag stops mid-collapse.
+    val collapseLimitPx = titleHeightPx.roundToInt()
+    LaunchedEffect(settingsListState, collapseLimitPx) {
+        var isSnapping = false
+        var settledOffset = -1
+        var settleJob: Job? = null
+        snapshotFlow { settingsListState.isScrollInProgress to searching }
+            .distinctUntilChanged()
+            .collect { (scrolling, isSearching) ->
+                if (isSearching) {
+                    settleJob?.cancel()
+                    return@collect
+                }
+                if (scrolling) {
+                    if (!isSnapping) settledOffset = -1
+                    return@collect
+                }
+                if (isSnapping) return@collect
+                val offset = settingsListState.firstVisibleItemScrollOffset
+                if (offset == settledOffset) return@collect
+                val target = computeSettingsHeaderSnapTargetPx(
+                    firstVisibleItemIndex = settingsListState.firstVisibleItemIndex,
+                    firstVisibleItemScrollOffset = offset,
+                    collapseLimitPx = collapseLimitPx,
+                    canScrollForward = settingsListState.canScrollForward,
+                    remainingForwardScrollPx = settingsListState.remainingForwardScrollPx(),
+                ) ?: return@collect
+                settleJob?.cancel()
+                settleJob = launch {
+                    isSnapping = true
+                    try {
+                        settingsListState.animateScrollBy(
+                            value = (target - offset).toFloat(),
+                            animationSpec = TopAppBarDefaults.SnapAnimationSpec,
+                        )
+                        settledOffset = settingsListState.firstVisibleItemScrollOffset
+                    } finally {
+                        isSnapping = false
                     }
                 }
             }
+    }
+
+    LaunchedEffect(searching) {
+        if (!searching) {
+            resultsListState.scrollToItem(0)
         }
     }
+
     val colors = COUITheme.colorScheme
     val backgroundColor = colors.background
     val rootBackgroundActive = onBack == null && io.github.currencortex.music.ui.component.LocalRootBackgroundActive.current
@@ -188,12 +390,190 @@ fun SettingsScreen(
             Scaffold(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 containerColor = if (rootBackgroundActive) Color.Transparent else backgroundColor,
-                topBar = {
+            ) { _ ->
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+                        if (searchState.isContentVisible) {
+                            LazyColumn(
+                                state = settingsListState,
+                                modifier = Modifier.fillMaxSize()
+                                    .testTag("settings_screen")
+                                    .topAppBarSearchContent(searchState)
+                                    .overScrollVertical()
+                                    .springChain(springChainState),
+                                contentPadding = musicScrollPadding(
+                                    PaddingValues(16.dp, collapsedHeaderHeight, 16.dp, 20.dp)
+                                ),
+                            ) {
+                                springChainSettingsItems(springChainState) {
+                                    rootMotionItems(skipKeys = setOf(SETTINGS_TITLE_SPACER_KEY)) {
+                                        item(key = SETTINGS_TITLE_SPACER_KEY) {
+                                            Spacer(Modifier.fillMaxWidth().height(titleHeight + contentTopGap))
+                                        }
+                                        item {
+                                            UpdateSettingsCard(
+                                                updateTitle = updateTitle,
+                                                updateSummary = updateSummary,
+                                                onUpdates = onUpdates,
+                                            )
+                                        }
+                                        item {
+                                            SettingsAccountCard(
+                                                name = displayAccountName,
+                                                avatarUrl = accountAvatarUrl,
+                                                onAccount = onAccount,
+                                            )
+                                        }
+                                        item {
+                                            SettingsCategoryCard(null) {
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "外观",
+                                                        startAction = { SettingIcon(COUIIcons.Theme, colors.orange) },
+                                                        onClick = onAppearance,
+                                                        modifier = Modifier.testTag("open_appearance"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "桌面悬浮歌词",
+                                                        startAction = { SettingIcon(COUIIcons.ScreenMirroring, colors.azure) },
+                                                        onClick = onDesktopLyrics,
+                                                        modifier = Modifier.testTag("open_desktop_lyrics"),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        item {
+                                            SettingsCategoryCard(null) {
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "播放",
+                                                        startAction = { SettingIcon(COUIIcons.Play, colors.green) },
+                                                        onClick = onPlayback,
+                                                        modifier = Modifier.testTag("open_playback"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "音源与网络",
+                                                        startAction = { SettingIcon(COUIIcons.CloudFill, colors.blue) },
+                                                        onClick = onNetwork,
+                                                        modifier = Modifier.testTag("open_network"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "音效",
+                                                        startAction = { SettingIcon(COUIIcons.Tune, colors.mint) },
+                                                        onClick = onEffects,
+                                                        modifier = Modifier.testTag("open_equalizer"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "音频输出",
+                                                        startAction = { SettingIcon(COUIIcons.VolumeUp, colors.violet) },
+                                                        onClick = onAudioOutput,
+                                                        modifier = Modifier.testTag("open_audio_output"),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        item {
+                                            SettingsCategoryCard(null) {
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "评论黑名单",
+                                                        startAction = { SettingIcon(COUIIcons.Contacts, colors.blue) },
+                                                        onClick = onCommentBlocks,
+                                                        modifier = Modifier.testTag("open_comment_blocks"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "默认打开链接",
+                                                        startAction = { SettingIcon(COUIIcons.Link, colors.blue) },
+                                                        onClick = {
+                                                            io.github.currencortex.music.ui.util.openAppLinkSettings(context)
+                                                        },
+                                                        modifier = Modifier.testTag("open_app_links"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "导出日志",
+                                                        startAction = { SettingIcon(COUIIcons.File, colors.azure) },
+                                                        onClick = onLogs,
+                                                        modifier = Modifier.testTag("open_logs"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "意见反馈",
+                                                        startAction = { SettingIcon(COUIIcons.Messages, colors.blue) },
+                                                        onClick = onFeedback,
+                                                        modifier = Modifier.testTag("open_feedback"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "支持开发者",
+                                                        startAction = { SettingIcon(COUIIcons.Favorites, colors.red) },
+                                                        onClick = onSupport,
+                                                        modifier = Modifier.testTag("open_support"),
+                                                    )
+                                                }
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "关于",
+                                                        startAction = { SettingIcon(COUIIcons.Info, colors.labelSecondaryVariant) },
+                                                        onClick = onAbout,
+                                                        modifier = Modifier.testTag("open_about"),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (developerMode) item {
+                                            SettingsCategoryCard(null) {
+                                                item {
+                                                    ArrowPreference(
+                                                        title = "开发者选项",
+                                                        startAction = { SettingIcon(COUIIcons.Tune, colors.labelSecondaryVariant) },
+                                                        onClick = onDeveloperOptions,
+                                                        modifier = Modifier.testTag("open_developer_options"),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (searchState.isResultsVisible) {
+                            SettingsSearchResults(
+                                query = query,
+                                searchState = searchState,
+                                listState = resultsListState,
+                                topPadding = collapsedHeaderHeight + contentTopGap,
+                                destinations = destinations,
+                                onBeforeNavigate = {
+                                    focusManager.clearFocus()
+                                    keyboardController?.hide()
+                                    searching = false
+                                    query = ""
+                                },
+                            )
+                        }
+                    }
+
                     SettingsHomeHeader(
                         title = "设置",
+                        statusBarInset = statusBarInset,
                         titleHeight = titleHeight,
-                        collapseFraction = collapseFraction,
-                        scrollOffsetPx = collapseFraction * titleHeightPx,
+                        motionState = headerMotionState,
+                        glowThresholdPx = glowThresholdPx,
+                        listState = settingsListState,
                         backdrop = backdrop,
                         isDark = isDark,
                         baseColor = backgroundColor,
@@ -201,184 +581,25 @@ fun SettingsScreen(
                         query = query,
                         onQueryChange = { query = it },
                         searching = searching,
-                        onExpandedChange = {
-                            searching = it
-                            if (!it) query = ""
+                        onExpandedChange = { expanded ->
+                            searching = expanded
+                            if (!expanded) {
+                                query = ""
+                                focusManager.clearFocus()
+                                keyboardController?.hide()
+                            }
+                        },
+                        onSearchSubmit = {
+                            focusManager.clearFocus()
+                            keyboardController?.hide()
+                        },
+                        onSearchBarHeightChanged = { heightPx ->
+                            if (heightPx > 0 && heightPx != searchBarHeightPx) {
+                                searchBarHeightPx = heightPx
+                            }
                         },
                         onBack = onBack,
                     )
-                },
-            ) { padding ->
-                val contentTopPadding = maxOf(0.dp, padding.calculateTopPadding() - 24.dp)
-                Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
-                    if (searchState.isContentVisible) {
-                        LazyColumn(
-                            state = settingsListState,
-                            modifier = Modifier.fillMaxSize()
-                                .testTag("settings_screen")
-                                .topAppBarSearchContent(searchState)
-                                .overScrollVertical()
-                                .springChain(springChainState)
-                                .nestedScroll(headerConnection),
-                            contentPadding = musicScrollPadding(
-                                PaddingValues(16.dp, contentTopPadding + 8.dp, 16.dp, 20.dp)
-                            ),
-                        ) {
-                            springChainSettingsItems(springChainState) {
-                            rootMotionItems {
-                                item {
-                                    UpdateSettingsCard(
-                                        updateTitle = updateTitle,
-                                        updateSummary = updateSummary,
-                                        onUpdates = onUpdates,
-                                    )
-                                }
-                                item {
-                                    SettingsAccountCard(
-                                        name = displayAccountName,
-                                        avatarUrl = accountAvatarUrl,
-                                        onAccount = onAccount,
-                                    )
-                                }
-                                item {
-                                    SettingsCategoryCard(null) {
-                                        item {
-                                            ArrowPreference(
-                                                title = "外观",
-                                                startAction = { SettingIcon(COUIIcons.Theme, colors.orange) },
-                                                onClick = onAppearance,
-                                                modifier = Modifier.testTag("open_appearance"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "桌面悬浮歌词",
-                                                startAction = { SettingIcon(COUIIcons.ScreenMirroring, colors.azure) },
-                                                onClick = onDesktopLyrics,
-                                                modifier = Modifier.testTag("open_desktop_lyrics"),
-                                            )
-                                        }
-                                    }
-                                }
-                                item {
-                                    SettingsCategoryCard(null) {
-                                        item {
-                                            ArrowPreference(
-                                                title = "播放",
-                                                startAction = { SettingIcon(COUIIcons.Play, colors.green) },
-                                                onClick = onPlayback,
-                                                modifier = Modifier.testTag("open_playback"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "音源与网络",
-                                                startAction = { SettingIcon(COUIIcons.CloudFill, colors.blue) },
-                                                onClick = onNetwork,
-                                                modifier = Modifier.testTag("open_network"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "音效",
-                                                startAction = { SettingIcon(COUIIcons.Tune, colors.mint) },
-                                                onClick = onEffects,
-                                                modifier = Modifier.testTag("open_equalizer"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "音频输出",
-                                                startAction = { SettingIcon(COUIIcons.VolumeUp, colors.violet) },
-                                                onClick = onAudioOutput,
-                                                modifier = Modifier.testTag("open_audio_output"),
-                                            )
-                                        }
-                                    }
-                                }
-                                item {
-                                    SettingsCategoryCard(null) {
-                                        item {
-                                            ArrowPreference(
-                                                title = "评论黑名单",
-                                                startAction = { SettingIcon(COUIIcons.Contacts, colors.blue) },
-                                                onClick = onCommentBlocks,
-                                                modifier = Modifier.testTag("open_comment_blocks"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "默认打开链接",
-                                                startAction = { SettingIcon(COUIIcons.Link, colors.blue) },
-                                                onClick = {
-                                                    io.github.currencortex.music.ui.util.openAppLinkSettings(context)
-                                                },
-                                                modifier = Modifier.testTag("open_app_links"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "导出日志",
-                                                startAction = { SettingIcon(COUIIcons.File, colors.azure) },
-                                                onClick = onLogs,
-                                                modifier = Modifier.testTag("open_logs"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "意见反馈",
-                                                startAction = { SettingIcon(COUIIcons.Messages, colors.blue) },
-                                                onClick = onFeedback,
-                                                modifier = Modifier.testTag("open_feedback"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "支持开发者",
-                                                startAction = { SettingIcon(COUIIcons.Favorites, colors.red) },
-                                                onClick = onSupport,
-                                                modifier = Modifier.testTag("open_support"),
-                                            )
-                                        }
-                                        item {
-                                            ArrowPreference(
-                                                title = "关于",
-                                                startAction = { SettingIcon(COUIIcons.Info, colors.labelSecondaryVariant) },
-                                                onClick = onAbout,
-                                                modifier = Modifier.testTag("open_about"),
-                                            )
-                                        }
-                                    }
-                                }
-                                if (developerMode) item {
-                                    SettingsCategoryCard(null) {
-                                        item {
-                                            ArrowPreference(
-                                                title = "开发者选项",
-                                                startAction = { SettingIcon(COUIIcons.Tune, colors.labelSecondaryVariant) },
-                                                onClick = onDeveloperOptions,
-                                                modifier = Modifier.testTag("open_developer_options"),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            }
-                        }
-                    }
-                    if (searchState.isResultsVisible) {
-                        SettingsSearchResults(
-                            query = query,
-                            searchState = searchState,
-                            headerConnection = headerConnection,
-                            padding = padding,
-                            destinations = destinations,
-                            onBeforeNavigate = {
-                                searching = false
-                                query = ""
-                            },
-                        )
-                    }
                 }
             }
         }
@@ -388,9 +609,11 @@ fun SettingsScreen(
 @Composable
 private fun SettingsHomeHeader(
     title: String,
-    titleHeight: androidx.compose.ui.unit.Dp,
-    collapseFraction: Float,
-    scrollOffsetPx: Float,
+    statusBarInset: Dp,
+    titleHeight: Dp,
+    motionState: State<SettingsHeaderMotion>,
+    glowThresholdPx: Float,
+    listState: LazyListState,
     backdrop: Backdrop?,
     isDark: Boolean,
     baseColor: Color,
@@ -399,55 +622,77 @@ private fun SettingsHomeHeader(
     onQueryChange: (String) -> Unit,
     searching: Boolean,
     onExpandedChange: (Boolean) -> Unit,
+    onSearchSubmit: () -> Unit,
+    onSearchBarHeightChanged: (Int) -> Unit,
     onBack: (() -> Unit)?,
 ) {
-    val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val titleAreaHeight = (titleHeight * (1f - collapseFraction)).coerceAtLeast(0.dp)
-    Box(Modifier.fillMaxWidth().testTag("settings_root_toolbar")) {
-        if (rootBackgroundActive) {
-            Box(
-                Modifier.matchParentSize()
-                    .padding(bottom = TopAppBarGlowDefaults.ExtraHeight)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                baseColor.copy(alpha = 0.22f + 0.56f * collapseFraction),
-                                baseColor.copy(alpha = 0.08f + 0.36f * collapseFraction),
-                                Color.Transparent,
-                            ),
-                        ),
-                    ),
+    val layoutDirection = LocalLayoutDirection.current
+    val reverseScrollDirection = ScrollableDefaults.reverseDirection(
+        layoutDirection = layoutDirection,
+        orientation = Orientation.Vertical,
+        reverseScrolling = false,
+    )
+
+    Layout(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_root_toolbar")
+            .scrollable(
+                state = listState,
+                orientation = Orientation.Vertical,
+                reverseDirection = reverseScrollDirection,
+                enabled = !searching,
             )
-        } else if (backdrop != null) {
-            TopAppBarGlow(
+            .pointerInput(Unit) {
+                // Establish the visible header strip as the hit region so taps on empty space
+                // around the search capsule never fall through to cards scrolled behind it.
+                // Child controls (search bar, back icon) and vertical scroll still handle Main.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                    } while (event.changes.any { it.pressed })
+                }
+            },
+        content = {
+            SettingsHeaderBackdrop(
+                motionState = motionState,
+                glowThresholdPx = glowThresholdPx,
                 backdrop = backdrop,
-                scrollOffsetPx = scrollOffsetPx,
                 isDark = isDark,
                 baseColor = baseColor,
-                enabled = true,
+                rootBackgroundActive = rootBackgroundActive,
             )
-        } else {
             Box(
-                Modifier.matchParentSize()
-                    .padding(bottom = TopAppBarGlowDefaults.ExtraHeight)
-                    .background(baseColor)
-            )
-        }
-        Column(Modifier.fillMaxWidth()) {
-            Spacer(Modifier.height(statusBarInset))
-            Box(Modifier.fillMaxWidth().height(titleAreaHeight).clipToBounds()) {
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .then(if (onBack == null && !searching) LocalRootTabSwipe.current else Modifier),
+            ) {
                 Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        alpha = 1f - collapseFraction
-                        scaleX = 1f - 0.2f * collapseFraction
-                        scaleY = 1f - 0.2f * collapseFraction
-                        transformOrigin = TransformOrigin(0f, 1f)
-                    }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .layout { measurable, constraints ->
+                            val fixedHeight = titleHeight.roundToPx()
+                            val placeable = measurable.measure(
+                                constraints.copy(minHeight = fixedHeight, maxHeight = fixedHeight)
+                            )
+                            layout(constraints.maxWidth, constraints.maxHeight) {
+                                placeable.place(0, 0)
+                            }
+                        }
+                        .graphicsLayer {
+                            val motion = motionState.value
+                            translationY = -motion.effectiveCollapsePx
+                            alpha = motion.titleAlpha
+                        },
                 ) {
                     if (onBack != null) {
                         IconButton(
                             onClick = onBack,
-                            modifier = Modifier.align(Alignment.CenterStart).padding(start = 16.dp)
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 16.dp, bottom = 14.dp)
                                 .testTag("navigate_back"),
                         ) {
                             Icon(COUIIcons.Back, contentDescription = "返回")
@@ -455,8 +700,15 @@ private fun SettingsHomeHeader(
                     }
                     Text(
                         text = title,
-                        modifier = Modifier.align(Alignment.BottomStart)
-                            .padding(start = if (onBack != null) 72.dp else 24.dp, bottom = 18.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = if (onBack != null) 72.dp else 24.dp, bottom = 10.dp)
+                            .graphicsLayer {
+                                val scale = motionState.value.titleScale
+                                scaleX = scale
+                                scaleY = scale
+                                transformOrigin = TransformOrigin(0f, 0f)
+                            },
                         fontSize = 40.sp,
                         lineHeight = 52.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -470,10 +722,98 @@ private fun SettingsHomeHeader(
                 expanded = searching,
                 onExpandedChange = onExpandedChange,
                 cancelText = "取消",
+                onSearch = { onSearchSubmit() },
                 label = "搜索设置项",
-                modifier = Modifier.testTag("settings_search"),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onSizeChanged { size -> onSearchBarHeightChanged(size.height) }
+                    .testTag("settings_search"),
             )
-            Spacer(Modifier.height(24.dp))
+        },
+    ) { measurables, constraints ->
+        val width = constraints.maxWidth
+        val statusBarPx = statusBarInset.roundToPx()
+        val glowExtraPx = TopAppBarGlowDefaults.ExtraHeight.roundToPx()
+        val visibleTitleHeightPx = motionState.value.visibleTitleHeightPx
+
+        val searchBarPlaceable = measurables[2].measure(
+            Constraints(
+                minWidth = width,
+                maxWidth = width,
+                minHeight = 0,
+                maxHeight = Constraints.Infinity,
+            )
+        )
+        val visibleHeaderHeightPx = statusBarPx + visibleTitleHeightPx + searchBarPlaceable.height
+        val glowPlaceable = measurables[0].measure(
+            Constraints.fixed(width, visibleHeaderHeightPx + glowExtraPx)
+        )
+        val titlePlaceable = measurables[1].measure(
+            Constraints.fixed(width, visibleTitleHeightPx)
+        )
+
+        // Report only visibleHeaderHeightPx so the 24dp glow overhang stays pointer-transparent.
+        layout(width, visibleHeaderHeightPx) {
+            glowPlaceable.placeRelative(0, 0)
+            if (visibleTitleHeightPx > 0) {
+                titlePlaceable.placeRelative(0, statusBarPx)
+            }
+            searchBarPlaceable.placeRelative(0, statusBarPx + visibleTitleHeightPx)
+        }
+    }
+}
+
+@Composable
+private fun SettingsHeaderBackdrop(
+    motionState: State<SettingsHeaderMotion>,
+    glowThresholdPx: Float,
+    backdrop: Backdrop?,
+    isDark: Boolean,
+    baseColor: Color,
+    rootBackgroundActive: Boolean,
+) {
+    Box(Modifier.fillMaxSize()) {
+        if (rootBackgroundActive) {
+            val scrimProgress by remember(motionState, glowThresholdPx) {
+                derivedStateOf {
+                    val motion = motionState.value
+                    val glowFraction = if (glowThresholdPx > 0f) {
+                        (motion.glowScrollOffsetPx / glowThresholdPx).coerceIn(0f, 1f)
+                    } else 0f
+                    maxOf(motion.effectiveCollapseFraction, glowFraction)
+                }
+            }
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                baseColor.copy(alpha = 0.22f + 0.56f * scrimProgress),
+                                baseColor.copy(alpha = 0.08f + 0.36f * scrimProgress),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+        } else if (backdrop != null) {
+            val glowScrollOffsetPx by remember(motionState) {
+                derivedStateOf { motionState.value.glowScrollOffsetPx }
+            }
+            TopAppBarGlow(
+                backdrop = backdrop,
+                scrollOffsetPx = glowScrollOffsetPx,
+                isDark = isDark,
+                baseColor = baseColor,
+                enabled = true,
+            )
+        } else {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(bottom = TopAppBarGlowDefaults.ExtraHeight)
+                    .background(baseColor),
+            )
         }
     }
 }
@@ -543,24 +883,35 @@ private fun SettingsAccountCard(
 private fun SettingsSearchResults(
     query: String,
     searchState: TopAppBarSearchState,
-    headerConnection: NestedScrollConnection,
-    padding: PaddingValues,
+    listState: LazyListState,
+    topPadding: Dp,
     destinations: List<SettingsDestination>,
     onBeforeNavigate: () -> Unit,
 ) {
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { scrolling ->
+                if (scrolling) {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                }
+            }
+    }
     val normalized = query.trim()
     val results = if (normalized.isBlank()) destinations else destinations.filter {
         it.title.contains(normalized, ignoreCase = true) || it.summary.contains(normalized, ignoreCase = true)
     }
-    val contentTopPadding = maxOf(0.dp, padding.calculateTopPadding() - 24.dp)
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize()
             .testTag("settings_search_results")
             .topAppBarSearchResults(searchState)
-            .overScrollVertical()
-            .nestedScroll(headerConnection),
+            .overScrollVertical(),
         contentPadding = musicScrollPadding(
-            PaddingValues(16.dp, contentTopPadding, 16.dp, 20.dp)
+            PaddingValues(16.dp, topPadding, 16.dp, 20.dp)
         ),
     ) {
         if (results.isEmpty()) {
