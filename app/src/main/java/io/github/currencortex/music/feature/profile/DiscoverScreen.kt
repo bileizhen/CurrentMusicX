@@ -34,39 +34,71 @@ import io.github.suqi8.coui.kmp.basic.*
     BackHandler(enabled = pager.currentPage != 0 || pager.targetPage != 0) {
         scope.launch { pager.animateScrollToPage(0) }
     }
-    SettingsScrollLayout(Modifier.fillMaxSize().testTag("discover_screen"),
-        topBar = { SettingsRootTopBar("发现", Modifier.testTag("discover_root_toolbar")) }) { topInset ->
-        // Tabs own a fixed row. In particular, Chat's reversed message list must not
-        // spend scroll distance collapsing a parent header or resizing its viewport.
-        Column(Modifier.fillMaxSize().padding(top = topInset)) {
+    val windowLayout = LocalMusicWindowLayout.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 660.dp
+        val isExpanded = maxWidth >= 820.dp
+        val tabsControl: @Composable (Modifier) -> Unit = { mod ->
             SettingsSegmentedControl(listOf("音乐", "用户", "帖子", "Chat"), pager.targetPage,
                 { index -> scope.launch { pager.animateScrollToPage(index) } },
-                Modifier.elasticRootComponent().padding(horizontal = 16.dp).padding(bottom = 12.dp), tag = "discover_tabs")
-            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                .testTag("discover_pager")) { page ->
-                when (page) {
-                    0 -> if (musicPage == null) DiscoverMusicPage(vm, navigate) else musicPage()
-                    1 -> DiscoverUsersPage(vm, navigate, pager.settledPage == 1)
-                    2 -> PostsScreen(posts, navigate)
-                    3 -> ChatScreen(chat, navigate, pager.settledPage == 3 && LocalMusicPageActive.current)
+                mod, tag = "discover_tabs")
+        }
+        SettingsScrollLayout(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter).testTag("discover_screen"),
+            topBar = {
+                SettingsRootTopBar("发现", Modifier.testTag("discover_root_toolbar"),
+                    centerContent = if (isWide) {
+                        {
+                            Box(Modifier.weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
+                                tabsControl(Modifier.widthIn(max = 460.dp).fillMaxWidth())
+                            }
+                        }
+                    } else null)
+            }) { topInset ->
+            // Tabs own a fixed row on narrow screens; on wide screens they live inline in the top bar.
+            Column(Modifier.fillMaxSize().padding(top = topInset)) {
+                if (!isWide) {
+                    tabsControl(Modifier.elasticRootComponent().padding(horizontal = 16.dp).padding(bottom = 12.dp))
+                }
+                HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                    .testTag("discover_pager")) { page ->
+                    when (page) {
+                        0 -> if (musicPage == null) DiscoverMusicPage(vm, navigate, isExpanded = isExpanded) else musicPage()
+                        1 -> DiscoverUsersPage(vm, navigate, pager.settledPage == 1)
+                        2 -> PostsScreen(posts, navigate)
+                        3 -> ChatScreen(chat, navigate, pager.settledPage == 3 && LocalMusicPageActive.current)
+                    }
                 }
             }
         }
     }
 }
 
-@Composable private fun DiscoverMusicPage(vm: DiscoverViewModel, navigate: (String) -> Unit) {
+@Composable private fun DiscoverMusicPage(vm: DiscoverViewModel, navigate: (String) -> Unit, isExpanded: Boolean = false) {
     val styles by vm.styles.collectAsPageState()
     val bottom = LocalMusicBottomInset.current
+    val horizontalPad = if (isExpanded) 20.dp else 16.dp
     SpringLazyColumn(Modifier.fillMaxSize().testTag("discover_music"),
-        contentPadding = PaddingValues(start = 16.dp, top = 24.dp, end = 16.dp, bottom = 20.dp + bottom),
-        verticalArrangement = Arrangement.spacedBy(0.dp)) {
+        contentPadding = PaddingValues(start = horizontalPad, top = if (isExpanded) 12.dp else 24.dp, end = horizontalPad, bottom = 20.dp + bottom),
+        verticalArrangement = Arrangement.spacedBy(if (isExpanded) 16.dp else 0.dp)) {
         rootMotionItems(skipKeys = setOf("styles")) {
-        item { SettingsGroup {
-            ProfileDestination("每日推荐", "今天的专属歌单", MusicIcons.Play, "discover_daily") { navigate("lib/daily") }
-            SettingsDivider(52.dp)
-            ProfileDestination("猜你喜欢", "沿着喜欢的旋律继续探索", MusicIcons.Heart, "discover_foryou") { navigate("lib/foryou") }
-        } }
+        item {
+            if (isExpanded) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SettingsGroup(Modifier.weight(1f)) {
+                        ProfileDestination("每日推荐", "今天的专属歌单", MusicIcons.Play, "discover_daily") { navigate("lib/daily") }
+                    }
+                    SettingsGroup(Modifier.weight(1f)) {
+                        ProfileDestination("猜你喜欢", "沿着喜欢的旋律继续探索", MusicIcons.Heart, "discover_foryou") { navigate("lib/foryou") }
+                    }
+                }
+            } else {
+                SettingsGroup {
+                    ProfileDestination("每日推荐", "今天的专属歌单", MusicIcons.Play, "discover_daily") { navigate("lib/daily") }
+                    SettingsDivider(52.dp)
+                    ProfileDestination("猜你喜欢", "沿着喜欢的旋律继续探索", MusicIcons.Heart, "discover_foryou") { navigate("lib/foryou") }
+                }
+            }
+        }
         item(key = "styles") { io.github.currencortex.music.feature.style.MusicStyleCategories(styles, vm::loadStyles, navigate, vm::loadStyleCover, listHeader = true) }
     }
     }

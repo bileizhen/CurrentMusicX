@@ -44,9 +44,10 @@ private class OutlineHighlightStyle(private val delegate: HighlightStyle) : High
 /** One material recipe for the navigation capsule and mini player capsule. */
 @Composable @RequiresApi(33)
 internal fun Modifier.musicGlassMaterial(backdrop: Backdrop, blurEnabled: Boolean, glassEnabled: Boolean,
-    highlight: Highlight, shape: () -> Shape = { CircleShape }, layerBlock: GraphicsLayerScope.() -> Unit = {}): Modifier {
+    highlight: Highlight, shape: () -> Shape = { CircleShape }, surfaceOverride: Color? = null,
+    layerBlock: GraphicsLayerScope.() -> Unit = {}): Modifier {
     val dark = isInDarkTheme()
-    val surface = if (dark) COUITheme.colorScheme.cardBackground else Color.White
+    val surface = surfaceOverride ?: if (dark) COUITheme.colorScheme.cardBackground else Color.White
     val tint = surface.copy(alpha = if (blurEnabled) .4f else 1f)
     val outlineHighlight = remember(highlight) { highlight.copy(style = OutlineHighlightStyle(highlight.style)) }
     return if (blurEnabled) drawBackdrop(backdrop = backdrop, shape = shape, effects = {

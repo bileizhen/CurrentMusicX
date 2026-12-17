@@ -37,8 +37,13 @@ import io.github.currencortex.music.data.profile.ProfileUser
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.home.DailyRecommendationHero
 import io.github.currencortex.music.feature.home.HomeLibraryShortcuts
+import io.github.currencortex.music.feature.home.HomeMultiColumnSongGrid
 import io.github.currencortex.music.feature.home.HomePersonalRoamingEntry
+import io.github.currencortex.music.feature.home.HomeRootTopBar
 import io.github.currencortex.music.feature.home.HomeSectionHeader
+import io.github.currencortex.music.feature.home.HomeWideHeroBento
+import io.github.currencortex.music.feature.home.defaultHomeShortcuts
+import io.github.currencortex.music.ui.component.LocalMusicWindowLayout
 import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.HomeBrandTitle
@@ -194,14 +199,35 @@ fun KugouHomeScreen(
     PreloadMusicCovers(state.recommendedPlaylists.take(6).map(Playlist::cover), 320)
     PreloadMusicCovers(state.ranks.take(6).map(KugouRank::cover), 320)
 
+    val windowLayout = LocalMusicWindowLayout.current
     SettingsUiScope {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val cardWidth = (maxWidth.coerceAtMost(840.dp) - 64.dp) / 2.5f
+            val contentWidth = maxWidth.coerceAtMost(windowLayout.contentMaxWidth)
+            val isWide = contentWidth >= 660.dp
+            val isExpanded = contentWidth >= 780.dp
+            val songGridColumns = if (contentWidth >= 1120.dp) 3 else if (isExpanded) 2 else 1
+            val horizontalPad = if (isExpanded) 20.dp else 16.dp
+            val cardWidth = windowLayout.artworkCardWidth(contentWidth)
+            val searchBar: @Composable () -> Unit = {
+                MusicSearchBar(
+                    searchQuery, onSearchSubmit,
+                    Modifier.testTag("open_kugou_home_search").onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
+                        .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
+                    onActivate = onSearch,
+                    placeholder = "搜索酷狗音乐歌曲、歌手、专辑、歌单",
+                    inputTag = "home_search_field",
+                    leadingContent = {
+                        MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
+                            scope.launch { container.musicSettings.setMusicPlatform(platform) }
+                        }, enabled = !hideSearch)
+                    },
+                )
+            }
             SettingsScrollLayout(
-                Modifier.widthIn(max = 840.dp).fillMaxSize().align(Alignment.TopCenter),
+                Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter),
                 glassOverContent = false,
                 topBar = {
-                    SettingsRootTopBar("Current Music", Modifier.testTag("home_root_toolbar"), titleContent = { HomeBrandTitle() }) {
+                    HomeRootTopBar("home_root_toolbar", inlineSearch = isWide, searchBar = searchBar) {
                         HomeProfileAvatar(avatarUrl, state.loaded, onProfile, decorationUrl = decorationUrl,
                             decorationScale = scales[decoration] ?: 1.0)
                     }
@@ -215,31 +241,17 @@ fun KugouHomeScreen(
                 ) {
                 SpringLazyColumn(
                     Modifier.fillMaxSize().testTag("kugou_music_home"),
-                    contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottom),
+                    contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 24.dp + bottom),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     rootMotionItems(skipKeys = setOf("for-you", "recommended-playlists", "ranks", "user-playlists")) {
-                        item(key = "search") {
-                            MusicSearchBar(
-                                searchQuery, onSearchSubmit,
-                                Modifier.testTag("open_kugou_home_search").onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
-                                    .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
-                                onActivate = onSearch,
-                                placeholder = "搜索酷狗音乐歌曲、歌手、专辑、歌单",
-                                inputTag = "home_search_field",
-                                leadingContent = {
-                                    MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
-                                        scope.launch { container.musicSettings.setMusicPlatform(platform) }
-                                    }, enabled = !hideSearch)
-                                },
-                            )
-                        }
+                        if (!isWide) item(key = "search") { searchBar() }
                         if (state.errors.isNotEmpty() && !state.loading && state.daily.isEmpty() && state.ranks.isEmpty() && state.recommendedPlaylists.isEmpty()) {
                             item(key = "retry") {
                                 MusicTextAction("部分内容加载失败，重新加载", ::triggerRefresh, enabled = !state.loading)
                             }
                         }
-                        item(key = "daily") {
+                        val dailyHero: @Composable (Boolean) -> Unit = { compactCard ->
                             DailyRecommendationHero(
                                 songs = state.daily,
                                 loading = state.loading && state.daily.isEmpty(),
@@ -253,25 +265,50 @@ fun KugouHomeScreen(
                                 dateLabel = "${LocalDate.now().monthValue}月${LocalDate.now().dayOfMonth}日",
                                 discoveryProvider = "酷狗音乐",
                                 connectTag = "home_connect_kugou",
+                                compactCard = compactCard,
                             )
                         }
-                        item(key = "personal-roaming") {
-                            HomePersonalRoamingEntry({ navigate("kugou/roaming") }, guessYouLike = true)
-                        }
-                        item(key = "shortcuts") {
-                            HomeLibraryShortcuts(
-                                navigate = navigate,
-                                inRoom = false,
-                                likesRoute = "kugou/likes",
-                                playlistsRoute = "kugou/playlists",
-                                fourthTitle = "排行榜",
-                                fourthIcon = MusicIcons.Play,
-                                fourthTag = "open_kugou_ranks",
-                                fourthRoute = "kugou/ranks",
-                            )
-                        }
-                        if (!kugouAccount.loggedIn) item(key = "kugou-login") {
-                            MusicTextAction("登录酷狗音乐，同步云歌单、我喜欢与 VIP 权益 ›", { navigate("kugou/account") })
+                        if (isExpanded) {
+                            item(key = "hero-bento") {
+                                HomeWideHeroBento(
+                                    hero = { dailyHero(true) },
+                                    roaming = { HomePersonalRoamingEntry({ navigate("kugou/roaming") }, guessYouLike = true) },
+                                    shortcuts = defaultHomeShortcuts(
+                                        navigate = navigate,
+                                        inRoom = false,
+                                        likesRoute = "kugou/likes",
+                                        playlistsRoute = "kugou/playlists",
+                                        fourthTitle = "排行榜",
+                                        fourthSubtitle = "酷狗热门榜单",
+                                        fourthIcon = MusicIcons.Play,
+                                        fourthTag = "open_kugou_ranks",
+                                        fourthRoute = "kugou/ranks",
+                                    ),
+                                    footer = if (!kugouAccount.loggedIn) {
+                                        { MusicTextAction("登录酷狗音乐，同步云歌单、我喜欢与 VIP 权益 ›", { navigate("kugou/account") }) }
+                                    } else null,
+                                )
+                            }
+                        } else {
+                            item(key = "daily") { dailyHero(false) }
+                            item(key = "personal-roaming") {
+                                HomePersonalRoamingEntry({ navigate("kugou/roaming") }, guessYouLike = true)
+                            }
+                            item(key = "shortcuts") {
+                                HomeLibraryShortcuts(
+                                    navigate = navigate,
+                                    inRoom = false,
+                                    likesRoute = "kugou/likes",
+                                    playlistsRoute = "kugou/playlists",
+                                    fourthTitle = "排行榜",
+                                    fourthIcon = MusicIcons.Play,
+                                    fourthTag = "open_kugou_ranks",
+                                    fourthRoute = "kugou/ranks",
+                                )
+                            }
+                            if (!kugouAccount.loggedIn) item(key = "kugou-login") {
+                                MusicTextAction("登录酷狗音乐，同步云歌单、我喜欢与 VIP 权益 ›", { navigate("kugou/account") })
+                            }
                         }
                         if (state.recommendedPlaylists.isNotEmpty() || state.loading) {
                             item(key = "recommended-playlists-header") {
@@ -281,7 +318,7 @@ fun KugouHomeScreen(
                                 item(key = "recommended-playlists-loading") { LoadingArtworkCards(cardWidth) }
                             }
                             if (state.recommendedPlaylists.isNotEmpty()) item(key = "recommended-playlists") {
-                                ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                                ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                     items(state.recommendedPlaylists, key = { it.remoteId.ifBlank { it.id.toString() } }) { playlist ->
                                         MusicArtworkCard(
                                             playlist.cover,
@@ -297,8 +334,8 @@ fun KugouHomeScreen(
                         if (state.userPlaylists.isNotEmpty()) {
                             item(key = "user-playlists-header") { HomeSectionHeader("我的酷狗歌单", "全部") { navigate("kugou/playlists") } }
                             item(key = "user-playlists") {
-                                ElasticLazyRow(edgeToEdgeInset = 16.dp) {
-                                    items(state.userPlaylists.take(10), key = { "user-${it.id}" }) { playlist ->
+                                ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                                    items(state.userPlaylists.take(if (isExpanded) 16 else 10), key = { "user-${it.id}" }) { playlist ->
                                         MusicArtworkCard(
                                             playlist.cover,
                                             playlist.name,
@@ -317,17 +354,28 @@ fun KugouHomeScreen(
                             item(key = "recently-played-header") {
                                 HomeSectionHeader("最近播放", "全部") { navigate("kugou/recent") }
                             }
-                            itemsIndexed(recentlyPlayed.take(3), key = { _, song -> "recently-played-${song.id}" }) { index, song ->
-                                SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
-                                    { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
-                                    LibrarySongActions(libraryVm, song, navigate)
+                            if (songGridColumns > 1) {
+                                item(key = "recently-played-grid") {
+                                    HomeMultiColumnSongGrid(recentlyPlayed.take(songGridColumns * 2), songGridColumns) { index, song ->
+                                        SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
+                                            { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
+                                            LibrarySongActions(libraryVm, song, navigate)
+                                        }
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(recentlyPlayed.take(3), key = { _, song -> "recently-played-${song.id}" }) { index, song ->
+                                    SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
+                                        { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
+                                        LibrarySongActions(libraryVm, song, navigate)
+                                    }
                                 }
                             }
                         }
                         item(key = "ranks-header") { HomeSectionHeader("热门榜单", "全部") { navigate("kugou/ranks") } }
                         if (state.loading && state.ranks.isEmpty()) item(key = "ranks-loading") { LoadingArtworkCards(cardWidth) }
                         if (state.ranks.isNotEmpty()) item(key = "ranks") {
-                            ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                            ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                 items(state.ranks.take(12), key = { it.id }) { rank ->
                                     MusicArtworkCard(
                                         rank.cover, rank.name, rank.updateText.ifBlank { "酷狗榜单" },
@@ -340,8 +388,8 @@ fun KugouHomeScreen(
                         item(key = "for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("kugou/daily") } }
                         if (state.loading && state.forYou.isEmpty()) item(key = "for-you-loading") { LoadingArtworkCards(cardWidth) }
                         if (state.forYou.isNotEmpty()) item(key = "for-you") {
-                            ElasticLazyRow(edgeToEdgeInset = 16.dp) {
-                                itemsIndexed(state.forYou.take(10), key = { _, song -> song.id }) { index, song ->
+                            ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                                itemsIndexed(state.forYou.take(if (isExpanded) 16 else 10), key = { _, song -> song.id }) { index, song ->
                                     MusicArtworkCard(song.cover, song.name, song.artists, { play(state.forYou, index) },
                                         Modifier.width(cardWidth).testTag("kugou_home_recommendation_${song.id}"))
                                 }
@@ -349,10 +397,20 @@ fun KugouHomeScreen(
                         }
                         item(key = "new-header") { HomeSectionHeader("新歌速递", "全部") { navigate("kugou/new") } }
                         if (state.loading && state.newSongs.isEmpty()) item(key = "new-loading") { LoadingSongList(3) }
-                        itemsIndexed(state.newSongs.take(5), key = { _, song -> "kugou-new-${song.id}" }) { index, song ->
-                            SongRow(SongRowUi(song), { play(state.newSongs, index) },
-                                { container.playerController.add(song, true) }, { container.playerController.add(song) },
-                                extraActions = { LibrarySongActions(libraryVm, song, navigate) })
+                        if (songGridColumns > 1 && state.newSongs.isNotEmpty()) {
+                            item(key = "kugou-new-grid") {
+                                HomeMultiColumnSongGrid(state.newSongs.take(songGridColumns * 3), songGridColumns) { index, song ->
+                                    SongRow(SongRowUi(song), { play(state.newSongs, index) },
+                                        { container.playerController.add(song, true) }, { container.playerController.add(song) },
+                                        extraActions = { LibrarySongActions(libraryVm, song, navigate) })
+                                }
+                            }
+                        } else {
+                            itemsIndexed(state.newSongs.take(5), key = { _, song -> "kugou-new-${song.id}" }) { index, song ->
+                                SongRow(SongRowUi(song), { play(state.newSongs, index) },
+                                    { container.playerController.add(song, true) }, { container.playerController.add(song) },
+                                    extraActions = { LibrarySongActions(libraryVm, song, navigate) })
+                            }
                         }
                         if (!state.loading && state.newSongs.isEmpty() && state.errors["新歌速递"] == null) item(key = "new-empty") {
                             Text("暂时没有新歌，稍后再来看看", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))

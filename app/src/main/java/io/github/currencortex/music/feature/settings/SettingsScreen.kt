@@ -218,6 +218,7 @@ fun SettingsScreen(
     developerMode: Boolean = false,
     onDeveloperOptions: () -> Unit = {},
     onCommentBlocks: () -> Unit = {},
+    selectedKey: String? = null,
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -421,6 +422,7 @@ fun SettingsScreen(
                                             SettingsAccountCard(
                                                 name = displayAccountName,
                                                 avatarUrl = accountAvatarUrl,
+                                                selected = selectedKey == "account",
                                                 onAccount = onAccount,
                                             )
                                         }
@@ -431,7 +433,7 @@ fun SettingsScreen(
                                                         title = "外观",
                                                         startAction = { SettingIcon(COUIIcons.Theme, colors.orange) },
                                                         onClick = onAppearance,
-                                                        modifier = Modifier.testTag("open_appearance"),
+                                                        modifier = Modifier.testTag("open_appearance").settingsSelectedHighlight(selectedKey == "appearance", colors.primary),
                                                     )
                                                 }
                                                 item {
@@ -439,7 +441,7 @@ fun SettingsScreen(
                                                         title = "桌面悬浮歌词",
                                                         startAction = { SettingIcon(COUIIcons.ScreenMirroring, colors.azure) },
                                                         onClick = onDesktopLyrics,
-                                                        modifier = Modifier.testTag("open_desktop_lyrics"),
+                                                        modifier = Modifier.testTag("open_desktop_lyrics").settingsSelectedHighlight(selectedKey == "desktop_lyrics", colors.primary),
                                                     )
                                                 }
                                             }
@@ -451,7 +453,7 @@ fun SettingsScreen(
                                                         title = "播放",
                                                         startAction = { SettingIcon(COUIIcons.Play, colors.green) },
                                                         onClick = onPlayback,
-                                                        modifier = Modifier.testTag("open_playback"),
+                                                        modifier = Modifier.testTag("open_playback").settingsSelectedHighlight(selectedKey == "playback", colors.primary),
                                                     )
                                                 }
                                                 item {
@@ -459,7 +461,7 @@ fun SettingsScreen(
                                                         title = "音源与网络",
                                                         startAction = { SettingIcon(COUIIcons.CloudFill, colors.blue) },
                                                         onClick = onNetwork,
-                                                        modifier = Modifier.testTag("open_network"),
+                                                        modifier = Modifier.testTag("open_network").settingsSelectedHighlight(selectedKey == "network", colors.primary),
                                                     )
                                                 }
                                                 item {
@@ -467,7 +469,7 @@ fun SettingsScreen(
                                                         title = "音效",
                                                         startAction = { SettingIcon(COUIIcons.Tune, colors.mint) },
                                                         onClick = onEffects,
-                                                        modifier = Modifier.testTag("open_equalizer"),
+                                                        modifier = Modifier.testTag("open_equalizer").settingsSelectedHighlight(selectedKey == "effects", colors.primary),
                                                     )
                                                 }
                                                 item {
@@ -475,7 +477,7 @@ fun SettingsScreen(
                                                         title = "音频输出",
                                                         startAction = { SettingIcon(COUIIcons.VolumeUp, colors.violet) },
                                                         onClick = onAudioOutput,
-                                                        modifier = Modifier.testTag("open_audio_output"),
+                                                        modifier = Modifier.testTag("open_audio_output").settingsSelectedHighlight(selectedKey == "audio_output", colors.primary),
                                                     )
                                                 }
                                             }
@@ -487,7 +489,7 @@ fun SettingsScreen(
                                                         title = "评论黑名单",
                                                         startAction = { SettingIcon(COUIIcons.Contacts, colors.blue) },
                                                         onClick = onCommentBlocks,
-                                                        modifier = Modifier.testTag("open_comment_blocks"),
+                                                        modifier = Modifier.testTag("open_comment_blocks").settingsSelectedHighlight(selectedKey == "comment_blocks", colors.primary),
                                                     )
                                                 }
                                                 item {
@@ -513,7 +515,7 @@ fun SettingsScreen(
                                                         title = "意见反馈",
                                                         startAction = { SettingIcon(COUIIcons.Messages, colors.blue) },
                                                         onClick = onFeedback,
-                                                        modifier = Modifier.testTag("open_feedback"),
+                                                        modifier = Modifier.testTag("open_feedback").settingsSelectedHighlight(selectedKey == "feedback", colors.primary),
                                                     )
                                                 }
                                                 item {
@@ -521,7 +523,7 @@ fun SettingsScreen(
                                                         title = "支持开发者",
                                                         startAction = { SettingIcon(COUIIcons.Favorites, colors.red) },
                                                         onClick = onSupport,
-                                                        modifier = Modifier.testTag("open_support"),
+                                                        modifier = Modifier.testTag("open_support").settingsSelectedHighlight(selectedKey == "support", colors.primary),
                                                     )
                                                 }
                                                 item {
@@ -529,7 +531,7 @@ fun SettingsScreen(
                                                         title = "关于",
                                                         startAction = { SettingIcon(COUIIcons.Info, colors.labelSecondaryVariant) },
                                                         onClick = onAbout,
-                                                        modifier = Modifier.testTag("open_about"),
+                                                        modifier = Modifier.testTag("open_about").settingsSelectedHighlight(selectedKey == "about", colors.primary),
                                                     )
                                                 }
                                             }
@@ -541,7 +543,7 @@ fun SettingsScreen(
                                                         title = "开发者选项",
                                                         startAction = { SettingIcon(COUIIcons.Tune, colors.labelSecondaryVariant) },
                                                         onClick = onDeveloperOptions,
-                                                        modifier = Modifier.testTag("open_developer_options"),
+                                                        modifier = Modifier.testTag("open_developer_options").settingsSelectedHighlight(selectedKey == "developer_options", colors.primary),
                                                     )
                                                 }
                                             }
@@ -853,10 +855,14 @@ private fun UpdateSettingsCard(
     }
 }
 
+private fun Modifier.settingsSelectedHighlight(selected: Boolean, tint: Color): Modifier =
+    if (selected) background(tint.copy(alpha = 0.12f)) else this
+
 @Composable
 private fun SettingsAccountCard(
     name: String,
     avatarUrl: String?,
+    selected: Boolean = false,
     onAccount: () -> Unit,
 ) {
     SettingsCard(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
@@ -873,7 +879,7 @@ private fun SettingsAccountCard(
                     )
                 },
                 onClick = onAccount,
-                modifier = Modifier.testTag("open_account"),
+                modifier = Modifier.testTag("open_account").settingsSelectedHighlight(selected, COUITheme.colorScheme.primary),
             )
         }
     }

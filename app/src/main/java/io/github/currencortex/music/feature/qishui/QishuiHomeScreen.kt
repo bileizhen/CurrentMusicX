@@ -38,8 +38,13 @@ import io.github.currencortex.music.data.qishui.mergeQishuiRecent
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.home.DailyRecommendationHero
 import io.github.currencortex.music.feature.home.HomeLibraryShortcuts
+import io.github.currencortex.music.feature.home.HomeMultiColumnSongGrid
 import io.github.currencortex.music.feature.home.HomePersonalRoamingEntry
+import io.github.currencortex.music.feature.home.HomeRootTopBar
 import io.github.currencortex.music.feature.home.HomeSectionHeader
+import io.github.currencortex.music.feature.home.HomeWideHeroBento
+import io.github.currencortex.music.feature.home.defaultHomeShortcuts
+import io.github.currencortex.music.ui.component.LocalMusicWindowLayout
 import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.HomeBrandTitle
@@ -208,15 +213,36 @@ fun QishuiHomeScreen(
     PreloadMusicCovers(state.playlists.take(8).map(Playlist::cover), 320)
     PreloadMusicCovers(recent.take(8).map(Song::cover), 320)
 
+    val windowLayout = LocalMusicWindowLayout.current
     SettingsUiScope {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val cardWidth = (maxWidth.coerceAtMost(840.dp) - 64.dp) / 2.5f
+            val contentWidth = maxWidth.coerceAtMost(windowLayout.contentMaxWidth)
+            val isWide = contentWidth >= 660.dp
+            val isExpanded = contentWidth >= 780.dp
+            val songGridColumns = if (contentWidth >= 1120.dp) 3 else if (isExpanded) 2 else 1
+            val horizontalPad = if (isExpanded) 20.dp else 16.dp
+            val cardWidth = windowLayout.artworkCardWidth(contentWidth)
+            val searchBar: @Composable () -> Unit = {
+                MusicSearchBar(
+                    searchQuery, onSearchSubmit,
+                    Modifier.testTag("open_qishui_home_search")
+                        .onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
+                        .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
+                    onActivate = onSearch,
+                    placeholder = "搜索汽水音乐歌曲、歌单",
+                    inputTag = "home_search_field",
+                    leadingContent = {
+                        MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
+                            scope.launch { container.musicSettings.setMusicPlatform(platform) }
+                        }, enabled = !hideSearch)
+                    },
+                )
+            }
             SettingsScrollLayout(
-                Modifier.widthIn(max = 840.dp).fillMaxSize().align(Alignment.TopCenter),
+                Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter),
                 glassOverContent = false,
                 topBar = {
-                    SettingsRootTopBar("Current Music", Modifier.testTag("qishui_home_toolbar"),
-                        titleContent = { HomeBrandTitle() }) {
+                    HomeRootTopBar("qishui_home_toolbar", inlineSearch = isWide, searchBar = searchBar) {
                         HomeProfileAvatar(avatarUrl, state.loaded, onProfile, decorationUrl = decorationUrl,
                             decorationScale = scales[decoration] ?: 1.0)
                     }
@@ -226,34 +252,19 @@ fun QishuiHomeScreen(
                     modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset)) {
                     SpringLazyColumn(
                         Modifier.fillMaxSize().testTag("qishui_music_home"),
-                        contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottom),
+                        contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 24.dp + bottom),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         rootMotionItems(skipKeys = setOf(
                             "for-you", "qishui-scenes", "qishui-playlists", "qishui-recent",
                         )) {
-                            item(key = "search") {
-                                MusicSearchBar(
-                                    searchQuery, onSearchSubmit,
-                                    Modifier.testTag("open_qishui_home_search")
-                                        .onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
-                                        .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
-                                    onActivate = onSearch,
-                                    placeholder = "搜索汽水音乐歌曲、歌单",
-                                    inputTag = "home_search_field",
-                                    leadingContent = {
-                                        MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
-                                            scope.launch { container.musicSettings.setMusicPlatform(platform) }
-                                        }, enabled = !hideSearch)
-                                    },
-                                )
-                            }
+                            if (!isWide) item(key = "search") { searchBar() }
                             val nothingLoaded = state.recommended.isEmpty() && state.scenes.isEmpty() &&
                                 state.playlists.isEmpty() && recent.isEmpty()
                             if (state.errors.isNotEmpty() && !state.loading && nothingLoaded) item(key = "retry") {
                                 MusicTextAction("部分内容加载失败，重新加载", ::reload, enabled = !state.loading)
                             }
-                            item(key = "recommended-hero") {
+                            val dailyHero: @Composable (Boolean) -> Unit = { compactCard ->
                                 DailyRecommendationHero(
                                     songs = state.recommended,
                                     loading = state.loading && state.recommended.isEmpty(),
@@ -264,23 +275,49 @@ fun QishuiHomeScreen(
                                     onOpen = { navigate("qishui/explore") },
                                     onRetry = ::reload,
                                     onConnect = { navigate("qishui/account") },
-                            dateLabel = "${LocalDate.now().monthValue}月${LocalDate.now().dayOfMonth}日",
+                                    dateLabel = "${LocalDate.now().monthValue}月${LocalDate.now().dayOfMonth}日",
                                     discoveryProvider = "汽水音乐",
                                     connectTag = "qishui_home_connect",
+                                    compactCard = compactCard,
                                 )
                             }
-                            item(key = "personal-roaming") {
-                                HomePersonalRoamingEntry({ navigate("qishui/roaming") }, guessYouLike = true)
-                            }
-                            item(key = "shortcuts") {
-                                HomeLibraryShortcuts(navigate, inRoom = false, likesRoute = "qishui/likes",
-                                    playlistsRoute = "qishui/playlists", fourthTitle = "最近播放",
-                                    fourthIcon = MusicIcons.Update, fourthTag = "open_qishui_recent",
-                                    fourthRoute = "qishui/recent")
-                            }
-                            if (!qishuiAccount.hasAccountSession) item(key = "login") {
-                                MusicTextAction("登录汽水音乐，同步我喜欢、最近播放和歌单 ›",
-                                    { navigate("qishui/account") }, Modifier.testTag("qishui_home_login"))
+                            if (isExpanded) {
+                                item(key = "hero-bento") {
+                                    HomeWideHeroBento(
+                                        hero = { dailyHero(true) },
+                                        roaming = { HomePersonalRoamingEntry({ navigate("qishui/roaming") }, guessYouLike = true) },
+                                        shortcuts = defaultHomeShortcuts(
+                                            navigate = navigate,
+                                            inRoom = false,
+                                            likesRoute = "qishui/likes",
+                                            playlistsRoute = "qishui/playlists",
+                                            fourthTitle = "最近播放",
+                                            fourthSubtitle = "近期听过的歌",
+                                            fourthIcon = MusicIcons.Update,
+                                            fourthTag = "open_qishui_recent",
+                                            fourthRoute = "qishui/recent",
+                                        ),
+                                        footer = if (!qishuiAccount.hasAccountSession) {
+                                            { MusicTextAction("登录汽水音乐，同步我喜欢、最近播放和歌单 ›",
+                                                { navigate("qishui/account") }, Modifier.testTag("qishui_home_login")) }
+                                        } else null,
+                                    )
+                                }
+                            } else {
+                                item(key = "recommended-hero") { dailyHero(false) }
+                                item(key = "personal-roaming") {
+                                    HomePersonalRoamingEntry({ navigate("qishui/roaming") }, guessYouLike = true)
+                                }
+                                item(key = "shortcuts") {
+                                    HomeLibraryShortcuts(navigate, inRoom = false, likesRoute = "qishui/likes",
+                                        playlistsRoute = "qishui/playlists", fourthTitle = "最近播放",
+                                        fourthIcon = MusicIcons.Update, fourthTag = "open_qishui_recent",
+                                        fourthRoute = "qishui/recent")
+                                }
+                                if (!qishuiAccount.hasAccountSession) item(key = "login") {
+                                    MusicTextAction("登录汽水音乐，同步我喜欢、最近播放和歌单 ›",
+                                        { navigate("qishui/account") }, Modifier.testTag("qishui_home_login"))
+                                }
                             }
                             val forYou = state.recommended.drop(10).ifEmpty { state.recommended.take(8) }
                             item(key = "for-you-header") {
@@ -290,8 +327,8 @@ fun QishuiHomeScreen(
                                 LoadingArtworkCards(cardWidth)
                             }
                             if (forYou.isNotEmpty()) item(key = "for-you") {
-                                ElasticLazyRow(edgeToEdgeInset = 16.dp) {
-                                    itemsIndexed(forYou.take(8), key = { _, song -> song.id }) { index, song ->
+                                ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                                    itemsIndexed(forYou.take(if (isExpanded) 16 else 8), key = { _, song -> song.id }) { index, song ->
                                         MusicArtworkCard(
                                             song.cover,
                                             song.name,
@@ -312,7 +349,7 @@ fun QishuiHomeScreen(
                                 LoadingArtworkCards(cardWidth)
                             }
                             if (state.scenes.isNotEmpty()) item(key = "qishui-scenes") {
-                                ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                                ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                     items(state.scenes, key = QishuiScene::id) { scene ->
                                         MusicArtworkCard(scene.cover, scene.name, scene.group.ifBlank { "汽水场景" },
                                             { navigate("qishui/scene/${scene.id}") },
@@ -330,7 +367,7 @@ fun QishuiHomeScreen(
                                 item(key = "playlists-loading") { LoadingArtworkCards(cardWidth) }
                             }
                             if (state.playlists.isNotEmpty()) item(key = "qishui-playlists") {
-                                ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                                ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                     items(state.playlists, key = { "qishui-playlist-${it.remoteId}" }) { playlist ->
                                         MusicArtworkCard(playlist.cover, playlist.name,
                                             if (playlist.count > 0) "${playlist.count} 首" else "汽水歌单",
@@ -349,11 +386,22 @@ fun QishuiHomeScreen(
                                 LoadingSongList(2)
                             }
                             if (recent.isNotEmpty()) {
-                                itemsIndexed(recent.take(8), key = { _, song -> "qishui-recent-${song.id}" }) { index, song ->
-                                    SongRow(SongRowUi(song), { play(recent, index) },
-                                        { container.playerController.add(song, true) },
-                                        { container.playerController.add(song) },
-                                        extraActions = { LibrarySongActions(libraryVm, song, navigate) })
+                                if (songGridColumns > 1) {
+                                    item(key = "qishui-recent-grid") {
+                                        HomeMultiColumnSongGrid(recent.take(songGridColumns * 3), songGridColumns) { index, song ->
+                                            SongRow(SongRowUi(song), { play(recent, index) },
+                                                { container.playerController.add(song, true) },
+                                                { container.playerController.add(song) },
+                                                extraActions = { LibrarySongActions(libraryVm, song, navigate) })
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(recent.take(8), key = { _, song -> "qishui-recent-${song.id}" }) { index, song ->
+                                        SongRow(SongRowUi(song), { play(recent, index) },
+                                            { container.playerController.add(song, true) },
+                                            { container.playerController.add(song) },
+                                            extraActions = { LibrarySongActions(libraryVm, song, navigate) })
+                                    }
                                 }
                             }
                             if (!state.loading && recent.isEmpty() && state.errors["最近播放"] == null) {

@@ -56,7 +56,7 @@ import kotlinx.coroutines.launch
     playback: PlayerState, onPlay: (Int) -> Unit, onOpen: () -> Unit, onRetry: () -> Unit,
     onConnect: () -> Unit, modifier: Modifier = Modifier, dateLabel: String = "",
     room: RoomSongRequest? = null, discoveryProvider: String = "网易云",
-    connectTag: String = "home_connect_netease",
+    connectTag: String = "home_connect_netease", compactCard: Boolean = false,
 ) {
     val colors = COUITheme.colorScheme
     var selectedId by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -73,15 +73,28 @@ import kotlinx.coroutines.launch
         sameSong && playback.showPause -> "暂停推荐歌曲"
         else -> "播放推荐歌曲"
     }
-    Column(modifier.fillMaxWidth().testTag("home_daily_hero")) {
-        SettingsListHeader("每日推荐") {
-            GlassActionButton("全部", onOpen, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 36.dp)
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(listOfNotNull(dateLabel.takeIf(String::isNotBlank),
-                    if (loading) "更新中" else if (songs.isNotEmpty()) "${songs.size} 首${if (discovery) "新歌推荐" else "为你精选"}" else null).joinToString(" · "),
-                    fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .48f))
+    Column(modifier.fillMaxWidth().testTag("home_daily_hero")
+        .then(if (compactCard) Modifier.padding(top = 12.dp, bottom = 14.dp) else Modifier)) {
+        if (compactCard) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("每日推荐", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary)
+                    Text(listOfNotNull(dateLabel.takeIf(String::isNotBlank),
+                        if (loading) "更新中" else if (songs.isNotEmpty()) "${songs.size} 首${if (discovery) "新歌推荐" else "为你精选"}" else null).joinToString(" · "),
+                        fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .50f))
+                }
+                GlassActionButton("全部", onOpen, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 34.dp)
+            }
+        } else {
+            SettingsListHeader("每日推荐") {
+                GlassActionButton("全部", onOpen, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 36.dp)
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(listOfNotNull(dateLabel.takeIf(String::isNotBlank),
+                        if (loading) "更新中" else if (songs.isNotEmpty()) "${songs.size} 首${if (discovery) "新歌推荐" else "为你精选"}" else null).joinToString(" · "),
+                        fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .48f))
+                }
             }
         }
         when {
@@ -89,23 +102,44 @@ import kotlinx.coroutines.launch
                 val playSelected = { if (canPlay) onPlay(selectedIndex) }
                 key(songs.map { it.id }) {
                     RecommendationCoverFlow(songs, selectedIndex, { selectedId = songs[it].id },
-                        sameSong && playback.showPause, playSelected, canPlay, primaryLabel)
+                        sameSong && playback.showPause, playSelected, canPlay, primaryLabel, compactCard = compactCard)
                 }
-                Crossfade(selected!!, Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                Crossfade(selected!!, Modifier.fillMaxWidth().heightIn(min = if (compactCard) 46.dp else 52.dp),
                     animationSpec = tween(240, easing = FastOutSlowInEasing), label = "recommendation caption") { song ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(song.name, Modifier.testTag("home_daily_title"), fontSize = 18.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(song.artists.ifBlank { song.album }, Modifier.padding(top = 4.dp), fontSize = 12.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .55f))
+                    if (compactCard) {
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Column(Modifier.weight(1f)) {
+                                Text(song.name, Modifier.testTag("home_daily_title"), fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(song.artists.ifBlank { song.album }, Modifier.padding(top = 2.dp), fontSize = 12.sp,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .55f))
+                            }
+                            Box(Modifier.size(38.dp).clip(CircleShape)
+                                .background(colors.primary.copy(alpha = if (canPlay) .16f else .06f))
+                                .clickable(enabled = canPlay, role = Role.Button, onClickLabel = primaryLabel, onClick = playSelected),
+                                contentAlignment = Alignment.Center) {
+                                Icon(if (sameSong && playback.showPause) MusicIcons.Pause else MusicIcons.Play,
+                                    primaryLabel, Modifier.size(18.dp),
+                                    tint = colors.primary.copy(alpha = if (canPlay) 1f else .35f))
+                            }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(song.name, Modifier.testTag("home_daily_title"), fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artists.ifBlank { song.album }, Modifier.padding(top = 4.dp), fontSize = 12.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .55f))
+                        }
                     }
                 }
                 if (sameSong && playback.error != null && room == null) Text(playback.error,
                     Modifier.fillMaxWidth().padding(top = 8.dp), fontSize = 12.sp, textAlign = TextAlign.Center, color = colors.error)
                 if (error != null) MusicTextAction("推荐更新失败，点击重试", onRetry, Modifier.testTag("home_daily_retry"), !loading)
             }
-            loading -> LoadingRecommendationHero()
-            else -> Column(Modifier.fillMaxWidth().padding(vertical = 28.dp),
+            loading -> LoadingRecommendationHero(compactCard = compactCard)
+            else -> Column(Modifier.fillMaxWidth().padding(vertical = if (compactCard) 18.dp else 28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(MusicIcons.List, null, Modifier.size(34.dp), tint = colors.primary.copy(alpha = .55f))
                 Text(if (error != null) "推荐暂时没加载出来" else "今日推荐还没有内容", fontSize = 16.sp)
@@ -121,15 +155,16 @@ import kotlinx.coroutines.launch
     }
 }
 
-@Composable private fun LoadingRecommendationHero() {
+@Composable private fun LoadingRecommendationHero(compactCard: Boolean = false) {
     MusicPlaceholderScope {
         Column(Modifier.fillMaxWidth().testTag("home_loading").clearAndSetSemantics {
             contentDescription = "正在加载每日推荐"
             progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate
         }, horizontalAlignment = Alignment.CenterHorizontally) {
             BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                val coverSize = (maxWidth / 2.38f).coerceIn(128.dp, 184.dp)
-                Box(Modifier.fillMaxWidth().height(coverSize + 40.dp), contentAlignment = Alignment.Center) {
+                val maxCover = if (compactCard) 160.dp else 184.dp
+                val coverSize = (maxWidth / 2.55f).coerceIn(124.dp, maxCover)
+                Box(Modifier.fillMaxWidth().height(coverSize + if (compactCard) 28.dp else 40.dp), contentAlignment = Alignment.Center) {
                     for (slot in listOf(-2, 2, -1, 1, 0)) {
                         MusicPlaceholder(Modifier.size(coverSize).graphicsLayer {
                             val relative = slot.toFloat()
@@ -142,7 +177,7 @@ import kotlinx.coroutines.launch
                     }
                 }
             }
-            Column(Modifier.width(180.dp).heightIn(min = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.width(180.dp).heightIn(min = if (compactCard) 44.dp else 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 LoadingTextLine(.9f, 26.sp)
                 LoadingTextLine(.6f, 18.sp)
             }
@@ -152,7 +187,7 @@ import kotlinx.coroutines.launch
 
 @Composable private fun RecommendationCoverFlow(
     songs: List<Song>, selected: Int, onSelect: (Int) -> Unit, showRecord: Boolean,
-    onPlay: () -> Unit, canPlay: Boolean, playLabel: String,
+    onPlay: () -> Unit, canPlay: Boolean, playLabel: String, compactCard: Boolean = false,
 ) {
     val select by rememberUpdatedState(onSelect)
     val scope = rememberCoroutineScope()
@@ -193,9 +228,11 @@ import kotlinx.coroutines.launch
                 CustomAccessibilityAction("上一首推荐") { if (songs.size > 1) { onSelect(Math.floorMod(selected - 1, songs.size)); true } else false },
                 CustomAccessibilityAction("下一首推荐") { if (songs.size > 1) { onSelect((selected + 1) % songs.size); true } else false })
         }, contentAlignment = Alignment.Center) {
-        val coverSize = (maxWidth / 2.38f).coerceIn(128.dp, 184.dp)
+        val maxCover = if (compactCard) 158.dp else 184.dp
+        val coverSize = (maxWidth / if (compactCard) 2.75f else 2.38f).coerceIn(124.dp, maxCover)
+        val showSideArrows = (compactCard || maxWidth >= 460.dp) && songs.size > 1
         val gestureDistance = with(density) { (coverSize * .65f).toPx() }
-        val stage = Modifier.fillMaxWidth().height(coverSize + 40.dp)
+        val stage = Modifier.fillMaxWidth().height(coverSize + if (compactCard) 28.dp else 40.dp)
             .pointerInput(songs.map { it.id }, gestureDistance) {
                 var start = 0f
                 var pulled = 0f
@@ -267,6 +304,24 @@ import kotlinx.coroutines.launch
                             if (index == selected) onPlay() else onSelect(index)
                         }
                     DeckArtwork(songs[index].cover, artwork)
+                }
+            }
+            if (showSideArrows) {
+                val arrowBg = COUITheme.colorScheme.fillThin
+                val arrowTint = COUITheme.colorScheme.labelPrimary.copy(alpha = .72f)
+                Box(Modifier.align(Alignment.CenterStart).padding(start = 10.dp).size(36.dp).zIndex(20f)
+                    .clip(CircleShape).background(arrowBg)
+                    .clickable(role = Role.Button, onClickLabel = "上一首推荐") {
+                        onSelect(Math.floorMod(selected - 1, songs.size))
+                    }.semantics { contentDescription = "上一首推荐" }, contentAlignment = Alignment.Center) {
+                    Icon(MusicIcons.Back, null, Modifier.size(16.dp), tint = arrowTint)
+                }
+                Box(Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).size(36.dp).zIndex(20f)
+                    .clip(CircleShape).background(arrowBg)
+                    .clickable(role = Role.Button, onClickLabel = "下一首推荐") {
+                        onSelect((selected + 1) % songs.size)
+                    }.semantics { contentDescription = "下一首推荐" }, contentAlignment = Alignment.Center) {
+                    Icon(MusicIcons.Forward, null, Modifier.size(16.dp), tint = arrowTint)
                 }
             }
         }

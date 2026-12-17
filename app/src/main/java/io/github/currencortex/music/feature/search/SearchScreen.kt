@@ -113,14 +113,24 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val density = LocalDensity.current
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val toolbarHeight = with(density) { if (headerHeight > 0) headerHeight.toDp() - status else 72.dp }
+    val windowLayout = LocalMusicWindowLayout.current
     SettingsUiScope {
     Box(Modifier.fillMaxSize()) {
-    BoxWithConstraints(Modifier.widthIn(max = 840.dp).fillMaxSize().align(Alignment.TopCenter)) {
+    BoxWithConstraints(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter)) {
         val height = with(density) { maxHeight.toPx() }
+        val entryColumns = when {
+            maxWidth >= 1060.dp -> 3
+            maxWidth >= 680.dp -> 2
+            else -> 1
+        }
+        val songColumns = if (category == SearchCategory.SONG && maxWidth >= 1000.dp) 2 else 1
+        val entryRows = remember(page.entries, entryColumns) { page.entries.chunked(entryColumns) }
+        val songRows = remember(page.songs, songColumns) { page.songs.chunked(songColumns) }
+        val horizontalPad = if (maxWidth >= 820.dp) 20.dp else 16.dp
         SettingsScrollLayout(Modifier.fillMaxSize().then(if (sheet != null) Modifier.imePadding() else Modifier),
             toolbarHeight = toolbarHeight, topBar = {
             Column(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.statusBarsPadding().testTag("search_toolbar")) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null && sheet == null) {
                     GlassIconButton(::back, "返回", Modifier.testTag(if (roomName != null) "room_search_back" else "search_back")) {
                         Icon(MusicIcons.Back, null)
@@ -147,8 +157,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             if (!showSuggestions) SpringLazyColumn(Modifier.fillMaxSize().testTag("search_screen").graphicsLayer {
                 val p = sheet?.progress ?: 1f
                 translationY = height * (1f - p); alpha = (p / .65f).coerceIn(0f, 1f)
-            }, state = scroll, contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 32.dp + bottomInset),
-                verticalArrangement = Arrangement.spacedBy(if (state.searched) 2.dp else 16.dp)) {
+            }, state = scroll, contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 32.dp + bottomInset),
+                verticalArrangement = Arrangement.spacedBy(if (state.searched) 6.dp else 16.dp)) {
                 item(key = "search_categories") {
                     categoryStrip()
                 }
@@ -181,18 +191,17 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Text("没有找到${category.labelFor(platform)}，试试其他关键词", fontSize = 14.sp,
                 color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
         }
-        itemsIndexed(page.entries, key = { _, entry -> "${category.route}-${entry.stableId}" },
-            contentType = { _, _ -> "catalog" }) { _, entry ->
+        val renderCatalogEntry: @Composable (io.github.currencortex.music.data.library.CatalogEntry, Modifier) -> Unit = { entry, mod ->
             val entryId = entry.stableId
             val hasEntryId = entry.remoteId.isNotBlank() || entry.id > 0
-            Row(Modifier.fillMaxWidth().clickable(enabled = hasEntryId, role = Role.Button) {
+            Row(mod.clickable(enabled = hasEntryId, role = Role.Button) {
                 if (platform == MusicPlatform.BILIBILI) navigate("bili/creator/$entryId")
                 else if (platform == MusicPlatform.KUGOU) navigate("kugou/${category.route}/$entryId")
                 else if (platform == MusicPlatform.QQ_MUSIC) navigate(qqRoute(category.route, entryId))
                 else if (platform == MusicPlatform.QISHUI) navigate(
                     "qishui/playlist/${java.net.URLEncoder.encode(entryId, Charsets.UTF_8.name())}")
                 else navigate("lib/${if (category == SearchCategory.PLAYLIST) "ncmplaylist" else category.route}/$entryId")
-            }.padding(vertical = 8.dp).testTag("search_${category.route}_$entryId"),
+            }.padding(horizontal = if (entryColumns > 1) 12.dp else 0.dp, vertical = 10.dp).testTag("search_${category.route}_$entryId"),
                 verticalAlignment = Alignment.CenterVertically) {
                 MusicCover(entry.cover, Modifier.size(52.dp), 160, cornerRadius = if (category == SearchCategory.ARTIST) 26.dp else 14.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -212,8 +221,26 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Text("›", fontSize = 22.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .35f))
             }
         }
-        itemsIndexed(page.songs, key = { _, song -> song.id }, contentType = { _, _ -> category }) { _, song ->
-            Column(Modifier.testTag("search_song_${song.id}")) {
+        if (entryColumns > 1 && page.entries.isNotEmpty()) {
+            itemsIndexed(entryRows, key = { _, row -> "${category.route}-row-${row.first().stableId}" },
+                contentType = { _, _ -> "catalog_row" }) { _, row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { entry ->
+                        Box(Modifier.weight(1f).background(colors.cardBackground, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))) {
+                            renderCatalogEntry(entry, Modifier.fillMaxWidth())
+                        }
+                    }
+                    repeat(entryColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        } else {
+            itemsIndexed(page.entries, key = { _, entry -> "${category.route}-${entry.stableId}" },
+                contentType = { _, _ -> "catalog" }) { _, entry ->
+                renderCatalogEntry(entry, Modifier.fillMaxWidth())
+            }
+        }
+        val renderSongEntry: @Composable (Song, Modifier) -> Unit = { song, mod ->
+            Column(mod.testTag("search_song_${song.id}")) {
                 SearchResultSongRow(song, state.submitted, playing.first == song.id && playing.second,
                     onPlay = { onPlay(song) },
                     onCreator = if (bilibiliMusic) ({ navigate(song.biliCreatorRoute()) }) else null,
@@ -223,6 +250,23 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     quickActions = quickActions?.let { actions -> { playNext -> actions(song, category != SearchCategory.LYRIC, playNext) } },
                     extraActions = { actions?.invoke(song) },
                     compactActions = category == SearchCategory.LYRIC, retryLyric = { vm.retryLyricContext(song.id) })
+            }
+        }
+        if (songColumns > 1 && page.songs.isNotEmpty()) {
+            itemsIndexed(songRows, key = { _, row -> "song-row-${row.first().id}" }, contentType = { _, _ -> "song_row" }) { _, row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEach { song ->
+                        Box(Modifier.weight(1f).background(colors.cardBackground, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)) {
+                            renderSongEntry(song, Modifier.fillMaxWidth())
+                        }
+                    }
+                    repeat(songColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        } else {
+            itemsIndexed(page.songs, key = { _, song -> song.id }, contentType = { _, _ -> category }) { _, song ->
+                renderSongEntry(song, Modifier.fillMaxWidth())
             }
         }
         if (page.loading && page.count > 0) item { LoadingSongList(2, searchActions = quickActions != null) }

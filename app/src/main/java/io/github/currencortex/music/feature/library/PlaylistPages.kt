@@ -36,8 +36,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -534,9 +536,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         } else playTracks(songs)
     }
     val context = LocalContext.current
+    val isDualPaneWindow = LocalMusicWindowLayout.current.width >= 820.dp
     // Opening only transforms the toolbar. Reveal results when filtering starts.
-    LaunchedEffect(searching && query.isNotBlank()) {
-        if (searching && query.isNotBlank()) list.animateScrollToItem(1)
+    LaunchedEffect(searching && query.isNotBlank(), isDualPaneWindow) {
+        if (searching && query.isNotBlank()) list.animateScrollToItem(if (isDualPaneWindow) 0 else 1)
     }
     fun share() {
         val text = buildString {
@@ -549,7 +552,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     }
     PlaylistPageLayout(cover, list, heroHeightPx,
         if (localMusic != null) "local_music_screen" else "library_detail", toolbar = { progress ->
-            GlassSearchToolbar(title, ((progress - .35f) / .65f).coerceIn(0f, 1f),
+            GlassSearchToolbar(title, if (isDualPaneWindow) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
                 { if (selecting) { if (!batch.running) exitSelection() } else onBack() },
                 searching, { searching = it }, query, { query = it },
                 action = GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
@@ -558,189 +561,386 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 trailing = GlassToolbarAction(Icons.Default.MoreVert, "歌单操作", { menuOpen = true }, "playlist_more"),
                 modifier = Modifier.testTag("playlist_top_bar"), inputTag = "playlist_query", searchTag = "playlist_search_toggle",
                 placeholder = "搜索$collectionKind")
-        }) { topInset ->
+        }, pinnedBackdrop = isDualPaneWindow) { topInset ->
         // Track rows start below the artwork even while the hero itself is visible.
         // The hero and toolbar keep their own live sources.
         val trackBackdrop = rememberSolidGlassBackdrop(LocalGlassBackdrop.current, surface)
-        Box(Modifier.fillMaxSize().testTag("playlist_refresh")) {
-            SpringLazyColumn(Modifier.fillMaxSize().clipToBounds().nestedScroll(pullMotion).testTag("playlist_tracks"),
-                state = list, overscrollEffect = null,
-                contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + searchClearance))) {
-                item(key = "hero") {
-                    Column(Modifier.fillMaxWidth().onSizeChanged { heroHeightPx = it.height }
-                        .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp).testTag("playlist_hero")) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                            StyleArtwork(cover, Modifier.size(128.dp).then(playlistMotionElement(sharedMotion, 0, destination = true))
-                                .clip(RoundedCornerShape(16.dp)).testTag("playlist_cover"), tint,
-                                pixels = 420, pending = state.loading && cover.isBlank(), contentDescription = "歌单封面",
-                                onArtworkReady = { sharedMotion?.artworkReady = it })
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(title, modifier = playlistMotionElement(sharedMotion, 1, destination = true),
-                                    fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
-                                    maxLines = 3, overflow = TextOverflow.Ellipsis)
-                                Text(heroOrigin, fontSize = 12.sp, color = Color.White.copy(alpha = .72f), maxLines = 2)
-                                if (heroDescription.isNotBlank()) Text(heroDescription,
-                                    Modifier.clickable { infoOpen = true }, fontSize = 12.sp, color = Color.White.copy(alpha = .72f),
-                                    maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (localMusic != null) PlaylistPill("扫描范围", Icons.Default.Search,
-                                localMusic.chooseScope, Modifier.weight(1f).testTag("local_music_scope"))
-                            else if (subscribable && qqUnknownSubscription) PlaylistPill("管理歌单收藏", MusicIcons.Star,
-                                { menuOpen = true }, Modifier.weight(1f).testTag("playlist_subscribe"),
-                                enabled = !busy && !state.loading && !state.refreshing)
-                            else if (subscribable) PlaylistPill(if (subscribed) "已收藏" else "收藏歌单",
-                                if (subscribed) Icons.Default.Star else MusicIcons.Star,
-                                { if (subscribed) onDelete() else subscribe() },
-                                Modifier.weight(1f).testTag("playlist_subscribe"),
-                                enabled = !busy && !state.loading && !state.refreshing)
-                            else PlaylistPill("分享", Icons.Default.Share, ::share, Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                            PlaylistPill("随机播放", Icons.Default.PlayArrow, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = canPlay && songs.isNotEmpty(), emphasized = true)
-                            if (localMusic != null) PlaylistPill(if (localMusic.allowed) "扫描音乐" else "选择范围", Icons.Default.Refresh,
-                                ::refresh, Modifier.weight(1f).testTag(if (localMusic.allowed) "local_music_refresh" else "local_music_permission"),
-                                enabled = !state.loading && !state.refreshing)
-                            else if (subscribable) PlaylistPill("分享", Icons.Default.Share, ::share,
-                                Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                            else PlaylistPill("${collectionKind}信息", Icons.Default.Info, { infoOpen = true }, Modifier.weight(1f).testTag("playlist_info"))
+        val bottomClearance = LocalMusicBottomInset.current
+        val durationSummary = remember(songs) { playlistDurationLabel(songs) }
+        val trackListContent: LazyListScope.(Boolean, Boolean, Boolean) -> Unit = { includeHero, inWideCard, showAlbumColumn ->
+            if (includeHero) item(key = "hero") {
+                Column(Modifier.fillMaxWidth().onSizeChanged { heroHeightPx = it.height }
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp).testTag("playlist_hero")) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                        StyleArtwork(cover, Modifier.size(128.dp).then(playlistMotionElement(sharedMotion, 0, destination = true))
+                            .clip(RoundedCornerShape(16.dp)).testTag("playlist_cover"), tint,
+                            pixels = 420, pending = state.loading && cover.isBlank(), contentDescription = "歌单封面",
+                            onArtworkReady = { sharedMotion?.artworkReady = it })
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(title, modifier = playlistMotionElement(sharedMotion, 1, destination = true),
+                                fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                                maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Text(heroOrigin, fontSize = 12.sp, color = Color.White.copy(alpha = .72f), maxLines = 2)
+                            if (heroDescription.isNotBlank()) Text(heroDescription,
+                                Modifier.clickable { infoOpen = true }, fontSize = 12.sp, color = Color.White.copy(alpha = .72f),
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (localMusic != null) PlaylistPill("扫描范围", Icons.Default.Search,
+                            localMusic.chooseScope, Modifier.weight(1f).testTag("local_music_scope"))
+                        else if (subscribable && qqUnknownSubscription) PlaylistPill("管理歌单收藏", MusicIcons.Star,
+                            { menuOpen = true }, Modifier.weight(1f).testTag("playlist_subscribe"),
+                            enabled = !busy && !state.loading && !state.refreshing)
+                        else if (subscribable) PlaylistPill(if (subscribed) "已收藏" else "收藏歌单",
+                            if (subscribed) Icons.Default.Star else MusicIcons.Star,
+                            { if (subscribed) onDelete() else subscribe() },
+                            Modifier.weight(1f).testTag("playlist_subscribe"),
+                            enabled = !busy && !state.loading && !state.refreshing)
+                        else PlaylistPill("分享", Icons.Default.Share, ::share, Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
+                        PlaylistPill("随机播放", Icons.Default.PlayArrow, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = canPlay && songs.isNotEmpty(), emphasized = true)
+                        if (localMusic != null) PlaylistPill(if (localMusic.allowed) "扫描音乐" else "选择范围", Icons.Default.Refresh,
+                            ::refresh, Modifier.weight(1f).testTag(if (localMusic.allowed) "local_music_refresh" else "local_music_permission"),
+                            enabled = !state.loading && !state.refreshing)
+                        else if (subscribable) PlaylistPill("分享", Icons.Default.Share, ::share,
+                            Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
+                        else PlaylistPill("${collectionKind}信息", Icons.Default.Info, { infoOpen = true }, Modifier.weight(1f).testTag("playlist_info"))
+                    }
                 }
-                item(key = "playback") {
-                    Column(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface)
-                        .testTag("playlist_playback_panel")) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            MusicTransportButton("播放全部", { start(false) }, Modifier.size(48.dp).testTag("play_library_all"),
-                                prominent = true, enabled = songs.isNotEmpty() && canPlay)
-                            Column(Modifier.weight(1f).clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
-                                .padding(horizontal = 14.dp)) {
-                                Text("播放全部", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                                Text(if (query.isBlank()) remember(songs) { playlistDurationLabel(songs) } else "找到 ${songs.size} 首 / 共 ${state.songs.size} 首",
-                                    Modifier.padding(top = 3.dp), fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                            }
-                            PlaylistIconAction(MusicIcons.Sort, "歌曲排序", { sortOpen = true }, Modifier.testTag("playlist_sort"),
-                                ink = COUITheme.colorScheme.labelPrimary, background = Color.Transparent)
+            }
+            if (!inWideCard) item(key = "playback") {
+                Column(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface)
+                    .testTag("playlist_playback_panel")) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MusicTransportButton("播放全部", { start(false) }, Modifier.size(48.dp).testTag("play_library_all"),
+                            prominent = true, enabled = songs.isNotEmpty() && canPlay)
+                        Column(Modifier.weight(1f).clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
+                            .padding(horizontal = 14.dp)) {
+                            Text("播放全部", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            Text(if (query.isBlank()) durationSummary else "找到 ${songs.size} 首 / 共 ${state.songs.size} 首",
+                                Modifier.padding(top = 3.dp), fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                         }
+                        PlaylistIconAction(MusicIcons.Sort, "歌曲排序", { sortOpen = true }, Modifier.testTag("playlist_sort"),
+                            ink = COUITheme.colorScheme.labelPrimary, background = Color.Transparent)
+                    }
 
-                    }
                 }
-                if (selecting) item(key = "selection") {
-                    Column(Modifier.fillMaxWidth().background(surface).padding(16.dp).testTag("playlist_selection"),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("已选择 ${selectedKeys.size} 首", fontWeight = FontWeight.Medium)
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            MusicTextAction("全选", { selectedKeys = selectedKeys + songs.filter(::supportsBatchFavorite).map(::favoriteSelectionKey) },
-                                Modifier.testTag("playlist_select_all"), enabled = !batch.running)
-                            MusicTextAction("取消", ::exitSelection, Modifier.testTag("playlist_selection_cancel"), enabled = !batch.running)
+            }
+            val itemBg = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion).background(surface)
+            val itemSurfaceOnly = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion)
+            if (selecting) item(key = "selection") {
+                Column(Modifier.fillMaxWidth().then(if (inWideCard) Modifier else Modifier.background(surface)).padding(16.dp).testTag("playlist_selection"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("已选择 ${selectedKeys.size} 首", fontWeight = FontWeight.Medium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MusicTextAction("全选", { selectedKeys = selectedKeys + songs.filter(::supportsBatchFavorite).map(::favoriteSelectionKey) },
+                            Modifier.testTag("playlist_select_all"), enabled = !batch.running)
+                        MusicTextAction("取消", ::exitSelection, Modifier.testTag("playlist_selection_cancel"), enabled = !batch.running)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        listOf(true to "收藏", false to "取消收藏").forEach { (liked, label) ->
+                            GlassActionButton(label, {
+                                library.setSelectedFavorites(state.songs.filter { favoriteSelectionKey(it) in selectedKeys }, liked, ::exitSelection)
+                            }, Modifier.weight(1f).testTag(if (liked) "playlist_batch_favorite" else "playlist_batch_unfavorite"),
+                                enabled = selectedKeys.isNotEmpty() && !likeBusy)
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            listOf(true to "收藏", false to "取消收藏").forEach { (liked, label) ->
-                                GlassActionButton(label, {
-                                    library.setSelectedFavorites(state.songs.filter { favoriteSelectionKey(it) in selectedKeys }, liked, ::exitSelection)
-                                }, Modifier.weight(1f).testTag(if (liked) "playlist_batch_favorite" else "playlist_batch_unfavorite"),
-                                    enabled = selectedKeys.isNotEmpty() && !likeBusy)
+                    }
+                    if (batch.running) Text("正在处理 ${batch.completed} / ${batch.total} 首", fontSize = 13.sp)
+                    else batch.error?.let { Text("已完成 ${batch.completed} / ${batch.total} 首，$it。可重试或取消。", fontSize = 13.sp) }
+                }
+            }
+            if (resume != null) item(key = "resume") {
+                Row(Modifier.fillMaxWidth().then(itemBg).clickable(role = Role.Button) { vm.container.playerController.toggle() }
+                    .padding(horizontal = if (inWideCard) 12.dp else 20.dp, vertical = 12.dp).testTag("playlist_resume"), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.primary)
+                    Text("继续播放：${resume.name}", Modifier.padding(start = 10.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (state.loading && state.songs.isEmpty()) item { Box(Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(20.dp)) { LoadingSongList(4) } }
+            if (localMusic != null && !localMusic.allowed) item {
+                Column(Modifier.fillMaxWidth().then(itemBg).padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(localMusic.permissionMessage ?: "选择音乐文件夹，只导入该目录及子目录中的歌曲；也可选择扫描全机音乐。", fontSize = 14.sp)
+                    TextButton("选择扫描范围", onClick = localMusic.requestPermission, modifier = Modifier.testTag("local_music_grant"))
+                    if (localMusic.permissionMessage != null) TextButton("打开系统设置", onClick = localMusic.openSettings,
+                        modifier = Modifier.testTag("local_music_open_app_settings"))
+                }
+            }
+            state.error?.let { error -> item { Column(Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(20.dp)) {
+                Text(error)
+                if (vm.route in setOf("lib/cloud", "lib/likes") &&
+                    error == io.github.currencortex.music.core.network.ErrorKind.NeteaseBindingRequired.message)
+                    TextButton("登录网易云", onClick = { navigate("user/binding") })
+                else if (vm.route.startsWith("kugou/") && !kugouAccount.loggedIn &&
+                    (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
+                    TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
+                else if (vm.route.startsWith("bili/") && !vm.container.biliSession.loggedIn &&
+                    (vm.route == "bili/later" || vm.route.startsWith("bili/folder/") || vm.route.startsWith("bili/season/")))
+                    TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
+                else if (qishuiFavorites && !qishuiAccount.hasAccountSession)
+                    TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
+                else TextButton("重试", onClick = ::refresh)
+            } } }
+            if (room != null && localMusic == null) item { Text("点击歌曲，为当前房间点歌", Modifier.then(itemSurfaceOnly).padding(horizontal = 20.dp, vertical = 8.dp), fontSize = 13.sp) }
+            if (!state.loading && songs.isEmpty() && state.error == null && localMusic?.allowed != false) item {
+                Text(if (query.isNotBlank()) "没有找到匹配的歌曲" else if (localMusic != null) "未找到音乐文件，下拉重新扫描"
+                    else if (vm.route == "lib/cloud") "云盘里还没有歌曲，请先在网易云音乐上传音乐。"
+                    else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
+                    else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
+                    else if (vm.route == "qq/recently-played") "暂无最近播放，播放 QQ 音乐后再来看看"
+                    else if (vm.route == "kugou/recent") "暂无最近播放，播放酷狗音乐后再来看看"
+                    else if (vm.route == "bili/recent") "暂无最近播放，播放哔哩哔哩音乐后再来看看"
+                    else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
+                    else if (qishuiFavorites) "还没有收藏歌曲，点亮歌曲的爱心后会显示在这里"
+                    else "这里还没有歌曲，可在搜索结果中加入歌单",
+                    Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(24.dp), fontSize = 14.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
+            }
+            itemsIndexed(songs, key = { index, _ -> songKeys[index] }, contentType = { _, _ -> "track" }) { index, song ->
+                Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = tween(280), placementSpec = tween(300), fadeOutSpec = tween(160))
+                    .then(itemBg)
+                    .padding(horizontal = if (inWideCard) 6.dp else 16.dp)) {
+                    CompositionLocalProvider(LocalGlassBackdrop provides trackBackdrop) {
+                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource,
+                            liked = localMusic == null && when (song.musicSource) {
+                                io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
+                                io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes
+                                io.github.currencortex.music.data.song.MusicSource.BILIBILI -> biliLiked(song)
+                                io.github.currencortex.music.data.song.MusicSource.QISHUI -> song.id in qishuiLikes
+                                io.github.currencortex.music.data.song.MusicSource.NETEASE ->
+                                    io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in neteaseLikes
+                                io.github.currencortex.music.data.song.MusicSource.NAVIDROME -> navidromeLikes[song.id] == true
+                                io.github.currencortex.music.data.song.MusicSource.EMBY -> embyLikes[song.id] == true
+                                else -> statuses[song.id]?.liked == true
+                            }, play = { play(songs, index) },
+                            next = { vm.container.playerController.add(song, true) }, enqueue = { vm.container.playerController.add(song) },
+                            onMultiSelect = if (selectionAllowed && supportsBatchFavorite(song)) ({
+                                library.clearBatchFavoriteResult()
+                                selectedKeys = setOf(favoriteSelectionKey(song)); selecting = true
+                                scope.launch { list.animateScrollToItem(if (includeHero) 1 else 0) }
+                            }) else null,
+                            selectionMode = selecting, selectionChecked = favoriteSelectionKey(song) in selectedKeys,
+                            selectionEnabled = !batch.running && supportsBatchFavorite(song), onSelect = {
+                                val key = favoriteSelectionKey(song)
+                                selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+                            },
+                            trackNumber = if (inWideCard) index + 1 else null,
+                            inWideCard = inWideCard,
+                            showAlbumColumn = showAlbumColumn) {
+                            LibrarySongActions(library, song, navigate)
+                            val dismiss = LocalDismissSongMenu.current
+                            if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI &&
+                                (vm.route in setOf("qishui/explore", "qishui/foryou") ||
+                                    vm.route.startsWith("qishui/scene/"))) {
+                                MusicDestinationRow("不感兴趣", {
+                                    dismiss()
+                                    library.action("已减少此类推荐") {
+                                        vm.container.qishui.dislike(song)
+                                        vm.hideRecommendation(song)
+                                    }
+                                }, modifier = Modifier.testTag("qishui_dislike_${song.id}"), chevron = false)
                             }
+                            if (canRemoveSongs) MusicDestinationRow("移出歌单", {
+                                dismiss(); library.action("已移出歌单") { vm.remove(song) }
+                            }, enabled = !busy, chevron = false)
                         }
-                        if (batch.running) Text("正在处理 ${batch.completed} / ${batch.total} 首", fontSize = 13.sp)
-                        else batch.error?.let { Text("已完成 ${batch.completed} / ${batch.total} 首，$it。可重试或取消。", fontSize = 13.sp) }
                     }
                 }
-                if (resume != null) item(key = "resume") {
-                    Row(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface).clickable(role = Role.Button) { vm.container.playerController.toggle() }
-                        .padding(horizontal = 20.dp, vertical = 12.dp).testTag("playlist_resume"), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.primary)
-                        Text("继续播放：${resume.name}", Modifier.padding(start = 10.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (state.loading && state.songs.isEmpty()) item { Box(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).padding(20.dp)) { LoadingSongList(4) } }
-                if (localMusic != null && !localMusic.allowed) item {
-                    Column(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface).padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(localMusic.permissionMessage ?: "选择音乐文件夹，只导入该目录及子目录中的歌曲；也可选择扫描全机音乐。", fontSize = 14.sp)
-                        TextButton("选择扫描范围", onClick = localMusic.requestPermission, modifier = Modifier.testTag("local_music_grant"))
-                        if (localMusic.permissionMessage != null) TextButton("打开系统设置", onClick = localMusic.openSettings,
-                            modifier = Modifier.testTag("local_music_open_app_settings"))
-                    }
-                }
-                state.error?.let { error -> item { Column(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).padding(20.dp)) {
-                    Text(error)
-                    if (vm.route in setOf("lib/cloud", "lib/likes") &&
-                        error == io.github.currencortex.music.core.network.ErrorKind.NeteaseBindingRequired.message)
-                        TextButton("登录网易云", onClick = { navigate("user/binding") })
-                    else if (vm.route.startsWith("kugou/") && !kugouAccount.loggedIn &&
-                        (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
-                        TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
-                    else if (vm.route.startsWith("bili/") && !vm.container.biliSession.loggedIn &&
-                        (vm.route == "bili/later" || vm.route.startsWith("bili/folder/") || vm.route.startsWith("bili/season/")))
-                        TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
-                    else if (qishuiFavorites && !qishuiAccount.hasAccountSession)
-                        TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
-                    else TextButton("重试", onClick = ::refresh)
-                } } }
-                if (room != null && localMusic == null) item { Text("点击歌曲，为当前房间点歌", Modifier.playlistPullSurface(pullMotion).padding(horizontal = 20.dp, vertical = 8.dp), fontSize = 13.sp) }
-                if (!state.loading && songs.isEmpty() && state.error == null && localMusic?.allowed != false) item {
-                    Text(if (query.isNotBlank()) "没有找到匹配的歌曲" else if (localMusic != null) "未找到音乐文件，下拉重新扫描"
-                        else if (vm.route == "lib/cloud") "云盘里还没有歌曲，请先在网易云音乐上传音乐。"
-                        else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
-                        else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
-                        else if (vm.route == "qq/recently-played") "暂无最近播放，播放 QQ 音乐后再来看看"
-                        else if (vm.route == "kugou/recent") "暂无最近播放，播放酷狗音乐后再来看看"
-                        else if (vm.route == "bili/recent") "暂无最近播放，播放哔哩哔哩音乐后再来看看"
-                        else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
-                        else if (qishuiFavorites) "还没有收藏歌曲，点亮歌曲的爱心后会显示在这里"
-                        else "这里还没有歌曲，可在搜索结果中加入歌单",
-                        Modifier.fillMaxWidth().playlistPullSurface(pullMotion).padding(24.dp), fontSize = 14.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
-                }
-                itemsIndexed(songs, key = { index, _ -> songKeys[index] }, contentType = { _, _ -> "track" }) { index, song ->
-                    Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = tween(280), placementSpec = tween(300), fadeOutSpec = tween(160))
-                        .playlistPullSurface(pullMotion).background(surface).padding(horizontal = 16.dp)) {
-                        CompositionLocalProvider(LocalGlassBackdrop provides trackBackdrop) {
-                            PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource,
-                                liked = localMusic == null && when (song.musicSource) {
-                                    io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
-                                    io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes
-                                    io.github.currencortex.music.data.song.MusicSource.BILIBILI -> biliLiked(song)
-                                    io.github.currencortex.music.data.song.MusicSource.QISHUI -> song.id in qishuiLikes
-                                    io.github.currencortex.music.data.song.MusicSource.NETEASE ->
-                                        io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song) in neteaseLikes
-                                    io.github.currencortex.music.data.song.MusicSource.NAVIDROME -> navidromeLikes[song.id] == true
-                                    io.github.currencortex.music.data.song.MusicSource.EMBY -> embyLikes[song.id] == true
-                                    else -> statuses[song.id]?.liked == true
-                                }, play = { play(songs, index) },
-                                next = { vm.container.playerController.add(song, true) }, enqueue = { vm.container.playerController.add(song) },
-                                onMultiSelect = if (selectionAllowed && supportsBatchFavorite(song)) ({
-                                    library.clearBatchFavoriteResult()
-                                    selectedKeys = setOf(favoriteSelectionKey(song)); selecting = true
-                                    scope.launch { list.animateScrollToItem(1) }
-                                }) else null,
-                                selectionMode = selecting, selectionChecked = favoriteSelectionKey(song) in selectedKeys,
-                                selectionEnabled = !batch.running && supportsBatchFavorite(song), onSelect = {
-                                    val key = favoriteSelectionKey(song)
-                                    selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
-                                }) {
-                                LibrarySongActions(library, song, navigate)
-                                val dismiss = LocalDismissSongMenu.current
-                                if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI &&
-                                    (vm.route in setOf("qishui/explore", "qishui/foryou") ||
-                                        vm.route.startsWith("qishui/scene/"))) {
-                                    MusicDestinationRow("不感兴趣", {
-                                        dismiss()
-                                        library.action("已减少此类推荐") {
-                                            vm.container.qishui.dislike(song)
-                                            vm.hideRecommendation(song)
-                                        }
-                                    }, modifier = Modifier.testTag("qishui_dislike_${song.id}"), chevron = false)
+            }
+            if (state.more) item(key = "more") {
+                MusicTextAction(if (state.loading) "加载中…" else "加载更多",
+                    { vm.reload(more = true) }, Modifier.fillMaxWidth().testTag("playlist_load_more"), enabled = !state.loading)
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize().testTag("playlist_refresh")) {
+            val isDualPane = isDualPaneWindow && maxWidth >= 820.dp
+            if (isDualPane) {
+                val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
+                val colors = COUITheme.colorScheme
+                val cardShape = remember { RoundedCornerShape(24.dp) }
+                val cardBg = colors.cardBackground.copy(alpha = if (dark) .86f else .94f)
+                val cardBorder = colors.labelPrimary.copy(alpha = if (dark) .08f else .06f)
+                val leftWidth = (maxWidth * 0.29f).coerceIn(292.dp, 344.dp)
+                val rightWidth = maxWidth - leftWidth - 60.dp
+                val showAlbumColumn = rightWidth >= 520.dp
+                val paneBottom = 16.dp + maxOf(bottomClearance, searchClearance)
+                Row(
+                    Modifier.fillMaxSize()
+                        .padding(start = 20.dp, end = 20.dp, top = topInset + 8.dp, bottom = paneBottom),
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    Column(
+                        Modifier.width(leftWidth).fillMaxHeight()
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth()
+                                .clip(cardShape)
+                                .background(cardBg)
+                                .border(1.dp, cardBorder, cardShape)
+                                .padding(20.dp)
+                                .testTag("playlist_hero"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            val coverShape = remember { RoundedCornerShape(20.dp) }
+                            StyleArtwork(
+                                cover,
+                                Modifier.size(196.dp)
+                                    .dropShadow(coverShape, Shadow(radius = 18.dp, color = Color.Black, alpha = if (dark) .32f else .14f))
+                                    .then(playlistMotionElement(sharedMotion, 0, destination = true))
+                                    .clip(coverShape)
+                                    .testTag("playlist_cover"),
+                                tint,
+                                pixels = 480,
+                                pending = state.loading && cover.isBlank(),
+                                contentDescription = "歌单封面",
+                                onArtworkReady = { sharedMotion?.artworkReady = it },
+                            )
+                            Column(
+                                Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    title,
+                                    modifier = playlistMotionElement(sharedMotion, 1, destination = true),
+                                    fontSize = 21.sp,
+                                    lineHeight = 27.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.labelPrimary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    if (songs.isNotEmpty()) "$heroOrigin · $durationSummary" else heroOrigin,
+                                    fontSize = 12.sp,
+                                    color = colors.labelSecondaryVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    maxLines = 2,
+                                )
+                                if (heroDescription.isNotBlank()) {
+                                    Text(
+                                        heroDescription,
+                                        Modifier.clickable { infoOpen = true },
+                                        fontSize = 12.sp,
+                                        lineHeight = 18.sp,
+                                        color = colors.labelSecondaryVariant.copy(alpha = .85f),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
                                 }
-                                if (canRemoveSongs) MusicDestinationRow("移出歌单", {
-                                    dismiss(); library.action("已移出歌单") { vm.remove(song) }
-                                }, enabled = !busy, chevron = false)
+                            }
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (localMusic != null) {
+                                        SettingsActionButton("随机播放", { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"),
+                                            primary = true, enabled = canPlay && songs.isNotEmpty())
+                                        SettingsActionButton(if (localMusic.allowed) "扫描音乐" else "选择范围", ::refresh,
+                                            Modifier.weight(1f).testTag(if (localMusic.allowed) "local_music_refresh" else "local_music_permission"),
+                                            enabled = !state.loading && !state.refreshing)
+                                    } else if (subscribable) {
+                                        SettingsActionButton("随机播放", { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"),
+                                            primary = true, enabled = canPlay && songs.isNotEmpty())
+                                        SettingsActionButton(if (subscribed) "已收藏" else "收藏",
+                                            { if (qqUnknownSubscription) menuOpen = true else if (subscribed) onDelete() else subscribe() },
+                                            Modifier.weight(1f).testTag("playlist_subscribe"),
+                                            enabled = !busy && !state.loading && !state.refreshing)
+                                    } else {
+                                        SettingsActionButton("播放全部", { start(false) }, Modifier.weight(1f),
+                                            primary = true, enabled = canPlay && songs.isNotEmpty())
+                                        SettingsActionButton("随机播放", { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"),
+                                            enabled = canPlay && songs.isNotEmpty())
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (localMusic != null) {
+                                        WidePlaylistSecondaryPill("扫描范围", Icons.Default.Search, localMusic.chooseScope,
+                                            Modifier.weight(1f).testTag("local_music_scope"))
+                                    } else {
+                                        WidePlaylistSecondaryPill("分享", Icons.Default.Share, ::share,
+                                            Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
+                                        WidePlaylistSecondaryPill("${collectionKind}信息", Icons.Default.Info, { infoOpen = true },
+                                            Modifier.weight(1f).testTag("playlist_info"))
+                                    }
+                                }
                             }
                         }
                     }
+                    Column(
+                        Modifier.weight(1f).fillMaxHeight()
+                            .clip(cardShape)
+                            .background(cardBg)
+                            .border(1.dp, cardBorder, cardShape),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 14.dp)
+                                .testTag("playlist_playback_panel"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MusicTransportButton("播放全部", { start(false) }, Modifier.size(44.dp).testTag("play_library_all"),
+                                prominent = true, enabled = songs.isNotEmpty() && canPlay)
+                            Column(
+                                Modifier.weight(1f)
+                                    .clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
+                                    .padding(horizontal = 14.dp),
+                            ) {
+                                Text("播放全部", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (query.isBlank()) durationSummary else "找到 ${songs.size} 首 / 共 ${state.songs.size} 首",
+                                    Modifier.padding(top = 2.dp),
+                                    fontSize = 12.sp,
+                                    color = colors.labelPrimary.copy(alpha = .5f),
+                                )
+                            }
+                            Row(
+                                Modifier.clip(CircleShape)
+                                    .background(colors.labelPrimary.copy(alpha = if (dark) .08f else .06f))
+                                    .clickable(role = Role.Button) { sortOpen = true }
+                                    .testTag("playlist_sort")
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(MusicIcons.Sort, "歌曲排序", Modifier.size(16.dp), tint = colors.labelPrimary.copy(alpha = .82f))
+                                Text("排序", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.labelPrimary.copy(alpha = .82f))
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.labelPrimary.copy(alpha = .06f)))
+                        if (showAlbumColumn && songs.isNotEmpty() && !selecting) {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 22.dp, top = 8.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("#", Modifier.width(30.dp), fontSize = 11.sp,
+                                    color = colors.labelPrimary.copy(alpha = .38f),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Spacer(Modifier.width(56.dp))
+                                Text("歌曲", Modifier.weight(1f), fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .38f))
+                                Text("专辑", Modifier.weight(0.45f).padding(horizontal = 10.dp), fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .38f))
+                                Text("时长", Modifier.width(44.dp), fontSize = 11.sp,
+                                    color = colors.labelPrimary.copy(alpha = .38f),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                                Spacer(Modifier.width(40.dp))
+                            }
+                        }
+                        SpringLazyColumn(
+                            Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("playlist_tracks"),
+                            state = list,
+                            overscrollEffect = null,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                        ) {
+                            trackListContent(false, true, showAlbumColumn)
+                        }
+                    }
                 }
-                if (state.more) item(key = "more") {
-                    MusicTextAction(if (state.loading) "加载中…" else "加载更多",
-                        { vm.reload(more = true) }, Modifier.fillMaxWidth().testTag("playlist_load_more"), enabled = !state.loading)
+            } else {
+                SpringLazyColumn(Modifier.fillMaxSize().clipToBounds().nestedScroll(pullMotion).testTag("playlist_tracks"),
+                    state = list, overscrollEffect = null,
+                    contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + searchClearance))) {
+                    trackListContent(true, false, false)
                 }
             }
         }
@@ -821,10 +1021,54 @@ internal fun playlistDurationLabel(songs: List<Song>): String {
     return "$count · " + if (minutes >= 60) "${minutes / 60}小时${minutes % 60}分钟" else if (minutes > 0) "${minutes}分钟" else "不足1分钟"
 }
 
+private fun formatTrackDuration(durationMs: Long): String {
+    if (durationMs <= 0L) return ""
+    val totalSeconds = durationMs / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return "%d:%02d".format(minutes, seconds)
+}
+
+@Composable private fun WidePlaylistSecondaryPill(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    val colors = COUITheme.colorScheme
+    val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
+    val shape = remember { CircleShape }
+    Row(
+        modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(colors.labelPrimary.copy(alpha = if (dark) .08f else .06f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(15.dp), tint = colors.labelPrimary.copy(alpha = if (enabled) .82f else .32f))
+        Text(
+            label,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = colors.labelPrimary.copy(alpha = if (enabled) .86f else .34f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable internal fun PlaylistTrack(song: Song, selected: Boolean, liked: Boolean, play: () -> Unit,
     next: () -> Unit, enqueue: () -> Unit, onMultiSelect: (() -> Unit)? = null,
     selectionMode: Boolean = false, selectionChecked: Boolean = false, selectionEnabled: Boolean = true,
-    onSelect: () -> Unit = {}, extra: @Composable () -> Unit) {
+    onSelect: () -> Unit = {},
+    trackNumber: Int? = null,
+    inWideCard: Boolean = false,
+    showAlbumColumn: Boolean = false,
+    extra: @Composable () -> Unit) {
     val host = LocalSongMenu.current
     var menu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
     val room = LocalRoomSongRequest.current.takeUnless {
@@ -842,35 +1086,111 @@ internal fun playlistDurationLabel(songs: List<Song>): String {
             previewAnchor = coverBounds.takeIf { preview && !it.isEmpty }, onMultiSelect = onMultiSelect)
         if (host != null) host(value) else menu = value
     }
-    Row(Modifier.fillMaxWidth().testTag("playlist_song_${song.id}").combinedClickable(
-        enabled = if (selectionMode) selectionEnabled else !pending,
-        role = if (selectionMode) Role.Checkbox else Role.Button, onClick = primary,
-        onLongClickLabel = "预览歌曲与操作", onLongClick = if (selectionMode) null else ({ openMenu(preview = true) }))
+    val colors = COUITheme.colorScheme
+    val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
+    val rowShape = remember { RoundedCornerShape(14.dp) }
+    val rowHighlight = if (inWideCard && selected) {
+        colors.primary.copy(alpha = if (dark) .14f else .09f)
+    } else Color.Transparent
+    Row(Modifier.fillMaxWidth()
+        .clip(rowShape)
+        .background(rowHighlight)
+        .testTag("playlist_song_${song.id}")
+        .combinedClickable(
+            enabled = if (selectionMode) selectionEnabled else !pending,
+            role = if (selectionMode) Role.Checkbox else Role.Button, onClick = primary,
+            onLongClickLabel = "预览歌曲与操作", onLongClick = if (selectionMode) null else ({ openMenu(preview = true) }))
         .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) }
-        .padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (selectionMode) Box(Modifier.padding(end = 12.dp).size(24.dp).border(1.dp, COUITheme.colorScheme.primary, CircleShape),
+        .padding(horizontal = if (inWideCard) 8.dp else 4.dp, vertical = if (inWideCard) 8.dp else 9.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        if (selectionMode) Box(Modifier.padding(end = 12.dp).size(24.dp).border(1.dp, colors.primary, CircleShape),
             contentAlignment = Alignment.Center) {
-            if (selectionChecked) Icon(MusicIcons.Check, "已选择", Modifier.size(18.dp), tint = COUITheme.colorScheme.primary)
+            if (selectionChecked) Icon(MusicIcons.Check, "已选择", Modifier.size(18.dp), tint = colors.primary)
+        } else if (trackNumber != null) {
+            Text(
+                trackNumber.toString(),
+                Modifier.width(30.dp),
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) colors.primary else colors.labelPrimary.copy(alpha = .42f),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                maxLines = 1,
+            )
+            Spacer(Modifier.width(6.dp))
         }
-        MusicCover(song.cover, Modifier.size(48.dp).onGloballyPositioned { coordinates ->
+        MusicCover(song.cover, Modifier.size(if (inWideCard) 44.dp else 48.dp).onGloballyPositioned { coordinates ->
             coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                 coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
         }, cornerRadius = 10.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(song.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(song.name, Modifier.weight(1f, fill = false),
+                    fontSize = if (inWideCard) 15.sp else 16.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (selected) colors.primary else colors.labelPrimary)
+                if (song.hasMv) {
+                    Box(
+                        Modifier.clip(RoundedCornerShape(4.dp))
+                            .background(colors.primary.copy(alpha = .14f))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        Text("MV", fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+                    }
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (liked) Image(painterResource(R.drawable.player_symbol_favorite_fill1), "已喜欢", Modifier.size(12.dp),
-                    colorFilter = ColorFilter.tint(COUITheme.colorScheme.primary))
-                Text(if (pending) "正在提交点歌…" else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · "),
-                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                    colorFilter = ColorFilter.tint(colors.primary))
+                val subtitle = if (pending) "正在提交点歌…"
+                else if (showAlbumColumn) song.artists.ifBlank { song.album }
+                else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
+                Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .5f))
             }
-            if (song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
         }
-        if (!selectionMode) PlaylistIconAction(Icons.Default.MoreVert, "歌曲操作", {
-            openMenu(preview = false)
-        }, Modifier.testTag("song_menu_${song.id}"), ink = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f),
-            background = Color.Transparent, enabled = !pending)
+        if (showAlbumColumn) {
+            Text(
+                song.album,
+                Modifier.weight(0.45f).padding(horizontal = 10.dp),
+                fontSize = 12.5.sp,
+                color = colors.labelPrimary.copy(alpha = .46f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (inWideCard) {
+            val durationText = remember(song.durationMs) { formatTrackDuration(song.durationMs) }
+            if (durationText.isNotEmpty()) {
+                Text(
+                    durationText,
+                    Modifier.width(44.dp),
+                    fontSize = 12.sp,
+                    color = colors.labelPrimary.copy(alpha = .44f),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    maxLines = 1,
+                )
+            }
+        }
+        if (!selectionMode) {
+            if (inWideCard) {
+                Box(
+                    Modifier.padding(start = 4.dp)
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !pending, role = Role.Button) { openMenu(preview = false) }
+                        .testTag("song_menu_${song.id}")
+                        .semantics { contentDescription = "歌曲操作" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Default.MoreVert, null, Modifier.size(19.dp), tint = colors.labelPrimary.copy(alpha = .46f))
+                }
+            } else {
+                PlaylistIconAction(Icons.Default.MoreVert, "歌曲操作", {
+                    openMenu(preview = false)
+                }, Modifier.testTag("song_menu_${song.id}"), ink = colors.labelPrimary.copy(alpha = .4f),
+                    background = Color.Transparent, enabled = !pending)
+            }
+        }
     }
     menu?.let { SongActionsSheet(it) { menu = null } }
 }

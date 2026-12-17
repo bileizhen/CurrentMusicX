@@ -112,11 +112,28 @@ private val glowPalettes = LruCache<String, ArtworkGlowPalette>(16)
             val swell = sin(angle * 1.37f) * audio
             val rise = restingRise + (size.height * 1.12f - restingRise) * audio
             val strength = .68f + audio * .22f
+            val aspect = if (size.width > 0f) size.height / size.width else 1f
+            val verticalWeight = ((aspect - .85f) / .30f).coerceIn(0f, 1f)
+            val horizontalWeight = 1f - verticalWeight
 
-            glowPool(middle, .5f, .86f, restingRise * .66f, strength * .26f)
-            glowPool(left, .18f + travel * .07f, .55f, rise * (1f + swell * .16f), strength * .70f)
-            glowPool(right, .82f + travel * .06f, .55f, rise * (1f - swell * .16f), strength * .70f)
-            glowPool(middle, .5f - travel * .12f, .40f, rise * (.48f + beat * .18f), strength * (.18f + beat * .10f))
+            if (verticalWeight > 0f) {
+                // Vertical side-rail mini player: rise smoothly from the bottom cover upward with
+                // the audio rhythm, using a full-width centered dome so there is no hollow gap in the middle.
+                val verticalRest = minOf(72.dp.toPx(), size.height * .34f)
+                val verticalRise = verticalRest + (size.height * .96f - verticalRest) * audio
+                val vs = strength * verticalWeight
+                glowPool(middle, .50f, .96f, verticalRest * .78f, vs * .30f)
+                glowPool(middle, .50f, 1.06f, verticalRise * (.98f + beat * .12f), vs * (.54f + beat * .14f))
+                glowPool(left, .30f + travel * .10f, .84f, verticalRise * (.92f + swell * .14f), vs * .44f)
+                glowPool(right, .70f - travel * .10f, .84f, verticalRise * (.92f - swell * .14f), vs * .44f)
+            }
+            if (horizontalWeight > 0f) {
+                val hs = strength * horizontalWeight
+                glowPool(middle, .5f, .86f, restingRise * .66f, hs * .26f)
+                glowPool(left, .18f + travel * .07f, .55f, rise * (1f + swell * .16f), hs * .70f)
+                glowPool(right, .82f + travel * .06f, .55f, rise * (1f - swell * .16f), hs * .70f)
+                glowPool(middle, .5f - travel * .12f, .40f, rise * (.48f + beat * .18f), hs * (.18f + beat * .10f))
+            }
         }
     })
 }

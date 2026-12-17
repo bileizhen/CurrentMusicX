@@ -17,13 +17,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     actions: @Composable RowScope.() -> Unit = {}, toolbar: (@Composable () -> Unit)? = null,
     content: @Composable (Dp) -> Unit) {
     val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
     SettingsUiScope {
         CompositionLocalProvider(
             LocalContentColor provides COUITheme.colorScheme.labelPrimary,
             LocalMusicBottomInset provides (LocalMusicBottomInset.current + bottomNavInset),
         ) {
             Box(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
-                SettingsScrollLayout(Modifier.widthIn(max = 840.dp).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter)
+                SettingsScrollLayout(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter)
                     .testTag(tag), topBar = {
                     if (toolbar != null) Box(Modifier.statusBarsPadding()) { toolbar() }
                     else SettingsTopBar(title, onBack, tag = toolbarTag, backTag = backTag, actions = actions)

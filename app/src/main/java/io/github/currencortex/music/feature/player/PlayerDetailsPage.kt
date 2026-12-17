@@ -57,6 +57,7 @@ internal fun PlayerDetailsPage(
     onOpenQuality: (() -> Unit)?,
     onOpenLyricsManagement: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    embedded: Boolean = false,
 ) {
     val container = vm.container
     val colors = COUITheme.colorScheme
@@ -178,15 +179,25 @@ internal fun PlayerDetailsPage(
         SpringLazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(start = maxWidth * (1f - SIDE_TRAVEL))
+                .then(
+                    if (embedded) Modifier
+                    else Modifier
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(start = maxWidth * (1f - SIDE_TRAVEL))
+                )
                 .testTag("player_side_scroll"),
-            contentPadding = PaddingValues(start = 12.dp, end = 20.dp, top = 24.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = if (embedded) {
+                PaddingValues(top = 4.dp, bottom = 20.dp)
+            } else {
+                PaddingValues(start = 12.dp, end = 20.dp, top = 24.dp, bottom = 28.dp)
+            },
+            verticalArrangement = Arrangement.spacedBy(if (embedded) 14.dp else 18.dp),
         ) {
-            item(key = "title") {
-                Text("歌曲详情", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            if (!embedded) {
+                item(key = "title") {
+                    Text("歌曲详情", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             item(key = "track_card") {

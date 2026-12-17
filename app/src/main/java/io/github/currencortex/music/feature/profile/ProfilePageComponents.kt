@@ -62,12 +62,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun ProfilePageLayout(navigate: (String) -> Unit, onSettings: (() -> Unit)?,
     public: Boolean = false, loading: Boolean = false, reload: () -> Unit = {}, onBack: (() -> Unit)? = null, content: @Composable (Dp) -> Unit) {
+    val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
     if (public) MusicSubpage("用户主页", "public_profile", onBack, actions = {
         GlassIconButton(reload, "刷新", enabled = !loading) { Icon(MusicIcons.Update, null) }
     }, content = content)
-    else SettingsScrollLayout(Modifier.fillMaxSize(), topBar = {
-        ProfilePageTitle(navigate, onSettings, loading = loading, reload = reload)
-    }, content = content)
+    else Box(Modifier.fillMaxSize()) {
+        SettingsScrollLayout(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter), topBar = {
+            ProfilePageTitle(navigate, onSettings, loading = loading, reload = reload)
+        }, content = content)
+    }
 }
 
 @Composable internal fun ProfileDestination(title: String, summary: String?, icon: ImageVector,

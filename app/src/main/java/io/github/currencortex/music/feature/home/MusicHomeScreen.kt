@@ -79,12 +79,29 @@ import androidx.lifecycle.compose.LifecycleEventEffect
     PreloadMusicCovers(home.forYou.take(8).map { it.cover }, 320)
     PreloadMusicCovers(home.playlists.take(4).map { it.cover }, 320)
     PreloadMusicCovers(home.recommendedPlaylists.take(4).map { it.cover }, 320)
+    val windowLayout = LocalMusicWindowLayout.current
     SettingsUiScope {
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val artworkCardWidth = (maxWidth.coerceAtMost(840.dp) - 64.dp) / 2.5f
-    SettingsScrollLayout(Modifier.widthIn(max = 840.dp).fillMaxSize().align(Alignment.TopCenter),
+    val contentWidth = maxWidth.coerceAtMost(windowLayout.contentMaxWidth)
+    val isWide = contentWidth >= 660.dp
+    val isExpanded = contentWidth >= 780.dp
+    val songGridColumns = if (contentWidth >= 1120.dp) 3 else if (isExpanded) 2 else 1
+    val horizontalPad = if (isExpanded) 20.dp else 16.dp
+    val artworkCardWidth = windowLayout.artworkCardWidth(contentWidth)
+    val shelfLimit = if (isExpanded) 16 else 8
+    val searchBar: @Composable () -> Unit = {
+        MusicSearchBar(searchQuery, onSearchSubmit,
+            Modifier.testTag("open_home_search").onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
+                .graphicsLayer { alpha = if (hideSearch) 0f else 1f }, onActivate = onSearch, inputTag = "home_search_field",
+            leadingContent = {
+                MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
+                    scope.launch { vm.container.musicSettings.setMusicPlatform(platform) }
+                }, enabled = !hideSearch)
+            })
+    }
+    SettingsScrollLayout(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter),
         glassOverContent = false, topBar = {
-        SettingsRootTopBar("Current Music", Modifier.testTag("home_root_toolbar"), titleContent = { HomeBrandTitle() }) {
+        HomeRootTopBar("home_root_toolbar", inlineSearch = isWide, searchBar = searchBar) {
             HomeProfileAvatar(avatarUrl, (!account.loading || direct) && home.loaded, onProfile,
                 decorationUrl = decorationUrl, decorationScale = scales[decoration] ?: 1.0)
         }
@@ -96,17 +113,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             contentPadding = PaddingValues(top = topInset),
         ) {
         SpringLazyColumn(Modifier.fillMaxSize().testTag("music_home"), state = listState,
-            contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottomInset),
+            contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 24.dp + bottomInset),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
         rootMotionItems(skipKeys = setOf("for-you", "recommended-playlists", "playlists")) {
-            item(key = "search") { MusicSearchBar(searchQuery, onSearchSubmit,
-                Modifier.testTag("open_home_search").onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
-                    .graphicsLayer { alpha = if (hideSearch) 0f else 1f }, onActivate = onSearch, inputTag = "home_search_field",
-                leadingContent = {
-                    MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
-                        scope.launch { vm.container.musicSettings.setMusicPlatform(platform) }
-                    }, enabled = !hideSearch)
-                }) }
+            if (!isWide) item(key = "search") { searchBar() }
             // Entering the home refetches in the background; a partial failure must not put a
             // retry banner over content that is already on screen.
             val nothingLoaded = home.daily.isEmpty() && home.forYou.isEmpty() &&
@@ -114,7 +124,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             if (!home.loading && homeLoadFailed && nothingLoaded) item(key = "retry") {
                 MusicTextAction("部分内容加载失败，重新加载", vm::refresh, Modifier.testTag("home_retry"))
             }
-            item(key = "daily") {
+            val dailyHero: @Composable (Boolean) -> Unit = { compactCard ->
                 DailyRecommendationHero(home.daily, dailyLoading, home.errors["每日推荐"],
                     discovery = direct && (!nativeAccount.loggedIn || nativeAccount.stale) && !cloudBound,
                     playback = playback,
@@ -126,19 +136,34 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                             else play(home.daily, index)
                         }
                     }, onOpen = { navigate("lib/daily") }, onRetry = vm::refresh,
-                    onConnect = { navigate("user/binding") }, dateLabel = "${today.monthValue}月${today.dayOfMonth}日", room = request)
+                    onConnect = { navigate("user/binding") }, dateLabel = "${today.monthValue}月${today.dayOfMonth}日",
+                    room = request, compactCard = compactCard)
             }
-            item(key = "personal-roaming") {
-                HomePersonalRoamingEntry({ navigate(if (qqPlatform) "qq/roaming" else "lib/roaming") }, guessYouLike = qqPlatform)
-            }
-            item(key = "shortcuts") { HomeLibraryShortcuts(navigate, request != null) }
-            if (!direct && !account.loading && account.account == null) item(key = "login") {
-                MusicTextAction("登录后查看推荐与音乐库 ›", { navigate("user/login") })
+            if (isExpanded) {
+                item(key = "hero-bento") {
+                    HomeWideHeroBento(
+                        hero = { dailyHero(true) },
+                        roaming = { HomePersonalRoamingEntry({ navigate(if (qqPlatform) "qq/roaming" else "lib/roaming") }, guessYouLike = qqPlatform) },
+                        shortcuts = defaultHomeShortcuts(navigate, request != null),
+                        footer = if (!direct && !account.loading && account.account == null) {
+                            { MusicTextAction("登录后查看推荐与音乐库 ›", { navigate("user/login") }) }
+                        } else null,
+                    )
+                }
+            } else {
+                item(key = "daily") { dailyHero(false) }
+                item(key = "personal-roaming") {
+                    HomePersonalRoamingEntry({ navigate(if (qqPlatform) "qq/roaming" else "lib/roaming") }, guessYouLike = qqPlatform)
+                }
+                item(key = "shortcuts") { HomeLibraryShortcuts(navigate, request != null) }
+                if (!direct && !account.loading && account.account == null) item(key = "login") {
+                    MusicTextAction("登录后查看推荐与音乐库 ›", { navigate("user/login") })
+                }
             }
             item(key = "for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("lib/foryou") } }
             if (dailyLoading && home.forYou.isEmpty()) item(key = "for-you-loading") { LoadingArtworkCards(artworkCardWidth) }
-            if (home.forYou.isNotEmpty()) item(key = "for-you") { ElasticLazyRow(edgeToEdgeInset = 16.dp) {
-                itemsIndexed(home.forYou.take(8), key = { _, song -> song.id }) { index, song ->
+            if (home.forYou.isNotEmpty()) item(key = "for-you") { ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                itemsIndexed(home.forYou.take(shelfLimit), key = { _, song -> song.id }) { index, song ->
                         MusicArtworkCard(song.cover, song.name, song.artists, {
                             if (request != null) request.request(song) else play(home.forYou, index)
                         }, Modifier.width(artworkCardWidth).testTag("home_recommendation_${song.id}"),
@@ -153,7 +178,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             item(key = "recommended-playlists-header") { SettingsListHeader("每日推荐歌单") }
             if (recommendedPlaylistsLoading && home.recommendedPlaylists.isEmpty())
                 item(key = "recommended-playlists-loading") { LoadingArtworkCards(artworkCardWidth) }
-            if (home.recommendedPlaylists.isNotEmpty()) item(key = "recommended-playlists") { ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+            if (home.recommendedPlaylists.isNotEmpty()) item(key = "recommended-playlists") { ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                 items(home.recommendedPlaylists, key = { it.id }) { playlist ->
                     MusicArtworkCard(playlist.cover, playlist.name,
                         playlist.description.ifBlank { if (playlist.count > 0) "${playlist.count} 首" else "为你推荐" },
@@ -176,9 +201,19 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             }
             item(key = "recent-header") { HomeSectionHeader("最近播放", "全部") { navigate("lib/recent") } }
             home.errors["最近播放"]?.let { item { Text(it, fontSize = 13.sp) } }
-            itemsIndexed(home.recent.take(3), key = { _, song -> "recent-${song.id}" }) { index, song ->
-                SongRow(SongRowUi(song), { play(home.recent, index) }, { vm.container.playerController.add(song, true) }, { vm.container.playerController.add(song) }) {
-                    LibrarySongActions(vm, song, navigate)
+            if (songGridColumns > 1 && home.recent.isNotEmpty()) {
+                item(key = "recent-grid") {
+                    HomeMultiColumnSongGrid(home.recent.take(songGridColumns * 3), songGridColumns) { index, song ->
+                        SongRow(SongRowUi(song), { play(home.recent, index) }, { vm.container.playerController.add(song, true) }, { vm.container.playerController.add(song) }) {
+                            LibrarySongActions(vm, song, navigate)
+                        }
+                    }
+                }
+            } else {
+                itemsIndexed(home.recent.take(3), key = { _, song -> "recent-${song.id}" }) { index, song ->
+                    SongRow(SongRowUi(song), { play(home.recent, index) }, { vm.container.playerController.add(song, true) }, { vm.container.playerController.add(song) }) {
+                        LibrarySongActions(vm, song, navigate)
+                    }
                 }
             }
             if ("最近播放" in home.pendingSections && home.recent.isEmpty()) item { LoadingSongList(count = 2) }
@@ -187,8 +222,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             item(key = "playlists-header") { HomeSectionHeader("我的歌单", "管理") { navigate("lib/playlists") } }
             home.errors["我的歌单"]?.let { item { Text(it, fontSize = 13.sp) } }
             if ("我的歌单" in home.pendingSections && home.playlists.isEmpty()) item { LoadingArtworkCards(artworkCardWidth) }
-            if (home.playlists.isNotEmpty()) item(key = "playlists") { ElasticLazyRow(edgeToEdgeInset = 16.dp) {
-                items(home.playlists.take(8), key = { "${it.source}-${it.id}" }) { playlist ->
+            if (home.playlists.isNotEmpty()) item(key = "playlists") { ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                items(home.playlists.take(shelfLimit), key = { "${it.source}-${it.id}" }) { playlist ->
                         MusicArtworkCard(playlist.cover.ifBlank { playlist.songs.firstOrNull()?.cover.orEmpty() }, playlist.name, "${playlist.count} 首", {
                             navigate("lib/${if (playlist.source == "netease") "ncmplaylist" else "playlist"}/${playlist.id}")
                         }, Modifier.width(artworkCardWidth).testTag("home_playlist_${playlist.source}_${playlist.id}"),

@@ -42,6 +42,9 @@ fun HighApiFloatingNavigation(selectedIndex: Int, labels: List<String>, icons: L
             LocalMusicSideWaterDrop provides if (blur) { modifier, motion, mirror ->
                 HighApiSideWaterDrop(backdrop, modifier, motion, glass, mirror)
             } else null,
+            LocalMusicNeutralSideWaterDrop provides if (blur) { modifier, motion, mirror ->
+                HighApiSideWaterDrop(backdrop, modifier, motion, glass, mirror, neutralTint = true)
+            } else null,
             LocalMusicDockNavigation provides { modifier ->
                 if (!blur) PlainFloatingBar(selectedIndex, labels, icons, onSelect, modifier, embedded = true)
                 else

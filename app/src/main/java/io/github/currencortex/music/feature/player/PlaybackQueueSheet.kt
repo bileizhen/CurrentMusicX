@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.player
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
@@ -20,18 +21,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -41,10 +52,15 @@ import io.github.currencortex.music.core.media.*
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
 import io.github.currencortex.music.ui.component.*
+import io.github.suqi8.coui.kmp.blur.Backdrop
+import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.Icon
+import kotlin.math.roundToInt
 
 internal data class NativeQueueActions(val recommended: Boolean, val description: String,
     val onRecommendation: (Boolean) -> Unit, val onDownload: () -> Unit, val onCollect: () -> Unit,
@@ -57,13 +73,38 @@ internal class QueuePageMotion {
 }
 internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress")
 
-@Composable fun PlaybackQueueSheet(vm: PlayerViewModel, onDismiss: () -> Unit,
-    actions: (@Composable (Song) -> Unit)? = null) {
-    PlaybackQueuePage(vm, remember { QueuePageMotion() }, true, "mini_queue_sheet", onDismiss, actions)
+@Composable fun PlaybackQueueSheet(
+    vm: PlayerViewModel,
+    onDismiss: () -> Unit,
+    actions: (@Composable (Song) -> Unit)? = null,
+    originBounds: (() -> Rect?)? = null,
+    onOpenPlayer: (() -> Unit)? = null,
+    onTogglePlayback: (() -> Unit)? = null,
+) {
+    PlaybackQueuePage(
+        vm = vm,
+        motion = remember { QueuePageMotion() },
+        backdrop = true,
+        tag = "mini_queue_sheet",
+        onDismiss = onDismiss,
+        songActions = actions,
+        originBounds = originBounds,
+        onOpenPlayer = onOpenPlayer,
+        onTogglePlayback = onTogglePlayback,
+    )
 }
 
-@Composable internal fun PlaybackQueuePage(vm: PlayerViewModel, motion: QueuePageMotion,
-    backdrop: Boolean, tag: String, onDismiss: () -> Unit, songActions: (@Composable (Song) -> Unit)? = null) {
+@Composable internal fun PlaybackQueuePage(
+    vm: PlayerViewModel,
+    motion: QueuePageMotion,
+    backdrop: Boolean,
+    tag: String,
+    onDismiss: () -> Unit,
+    songActions: (@Composable (Song) -> Unit)? = null,
+    originBounds: (() -> Rect?)? = null,
+    onOpenPlayer: (() -> Unit)? = null,
+    onTogglePlayback: (() -> Unit)? = null,
+) {
     val queue by vm.queue.collectAsStateWithLifecycle()
     val player by vm.state.collectAsStateWithLifecycle()
     val loading by vm.heartLoading.collectAsStateWithLifecycle()
@@ -97,7 +138,25 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
         onClear = { if (shared) vm.together.clearQueue() else vm.player.clear() },
         onMode = vm::setPlaybackMode, onDismiss = onDismiss, shared = shared, nativeActions = nativeActions,
         customBackground = background, backgroundBlur = appearance.playerBackgroundBlur,
-        onMove = if (shared) null else vm.player::move)
+        onMove = if (shared) null else vm.player::move,
+        originBounds = originBounds,
+        sideControlBar = { progress, startRect, endRect, sheetBackdrop, onClose ->
+            SideQueueMorphingControlBar(
+                vm = vm,
+                progress = progress,
+                startRect = startRect,
+                endRect = endRect,
+                backdrop = sheetBackdrop,
+                blur = appearance.blur,
+                liquidGlass = appearance.liquidGlass,
+                navigationGlow = appearance.navigationGlow,
+                onOpenPlayer = { onOpenPlayer?.invoke() ?: onClose() },
+                onToggle = { onTogglePlayback?.invoke() ?: vm.player.toggle() },
+                onPrevious = { vm.player.previous(vm.state.value.showPause) },
+                onNext = { vm.player.next(vm.state.value.showPause) },
+                onCloseQueue = onClose,
+            )
+        })
     }
     NativeQueueCollectionDialog(vm, batch, collecting) { collecting = false }
     io.github.currencortex.music.feature.download.QueueDownloadDialog(vm.container, batch, downloading) { downloading = false }
@@ -109,10 +168,15 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
     onSelect: (Int) -> Unit, onRemove: (Int) -> Unit, onClear: () -> Unit,
     onMode: (PlaybackMode) -> Unit, onDismiss: () -> Unit, shared: Boolean = false,
     nativeActions: NativeQueueActions? = null, customBackground: java.io.File? = null, backgroundBlur: Float = 35f,
-    onMove: ((Int, Int, List<Song>) -> Unit)? = null) {
+    onMove: ((Int, Int, List<Song>) -> Unit)? = null,
+    originBounds: (() -> Rect?)? = null,
+    sideControlBar: (@Composable (progress: Float, startRect: Rect, endRect: Rect, backdrop: Backdrop?, onClose: () -> Unit) -> Unit)? = null) {
+    val sideDrawer = backdrop && LocalMusicWindowLayout.current.isWide
     val transfer = LocalPlayerPagerArtwork.current.takeUnless { backdrop }
-    val miniTransfer = LocalMiniQueueTransition.current.takeIf { backdrop }
+    val rawMiniTransfer = LocalMiniQueueTransition.current
+    val miniTransfer = rawMiniTransfer.takeIf { backdrop && !sideDrawer }
     SideEffect {
+        if (sideDrawer) rawMiniTransfer?.clear()
         miniTransfer?.motion = motion
         miniTransfer?.headerKey = queue.current?.let(io.github.currencortex.music.feature.lyrics.data.SongLyricsStore::identity)
     }
@@ -147,9 +211,20 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
         settling = scope.launch {
             motion.animation.snapTo(start)
             motion.dragged = null
-            motion.animation.animateTo(if (close) 0f else 1f,
-                tween((280 * (if (close) start else 1 - start)).toInt().coerceAtLeast(120),
-                    easing = CubicBezierEasing(.2f, 0f, .2f, 1f)))
+            motion.animation.animateTo(
+                if (close) 0f else 1f,
+                if (sideDrawer) {
+                    tween(
+                        ((if (close) 300 else 380) * (if (close) start else 1f - start)).toInt().coerceAtLeast(120),
+                        easing = if (close) CubicBezierEasing(.28f, 0f, .15f, 1f) else CubicBezierEasing(.18f, 0f, 0f, 1f),
+                    )
+                } else {
+                    tween(
+                        (280 * (if (close) start else 1 - start)).toInt().coerceAtLeast(120),
+                        easing = CubicBezierEasing(.2f, 0f, .2f, 1f),
+                    )
+                },
+            )
             if (close) dismiss()
         }
     }
@@ -170,7 +245,11 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
     LaunchedEffect(motion) {
         // Opening from the player is driven by its existing pointer stream until release.
         if (motion.dragged == null) settling = scope.launch {
-            motion.animation.animateTo(1f, tween(300, easing = CubicBezierEasing(.2f, 0f, .2f, 1f)))
+            motion.animation.animateTo(
+                1f,
+                if (sideDrawer) tween(380, easing = CubicBezierEasing(.18f, 0f, 0f, 1f))
+                else tween(300, easing = CubicBezierEasing(.2f, 0f, .2f, 1f)),
+            )
         }
     }
     LaunchedEffect(queue.current?.id) {
@@ -197,20 +276,146 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
             return available
         }
     }
-    val dragHeader = Modifier.draggable(rememberDraggableState { drag(it) }, Orientation.Vertical,
+    val dragHeader = if (sideDrawer) Modifier else Modifier.draggable(rememberDraggableState { drag(it) }, Orientation.Vertical,
         onDragStopped = { release(it) })
     val interactions = remember { MutableInteractionSource() }
-    BoxWithConstraints(Modifier.fillMaxSize().testTag(tag).onGloballyPositioned { miniTransfer?.viewport = it.boundsInRoot() }
-        .semantics { this[QueuePageProgress] = motion.progress; isTraversalGroup = true }
-        .pointerInput(Unit) { detectTapGestures {} }) {
-        height = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        if (backdrop) PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize().graphicsLayer { alpha = motion.progress },
+    var viewportTopLeft by remember { mutableStateOf(Offset.Zero) }
+    val density = LocalDensity.current
+    val layoutDir = LocalLayoutDirection.current
+    val safeDrawing = WindowInsets.safeDrawing
+    val sheetBackdrop = if (sideDrawer && Build.VERSION.SDK_INT >= 33 && isRuntimeShaderSupported()) {
+        rememberLayerBackdrop()
+    } else null
+    BoxWithConstraints(
+        Modifier.fillMaxSize().testTag(tag)
+            .onGloballyPositioned {
+                val rootRect = it.boundsInRoot()
+                viewportTopLeft = rootRect.topLeft
+                miniTransfer?.viewport = rootRect
+            }
+            .semantics { this[QueuePageProgress] = motion.progress; isTraversalGroup = true }
+            .pointerInput(Unit) { detectTapGestures {} },
+    ) {
+        val viewportW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val viewportH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val drawerWidth = (maxWidth * 0.36f).coerceIn(368.dp, 456.dp)
+        val insetTopPx = safeDrawing.getTop(density).toFloat()
+        val insetBottomPx = safeDrawing.getBottom(density).toFloat()
+        val insetEndPx = safeDrawing.getRight(density, layoutDir).toFloat()
+        val edgePadPx = with(density) { 12.dp.toPx() }
+        val drawerW = with(density) { drawerWidth.toPx() }.coerceAtMost((viewportW - edgePadPx * 2f).coerceAtLeast(1f))
+        val drawerRight = viewportW - insetEndPx - edgePadPx
+        val drawerLeft = (drawerRight - drawerW).coerceAtLeast(edgePadPx)
+        val drawerTop = insetTopPx + edgePadPx
+        val drawerBottom = (viewportH - insetBottomPx - edgePadPx).coerceAtLeast(drawerTop + with(density) { 280.dp.toPx() })
+        val drawerRect = Rect(drawerLeft, drawerTop, drawerRight, drawerBottom)
+
+        val fallbackStartW = with(density) { SIDE_QUEUE_CONTROL_THICKNESS.toPx() }
+        val fallbackStartH = with(density) { SIDE_QUEUE_CONTROL_LENGTH.toPx() }.coerceAtMost(drawerRect.height)
+        val startRect = remember(originBounds?.invoke(), viewportTopLeft, drawerRect, fallbackStartW, fallbackStartH) {
+            originBounds?.invoke()?.let { rootRect ->
+                if (rootRect.width > 0f && rootRect.height > 0f) rootRect.translate(-viewportTopLeft) else null
+            } ?: Rect(
+                left = drawerRect.right - fallbackStartW,
+                top = drawerRect.bottom - fallbackStartH,
+                right = drawerRect.right,
+                bottom = drawerRect.bottom,
+            )
+        }
+
+        val controlW = with(density) { SIDE_QUEUE_CONTROL_LENGTH.toPx() }
+            .coerceAtMost((drawerRect.width - with(density) { 32.dp.toPx() }).coerceAtLeast(1f))
+        val controlH = with(density) { SIDE_QUEUE_CONTROL_THICKNESS.toPx() }
+        val controlBottom = drawerRect.bottom - with(density) { SIDE_QUEUE_CONTROL_BOTTOM_MARGIN.toPx() }
+        val controlCenterX = (drawerRect.left + drawerRect.right) * 0.5f
+        val controlEndRect = Rect(
+            left = controlCenterX - controlW * 0.5f,
+            top = controlBottom - controlH,
+            right = controlCenterX + controlW * 0.5f,
+            bottom = controlBottom,
+        )
+
+        val p = motion.progress.coerceIn(0f, 1f)
+        val curLeft = startRect.left + (drawerRect.left - startRect.left) * p
+        val curTop = startRect.top + (drawerRect.top - startRect.top) * p
+        val curRight = startRect.right + (drawerRect.right - startRect.right) * p
+        val curBottom = startRect.bottom + (drawerRect.bottom - startRect.bottom) * p
+        val curRadius = with(density) { 30.dp.toPx() } * (1f - p) + with(density) { 28.dp.toPx() } * p
+        val localClip = Rect(
+            left = curLeft - drawerRect.left,
+            top = curTop - drawerRect.top,
+            right = curRight - drawerRect.left,
+            bottom = curBottom - drawerRect.top,
+        )
+        val cardAlpha = (p / 0.16f).coerceIn(0f, 1f)
+        val cardContentAlpha = ((p - 0.36f) / 0.50f).coerceIn(0f, 1f)
+        val cardContentScale = 0.96f + 0.04f * p
+
+        height = viewportH
+        Box(
+            Modifier.fillMaxSize()
+                .then(if (sheetBackdrop != null) Modifier.layerBackdrop(sheetBackdrop) else Modifier),
+        ) {
+        if (backdrop && !sideDrawer) PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize().graphicsLayer { alpha = motion.progress },
             customBackground, backgroundBlur)
-        Box(Modifier.fillMaxSize().graphicsLayer { translationY = size.height * (1 - motion.progress) }
-            .onGloballyPositioned { transfer?.queuePage = it; transfer?.updateBounds(); miniTransfer?.page = it }) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
-            .align(Alignment.TopCenter)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = horizontalInset).then(dragHeader).testTag("queue_drag_handle")) {
+        if (sideDrawer) {
+            Box(Modifier.matchParentSize()
+                .background(Color.Black.copy(alpha = .44f * p))
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { settle(true) })
+        }
+        Box(
+            (if (sideDrawer) {
+                Modifier
+                    .offset { IntOffset(drawerRect.left.roundToInt(), drawerRect.top.roundToInt()) }
+                    .layout { measurable, _ ->
+                        val w = drawerRect.width.roundToInt().coerceAtLeast(1)
+                        val h = drawerRect.height.roundToInt().coerceAtLeast(1)
+                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                        layout(w, h) { placeable.place(0, 0) }
+                    }
+                    .pointerInput(Unit) { detectTapGestures {} }
+                    .graphicsLayer {
+                        alpha = cardAlpha
+                        shape = MorphRectShape(localClip, curRadius)
+                        clip = true
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val stroke = 1.dp.toPx()
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = .12f * p),
+                            topLeft = Offset(localClip.left + stroke / 2f, localClip.top + stroke / 2f),
+                            size = Size(
+                                (localClip.width - stroke).coerceAtLeast(0f),
+                                (localClip.height - stroke).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = CornerRadius(curRadius, curRadius),
+                            style = Stroke(stroke),
+                        )
+                    }
+            } else {
+                Modifier.fillMaxSize().graphicsLayer { translationY = size.height * (1 - motion.progress) }
+            })
+            .onGloballyPositioned { transfer?.queuePage = it; transfer?.updateBounds(); miniTransfer?.page = it },
+        ) {
+            if (sideDrawer) {
+                PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), customBackground, backgroundBlur)
+            }
+        Column(
+            Modifier.fillMaxSize()
+                .then(
+                    if (sideDrawer) Modifier.graphicsLayer {
+                        alpha = cardContentAlpha
+                        translationX = localClip.left * 0.65f
+                        translationY = localClip.top * 0.35f
+                        scaleX = cardContentScale
+                        scaleY = cardContentScale
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    } else Modifier.statusBarsPadding().navigationBarsPadding(),
+                )
+                .align(Alignment.TopCenter),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = horizontalInset).then(if (sideDrawer) Modifier else dragHeader).testTag("queue_drag_handle")) {
                 queue.current?.let { song ->
                     Row(Modifier.fillMaxWidth().testTag("queue_current_song")
                         .clickable(interactionSource = interactions, indication = null) { settle(true) }
@@ -230,9 +435,12 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
+                        if (sideDrawer) {
+                            QueueIconAction(MusicIcons.Close, "关闭队列", true, { settle(true) }, "queue_drawer_close")
+                        }
                     }
                 }
-                Box(Modifier.fillMaxWidth().height(64.dp)) {
+                Box(Modifier.fillMaxWidth().height(if (sideDrawer) 54.dp else 64.dp)) {
                     Text("${if (queue.index >= 0) queue.index + 1 else 0} / ${queue.songs.size}",
                         Modifier.align(Alignment.CenterStart).padding(start = 8.dp).testTag("queue_position"),
                         fontSize = 13.sp, color = Color.White.copy(alpha = .4f))
@@ -263,7 +471,8 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
             // the viewport still clips vertically at the header and footer.
             if (queue.songs.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().then(dragHeader), contentAlignment = Alignment.Center) {
                 Text("播放队列为空", color = Color.White.copy(alpha = .5f), fontSize = 16.sp)
-            } else LazyColumn(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("queue_songs").nestedScroll(nested).then(reorderGesture),
+            } else LazyColumn(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("queue_songs")
+                .then(if (sideDrawer) Modifier else Modifier.nestedScroll(nested)).then(reorderGesture),
                 state = list, contentPadding = PaddingValues(horizontal = horizontalInset, vertical = 8.dp)) {
                 itemsIndexed(reorder.order, key = { _, source -> rowKeys[source] }) { index, source ->
                     val song = queue.songs[source]
@@ -305,24 +514,32 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                     }
                 }
             }
-            Column(Modifier.fillMaxWidth().padding(horizontal = horizontalInset).then(dragHeader).padding(bottom = 12.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = horizontalInset).then(dragHeader).padding(bottom = if (sideDrawer) 0.dp else 12.dp)) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .07f)))
                 error?.let { Text(it, color = Color.White.copy(alpha = .55f), fontSize = 12.sp,
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp)) }
                 if (!shared && !editable) Text("请先退出一起听，再编辑队列", color = Color.White.copy(alpha = .55f), fontSize = 12.sp,
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp))
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(top = if (sideDrawer) 6.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     QueueTextAction(queue.mode.label + if (loading) " · 加载中" else "", { modeOpen = true }, editable,
-                        Modifier.testTag("open_player_mode"), pill = true)
+                        Modifier.testTag("open_player_mode"), pill = true, compact = sideDrawer)
                     Spacer(Modifier.width(12.dp))
                     Text(if (shared) { if (editable) "双方共享歌单" else "正在同步操作…" }
+                        else if (sideDrawer) { if (canReorder) "长按拖动排序 · 点击外部关闭" else "点击外部关闭队列" }
                         else if (canReorder) "长按拖动排序 · 下滑返回"
                         else if (backdrop) "向下轻扫关闭队列" else "向下轻扫返回播放界面",
                         Modifier.weight(1f).padding(end = 8.dp), color = Color.White.copy(alpha = .4f), fontSize = 11.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
+                if (sideDrawer && sideControlBar != null) {
+                    Spacer(Modifier.height(SIDE_QUEUE_CONTROL_THICKNESS + SIDE_QUEUE_CONTROL_BOTTOM_MARGIN + 10.dp))
+                }
             }
         }
+        }
+        }
+        if (sideDrawer && sideControlBar != null) {
+            sideControlBar(p, startRect, controlEndRect, sheetBackdrop) { settle(true) }
         }
         miniTransfer?.let { MiniQueueSharedElements(it) }
         MusicOverlayDialog(show = modeOpen, title = "播放模式", edgeToEdgeContent = true, onDismissRequest = { modeOpen = false }) {
@@ -354,11 +571,18 @@ private fun Song.queueSummary() = listOf(artists, album).filter { it.isNotBlank(
     }
 }
 
-@Composable private fun QueueTextAction(label: String, onClick: () -> Unit, enabled: Boolean, modifier: Modifier, pill: Boolean = false) {
+@Composable private fun QueueTextAction(
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier,
+    pill: Boolean = false,
+    compact: Boolean = false,
+) {
     val interactions = remember { MutableInteractionSource() }
     val pressed by interactions.collectIsPressedAsState()
     val scale = animateFloatAsState(if (pressed) .94f else 1f, tween(120), label = "queue button press")
-    Box(modifier.heightIn(min = 48.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
+    Box(modifier.heightIn(min = if (compact) 38.dp else 48.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
         .clickable(enabled = enabled, role = Role.Button, interactionSource = interactions, indication = null, onClick = onClick)
         .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
         Text(label, modifier = if (pill) Modifier.background(Color.White.copy(alpha = .1f), RoundedCornerShape(18.dp))

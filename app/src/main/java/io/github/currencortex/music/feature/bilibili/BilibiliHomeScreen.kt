@@ -23,9 +23,13 @@ import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.bilibili.BiliHome
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.home.DailyRecommendationHero
+import io.github.currencortex.music.feature.home.HomeMultiColumnSongGrid
+import io.github.currencortex.music.feature.home.HomeRootTopBar
 import io.github.currencortex.music.feature.home.HomeSectionHeader
 import io.github.currencortex.music.feature.home.HomeShortcut
+import io.github.currencortex.music.feature.home.HomeShortcutItem
 import io.github.currencortex.music.feature.home.HomePersonalRoamingEntry
+import io.github.currencortex.music.feature.home.HomeWideHeroBento
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
@@ -109,51 +113,73 @@ internal fun BilibiliHomeScreen(
     val picks = content?.picks.orEmpty()
     val chart = content?.chart.orEmpty()
     val fresh = content?.latest.orEmpty()
+    val windowLayout = LocalMusicWindowLayout.current
     SettingsUiScope {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val cardWidth = (maxWidth.coerceAtMost(840.dp) - 64.dp) / 2.5f
-            SettingsScrollLayout(Modifier.widthIn(max = 840.dp).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter), glassOverContent = false, topBar = {
-                SettingsRootTopBar("Current Music", Modifier.testTag("bilibili_home_toolbar"),
-                    titleContent = { HomeBrandTitle() }) {
+            val contentWidth = maxWidth.coerceAtMost(windowLayout.contentMaxWidth)
+            val isWide = contentWidth >= 660.dp
+            val isExpanded = contentWidth >= 780.dp
+            val songGridColumns = if (contentWidth >= 1120.dp) 3 else if (isExpanded) 2 else 1
+            val horizontalPad = if (isExpanded) 20.dp else 16.dp
+            val cardWidth = windowLayout.artworkCardWidth(contentWidth)
+            val searchBar: @Composable () -> Unit = {
+                MusicSearchBar(searchQuery, onSearchSubmit,
+                    Modifier.fillMaxWidth().testTag("open_bilibili_home_search")
+                        .onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
+                        .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
+                    placeholder = "搜索视频、UP 主或 BV 号", inputTag = "home_search_field",
+                    onActivate = onSearch, leadingContent = {
+                        MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
+                            scope.launch { container.musicSettings.setMusicPlatform(platform) }
+                        }, enabled = !hideSearch)
+                    })
+            }
+            SettingsScrollLayout(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter), glassOverContent = false, topBar = {
+                HomeRootTopBar("bilibili_home_toolbar", inlineSearch = isWide, searchBar = searchBar) {
                     HomeProfileAvatar(container.biliSession.profile?.face, ready = true, onOpen = { _, _ -> onProfile() })
                 }
             }) { topInset ->
                 MusicPullToRefresh(loading, ::reload, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset)) {
                     SpringLazyColumn(Modifier.fillMaxSize().testTag("bilibili_home"),
-                        contentPadding = PaddingValues(16.dp, topInset + 8.dp, 16.dp, bottom + 24.dp),
+                        contentPadding = PaddingValues(horizontalPad, topInset + 8.dp, horizontalPad, bottom + 24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         rootMotionItems {
-                            item("search") {
-                                MusicSearchBar(searchQuery, onSearchSubmit,
-                                    Modifier.fillMaxWidth().testTag("open_bilibili_home_search")
-                                        .onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
-                                        .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
-                                    placeholder = "搜索视频、UP 主或 BV 号", inputTag = "home_search_field",
-                                    onActivate = onSearch, leadingContent = {
-                                        MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
-                                            scope.launch { container.musicSettings.setMusicPlatform(platform) }
-                                        }, enabled = !hideSearch)
-                                    })
-                            }
-                            item("recommendations") {
+                            if (!isWide) item("search") { searchBar() }
+                            val dailyHero: @Composable (Boolean) -> Unit = { compactCard ->
                                 DailyRecommendationHero(picks, loading && picks.isEmpty(), error, !container.biliSession.loggedIn,
                                     playback, onPlay = { index ->
                                         val player = container.playerController
                                         playBiliRecommendation(picks, index, player.state.value.song, { player.toggle() }, play)
                                     }, onOpen = { navigate("bili/daily") },
                                     onRetry = ::reload, onConnect = { navigate("bili/account") }, discoveryProvider = "哔哩哔哩",
-                                    dateLabel = "哔哩哔哩音乐", connectTag = "bilibili_home_account")
+                                    dateLabel = "哔哩哔哩音乐", connectTag = "bilibili_home_account", compactCard = compactCard)
                             }
-                            item("personal-roaming") {
-                                HomePersonalRoamingEntry({ navigate("bili/roaming") }, guessYouLike = true)
-                            }
-                            item("shortcuts") {
-                                SettingsGroup {
-                                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
-                                        HomeShortcut("收藏夹", MusicIcons.Heart, "bili_favorites", { navigate("bili/folders") }, Modifier.weight(1f))
-                                        HomeShortcut("歌单", MusicIcons.List, "open_playlists", { navigate("bili/playlists") }, Modifier.weight(1f))
-                                        HomeShortcut("稍后再看", MusicIcons.Headphones, "bili_later", { navigate("bili/later") }, Modifier.weight(1f))
-                                        HomeShortcut("最近播放", MusicIcons.Update, "bili_recent", { navigate("bili/recent") }, Modifier.weight(1f))
+                            if (isExpanded) {
+                                item("hero-bento") {
+                                    HomeWideHeroBento(
+                                        hero = { dailyHero(true) },
+                                        roaming = { HomePersonalRoamingEntry({ navigate("bili/roaming") }, guessYouLike = true) },
+                                        shortcuts = listOf(
+                                            HomeShortcutItem("收藏夹", "B 站收藏夹", MusicIcons.Heart, "bili_favorites") { navigate("bili/folders") },
+                                            HomeShortcutItem("歌单", "收藏的合集", MusicIcons.List, "open_playlists") { navigate("bili/playlists") },
+                                            HomeShortcutItem("稍后再看", "待听视频", MusicIcons.Headphones, "bili_later") { navigate("bili/later") },
+                                            HomeShortcutItem("最近播放", "播放记录", MusicIcons.Update, "bili_recent") { navigate("bili/recent") },
+                                        ),
+                                    )
+                                }
+                            } else {
+                                item("recommendations") { dailyHero(false) }
+                                item("personal-roaming") {
+                                    HomePersonalRoamingEntry({ navigate("bili/roaming") }, guessYouLike = true)
+                                }
+                                item("shortcuts") {
+                                    SettingsGroup {
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
+                                            HomeShortcut("收藏夹", MusicIcons.Heart, "bili_favorites", { navigate("bili/folders") }, Modifier.weight(1f))
+                                            HomeShortcut("歌单", MusicIcons.List, "open_playlists", { navigate("bili/playlists") }, Modifier.weight(1f))
+                                            HomeShortcut("稍后再看", MusicIcons.Headphones, "bili_later", { navigate("bili/later") }, Modifier.weight(1f))
+                                            HomeShortcut("最近播放", MusicIcons.Update, "bili_recent", { navigate("bili/recent") }, Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -162,7 +188,7 @@ internal fun BilibiliHomeScreen(
                                 item("folders-title") { HomeSectionHeader("我的哔哩哔哩歌单", "全部") { navigate("bili/playlists") } }
                                 item("folders") {
                                     when {
-                                        folders.isNotEmpty() -> ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                                        folders.isNotEmpty() -> ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                             items(folders, key = { it.route }) { folder ->
                                                 MusicArtworkCard(folder.cover, folder.name, "${folder.count} 首",
                                                     { navigate(folder.route) }, Modifier.width(cardWidth))
@@ -176,14 +202,22 @@ internal fun BilibiliHomeScreen(
                             }
                             if (recent.isNotEmpty()) {
                                 item("recent-title") { HomeSectionHeader("最近播放", "全部") { navigate("bili/recent") } }
-                                itemsIndexed(recent.take(8), key = { _, song -> "recent-${song.id}" }) { index, _ ->
-                                    BiliSongRow(libraryVm, recent, index, play, navigate)
+                                if (songGridColumns > 1) {
+                                    item("recent-grid") {
+                                        HomeMultiColumnSongGrid(recent.take(songGridColumns * 3), songGridColumns) { index, _ ->
+                                            BiliSongRow(libraryVm, recent, index, play, navigate)
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(recent.take(8), key = { _, song -> "recent-${song.id}" }) { index, _ ->
+                                        BiliSongRow(libraryVm, recent, index, play, navigate)
+                                    }
                                 }
                             }
                             if (chart.isNotEmpty()) {
                                 item("chart-title") { HomeSectionHeader("音乐热榜", "全部") { navigate("bili/chart") } }
                                 item("chart") {
-                                    ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                                    ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                         itemsIndexed(chart, key = { _, song -> song.id }) { index, song ->
                                             MusicArtworkCard(song.cover, song.name, song.artists, { play(chart, index) },
                                                 Modifier.width(cardWidth).testTag("bili_chart_${song.id}"))
@@ -193,8 +227,16 @@ internal fun BilibiliHomeScreen(
                             }
                             if (fresh.isNotEmpty()) {
                                 item("new-title") { HomeSectionHeader("音乐区上新", "全部") { navigate("bili/new") } }
-                                itemsIndexed(fresh.take(8), key = { _, song -> "new-${song.id}" }) { index, _ ->
-                                    BiliSongRow(libraryVm, fresh, index, play, navigate)
+                                if (songGridColumns > 1) {
+                                    item("new-grid") {
+                                        HomeMultiColumnSongGrid(fresh.take(songGridColumns * 3), songGridColumns) { index, _ ->
+                                            BiliSongRow(libraryVm, fresh, index, play, navigate)
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(fresh.take(8), key = { _, song -> "new-${song.id}" }) { index, _ ->
+                                        BiliSongRow(libraryVm, fresh, index, play, navigate)
+                                    }
                                 }
                             }
                         }
