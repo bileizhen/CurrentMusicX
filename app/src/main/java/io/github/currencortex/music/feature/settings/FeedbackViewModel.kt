@@ -26,7 +26,10 @@ import io.github.currencortex.music.data.feedback.trimFeedbackContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -42,6 +45,7 @@ internal data class FeedbackAttempt(
     val attachLogs: Boolean = false,
     val attachAudioDiagnostics: Boolean = false,
     val accepted: Boolean = false,
+    val anonymous: Boolean = true,
     val media: List<MediaSlot> = emptyList(),
 ) {
     val hasAttachments get() = attachLogs || attachAudioDiagnostics
@@ -49,6 +53,8 @@ internal data class FeedbackAttempt(
     val canRetry get() = !busy && error != null && (receipt == null || receipt.status.pending)
     val queryOnly get() = accepted || receipt != null
 }
+
+internal data class FeedbackUsername(val username: String, val attribution: String)
 
 private val FeedbackStatus.pending get() = this == FeedbackStatus.PROCESSING || this == FeedbackStatus.PUBLISHING
 
@@ -60,6 +66,22 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
     val state = attempts.asStateFlow()
     private val forms = MutableStateFlow<Map<FeedbackOwner, FeedbackFormState>>(emptyMap())
     val formState = forms.asStateFlow()
+    val username = container.accountRepository.state
+        .map { state ->
+            state.account?.let { account ->
+                val name = account.nickname.ifBlank { account.username }.trim()
+                val handle = account.username.trim()
+                FeedbackUsername(
+                    username = handle.ifBlank { name },
+                    attribution = buildString {
+                        append("\n\n—— ")
+                        if (name.isNotEmpty() && name != handle) append("【$name】")
+                        if (handle.isNotEmpty()) append("@$handle")
+                    },
+                )
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     suspend fun audioDiagnosticReport() = audioOutputDiagnosticReport(container)
 
@@ -117,7 +139,7 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
         val attempt = FeedbackAttempt(saved.requestId, saved.content, saved.startedAt, exportLogs = saved.exportLogs,
             attachLogs = saved.includeAppLogs ?: (saved.diagnosticsZip != null || saved.exportLogs),
             attachAudioDiagnostics = saved.includeAudioDiagnostics, accepted = saved.accepted,
-            media = mediaStore.list(owner, saved.requestId))
+            anonymous = saved.anonymous, media = mediaStore.list(owner, saved.requestId))
         if (attempt.expired()) {
             if (saved.diagnosticsZip != null) store.write(owner, saved.copy(diagnosticsZip = null, accepted = true))
             setAttempt(owner, attempt.unconfirmed("回执已过期，请先检查 Issues 列表。"))
@@ -126,14 +148,17 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
         }
     }
 
-    fun submit(owner: FeedbackOwner, content: String, attachLogs: Boolean, attachAudioDiagnostics: Boolean, requestId: String) {
+    fun submit(owner: FeedbackOwner, content: String, attachLogs: Boolean, attachAudioDiagnostics: Boolean, requestId: String, anonymous: Boolean = true) {
         val session = container.projectSession()
         if (owner(session) != owner || attempts.value[owner] != null || content.feedbackContentLength() !in FEEDBACK_CONTENT_LENGTH)
             return
         val text = content.trimFeedbackContent()
         if ((attachLogs || attachAudioDiagnostics) && !text.startsWith("[Bug] ")) return
         if (attachAudioDiagnostics && FeedbackDraft.fromContent(text).values["module"] != FEEDBACK_AUDIO_OUTPUT_MODULE) return
-        val attempt = FeedbackAttempt(requestId, text, attachLogs = attachLogs)
+        // 诊断 ZIP 走 multipart 且字段白名单固定，置于正文的用户名署名只能随纯文字请求携带；带附件时直接拒绝，避免静默丢弃署名。
+        // 界面已禁用该组合的提交按钮，此 guard 仅作防御兜底。
+        if (!anonymous && (attachLogs || attachAudioDiagnostics)) return
+        val attempt = FeedbackAttempt(requestId, text, attachLogs = attachLogs, anonymous = anonymous)
         run(owner, session, attempt.copy(attachAudioDiagnostics = attachAudioDiagnostics))
     }
 
@@ -192,6 +217,9 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
                                 diagnosticsZip = zip?.let { Base64.encodeToString(it, Base64.NO_WRAP) },
                                 includeAppLogs = attempt.attachLogs,
                                 includeAudioDiagnostics = attempt.attachAudioDiagnostics,
+                                anonymous = attempt.anonymous,
+                                // 署名快照随回执落盘：重试复用首次确认的署名，不受期间昵称变更影响，也不会超限。
+                                attribution = if (attempt.anonymous) null else username.value?.attribution,
                             ).also { store.write(owner, it) }
                         }
                         attempt = attempt.copy(exportLogs = submission.exportLogs)
@@ -206,8 +234,10 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
                         val refreshedMedia = mediaStore.list(owner, submission.requestId)
                         val uploaded = refreshedMedia.filter { it.uploadedSha256 != null }
                         if (uploaded.size != refreshedMedia.size) throw ApiException(ErrorKind.Unknown, 409, "附件尚未上传完成")
+                        // 非匿名署名只随纯文字请求发送：正文保存的仍是未署名原文，发送时追加回执里快照的署名。
+                        val signed = submission.attribution
                         repository.submit(session, submission.requestId, submission.content, zip, limits,
-                            uploaded.map(::localToApiMedia))
+                            uploaded.map(::localToApiMedia), signed)
                     }
                 }
                 attempt = attempt.copy(accepted = true)
@@ -237,6 +267,11 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
                         attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
                             error = if (status == 413) "诊断包超过大小上限。可减少附件后重新提交。"
                                 else "此反馈未被接受，请检查内容和诊断附件后重新提交。")
+                    // 仓库层本地校验失败（正文超限等参数错误）本地拦截、无回执；置 REJECTED 使 canEdit 为真，
+                    // 用户可缩短正文后重新提交——且只在尚未产生回执（非 queryOnly）时成立，不掩盖服务端已接收后的异常。
+                    error is IllegalArgumentException && status == null && !attempt.queryOnly && !lookupOnly ->
+                        attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
+                            error = error.message ?: "反馈内容不符合要求，请检查后重新提交。")
                     preparing ->
                         attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
                             error = "暂时无法准备诊断附件。可重新提交，或移除附件后提交文字。")
