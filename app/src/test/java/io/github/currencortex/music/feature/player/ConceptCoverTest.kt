@@ -4,7 +4,11 @@ import io.github.currencortex.music.data.settings.PlayerCoverStyle
 import io.github.currencortex.music.data.song.DynamicCoverRepository
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.DynamicCoverMedia
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
@@ -50,6 +54,47 @@ class ConceptCoverTest {
         assertFalse(second!!.isAppleMotion)
         assertEquals("compact", second.urlFor(second.isAppleMotion))
         assertNull(DynamicCoverRepository.resolveConceptMotion({ null }, { null }))
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun appleTimeoutDoesNotConsumeNativeFallbackBudget() = runTest {
+        val compact = DynamicCoverMedia("native", "qqmusic")
+        val result = withTimeoutOrNull(15_000L) {
+            DynamicCoverRepository.resolveConceptMotion(
+                apple = { withTimeoutOrNull(9_500L) { delay(10_000L); DynamicCoverMedia("late", "applemusic") } },
+                native = { delay(6_000L); compact },
+            )
+        }
+        assertSame(compact, result)
+        assertEquals(9_500L, testScheduler.currentTime)
+    }
+
+    @Test fun appleWinsEvenWhenNativeIsReadyFirst() = runTest {
+        val apple = DynamicCoverMedia("tall", "applemusic")
+        val result = DynamicCoverRepository.resolveConceptMotion(
+            apple = { delay(2_000L); apple },
+            native = { delay(100L); DynamicCoverMedia("native", "qqmusic") },
+        )
+        assertSame(apple, result)
+    }
+
+    @Test fun appleSuccessCancelsPendingNativeRequest() = runTest {
+        var cancelled = false
+        val apple = DynamicCoverMedia("tall", "applemusic")
+        val result = withTimeoutOrNull(15_000L) {
+            DynamicCoverRepository.resolveConceptMotion(
+                apple = { delay(100L); apple },
+                native = {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        cancelled = true
+                    }
+                },
+            )
+        }
+        assertSame(apple, result)
+        assertTrue(cancelled)
     }
 
     @Test fun albumCatalogAndMatchedColor() {

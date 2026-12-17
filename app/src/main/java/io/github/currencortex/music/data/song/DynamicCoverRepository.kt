@@ -611,7 +611,15 @@ class DynamicCoverRepository(
         internal suspend fun resolveConceptMotion(
             apple: suspend () -> DynamicCoverMedia?,
             native: suspend () -> DynamicCoverMedia?,
-        ): DynamicCoverMedia? = apple() ?: native()
+        ): DynamicCoverMedia? = supervisorScope {
+            // Both providers share the outer deadline, but only Apple can win early.
+            val compact = async { native() }
+            try {
+                apple() ?: compact.await()
+            } finally {
+                compact.cancel()
+            }
+        }
 
         // QsMusic MotionArtworkRepository: prefer the square preview even for a tall stream.
         internal fun motionPreviewColor(video: JsonObject): Int? =
