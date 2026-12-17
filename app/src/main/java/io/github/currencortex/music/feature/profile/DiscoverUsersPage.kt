@@ -73,69 +73,113 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 current.hasMore && total > 0 && last >= total - 3) vm.submit(more = true)
         }
     }
-    Column(Modifier.fillMaxSize().testTag("discover_users")) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            MusicSearchBar(state.query, ::search, Modifier.fillMaxWidth(),
-                onInput = { if (it.isEmpty()) vm.clearQuery() else vm.query(it) },
-                placeholder = "搜索昵称或简介", inputTag = "discover_query", submitTag = "discover_submit",
-                clearTag = "discover_clear", onCancel = vm::clearQuery)
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                UserFilterChip(state.listening) { focus.clearFocus(); keyboard?.hide(); vm.filter(!state.listening) }
-                Spacer(Modifier.weight(1f))
-                Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
-                    focus.clearFocus(); keyboard?.hide(); sorting = true
-                }.padding(start = 12.dp, end = 4.dp).testTag("discover_sort"),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(userSortOptions.first { it.first == state.sort }.second, fontSize = 12.sp,
-                        color = COUITheme.colorScheme.labelPrimary.copy(alpha = .65f))
-                    Icon(MusicIcons.Sort, "排序方式", Modifier.size(17.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                }
-            }
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("discover_users")) {
+        val columns = when {
+            maxWidth >= 1060.dp -> 3
+            maxWidth >= 680.dp -> 2
+            else -> 1
         }
-        MusicPullToRefresh(state.loading && !state.loadingMore, vm::refresh, Modifier.weight(1f).fillMaxWidth()) {
-            SpringLazyColumn(Modifier.fillMaxSize().testTag("discover_users_list"), state = list,
-                contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 20.dp + bottom),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        rootMotionItems {
-                item(key = "summary") {
-                    Text(when {
-                        !state.loaded && state.loading -> "正在查找用户…"
-                        state.submitted.isNotEmpty() -> "“${state.submitted}” · ${state.total} 位用户"
-                        state.listening -> "${state.total} 位正在听歌的用户"
-                        else -> "${state.stats.users} 位用户 · ${state.stats.listening} 人正在听歌"
-                    }, Modifier.padding(start = 2.dp, bottom = 4.dp), fontSize = 11.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .45f))
-                }
-                if (state.loading && state.users.isEmpty()) items(4, key = { "placeholder-$it" }) { UserRowPlaceholder() }
-                if (state.loaded && !state.loading && state.users.isEmpty() && state.error == null) item(key = "empty") {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .28f))
-                        Text(if (state.listening) "当前没有正在听歌的用户" else "没有匹配的用户", fontSize = 14.sp)
-                        Text(if (state.submitted.isNotEmpty()) "换个关键词，或清除搜索试试" else "稍后刷新，看看谁来了", fontSize = 12.sp,
-                            color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                        if (state.submitted.isNotEmpty()) MusicTextAction("清除搜索", vm::clearQuery)
-                        else if (state.listening) MusicTextAction("查看全部用户", { vm.filter(false) })
+        val wideFilterBar = maxWidth >= 680.dp
+        val userRows = remember(state.users, columns) { state.users.chunked(columns) }
+        Column(Modifier.fillMaxSize()) {
+            if (wideFilterBar) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    MusicSearchBar(state.query, ::search, Modifier.weight(1f),
+                        onInput = { if (it.isEmpty()) vm.clearQuery() else vm.query(it) },
+                        placeholder = "搜索昵称或简介", inputTag = "discover_query", submitTag = "discover_submit",
+                        clearTag = "discover_clear", onCancel = vm::clearQuery)
+                    UserFilterChip(state.listening) { focus.clearFocus(); keyboard?.hide(); vm.filter(!state.listening) }
+                    Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
+                        focus.clearFocus(); keyboard?.hide(); sorting = true
+                    }.padding(horizontal = 10.dp).testTag("discover_sort"),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(userSortOptions.first { it.first == state.sort }.second, fontSize = 12.sp,
+                            color = COUITheme.colorScheme.labelPrimary.copy(alpha = .65f))
+                        Icon(MusicIcons.Sort, "排序方式", Modifier.size(17.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                     }
                 }
-                items(state.users, key = { "user-${it.id}" }) { user -> UserDirectoryRow(user, vm) { navigate("user/profile/${user.id}") } }
-                state.error?.let { error -> item(key = "error") {
-                    Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(error, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
-                        MusicTextAction(if (state.failedMore) "重试加载更多" else "重新加载", vm::retry, Modifier.testTag("discover_retry"))
-                    }
-                } }
-                if (state.users.isNotEmpty() && state.error == null) item(key = "pagination") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        when {
-                            state.loadingMore -> CircularProgressIndicator(Modifier.size(18.dp))
-                            state.hasMore -> MusicTextAction("加载更多", { vm.submit(more = true) }, Modifier.testTag("discover_more"), enabled = !state.loading)
-                            else -> Text("已显示全部 ${state.users.size} 位用户", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .35f))
+            } else {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MusicSearchBar(state.query, ::search, Modifier.fillMaxWidth(),
+                        onInput = { if (it.isEmpty()) vm.clearQuery() else vm.query(it) },
+                        placeholder = "搜索昵称或简介", inputTag = "discover_query", submitTag = "discover_submit",
+                        clearTag = "discover_clear", onCancel = vm::clearQuery)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        UserFilterChip(state.listening) { focus.clearFocus(); keyboard?.hide(); vm.filter(!state.listening) }
+                        Spacer(Modifier.weight(1f))
+                        Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
+                            focus.clearFocus(); keyboard?.hide(); sorting = true
+                        }.padding(start = 12.dp, end = 4.dp).testTag("discover_sort"),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(userSortOptions.first { it.first == state.sort }.second, fontSize = 12.sp,
+                                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .65f))
+                            Icon(MusicIcons.Sort, "排序方式", Modifier.size(17.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                         }
                     }
                 }
             }
-    }
+            MusicPullToRefresh(state.loading && !state.loadingMore, vm::refresh, Modifier.weight(1f).fillMaxWidth()) {
+                SpringLazyColumn(Modifier.fillMaxSize().testTag("discover_users_list"), state = list,
+                    contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 20.dp + bottom),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    rootMotionItems {
+                        item(key = "summary") {
+                            Text(when {
+                                !state.loaded && state.loading -> "正在查找用户…"
+                                state.submitted.isNotEmpty() -> "“${state.submitted}” · ${state.total} 位用户"
+                                state.listening -> "${state.total} 位正在听歌的用户"
+                                else -> "${state.stats.users} 位用户 · ${state.stats.listening} 人正在听歌"
+                            }, Modifier.padding(start = 2.dp, bottom = 4.dp), fontSize = 11.sp,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .45f))
+                        }
+                        if (state.loading && state.users.isEmpty()) items(4, key = { "placeholder-$it" }) { UserRowPlaceholder() }
+                        if (state.loaded && !state.loading && state.users.isEmpty() && state.error == null) item(key = "empty") {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .28f))
+                                Text(if (state.listening) "当前没有正在听歌的用户" else "没有匹配的用户", fontSize = 14.sp)
+                                Text(if (state.submitted.isNotEmpty()) "换个关键词，或清除搜索试试" else "稍后刷新，看看谁来了", fontSize = 12.sp,
+                                    color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                                if (state.submitted.isNotEmpty()) MusicTextAction("清除搜索", vm::clearQuery)
+                                else if (state.listening) MusicTextAction("查看全部用户", { vm.filter(false) })
+                            }
+                        }
+                        if (columns > 1) {
+                            items(userRows, key = { row -> "user-row-${row.first().id}" }) { row ->
+                                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    row.forEach { user ->
+                                        Box(Modifier.weight(1f).fillMaxHeight()) {
+                                            UserDirectoryRow(user, vm) { navigate("user/profile/${user.id}") }
+                                        }
+                                    }
+                                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
+                        } else {
+                            items(state.users, key = { "user-${it.id}" }) { user -> UserDirectoryRow(user, vm) { navigate("user/profile/${user.id}") } }
+                        }
+                        state.error?.let { error -> item(key = "error") {
+                            Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(error, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+                                MusicTextAction(if (state.failedMore) "重试加载更多" else "重新加载", vm::retry, Modifier.testTag("discover_retry"))
+                            }
+                        } }
+                        if (state.users.isNotEmpty() && state.error == null) item(key = "pagination") {
+                            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                                when {
+                                    state.loadingMore -> CircularProgressIndicator(Modifier.size(18.dp))
+                                    state.hasMore -> MusicTextAction("加载更多", { vm.submit(more = true) }, Modifier.testTag("discover_more"), enabled = !state.loading)
+                                    else -> Text("已显示全部 ${state.users.size} 位用户", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .35f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     if (sorting) MusicChoiceDialog("用户排序", { sorting = false }) {

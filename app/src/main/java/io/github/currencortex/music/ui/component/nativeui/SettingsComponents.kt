@@ -120,6 +120,7 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
             Box(Modifier.matchParentSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
                 .background(COUITheme.colorScheme.background))
             CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                val inSplitDetail = io.github.currencortex.music.ui.component.LocalInSplitDetailPane.current
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     SettingsNativePage(
                         title = title,
@@ -127,7 +128,7 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
                         onBack = onBack,
                         subtitle = subtitle,
                         padding = padding,
-                        modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight(),
+                        modifier = Modifier.widthIn(max = if (inSplitDetail) 1040.dp else 920.dp).fillMaxWidth().fillMaxHeight(),
                         largeTitle = largeTitle,
                         content = content,
                     )
@@ -154,8 +155,10 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
     modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit = {},
     verticalSpacing: androidx.compose.ui.unit.Dp = 16.dp, backTag: String = "navigate_back",
     state: LazyListState? = null, contentModifier: Modifier = Modifier,
-    largeTitle: Boolean = false, content: LazyListScope.() -> Unit) {
+    largeTitle: Boolean = false, showBackInSplit: Boolean = false, content: LazyListScope.() -> Unit) {
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val inSplitDetail = io.github.currencortex.music.ui.component.LocalInSplitDetailPane.current
+    val showNavigationIcon = !inSplitDetail || showBackInSplit
     val direction = LocalLayoutDirection.current
     val defaultState = rememberLazyListState()
     val listState = state ?: defaultState
@@ -175,16 +178,18 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 val navigationIcon: @Composable () -> Unit = {
-                    IconButton(
-                        onClick = { if (onBack != null) onBack() else dispatcher?.onBackPressed() },
-                        modifier = Modifier.testTag(backTag),
-                        minWidth = 44.dp,
-                        minHeight = 44.dp,
-                        cornerRadius = 22.dp,
-                        // No material: the bar is a transparent glow, and a material button without
-                        // a backdrop falls back to a flat disc that reads as a defect.
-                        material = false,
-                    ) { Icon(COUIIcons.Back, contentDescription = "返回") }
+                    if (showNavigationIcon) {
+                        IconButton(
+                            onClick = { if (onBack != null) onBack() else dispatcher?.onBackPressed() },
+                            modifier = Modifier.testTag(backTag),
+                            minWidth = 44.dp,
+                            minHeight = 44.dp,
+                            cornerRadius = 22.dp,
+                            // No material: the bar is a transparent glow, and a material button without
+                            // a backdrop falls back to a flat disc that reads as a defect.
+                            material = false,
+                        ) { Icon(COUIIcons.Back, contentDescription = "返回") }
+                    }
                 }
                 // A transparent bar plus frost is COUI 17's material bar; without a backdrop
                 // (no runtime shader) keep the opaque bar as the fallback.
@@ -254,6 +259,7 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
     backTag: String = "navigate_back", titleModifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {}) {
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val inSplitDetail = io.github.currencortex.music.ui.component.LocalInSplitDetailPane.current
     val inherited = LocalGlassBackdrop.current
     val ownBackdrop = if (inherited == null) rememberGlassBackdrop() else null
     val backdrop = inherited ?: ownBackdrop
@@ -263,8 +269,10 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
         CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
             Row(Modifier.fillMaxWidth().height(SettingsToolbarHeight).padding(horizontal = 16.dp).testTag(tag),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                GlassIconButton({ if (onBack != null) onBack() else dispatcher?.onBackPressed() }, "返回",
-                    Modifier.testTag(backTag)) { Icon(MusicIcons.Back, null) }
+                if (!inSplitDetail) {
+                    GlassIconButton({ if (onBack != null) onBack() else dispatcher?.onBackPressed() }, "返回",
+                        Modifier.testTag(backTag)) { Icon(MusicIcons.Back, null) }
+                }
                 Text(title, Modifier.weight(1f).then(titleModifier), style = COUITheme.textStyles.headlineXS,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 actions()

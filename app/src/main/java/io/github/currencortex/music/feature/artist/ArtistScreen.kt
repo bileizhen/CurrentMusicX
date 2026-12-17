@@ -66,10 +66,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val showArtistTitle = !vm.songsOnly || tab != "home" || scroll.firstVisibleItemIndex > 0
     val pageTitle = state.displayArtist?.name?.takeIf { showArtistTitle && it.isNotBlank() } ?: defaultTitle
     MusicSubpage(pageTitle, "artist_page", onBack, backTag = "artist_back") { topInset ->
-        MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize().padding(top = topInset)) {
-            SpringLazyColumn(Modifier.fillMaxSize().testTag("artist_home"), state = scroll,
-                contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
-                verticalArrangement = Arrangement.spacedBy(if (vm.songsOnly) 6.dp else 16.dp)) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(top = topInset)) {
+            val wideColumns = if (maxWidth >= 980.dp) 3 else if (maxWidth >= 680.dp) 2 else 1
+            val albumRows = remember(albums, wideColumns) { albums.chunked(wideColumns) }
+            val mvRows = remember(state.mvs, wideColumns) { state.mvs.chunked(wideColumns) }
+            MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize()) {
+                SpringLazyColumn(Modifier.fillMaxSize().testTag("artist_home"), state = scroll,
+                    contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
+                    verticalArrangement = Arrangement.spacedBy(if (vm.songsOnly) 6.dp else 16.dp)) {
                 if (tab == "home") item("hero") {
                     if (vm.songsOnly) MusicArtistHeader(state, defaultTitle)
                     else ArtistHero(state.displayArtist, state.fans) { encyclopedia = true }
@@ -160,7 +164,18 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (tab == "albums") {
                     item("album_filters") { ArtistAlbumFilters(filter, { filter = it }, state.albumOrder, vm::setAlbumOrder,
                         albums.size, state.albums.size, state.displayArtist?.albumTotal ?: 0, state.moreAlbums) }
-                    items(albums, key = { "album_${it.id}" }) { ArtistAlbumRow(it, navigate, kugou = vm.kugou) }
+                    if (wideColumns > 1) {
+                        items(albumRows, key = { row -> "album_row_${row.first().id}" }) { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                row.forEach { album ->
+                                    Box(Modifier.weight(1f)) { ArtistAlbumRow(album, navigate, kugou = vm.kugou) }
+                                }
+                                repeat(wideColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else {
+                        items(albums, key = { "album_${it.id}" }) { ArtistAlbumRow(it, navigate, kugou = vm.kugou) }
+                    }
                     if (state.albumsLoading) item("albums_loading") { LoadingSongList(3) }
                     state.albumsError?.let { error -> item("albums_error") { ArtistSectionError(error, "重试专辑", vm::moreAlbums, state.albumsLoading) } }
                     if (!state.albumsLoading && albums.isEmpty() && state.albumsError == null) item("albums_empty") {
@@ -171,7 +186,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
                 if (tab == "mvs") {
-                    items(state.mvs, key = { "mv_${it.videoKey()}" }) { ArtistMvCard(it, Modifier.fillMaxWidth(), navigate, kugou = vm.kugou) }
+                    if (wideColumns > 1) {
+                        items(mvRows, key = { row -> "mv_row_${row.first().videoKey()}" }) { row ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                                row.forEach { mv -> ArtistMvCard(mv, Modifier.weight(1f), navigate, kugou = vm.kugou) }
+                                repeat(wideColumns - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    } else {
+                        items(state.mvs, key = { "mv_${it.videoKey()}" }) { ArtistMvCard(it, Modifier.fillMaxWidth(), navigate, kugou = vm.kugou) }
+                    }
                     if (state.mvsLoading) item("mvs_loading") { LoadingTextList(3) }
                     state.mvsError?.let { error -> item("mvs_error") { ArtistSectionError(error, "重试 MV", vm::moreMvs, state.mvsLoading) } }
                     if (!state.mvsLoading && state.mvs.isEmpty() && state.mvsError == null) item("mvs_empty") { ArtistEmpty("暂无 MV") }
@@ -180,6 +204,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
             }
+        }
         }
     }
 }

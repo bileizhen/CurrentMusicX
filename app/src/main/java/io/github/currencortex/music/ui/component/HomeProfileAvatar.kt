@@ -34,7 +34,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Fetch during home loading, then reveal only after both the image and launch have settled. */
 @Composable fun HomeProfileAvatar(url: String?, ready: Boolean, onOpen: (String?, Rect?) -> Unit,
-    decorationUrl: String? = null, decorationScale: Double = 1.0) {
+    decorationUrl: String? = null, decorationScale: Double = 1.0,
+    avatarSize: androidx.compose.ui.unit.Dp = 42.dp, interactive: Boolean = true) {
     key(url) {
         var settled by remember { mutableStateOf(url == null) }
         var failed by remember { mutableStateOf(url == null) }
@@ -79,24 +80,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 revealed = true
             }
         }
-        Box(Modifier.size(48.dp).testTag("home_profile_avatar")
+        val outerSize = if (interactive) 48.dp else avatarSize + 6.dp
+        Box(Modifier.size(outerSize).testTag("home_profile_avatar")
             .onGloballyPositioned {
                 // Measure outside the reveal layer, whose initial scale is .84. Landing at
                 // that transformed size would make the photo jump at the end of launch or tab return.
                 val slot = placement?.landingBounds(it) ?: it.boundsInRoot()
-                val inset = slot.width * (3f / 48f)
+                val insetRatio = ((outerSize - avatarSize) / 2f) / outerSize
+                val inset = slot.width * insetRatio
                 val resting = Rect(slot.left + inset, slot.top + inset, slot.right - inset, slot.bottom - inset)
                     .takeIf { rect -> rect.width > 0f && rect.height > 0f && rect.top >= 0f && placement?.visible(rect) != false }
                 launchBounds = resting
                 flight?.homeLanding = resting
             }
-            .semantics { contentDescription = "账号头像，打开我的" }
-            .clickable(role = Role.Button, onClickLabel = "打开我的") {
-                val origin = if (settled && reveal.value > 0f) imageCoordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bounds else null
-                onOpen(if (failed) null else url, origin)
-            },
+            .then(if (interactive) Modifier
+                .semantics { contentDescription = "账号头像，打开我的" }
+                .clickable(role = Role.Button, onClickLabel = "打开我的") {
+                    val origin = if (settled && reveal.value > 0f) imageCoordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: bounds else null
+                    onOpen(if (failed) null else url, origin)
+                } else Modifier),
             contentAlignment = Alignment.Center) {
-            Box(Modifier.size(42.dp).onGloballyPositioned { bounds = it.boundsInRoot() }
+            Box(Modifier.size(avatarSize).onGloballyPositioned { bounds = it.boundsInRoot() }
                 .graphicsLayer {
                     val amount = if (landed) 1f else reveal.value
                     alpha = if (settled && !launching && flight?.active != true) amount else 0f
@@ -107,7 +111,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }) {
                 Box(Modifier.fillMaxSize().clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = .08f)),
                     contentAlignment = Alignment.Center) {
-                    if (failed) Icon(Icons.Default.Person, null, Modifier.size(24.dp).testTag("home_avatar_fallback"),
+                    if (failed) Icon(Icons.Default.Person, null, Modifier.size(avatarSize * .56f).testTag("home_avatar_fallback"),
                         tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
                     if (url != null) AsyncImage(rememberAvatarRequest(url), contentDescription = null,
                         contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
@@ -115,7 +119,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         onSuccess = { settled = true; failed = false }, onError = { settled = true; failed = true })
                 }
                 if (decorationUrl != null) DecorationImage(rememberDecorationRequest(decorationUrl), null,
-                    Modifier.align(Alignment.Center).requiredSize(42.dp * boundedDecorationScale(decorationScale))
+                    Modifier.align(Alignment.Center).requiredSize(avatarSize * boundedDecorationScale(decorationScale))
                         .testTag("home_avatar_frame"),
                     contentScale = ContentScale.Fit, onSuccess = { frameLoaded = true }, onError = { frameLoaded = false })
             }
@@ -132,6 +136,26 @@ internal fun boundedDecorationScale(scale: Double) = scale.takeIf { it.isFinite(
 @Composable internal fun rememberDecorationRequest(url: String): ImageRequest {
     val context = LocalContext.current
     return remember(context, url) { ImageRequest.Builder(context).data(url).size(512).allowHardware(false).build() }
+}
+
+@Composable internal fun SideRailMirrorAvatar(
+    url: String?,
+    avatarSize: androidx.compose.ui.unit.Dp = 36.dp,
+    decorationUrl: String? = null,
+    decorationScale: Double = 1.0,
+) {
+    Box(Modifier.size(avatarSize), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = .08f)),
+            contentAlignment = Alignment.Center) {
+            if (url == null) Icon(Icons.Default.Person, null, Modifier.size(avatarSize * .56f),
+                tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
+            if (url != null) AsyncImage(rememberAvatarRequest(url), contentDescription = null,
+                contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        }
+        if (decorationUrl != null) DecorationImage(rememberDecorationRequest(decorationUrl), null,
+            Modifier.align(Alignment.Center).requiredSize(avatarSize * boundedDecorationScale(decorationScale)),
+            contentScale = ContentScale.Fit)
+    }
 }
 
 @Composable internal fun AvatarFlightPicture(url: String?, modifier: Modifier,

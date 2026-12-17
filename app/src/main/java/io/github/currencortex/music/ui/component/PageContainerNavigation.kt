@@ -2,9 +2,14 @@ package io.github.currencortex.music.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -74,12 +79,14 @@ internal fun MusicNavigationPage(
     moving: Boolean,
     covered: Boolean,
     entering: Boolean,
+    endInset: Dp = 0.dp,
     content: @Composable () -> Unit,
 ) {
     val movingNow by rememberUpdatedState(moving)
     val enteringNow by rememberUpdatedState(entering)
     val glass = remember { PageGlassScene({ movingNow }, { enteringNow }) }
     Box(Modifier.fillMaxSize().then(pageSceneBlur(covered)).background(background)
+        .then(if (endInset > 0.dp) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).padding(end = endInset) else Modifier)
         .onGloballyPositioned { glass.origin = it }.testTag("music_scene_$route")) {
         CompositionLocalProvider(
             LocalMusicBottomInset provides bottomInset,

@@ -43,34 +43,39 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
 /** The cover spans the system bars and hero, then fades into the actual list background. */
 @Composable internal fun PlaylistPageLayout(cover: String, list: LazyListState,
     heroHeightPx: Int, tag: String, toolbar: @Composable (Float) -> Unit,
+    pinnedBackdrop: Boolean = false,
     content: @Composable (Dp) -> Unit) {
     val colors = COUITheme.colorScheme
     val density = LocalDensity.current
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + SettingsToolbarHeight
     val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val heroHeight = with(density) { heroHeightPx.takeIf { it > 0 }?.toDp() ?: 240.dp }
-    val progress = remember(list, heroHeightPx) { derivedStateOf {
-        if (list.firstVisibleItemIndex > 0) 1f
+    val progress = remember(list, heroHeightPx, pinnedBackdrop) { derivedStateOf {
+        if (pinnedBackdrop) 1f
+        else if (list.firstVisibleItemIndex > 0) 1f
         else (list.firstVisibleItemScrollOffset / (heroHeightPx * .4f).coerceAtLeast(1f)).coerceIn(0f, 1f)
     } }
     val pageActive = LocalMusicPageActive.current
     val statusStyle = LocalPlaylistStatusBarStyle.current
-    val darkStatusBackground = LocalDarkTheme.current || remember(progress) { derivedStateOf { progress.value < .8f } }.value
+    val darkStatusBackground = LocalDarkTheme.current || remember(progress, pinnedBackdrop) {
+        derivedStateOf { !pinnedBackdrop && progress.value < .8f }
+    }.value
     LaunchedEffect(pageActive, darkStatusBackground, statusStyle) {
         if (pageActive) statusStyle?.invoke(darkStatusBackground)
     }
     val base = rememberGlassBackdrop()
     val body = rememberGlassBackdrop()
-    val artworkVisible by remember(list) { derivedStateOf { list.firstVisibleItemIndex == 0 } }
+    val artworkVisible by remember(list, pinnedBackdrop) { derivedStateOf { pinnedBackdrop || list.firstVisibleItemIndex == 0 } }
     val rowBackdrop = if (artworkVisible) base else rememberSolidGlassBackdrop(base, colors.background)
     // At rest at the top, the list's content padding puts all rows below the
     // toolbar. Its buttons only see the artwork; don't replay every song into them.
-    val rowsUnderToolbar = list.canScrollBackward
+    val rowsUnderToolbar = !pinnedBackdrop && list.canScrollBackward
     val headerBackdrop = if (rowsUnderToolbar && base != null && body != null) rememberCombinedBackdrop(base, body) else base
     val scene = LocalPageGlassScene.current
+    val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
     // Keep text and controls inside a readable, cutout-safe column while the cover fills the window.
     val contentColumn = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-        .widthIn(max = 840.dp).fillMaxWidth()
+        .widthIn(max = windowLayout.contentMaxWidth).fillMaxWidth()
     SettingsUiScope {
     CompositionLocalProvider(LocalContentColor provides colors.labelPrimary) {
     Box(Modifier.fillMaxSize().graphicsLayer {
@@ -80,10 +85,19 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
     }.testTag(tag), contentAlignment = Alignment.TopCenter) {
         Box(Modifier.matchParentSize().then(if (base != null) Modifier.layerBackdrop(base) else Modifier)
             .background(colors.background)) {
-            PlaylistArtworkBackground(cover, colors.background, Modifier.fillMaxWidth()
-                .height(topInset + heroHeight + 8.dp).graphicsLayer {
-                    translationY = if (list.firstVisibleItemIndex == 0) -list.firstVisibleItemScrollOffset.toFloat() else -size.height
-                })
+            if (pinnedBackdrop) {
+                PlaylistArtworkBackground(
+                    cover = cover,
+                    surface = colors.background,
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.62f),
+                    ambientOnly = true,
+                )
+            } else {
+                PlaylistArtworkBackground(cover, colors.background, Modifier.fillMaxWidth()
+                    .height(topInset + heroHeight + 8.dp).graphicsLayer {
+                        translationY = if (list.firstVisibleItemIndex == 0) -list.firstVisibleItemScrollOffset.toFloat() else -size.height
+                    })
+            }
         }
         CompositionLocalProvider(
             LocalGlassBackdrop provides rowBackdrop,
@@ -93,7 +107,7 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
                 .then(if (rowsUnderToolbar && body != null) Modifier.layerBackdrop(body) else Modifier)) { content(topInset) }
         }
         CompositionLocalProvider(LocalGlassBackdrop provides headerBackdrop) {
-            SettingsFloatingHeader(background = colors.background, opacity = { .9f * progress.value }) {
+            SettingsFloatingHeader(background = colors.background, opacity = { if (pinnedBackdrop) 0f else .9f * progress.value }) {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
                     Box(contentColumn.statusBarsPadding()) { toolbar(progress.value) }
                 }
@@ -104,18 +118,29 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
     }
 }
 
-@Composable private fun PlaylistArtworkBackground(cover: String, surface: Color, modifier: Modifier) {
+@Composable private fun PlaylistArtworkBackground(
+    cover: String,
+    surface: Color,
+    modifier: Modifier,
+    ambientOnly: Boolean = false,
+) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val containerSettled = LocalPageContainerSettled.current
-    Box(modifier.clipToBounds().background(Color(0xFF252931)).testTag("playlist_artwork_background")) {
+    val dark = LocalDarkTheme.current
+    Box(modifier.clipToBounds().background(if (ambientOnly) surface else Color(0xFF252931)).testTag("playlist_artwork_background")) {
         if (cover.isNotBlank()) AsyncImage(
             model = remember(context, cover, lifecycle) {
                 // A pane already moving into view does not need a second animation under its blur.
                 val fadeMs = if (containerSettled && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) 220 else 0
                 ImageRequest.Builder(context).data(coverRequestUrl(cover, 192)).size(192).crossfade(fadeMs).build()
             }, contentDescription = null, contentScale = ContentScale.Crop,
-            modifier = Modifier.matchParentSize().graphicsLayer { scaleX = 1.4f; scaleY = 1.4f }
+            modifier = Modifier.matchParentSize()
+                .graphicsLayer {
+                    scaleX = if (ambientOnly) 1.55f else 1.4f
+                    scaleY = if (ambientOnly) 1.55f else 1.4f
+                    alpha = if (ambientOnly) (if (dark) .46f else .22f) else 1f
+                }
                 .layout { image, constraints ->
                     // Only the blurred 192px artwork uses a smaller surface. The gradient, text
                     // and controls still draw at the device's native resolution.
@@ -130,18 +155,23 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
                         }
                     }
                 }
-                .blur(12.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded))
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(
-            listOf(Color.Black.copy(alpha = .30f), Color.Black.copy(alpha = .52f)))))
+                .blur(if (ambientOnly) 22.dp else 12.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded))
+        if (!ambientOnly) {
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(
+                listOf(Color.Black.copy(alpha = .30f), Color.Black.copy(alpha = .52f)))))
+        }
         // Fade the artwork into the actual list color over the lower half. A flat
         // slope at both ends avoids a dark stripe followed by a short white ramp.
-        val fade = remember(surface) {
+        val fade = remember(surface, ambientOnly) {
+            val fadeStart = if (ambientOnly) .12f else .45f
+            val fadeSpan = 1f - fadeStart
             Brush.verticalGradient(*buildList {
-                add(0f to surface.copy(alpha = 0f))
+                add(0f to surface.copy(alpha = if (ambientOnly) .18f else 0f))
                 for (step in 0..24) {
                     val t = step / 24f
                     val alpha = t * t * t * (t * (t * 6 - 15) + 10)
-                    add(.45f + .55f * t to surface.copy(alpha = alpha))
+                    val blended = if (ambientOnly) .18f + .82f * alpha else alpha
+                    add(fadeStart + fadeSpan * t to surface.copy(alpha = blended))
                 }
             }.toTypedArray())
         }

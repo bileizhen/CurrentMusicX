@@ -188,7 +188,8 @@ import kotlinx.serialization.json.*
             backTag = "sound_effects_back",
             padding = PaddingValues(top = 8.dp, bottom = 20.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
             verticalSpacing = 8.dp,
-            modifier = Modifier.widthIn(max = 680.dp).fillMaxSize(),
+            modifier = Modifier.widthIn(max = 960.dp).fillMaxSize(),
+            showBackInSplit = expandedCatalog || expandedKugouCatalog,
             state = when {
                 expandedCatalog -> catalogListState
                 expandedKugouCatalog -> kugouCatalogListState
