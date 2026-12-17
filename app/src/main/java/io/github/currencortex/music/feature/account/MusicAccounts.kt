@@ -16,6 +16,7 @@ internal val MusicPlatform.accountRoute: String
         MusicPlatform.QQ_MUSIC -> "qq/account"
         MusicPlatform.KUGOU -> "kugou/account"
         MusicPlatform.QISHUI -> "qishui/account"
+        MusicPlatform.BILIBILI -> "bili/account"
     }
 
 internal val musicAccountRoutes = MusicPlatform.entries.associateBy { it.accountRoute }
@@ -58,12 +59,32 @@ internal fun musicAccounts(container: AppContainer): List<MusicAccount> {
     val qq by container.qqMusic.state.collectAsStateWithLifecycle()
     val kugou by container.kugou.state.collectAsStateWithLifecycle()
     val qishui by container.qishui.state.collectAsStateWithLifecycle()
+    val biliRevision by container.biliSession.profileRevision.collectAsStateWithLifecycle()
+    val biliProfile = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.profile }
+    val biliLoggedIn = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.loggedIn }
+    val biliExpired = androidx.compose.runtime.remember(container, biliRevision) { container.biliSession.expired }
     fun status(loggedIn: Boolean) = if (loggedIn) AccountStatus.SignedIn else AccountStatus.SignedOut
+    val qishuiStatus = when {
+        qishui.authorizationError != null || qishui.mobileAuthorizationError != null -> AccountStatus.Expired
+        qishui.loggedIn || qishui.mobileLoggedIn -> AccountStatus.SignedIn
+        else -> AccountStatus.SignedOut
+    }
+    val biliStatus = when {
+        biliExpired -> AccountStatus.Expired
+        biliLoggedIn -> AccountStatus.SignedIn
+        else -> AccountStatus.SignedOut
+    }
     return listOf(
         neteaseAccount(netease, binding, account.account != null),
         MusicAccount(MusicPlatform.QQ_MUSIC, status(qq.loggedIn), qq.nickname, qq.avatar),
         MusicAccount(MusicPlatform.KUGOU, status(kugou.loggedIn), kugou.nickname, kugou.avatar),
-        MusicAccount(MusicPlatform.QISHUI, if (qishui.authorizationError != null) AccountStatus.Expired
-            else status(qishui.loggedIn), qishui.nickname, qishui.avatar),
+        MusicAccount(
+            MusicPlatform.QISHUI,
+            qishuiStatus,
+            qishui.nickname.ifBlank { qishui.mobileNickname },
+            qishui.avatar.ifBlank { qishui.mobileAvatar },
+        ),
+        MusicAccount(MusicPlatform.BILIBILI, biliStatus,
+            biliProfile?.uname.orEmpty(), biliProfile?.face.orEmpty()),
     )
 }

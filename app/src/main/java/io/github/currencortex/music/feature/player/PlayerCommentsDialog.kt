@@ -49,7 +49,7 @@ import kotlinx.coroutines.flow.drop
     composer: PlayerCommentComposer = PlayerCommentComposer(), edit: () -> Unit = {}, reply: (NeteaseComment?) -> Unit = {}, send: () -> Unit = {},
     sort: (CommentSort) -> Unit = {}, replies: (NeteaseComment, Boolean) -> Unit = { _, _ -> },
     like: (NeteaseComment) -> Unit = {}, delete: (NeteaseComment) -> Unit = {},
-    title: String = "网易云评论", fallbackUser: String = "网易云用户", readOnly: Boolean = false) {
+    title: String = "网易云评论", fallbackUser: String = "网易云用户", readOnly: Boolean = false, showRecommended: Boolean = true) {
     val colors = io.github.currencortex.music.ui.component.musicDialogColors()
     val indication = LocalIndication.current
     val density = LocalDensity.current
@@ -91,7 +91,7 @@ import kotlinx.coroutines.flow.drop
                 }
             }
             if (state.enhanced != false) Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                CommentSort.entries.filter { !readOnly || it != CommentSort.RECOMMENDED }.forEach { choice ->
+                CommentSort.entries.filter { (!readOnly && showRecommended) || it != CommentSort.RECOMMENDED }.forEach { choice ->
                     CommentTab(choice.label, state.sort == choice, "comments_${choice.value}") {
                         if (!composer.sending && state.busy.isEmpty()) sort(choice)
                     }

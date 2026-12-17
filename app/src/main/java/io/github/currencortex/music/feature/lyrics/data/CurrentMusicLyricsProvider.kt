@@ -61,7 +61,7 @@ class CurrentMusicLyricsProvider(private val music: MusicRepository, private val
                     val entry = ApiJson.decodeFromString<CurrentMusicLyricsCache>(payload)
                     if (entry.fresh(now())) {
                         val cleaned = entry.document.withoutEstimatedTiming()
-                        if (cleaned.lines.isNotEmpty()) return LyricsProviderResult.Parsed(cleaned, entry.expiresAtMillis)
+                        if (cleaned.lines.isNotEmpty()) return LyricsProviderResult.Parsed(cleaned, entry.expiresAtMillis, fromCache = true)
                     }
                     return@let
                 }
@@ -70,7 +70,7 @@ class CurrentMusicLyricsProvider(private val music: MusicRepository, private val
                 val cleaned = saved.withoutEstimatedTiming()
                 if (cleaned != saved) try { cache.cacheLyrics(CachedLyrics(id, ApiJson.encodeToString(cleaned), scope)) }
                 catch (e: java.io.IOException) { log("CurrentMusic cache migration: ${e.javaClass.simpleName}") }
-                if (cleaned.lines.isNotEmpty()) return LyricsProviderResult.Parsed(cleaned)
+                if (cleaned.lines.isNotEmpty()) return LyricsProviderResult.Parsed(cleaned, fromCache = true)
             }
         } catch (e: SerializationException) { log("CurrentMusic cache parse: ${e.javaClass.simpleName}") }
         return if (result is AppResult.Failure) LyricsProviderResult.Failure(LyricsErrorCode.NETWORK_ERROR, result.kind.message)

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.os.Build
 import com.kugou.common.player.kugouplayer.ViPERCreativeCore
+import com.kugou.common.player.kugouplayer.effect.EffectInstanceCreator
 import io.github.currencortex.music.core.update.UpdateSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -24,13 +25,14 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** Version-bound unmodified Kugou 20.9.2 arm64 DSP libraries installed on demand. */
+/** Unmodified Kugou arm64 DSP libraries downloaded on demand or imported from any compatible APK. */
 internal object KugouEngineLibraries {
     const val DOWNLOAD_SIZE = 4_555_544L
     private const val EFFECT0_NAME = "libeffect0.so"
@@ -82,6 +84,9 @@ internal object KugouEngineLibraries {
     private const val REPOSITORY_FILES_PATH = "/external/kugou-original-effects/20.9.2/arm64-v8a"
     private const val BRIDGE_LIBRARY = "currentmusic_kugou_bridge"
     private const val KUGOU_PACKAGE = "com.kugou.android"
+    private const val STAGED_READY_MARKER = ".ready"
+    private const val BACKUP_READY_MARKER = ".backup_ready"
+    private const val RESTORE_IN_PROGRESS_MARKER = ".restoring"
 
     internal data class ThreeDLiyinPlusPaths(
         val modelPath: String,
@@ -108,8 +113,20 @@ internal object KugouEngineLibraries {
         RemoteFile(UI_DEFAULT_ICON_NAME, UI_DEFAULT_ICON_HASH, 1_368L, "res/f/e4s.webp"),
     )
 
+    private val requiredEngineFiles = setOf(EFFECT0_NAME, V4A_NAME, CREATIVE_CORE_NAME)
+    private val uiAssetNames = setOf(
+        UI_SVIP_BADGE_NAME,
+        UI_VIP_BADGE_NAME,
+        UI_DTS_BADGE_NAME,
+        UI_CARD_DOTS_BG_NAME,
+        UI_PANEL_BG_NAME,
+        UI_DEFAULT_ICON_NAME,
+    )
+
     private var context: Context? = null
     @Volatile private var loaded = false
+    @Volatile private var processTainted = false
+    private var loadedLibraryHashes: Map<String, String> = emptyMap()
     @Volatile private var dtsLoaded = false
     private val dtsLock = Any()
     private var attempted = false
@@ -124,6 +141,13 @@ internal object KugouEngineLibraries {
 
     internal fun directory(context: Context): File = context.getDir("kugou-original-2092", Context.MODE_PRIVATE)
 
+    internal fun pendingDirectory(context: Context): File = context.getDir("kugou-original-2092-pending", Context.MODE_PRIVATE)
+
+    internal fun backupDirectory(context: Context): File = context.getDir("kugou-original-2092-backup", Context.MODE_PRIVATE)
+
+    @Synchronized fun hasPendingUpdate(context: Context): Boolean =
+        File(pendingDirectory(context), STAGED_READY_MARKER).isFile
+
     internal fun dtsDirectory(context: Context): File = context.getDir("kugou-dts-2092", Context.MODE_PRIVATE)
 
     internal fun threeDLiyinPlusDirectory(context: Context): File =
@@ -131,75 +155,184 @@ internal object KugouEngineLibraries {
 
     private val liyinPlusLock = Any()
 
-    internal fun filesPresentAndVerified(folder: File): Boolean = remoteFiles.all { file ->
-        verified(File(folder, file.name), file.sha256)
+    internal fun filesPresentAndVerified(folder: File): Boolean = requiredEngineFiles.all { name ->
+        present(File(folder, name))
     }
 
+    private enum class LoadOutcome { LOADED, FAILED_CLEAN, FAILED_DIRTY }
+
     @Synchronized fun available(): Boolean {
+        if (processTainted) return false
         val owner = context ?: return false
         val folder = directory(owner)
         if (loaded) return filesPresentAndVerified(folder)
         if (attempted || "arm64-v8a" !in Build.SUPPORTED_ABIS.orEmpty()) return false
         attempted = true
+        val pending = pendingDirectory(owner)
+        val backup = backupDirectory(owner)
         try {
-            if (!filesPresentAndVerified(folder)) return false
+            if (isRestoreInProgress(backup)) {
+                restoreBackup(folder, backup)
+            }
+            val promoted = applyPendingUpdate(folder, pending, backup)
+            val hasBackup = hasReadyBackup(backup)
+            val outcome = loadFromFolder(owner, folder)
+            if (outcome == LoadOutcome.LOADED) {
+                if (promoted || hasBackup) backup.deleteRecursively()
+                return true
+            }
+            if (outcome == LoadOutcome.FAILED_DIRTY) {
+                processTainted = true
+            }
+            if ((promoted || hasBackup) && restoreBackup(folder, backup)) {
+                if (outcome == LoadOutcome.FAILED_CLEAN) {
+                    val retry = loadFromFolder(owner, folder)
+                    if (retry == LoadOutcome.FAILED_DIRTY) processTainted = true
+                    return retry == LoadOutcome.LOADED
+                }
+            }
+        } catch (_: Exception) {
+            loaded = false
+        }
+        return false
+    }
+
+    private fun hasReadyBackup(backupFolder: File): Boolean =
+        File(backupFolder, BACKUP_READY_MARKER).isFile
+
+    internal fun isRestoreInProgress(backupFolder: File): Boolean =
+        File(backupFolder, RESTORE_IN_PROGRESS_MARKER).isFile
+
+    private fun verifyBridgeAbi() {
+        check(ViPERCreativeCore.nativeGetInterface() != 0L) { "ViPERCreativeCore 原生接口校验失败" }
+        var bassHandle = 0L
+        var v4aHandle = 0L
+        var session = 0L
+        try {
+            bassHandle = EffectInstanceCreator.createEffectInstance0(1, null)
+            check(bassHandle != 0L) { "libeffect0 原生实例创建失败" }
+            v4aHandle = EffectInstanceCreator.createEffectInstance_viper4android(17, null)
+            check(v4aHandle != 0L) { "libviper4android 原生实例创建失败" }
+            val bass = bassHandle
+            val v4a = v4aHandle
+            bassHandle = 0L
+            v4aHandle = 0L
+            session = KugouPcmBridge.createSession(
+                sampleRate = 48_000,
+                inputChannels = 2,
+                procChannels = 2,
+                eq10Handle = 0L,
+                eqGains = IntArray(0),
+                surroundPreHandle = 0L,
+                surroundEnable = 0,
+                surroundVal = 0f,
+                volEnable = 0,
+                volRatio = 1f,
+                volMaxGain = 8f,
+                bassHandle = bass,
+                dynamicBassEnable = 1,
+                clearVoiceEnable = 0,
+                virtualizerHandle = 0L,
+                v4aHandle = v4a,
+                vpfCommands = IntArray(0),
+                v4aIrsPath = null,
+                viper3dHandle = 0L,
+                surroundPost3dHandle = 0L,
+                atomsHandle = 0L,
+                atomsSpeakerMode = 0,
+                vinylHandle = 0L,
+                vinylStyle = 0f,
+                vinylYear = 2000f,
+                vinylDiscYear = 2010f,
+                vinylRpm = 78f,
+                isolateHandle = 0L,
+                arFactoryHandle = 0L,
+                arRoomSize = 0,
+                arSpeakers = FloatArray(0),
+                ccInterfacePtr = 0L,
+                ccCoreVersionPacked = 0,
+                ccCode = null,
+                ccPipeMain = null,
+                dtsInterfacePtr = 0L,
+                dtsMode = -1,
+                dtsLicense = null,
+                liyinPlusInterfacePtr = 0L,
+                liyinPlusModelPath = null,
+                liyinPlusMnnPath = null,
+                liyinPlusSAudioPath = null,
+            )
+            check(session != 0L) { "酷狗桥接会话创建失败" }
+            val input = ByteBuffer.allocateDirect(1024)
+            val output = ByteBuffer.allocateDirect(8192)
+            check(KugouPcmBridge.process(session, input, 0, input.capacity(), output, output.capacity()) >= 0) {
+                "酷狗桥接处理失败"
+            }
+            check(KugouPcmBridge.drain(session, output, output.capacity()) >= 0) {
+                "酷狗桥接刷新失败"
+            }
+        } finally {
+            if (session != 0L) KugouPcmBridge.destroySession(session)
+            if (bassHandle != 0L) KugouPcmBridge.releaseRawHandle(bassHandle, false)
+            if (v4aHandle != 0L) KugouPcmBridge.releaseRawHandle(v4aHandle, false)
+        }
+    }
+
+    private fun loadFromFolder(owner: Context, folder: File): LoadOutcome {
+        var vendorLibraryLoaded = false
+        try {
+            if (!filesPresentAndVerified(folder)) return LoadOutcome.FAILED_CLEAN
             val packagedCpp = File(owner.applicationInfo.nativeLibraryDir, "libc++_shared.so")
             if (packagedCpp.isFile) {
                 System.loadLibrary("c++_shared")
             }
+            val hashes = requiredEngineFiles.associateWith { name ->
+                digest(File(folder, name).readBytes())
+            }
             System.load(File(folder, EFFECT0_NAME).absolutePath)
+            vendorLibraryLoaded = true
             System.load(File(folder, V4A_NAME).absolutePath)
             System.load(File(folder, CREATIVE_CORE_NAME).absolutePath)
             System.loadLibrary(BRIDGE_LIBRARY)
             runCatching { ViPERCreativeCore.nativeSetHardwareFtzEnabled(true) }
+            verifyBridgeAbi()
+            loadedLibraryHashes = hashes
             loaded = true
+            return LoadOutcome.LOADED
         } catch (_: LinkageError) {
             loaded = false
         } catch (_: Exception) {
             loaded = false
         }
-        return loaded
+        return if (vendorLibraryLoaded) LoadOutcome.FAILED_DIRTY else LoadOutcome.FAILED_CLEAN
     }
 
     @Synchronized fun speakerVpfBytes(): ByteArray? = runCatching {
         val owner = context ?: return null
         val file = File(directory(owner), VPF_NAME)
-        file.takeIf { verified(it, VPF_HASH) }?.readBytes()
+        file.takeIf { present(it) }?.readBytes()
     }.getOrNull()
 
     @Synchronized fun spatial3dLowerVpfBytes(): ByteArray? = runCatching {
         val owner = context ?: return null
         val file = File(directory(owner), SPATIAL_LOWER_VPF_NAME)
-        file.takeIf { verified(it, SPATIAL_LOWER_VPF_HASH) }?.readBytes()
+        file.takeIf { present(it) }?.readBytes()
     }.getOrNull()
 
     @Synchronized fun blackDiamondIrsFile(speaker: Boolean): File? = runCatching {
         val owner = context ?: return null
-        val (name, hash) = if (speaker) {
-            BLACK_DIAMOND_IRS_NAME to BLACK_DIAMOND_IRS_HASH
-        } else {
-            BLACK_DIAMOND_HEADSET_IRS_NAME to BLACK_DIAMOND_HEADSET_IRS_HASH
-        }
-        File(directory(owner), name).takeIf { verified(it, hash) }
+        val name = if (speaker) BLACK_DIAMOND_IRS_NAME else BLACK_DIAMOND_HEADSET_IRS_NAME
+        File(directory(owner), name).takeIf { present(it) }
     }.getOrNull()
 
     @Synchronized fun uiAssetFile(name: String): File? = runCatching {
         val owner = context ?: return null
-        val hash = when (name) {
-            UI_SVIP_BADGE_NAME -> UI_SVIP_BADGE_HASH
-            UI_VIP_BADGE_NAME -> UI_VIP_BADGE_HASH
-            UI_DTS_BADGE_NAME -> UI_DTS_BADGE_HASH
-            UI_CARD_DOTS_BG_NAME -> UI_CARD_DOTS_BG_HASH
-            UI_PANEL_BG_NAME -> UI_PANEL_BG_HASH
-            UI_DEFAULT_ICON_NAME -> UI_DEFAULT_ICON_HASH
-            else -> return null
-        }
-        File(directory(owner), name).takeIf { verified(it, hash) }
+        if (name !in uiAssetNames) return null
+        File(directory(owner), name).takeIf { present(it) }
     }.getOrNull()
 
     @Synchronized fun sAudioFile(): File? = runCatching {
         val owner = context ?: return null
-        File(directory(owner), SAUDIO_NAME).takeIf { verified(it, SAUDIO_HASH) }
+        File(directory(owner), SAUDIO_NAME).takeIf { present(it) }
     }.getOrNull()
 
     fun dtsAvailable(): Boolean = synchronized(dtsLock) { dtsLoaded }
@@ -378,6 +511,8 @@ internal object KugouEngineLibraries {
         synchronized(this@KugouEngineLibraries) {
             attempted = false
             dtsLoaded = false
+            pendingDirectory(context).deleteRecursively()
+            backupDirectory(context).deleteRecursively()
             val baseRemoved = directory(context).deleteRecursively()
             dtsDirectory(context).deleteRecursively()
             threeDLiyinPlusDirectory(context).deleteRecursively()
@@ -387,11 +522,24 @@ internal object KugouEngineLibraries {
         }
     }
 
-    private fun verified(file: File, expected: String): Boolean =
-        file.isFile && file.length() in 1..MAX_REMOTE_FILE && digest(file.readBytes()) == expected
+    private fun present(file: File): Boolean =
+        file.isFile && file.length() in 1..MAX_REMOTE_FILE
+
+    private fun sameContent(file: File, bytes: ByteArray): Boolean =
+        file.isFile && file.length() == bytes.size.toLong() && digest(file.readBytes()) == digest(bytes)
+
+    internal fun isArm64Elf(bytes: ByteArray): Boolean =
+        bytes.size >= 20 &&
+            bytes[0] == 0x7F.toByte() &&
+            bytes[1] == 'E'.code.toByte() &&
+            bytes[2] == 'L'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte() &&
+            bytes[4] == 2.toByte() &&
+            bytes[5] == 1.toByte() &&
+            ((bytes[18].toInt() and 0xFF) or ((bytes[19].toInt() and 0xFF) shl 8)) == 183
 
     private fun verifiedMd5(file: File, expectedMd5: String): Boolean =
-        file.isFile && file.length() in 1..MAX_REMOTE_FILE && md5(file.readBytes()).equals(expectedMd5, ignoreCase = true)
+        present(file) && md5(file.readBytes()).equals(expectedMd5, ignoreCase = true)
 
     private fun writeReadOnly(file: File, bytes: ByteArray) {
         val temporary = File(file.parentFile, "${file.name}.downloading")
@@ -413,8 +561,9 @@ internal object KugouEngineLibraries {
         onProgress: (received: Long, total: Long) -> Unit = { _, _ -> },
     ) = withContext(Dispatchers.IO) {
         require("arm64-v8a" in Build.SUPPORTED_ABIS.orEmpty()) { "当前设备暂不支持酷狗原版音效引擎" }
-        installFromUrls(
+        val activatedNow = installFromUrls(
             directory = directory(context),
+            pendingFolder = pendingDirectory(context),
             client = client,
             urlsFor = { remote ->
                 source.repositoryFileFallbacks().map { candidate ->
@@ -423,7 +572,7 @@ internal object KugouEngineLibraries {
             },
             onProgress = onProgress,
         )
-        activateAfterInstall(context)
+        if (activatedNow) activateAfterInstall(context)
     }
 
     internal fun installFromUrls(
@@ -431,8 +580,8 @@ internal object KugouEngineLibraries {
         client: OkHttpClient,
         urlsFor: (RemoteFile) -> List<Pair<String, String>>,
         onProgress: (received: Long, total: Long) -> Unit = { _, _ -> },
-    ) {
-        directory.mkdirs()
+        pendingFolder: File? = null,
+    ): Boolean {
         val total = remoteFiles.sumOf { it.size }
         var received = 0L
         val downloaded = remoteFiles.associate { remote ->
@@ -441,7 +590,7 @@ internal object KugouEngineLibraries {
             onProgress(received, total)
             remote.name to bytes
         }
-        writeVerifiedFiles(directory, downloaded)
+        return writeVerifiedFiles(directory, downloaded, pendingFolder = pendingFolder)
     }
 
     private fun download(client: OkHttpClient, remote: RemoteFile, urls: List<Pair<String, String>>): ByteArray {
@@ -530,7 +679,7 @@ internal object KugouEngineLibraries {
         val info = try {
             context.packageManager.getApplicationInfo(KUGOU_PACKAGE, 0)
         } catch (_: Exception) {
-            throw IllegalArgumentException("请先安装兼容的酷狗音乐，或选择安装包导入")
+            throw IllegalArgumentException("请先安装酷狗音乐，或选择安装包导入")
         }
         val apks = (listOfNotNull(info.sourceDir) + info.splitSourceDirs.orEmpty()).distinct().map(::File)
         installFiles(context, apks)
@@ -538,12 +687,70 @@ internal object KugouEngineLibraries {
 
     @Synchronized internal fun installFiles(context: Context, apks: List<File>) {
         configure(context)
-        extractAndInstall(directory(context), apks)
-        activateAfterInstall(context)
+        val activatedNow = extractAndInstall(directory(context), apks, pendingFolder = pendingDirectory(context))
+        if (activatedNow) activateAfterInstall(context)
     }
 
-    internal fun extractAndInstall(directory: File, apks: List<File>) {
-        directory.mkdirs()
+    @Synchronized internal fun applyPendingUpdate(
+        folder: File,
+        pendingFolder: File,
+        backupFolder: File? = null,
+    ): Boolean {
+        val marker = File(pendingFolder, STAGED_READY_MARKER)
+        if (!marker.isFile) return false
+        if (!filesPresentAndVerified(pendingFolder)) {
+            pendingFolder.deleteRecursively()
+            return false
+        }
+        folder.mkdirs()
+        if (backupFolder != null && !hasReadyBackup(backupFolder)) {
+            backupFolder.deleteRecursively()
+            backupFolder.mkdirs()
+            remoteFiles.forEach { remote ->
+                val current = File(folder, remote.name)
+                if (current.isFile) writeReadOnly(File(backupFolder, remote.name), current.readBytes())
+            }
+            writeReadOnly(File(backupFolder, BACKUP_READY_MARKER), byteArrayOf(1))
+        }
+        remoteFiles.forEach { remote ->
+            val staged = File(pendingFolder, remote.name)
+            val target = File(folder, remote.name)
+            if (staged.isFile) {
+                writeReadOnly(target, staged.readBytes())
+            } else if (target.isFile) {
+                target.delete()
+            }
+        }
+        pendingFolder.deleteRecursively()
+        return true
+    }
+
+    internal fun restoreBackup(folder: File, backupFolder: File): Boolean {
+        if (!backupFolder.isDirectory) return false
+        writeReadOnly(File(backupFolder, RESTORE_IN_PROGRESS_MARKER), byteArrayOf(1))
+        folder.mkdirs()
+        var restoredAny = false
+        remoteFiles.forEach { remote ->
+            val backup = File(backupFolder, remote.name)
+            val target = File(folder, remote.name)
+            if (backup.isFile) {
+                writeReadOnly(target, backup.readBytes())
+                restoredAny = true
+            } else if (target.isFile) {
+                target.delete()
+            }
+        }
+        backupFolder.deleteRecursively()
+        return restoredAny
+    }
+
+    internal fun extractAndInstall(
+        directory: File,
+        apks: List<File>,
+        pendingFolder: File? = null,
+        activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
+        forceStage: Boolean = processTainted,
+    ): Boolean {
         val found = mutableMapOf<String, ByteArray>()
         try {
             for (apk in apks) {
@@ -553,7 +760,11 @@ internal object KugouEngineLibraries {
                         if (remote.name in found) continue
                         val entry = archive.getEntry(remote.apkEntry) ?: continue
                         require(entry.size in 1..MAX_REMOTE_FILE) { "酷狗音效文件大小无效：${remote.name}" }
-                        found[remote.name] = archive.getInputStream(entry).use { bounded(it, MAX_REMOTE_FILE.toInt()) }
+                        val bytes = archive.getInputStream(entry).use { bounded(it, MAX_REMOTE_FILE.toInt()) }
+                        if (remote.name.endsWith(".so")) {
+                            require(isArm64Elf(bytes)) { "酷狗音效引擎文件格式无效：${remote.name}" }
+                        }
+                        found[remote.name] = bytes
                     }
                 }
             }
@@ -562,31 +773,59 @@ internal object KugouEngineLibraries {
         } catch (_: Exception) {
             throw IOException("无法读取酷狗音乐安装包，请选择完整 APK 文件")
         }
-        if (found.size != remoteFiles.size) {
-            throw IllegalArgumentException("安装包不含兼容的 arm64 酷狗音效引擎或配置文件")
+        if (requiredEngineFiles.any { it !in found }) {
+            throw IllegalArgumentException("安装包不含兼容的 arm64 酷狗音效引擎")
         }
-        remoteFiles.forEach { remote ->
-            val bytes = found.getValue(remote.name)
-            require(digest(bytes) == remote.sha256) {
-                "目前兼容酷狗音乐 20.9.2 的 arm64 音效引擎，此安装包版本尚未适配"
-            }
-        }
-        writeVerifiedFiles(directory, found)
+        return writeVerifiedFiles(directory, found, pendingFolder, activeLibraryHashes, forceStage)
     }
 
-    @Synchronized private fun writeVerifiedFiles(folder: File, files: Map<String, ByteArray>) {
+    @Synchronized private fun writeVerifiedFiles(
+        folder: File,
+        files: Map<String, ByteArray>,
+        pendingFolder: File? = null,
+        activeLibraryHashes: Map<String, String> = if (loaded) loadedLibraryHashes else emptyMap(),
+        forceStage: Boolean = processTainted,
+    ): Boolean {
+        val engineChanged = activeLibraryHashes.isNotEmpty() && requiredEngineFiles.any { name ->
+            digest(files.getValue(name)) != activeLibraryHashes[name]
+        }
+        if (forceStage || engineChanged) {
+            val staging = pendingFolder
+                ?: throw IllegalStateException("当前进程已加载其他版本的酷狗音效引擎，请重启应用后再导入新版本")
+            staging.deleteRecursively()
+            staging.mkdirs()
+            writeFilesInto(staging, files)
+            writeReadOnly(File(staging, STAGED_READY_MARKER), byteArrayOf(1))
+            return false
+        }
+        pendingFolder?.deleteRecursively()
+        folder.mkdirs()
+        writeFilesInto(folder, files)
+        return true
+    }
+
+    private fun writeFilesInto(folder: File, files: Map<String, ByteArray>) {
         remoteFiles.forEach { remote ->
             val target = File(folder, remote.name)
-            if (!verified(target, remote.sha256)) {
-                writeReadOnly(target, files.getValue(remote.name))
+            val bytes = files[remote.name]
+            if (bytes != null) {
+                if (!sameContent(target, bytes)) {
+                    writeReadOnly(target, bytes)
+                }
+            } else if (target.isFile) {
+                target.delete()
             }
         }
     }
 
     @Synchronized private fun activateAfterInstall(context: Context) {
         configure(context)
+        val wasLoaded = loaded
         attempted = false
-        check(available()) { "当前系统未能加载酷狗音效引擎，已保留本机音效" }
+        if (!available()) {
+            if (!wasLoaded) directory(context).deleteRecursively()
+            error("当前系统未能加载酷狗音效引擎，已保留本机音效")
+        }
     }
 
     private fun bounded(input: InputStream, maximum: Int): ByteArray {

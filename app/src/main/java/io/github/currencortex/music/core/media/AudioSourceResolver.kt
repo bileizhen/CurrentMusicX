@@ -21,7 +21,9 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
         (providerIdentity == "netease" || providerIdentity == "netease-cloud")
 
     private val dolbyAuto get() = quality == AudioQuality.AUTO &&
-        (providerIdentity == "netease" || providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
+        (providerIdentity == "netease" ||
+            providerIdentity.startsWith("bilibili:") ||
+            providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
 
     internal fun accepts(source: AudioSource): Boolean =
         (!dolbyAuto || supportsDolby || source.level != AudioQuality.DOLBY.value) &&
@@ -93,7 +95,8 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
         if (selected != null && reusable == null) return null
         if (reusable != null) {
             cache.completeSource(reusable)?.takeIf(accepts)?.takeUnless { it.matched || it.preview }?.let { audio ->
-                if (reusable.startsWith("$key:match:vivid:") || audio.lxSourceId != null) {
+                if (reusable.startsWith("$key:match:vivid:") || audio.lxSourceId != null ||
+                    (audio.source == "bilibili" && reusable == sourceCacheKey(key, audio))) {
                     return ResolvedAudio(audio, reusable, refreshAfterMs = Long.MAX_VALUE)
                 }
             }
@@ -327,6 +330,7 @@ internal fun cachedSatisfiesOnlineRequest(source: AudioSource, requested: AudioQ
 internal fun sourceCacheKey(requestKey: String, source: AudioSource, autoVivid: Boolean = false): String = when {
     source.preview -> "$requestKey:preview:${source.clipStartMs}"
     autoVivid -> "$requestKey:match:vivid:${source.md5.takeIf { it.matches(Regex("[a-fA-F0-9]{32}")) }.orEmpty()}"
+    source.source == "bilibili" && source.trackIdentity.isNotBlank() -> "$requestKey:match:bili:${source.trackIdentity}"
     source.matched -> "$requestKey:match:${source.cacheIdentity}"
     source.source.startsWith("lx:") -> {
         val pluginId = source.lxSourceId.orEmpty()

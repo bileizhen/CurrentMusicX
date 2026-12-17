@@ -7,6 +7,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
 import androidx.compose.ui.geometry.Rect
+import io.github.currencortex.music.data.bilibili.biliCreatorRoute
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.ui.component.*
@@ -36,7 +37,13 @@ import io.github.currencortex.music.ui.component.nativeui.*
         else if (song.musicSource == MusicSource.QISHUI) appResult { vm.container.qishui.refreshLiked(song) }
         else vm.refreshSearchLikes(listOf(song))
     }
+    val biliStates by vm.container.bilibili.states.collectAsStateWithLifecycle()
+    val biliRevision by vm.container.biliSession.revision.collectAsStateWithLifecycle()
+    val biliState = remember(biliStates, song.id, biliRevision) {
+        biliStates[song.id]?.takeIf { vm.container.biliSession.isSameAuthSession(it.revision) }
+    }
     val liked = when (song.musicSource) {
+        MusicSource.BILIBILI -> biliState?.liked == true
         MusicSource.QQ_MUSIC -> song.id in qqLikes
         MusicSource.KUGOU -> song.id in kugouLikes
         MusicSource.QISHUI -> song.id in qishuiLikes
@@ -48,18 +55,22 @@ import io.github.currencortex.music.ui.component.nativeui.*
     }
     val insights = songInsightsMenuItems(vm.container.musicRepository.insights, song, playVersion)
     val more = buildList {
-        if (!song.video && song.musicSource != MusicSource.LOCAL) {
+        if (song.canDownload) {
             if (download != null) add(GlassMenuItem("song_download", "下载歌曲", MusicIcons.Download, onClick = { download(song) }))
             add(GlassMenuItem("song_share", "分享歌曲", onClick = { share(song) }))
         }
-        addAll(libraryActions.filterNot { !roomRequest && it.id == like?.id })
+        addAll(libraryActions.filterNot {
+            (!roomRequest && it.id == like?.id) ||
+                it.id == "bili_creator_${song.id}" ||
+                (song.musicSource == MusicSource.BILIBILI && it.id == "song_playlist_${song.id}")
+        })
         addAll(insights)
     }
     MusicArtworkPreview(song.cover, song.name, anchor,
         actions = buildList {
             add(GlassMenuItem("play", if (roomRequest) "点歌" else "播放", MusicIcons.Play, enabled = playEnabled, onClick = play))
             if (!roomRequest) {
-                like?.let { add(it.copy(id = "like", label = if (liked) "已喜欢" else "喜欢",
+                like?.let { add(it.copy(id = "like", label = if (song.musicSource == MusicSource.BILIBILI) it.label else if (liked) "已喜欢" else "喜欢",
                     icon = if (liked) Icons.Default.Favorite else MusicIcons.Heart,
                     enabled = it.enabled && !likeBusy, keepOpen = true)) }
                 // A searched song is usually wanted right away, so search offers play next in the queue slot.
@@ -82,6 +93,11 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 song.kugou?.albumId?.takeIf { it.isNotBlank() && it != "0" }?.let { albumId ->
                     add(GlassMenuItem("album", "查看专辑", onClick = { navigate("kugou/album/$albumId") }))
                 }
+            } else if (song.musicSource == MusicSource.BILIBILI) {
+                add(GlassMenuItem("song_playlist_${song.id}",
+                    if (biliState?.favorite == true) "管理收藏夹" else "收藏到收藏夹",
+                    onClick = { vm.choosePlaylist(song) }))
+                add(GlassMenuItem("artist", "查看 UP 主", onClick = { navigate(song.biliCreatorRoute()) }))
             } else if (song.musicSource == MusicSource.QISHUI) {
                 val ids = song.qishui?.artistIds.orEmpty()
                 ids.forEachIndexed { index, id ->

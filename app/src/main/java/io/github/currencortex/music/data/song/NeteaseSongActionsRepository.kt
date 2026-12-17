@@ -16,7 +16,8 @@ import kotlinx.serialization.json.*
 @Serializable data class NeteaseCommentReply(val content: String? = null, val user: NeteaseCommentUser? = null)
 @Serializable data class NeteaseComment(val commentId: Long, val content: String = "", val time: Long = 0,
     val likedCount: Long = 0, val user: NeteaseCommentUser = NeteaseCommentUser(), val beReplied: List<NeteaseCommentReply> = emptyList(),
-    val id: String = commentId.toString(), val userId: Long = 0, val likedByMe: Boolean = false, val replyCount: Int = 0)
+    val id: String = commentId.toString(), val userId: Long = 0, val likedByMe: Boolean = false, val replyCount: Int = 0,
+    val threadRootId: String? = null)
 @Serializable data class NeteaseCommentsPage(val total: Long? = null, val more: Boolean = false,
     val hotComments: List<NeteaseComment> = emptyList(), val comments: List<NeteaseComment> = emptyList())
 data class NeteaseHeartList(val playlistId: Long, val songs: List<Song>)

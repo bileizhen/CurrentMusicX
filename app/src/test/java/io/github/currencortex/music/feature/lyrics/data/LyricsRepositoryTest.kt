@@ -56,6 +56,7 @@ class LyricsRepositoryTest {
             assertEquals(listOf("amll", "native", "match"), calls)
             assertEquals("cached line", result.document.lines.single().text)
             assertEquals("qq_music", result.origin?.provider)
+            assertEquals(LyricsLoadChannel.CACHE, result.channel)
         } finally {
             root.deleteRecursively()
         }

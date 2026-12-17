@@ -43,9 +43,9 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          /** Publish timed lyrics to Lyricon (词幕) for its status-bar display. */
                          val lyriconStatusBar: Boolean = true,
                          /** Save a companion LRC beside the downloaded audio; lyrics are always embedded. */
-                         val downloadLyricsFile: Boolean = true,
+                         val downloadLyricsFile: Boolean = false,
                          /** Save companion artwork beside the downloaded audio; artwork is always embedded. */
-                         val downloadCoverFile: Boolean = true,
+                         val downloadCoverFile: Boolean = false,
                          val volumeNormalizationEnabled: Boolean = false,
                          val volumeNormalizationTarget: VolumeNormalizationTarget = VolumeNormalizationTarget.STANDARD,
                          val volumeNormalizationAdaptive: Boolean = true,
@@ -59,10 +59,13 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val qishuiMobileQuality: AudioQuality = AudioQuality.AUTO,
                          val qishuiWirelessQuality: AudioQuality = AudioQuality.AUTO,
                          val qishuiDownloadQuality: AudioQuality = AudioQuality.AUTO,
+                         val biliMobileQuality: AudioQuality = AudioQuality.AUTO,
+                         val biliWirelessQuality: AudioQuality = AudioQuality.AUTO,
                          val openCopiedSongLinks: Boolean = false) {
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
+        MusicSource.BILIBILI -> if (network == PlaybackNetworkKind.WIRELESS) biliWirelessQuality else biliMobileQuality
         MusicSource.QISHUI -> if (network == PlaybackNetworkKind.WIRELESS) qishuiWirelessQuality else qishuiMobileQuality
         else -> if (network == PlaybackNetworkKind.WIRELESS) wirelessQuality else mobileQuality
     }
@@ -76,7 +79,7 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
 }
 
 enum class MusicPlatform(val label: String) {
-    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐"), KUGOU("酷狗音乐"), QISHUI("汽水音乐");
+    NETEASE("网易云音乐"), QQ_MUSIC("QQ 音乐"), KUGOU("酷狗音乐"), QISHUI("汽水音乐"), BILIBILI("哔哩哔哩");
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: NETEASE }
 }
 
@@ -206,6 +209,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val qishuiMobileQuality = stringPreferencesKey("music.qishuiMobileQuality")
     private val qishuiWirelessQuality = stringPreferencesKey("music.qishuiWirelessQuality")
     private val qishuiDownloadQuality = stringPreferencesKey("music.qishuiDownloadQuality")
+    private val biliMobileQuality = stringPreferencesKey("music.biliQuality.mobile")
+    private val biliWirelessQuality = stringPreferencesKey("music.biliQuality.wireless")
     private val restore = booleanPreferencesKey("music.restore")
     private val autoplayOnLaunch = booleanPreferencesKey("music.autoplayOnLaunch")
     private val autoSkipShortOrFailed = booleanPreferencesKey("music.autoSkipShortOrFailed")
@@ -257,6 +262,7 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val volumeNormalizationAlbumGain = booleanPreferencesKey("playback.volumeNormalizationAlbumGain")
     private val notificationFavoriteMode = stringPreferencesKey("notification.favoriteMode")
     private val notificationPlayerStyle = stringPreferencesKey("notification.playerStyle")
+    private val notificationPermissionPrompted = booleanPreferencesKey("notification.permissionPrompted")
     private val playerKeepScreenOn = booleanPreferencesKey("music.playerKeepScreenOn")
     init {
         scope.launch {
@@ -319,8 +325,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             p[kugouDownloadQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
             p[bluetoothLyrics] ?: false,
             p[lyriconStatusBar] ?: true,
-            p[downloadLyricsFile] ?: true,
-            p[downloadCoverFile] ?: true,
+            p[downloadLyricsFile] ?: false,
+            p[downloadCoverFile] ?: false,
             p[volumeNormalizationEnabled] ?: false,
             VolumeNormalizationTarget.from(p[volumeNormalizationTarget]),
             p[volumeNormalizationAdaptive] ?: true,
@@ -333,6 +339,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             qishuiMobileQuality = (p[qishuiMobileQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
             qishuiWirelessQuality = (p[qishuiWirelessQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
             qishuiDownloadQuality = (p[qishuiDownloadQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
+            biliMobileQuality = p[biliMobileQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
+            biliWirelessQuality = p[biliWirelessQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
             openCopiedSongLinks = p[openCopiedSongLinks] ?: false)
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
@@ -365,9 +373,10 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         }
     }
     suspend fun setMobileQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false,
-        qishui: Boolean = false) {
+        qishui: Boolean = false, bilibili: Boolean = false) {
         store.edit {
             when {
+                bilibili -> it[biliMobileQuality] = value.value
                 qishui -> it[qishuiMobileQuality] = value.value
                 kugou -> it[kugouMobileQuality] = value.value
                 qq -> it[qqMobileQuality] = value.value
@@ -376,9 +385,10 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
         }
     }
     suspend fun setWirelessQuality(value: AudioQuality, qq: Boolean = false, kugou: Boolean = false,
-        qishui: Boolean = false) {
+        qishui: Boolean = false, bilibili: Boolean = false) {
         store.edit {
             when {
+                bilibili -> it[biliWirelessQuality] = value.value
                 qishui -> it[qishuiWirelessQuality] = value.value
                 kugou -> it[kugouWirelessQuality] = value.value
                 qq -> it[qqWirelessQuality] = value.value
@@ -453,6 +463,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setListeningSource(value: ListeningSource) { store.edit { it[listeningSource] = value.name } }
     suspend fun setNotificationFavoriteMode(value: NotificationFavoriteMode) { store.edit { it[notificationFavoriteMode] = value.name } }
     suspend fun setNotificationPlayerStyle(value: NotificationPlayerStyle) { store.edit { it[notificationPlayerStyle] = value.name } }
+    suspend fun isNotificationPermissionPrompted(): Boolean = store.data.first()[notificationPermissionPrompted] == true
+    suspend fun markNotificationPermissionPrompted() { store.edit { it[notificationPermissionPrompted] = true } }
 }
 
 private const val LYRICS_SOURCE_AUTOMATIC_VERSION = 1

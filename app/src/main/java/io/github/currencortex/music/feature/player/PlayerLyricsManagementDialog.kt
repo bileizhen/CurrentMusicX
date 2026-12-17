@@ -32,7 +32,9 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
     val choices by container.songLyrics.state.collectAsStateWithLifecycle()
     val playback by container.playbackLyrics.state.collectAsStateWithLifecycle()
     val musicSettings by container.musicSettings.state.collectAsStateWithLifecycle()
-    val options = choices[SongLyricsStore.identity(song)] ?: LyricsSongSettings()
+    val bili = song.musicSource == MusicSource.BILIBILI
+    val stored = choices[SongLyricsStore.identity(song)] ?: LyricsSongSettings()
+    val options = if (bili) stored.copy(matchedOrigin = null) else stored
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageError by remember { mutableStateOf(false) }
@@ -180,11 +182,30 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
         searchJob?.cancel(); previewJob?.cancel(); mutationJob?.cancel()
     } }
 
-    val automatic = musicSettings.lyricsSource == LyricsSource.AUTO
-    val defaultLabel = if (!automatic && song.privateLibrary) (if (song.emby != null) "Emby" else "Navidrome") else musicSettings.lyricsSource.label
-    val restoredMessage = if (automatic) "已恢复自动择优，按来源顺序查找，逐字优先、逐行兜底；单曲偏移保留" else "已恢复默认歌词来源，单曲偏移保留"
+    var languageRefresh by remember { mutableIntStateOf(0) }
+    val languages = if (bili) {
+        val revision by container.biliSession.revision.collectAsStateWithLifecycle()
+        var tracks by remember(revision, song.externalIds.bilibiliCid) { mutableStateOf<Map<String, String>?>(null) }
+        val waiting = playback.matches(song) && playback.loading
+        val failed = playback.matches(song) && playback.error != null
+        var lastRefresh by remember { mutableIntStateOf(0) }
+        LaunchedEffect(revision, song.externalIds.bilibiliCid, languageRefresh, waiting) {
+            if (waiting) return@LaunchedEffect
+            val refresh = languageRefresh != lastRefresh
+            lastRefresh = languageRefresh
+            if (refresh) tracks = null
+            tracks = try { container.bilibili.subtitleLanguages(song, revision, refresh, failed) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { emptyMap() }
+        }
+        tracks
+    } else null
+    val automatic = !bili && musicSettings.lyricsSource == LyricsSource.AUTO
+    val defaultLabel = if (bili) "哔哩哔哩字幕" else if (!automatic && song.privateLibrary) (if (song.emby != null) "Emby" else "Navidrome") else musicSettings.lyricsSource.label
+    val restoredMessage = if (bili) "已恢复哔哩哔哩字幕" else if (automatic) "已恢复自动择优，按来源顺序查找，逐字优先、逐行兜底；单曲偏移保留" else "已恢复默认歌词来源，单曲偏移保留"
     val chosenLabel = options.activeOrigin?.label ?: defaultLabel
-    val displayedLabel = if (playback.matches(song) && !playback.loading) playback.origin?.label ?: chosenLabel else chosenLabel
+    val displayedLabel = if (bili && options.activeOrigin == null) languages?.get(options.biliSubtitle.orEmpty()) ?: defaultLabel
+        else if (playback.matches(song) && !playback.loading) playback.origin?.label ?: chosenLabel else chosenLabel
     val canExport = options.activeOrigin != null || (playback.matches(song) && !playback.loading && playback.error == null)
     PlayerLyricsDialogFrame(song, matching, onBack = ::leaveMatching, onClose = ::close) {
         if (matching) {
@@ -206,6 +227,9 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
         } else {
             PlayerLyricsManagementPanel(
                 currentSource = displayedLabel, defaultSource = defaultLabel, automatic = automatic,
+                biliLanguages = languages, onRefreshLanguages = { languageRefresh++ }, onBiliLanguage = if (!bili) null else { code ->
+                    operation("已保存本视频的字幕选择") { container.songLyrics.selectBiliSubtitle(song, code) }
+                },
                 options = options, blocked = blocked, offsetInput = offsetInput,
                 loading = playback.matches(song) && playback.loading,
                 loadError = playback.error.takeIf { playback.matches(song) },

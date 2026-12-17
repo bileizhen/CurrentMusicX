@@ -123,7 +123,7 @@ class SongDownloadManager(context: Context, namespace: String = "") {
         items.lastOrNull { it.id.toString() !in removed }
     }
     fun start(song: Song, quality: AudioQuality, accountId: Long, server: String, provider: String, neteaseUid: Long = -1,
-        navidromeRevision: String = "", lyricsFile: Boolean = true, coverFile: Boolean = true) {
+        navidromeRevision: String = "", lyricsFile: Boolean = false, coverFile: Boolean = false) {
         val request = OneTimeWorkRequestBuilder<SongDownloadWorker>()
             .setInputData(workDataOf("song" to ApiJson.encodeToString(song), "quality" to quality.value,
                 "directory" to directory.value?.toString(), "account" to accountId, "server" to server, "provider" to provider,

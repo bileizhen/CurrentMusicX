@@ -82,6 +82,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
             io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
             io.github.currencortex.music.data.song.MusicSource.KUGOU,
             io.github.currencortex.music.data.song.MusicSource.QISHUI,
+            io.github.currencortex.music.data.song.MusicSource.BILIBILI,
         )
     }
     val primary = { if (request != null) request.request(row.song) else onPlay() }

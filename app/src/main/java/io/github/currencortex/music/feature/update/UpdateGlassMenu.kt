@@ -15,7 +15,9 @@ internal val UpdateButtonGlowKey = GlassPressLight
 
 @Composable internal fun UpdateGlassButton(backdrop: Backdrop?, tag: String, description: String,
     onClick: () -> Unit, onBoundsChanged: (Rect) -> Unit = {}, enabled: Boolean = true,
-    buttonSize: Dp = 44.dp, content: @Composable () -> Unit) {
-    GlassIconButton(onClick,description,Modifier.testTag(tag),backdrop,buttonSize,enabled,
-        opensMenu=false,onBoundsChanged=onBoundsChanged,content=content)
+    buttonSize: Dp = 44.dp, onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null,
+    content: @Composable () -> Unit) {
+    GlassIconButton(onClick, description, Modifier.testTag(tag), backdrop, buttonSize, enabled,
+        opensMenu = false, onBoundsChanged = onBoundsChanged, onLongClick = onLongClick,
+        onLongClickLabel = onLongClickLabel, content = content)
 }

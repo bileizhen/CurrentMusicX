@@ -25,6 +25,7 @@ import io.github.currencortex.music.data.settings.NotificationPlayerStyle
 import io.github.currencortex.music.data.settings.VolumeNormalizationTarget
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.player.AudioQualitySheet
+import io.github.currencortex.music.feature.player.biliAudioQualities
 import io.github.currencortex.music.feature.player.kugouAudioQualities
 import io.github.currencortex.music.feature.player.qishuiLxAudioQualities
 import io.github.currencortex.music.feature.player.qqAudioQualities
@@ -47,10 +48,12 @@ import kotlin.math.roundToInt
     val isQq = settings.musicPlatform == MusicPlatform.QQ_MUSIC
     val isKugou = settings.musicPlatform == MusicPlatform.KUGOU
     val isQishui = settings.musicPlatform == MusicPlatform.QISHUI
+    val isBilibili = settings.musicPlatform == MusicPlatform.BILIBILI
     val qualitySource = when (settings.musicPlatform) {
         MusicPlatform.QQ_MUSIC -> MusicSource.QQ_MUSIC
         MusicPlatform.KUGOU -> MusicSource.KUGOU
         MusicPlatform.QISHUI -> MusicSource.QISHUI
+        MusicPlatform.BILIBILI -> MusicSource.BILIBILI
         MusicPlatform.NETEASE -> null
     }
     var mobileQualityOpen by rememberSaveable { mutableStateOf(false) }
@@ -64,15 +67,17 @@ import kotlin.math.roundToInt
             Column {
                 MusicDestinationRow("移动网络播放", { mobileQualityOpen = true },
                     Modifier.testTag("mobile_playback_quality"),
-                    summary = settings.qualityFor(qualitySource).qualityLabel(isQq, isKugou, isQishui))
+                    summary = settings.qualityFor(qualitySource).qualityLabel(isQq, isKugou, isQishui, isBilibili))
                 SettingsDivider()
                 MusicDestinationRow("无线网络播放", { wirelessQualityOpen = true },
                     Modifier.testTag("wireless_playback_quality"),
-                    summary = settings.qualityFor(qualitySource, PlaybackNetworkKind.WIRELESS).qualityLabel(isQq, isKugou, isQishui))
-                SettingsDivider()
-                MusicDestinationRow("下载", { downloadQualityOpen = true },
-                    Modifier.testTag("download_quality"),
-                    summary = settings.downloadQualityFor(qualitySource).qualityLabel(isQq, isKugou, isQishui))
+                    summary = settings.qualityFor(qualitySource, PlaybackNetworkKind.WIRELESS).qualityLabel(isQq, isKugou, isQishui, isBilibili))
+                if (!isBilibili) {
+                    SettingsDivider()
+                    MusicDestinationRow("下载", { downloadQualityOpen = true },
+                        Modifier.testTag("download_quality"),
+                        summary = settings.downloadQualityFor(qualitySource).qualityLabel(isQq, isKugou, isQishui))
+                }
             }
         } }
         item("copied_song_links") { SettingsSection("歌曲链接") {
@@ -283,15 +288,16 @@ import kotlin.math.roundToInt
             val sources by vm.lxSources.collectAsStateWithLifecycle()
             qishuiLxAudioQualities(provider, sources)
         }
+        isBilibili -> biliAudioQualities
         else -> null
     }
     if (mobileQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource), vm::mobileQuality,
         { mobileQualityOpen = false }, title = "移动网络播放音质", isQq = isQq, isKugou = isKugou,
-        isQishui = isQishui, available = available)
+        isQishui = isQishui, isBilibili = isBilibili, available = available)
     if (wirelessQualityOpen) AudioQualitySheet(settings.qualityFor(qualitySource, PlaybackNetworkKind.WIRELESS),
         vm::wirelessQuality, { wirelessQualityOpen = false }, title = "无线网络播放音质", isQq = isQq,
-        isKugou = isKugou, isQishui = isQishui, available = available)
-    if (downloadQualityOpen) AudioQualitySheet(settings.downloadQualityFor(qualitySource), vm::downloadQuality,
+        isKugou = isKugou, isQishui = isQishui, isBilibili = isBilibili, available = available)
+    if (downloadQualityOpen && !isBilibili) AudioQualitySheet(settings.downloadQualityFor(qualitySource), vm::downloadQuality,
         { downloadQualityOpen = false }, title = "下载音质", isQq = isQq, isKugou = isKugou,
         isQishui = isQishui, available = available)
     SettingsDialog(

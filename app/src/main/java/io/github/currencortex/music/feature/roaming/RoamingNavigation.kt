@@ -12,7 +12,7 @@ internal data class RoamingRoutePlan(
 )
 
 internal fun isRoamingEntryRoute(route: String): Boolean =
-    route in setOf("lib/roaming", "qq/roaming", "kugou/roaming", "qishui/roaming") ||
+    route in setOf("lib/roaming", "qq/roaming", "kugou/roaming", "qishui/roaming", "bili/roaming") ||
         route in setOf("qishui/foryou", "qishui/explore") ||
         route.startsWith("qishui/scene/")
 
@@ -70,13 +70,14 @@ internal suspend fun openRoamingEntry(
     val station = when (provider) {
         "qq" -> container.qqMusicPersonalRoaming
         "kugou" -> container.kugouPersonalRoaming
+        "bili" -> container.biliPersonalRoaming
         "qishui" -> container.qishuiPersonalRoaming
         else -> container.personalRoaming
     }
     val readyState = station.awaitReady()
     val account = station.sessions.snapshot
-    val isQishui = station === container.qishuiPersonalRoaming
-    val canPlayDirectly = (isQishui || (account.loggedIn && !account.stale)) &&
+    val guestPlayback = station === container.qishuiPersonalRoaming || station === container.biliPersonalRoaming
+    val canPlayDirectly = (guestPlayback || (account.loggedIn && !account.stale)) &&
         container.playerController.state.value.mode == PlayerMode.LOCAL
     val plan = resolveRoamingRoute(route, readyState, canPlayDirectly)
     when (plan.action) {
