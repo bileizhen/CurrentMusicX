@@ -26,7 +26,6 @@ import androidx.lifecycle.compose.currentStateAsState
 import android.os.Build
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -57,6 +56,8 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
@@ -121,18 +122,6 @@ private fun rememberMotionEnabled(): Boolean {
 private fun animationsOn(context: android.content.Context) =
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
 
-@Composable
-private fun rememberCoverBitmap(url: String?): Pair<String, ImageBitmap>? {
-    val context = LocalContext.current
-    val loaded by produceState<Pair<String, ImageBitmap>?>(null, url) {
-        value = url?.let { u ->
-            val request = ImageRequest.Builder(context).data(coverRequestUrl(u, 300)).size(300).allowHardware(false).build()
-            (SingletonImageLoader.get(context).execute(request) as? SuccessResult)?.image?.toBitmap()?.asImageBitmap()?.let { u to it }
-        }
-    }
-    return loaded?.takeIf { it.first == url }
-}
-
 /**
  * Apple Music's moving background: the cover, enlarged, saturated and heavily blurred,
  * drawn as a few slowly drifting and rotating layers.
@@ -142,14 +131,23 @@ internal fun ConceptBackdrop(cover: String, meter: DockAudioLevel, isPlaying: Bo
     val scene = remember { AlbumScene() }
     val coverUrl = cover.takeIf { it.isNotBlank() }
     val motion = rememberMotionEnabled()
-    val loaded = rememberCoverBitmap(coverUrl)
-    LaunchedEffect(loaded, coverUrl) {
-        if (loaded == null) {
-            if (coverUrl == null) scene.layers = emptyList()
+    val context = LocalContext.current
+    LaunchedEffect(context, coverUrl) {
+        // Keep the previous layers only while the replacement is in flight.
+        if (coverUrl == null) {
+            scene.layers = emptyList()
             return@LaunchedEffect
         }
-        val (url, bitmap) = loaded
+        val request = ImageRequest.Builder(context).data(coverRequestUrl(coverUrl, 300))
+            .size(300).allowHardware(false).build()
+        val result = SingletonImageLoader.get(context).execute(request)
+        currentCoroutineContext().ensureActive()
+        if (result !is SuccessResult) {
+            scene.layers = emptyList()
+            return@LaunchedEffect
+        }
         val (texture, color) = withContext(Dispatchers.Default) {
+            val bitmap = result.image.toBitmap().asImageBitmap()
             val average = scene.averageColor(bitmap)
             if (Build.VERSION.SDK_INT >= 31) bitmap to average else {
                 val w = bitmap.width
@@ -160,7 +158,7 @@ internal fun ConceptBackdrop(cover: String, meter: DockAudioLevel, isPlaying: Bo
                     android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap() to average
             }
         }
-        scene.publish(url, texture, color)
+        scene.publish(coverUrl, texture, color)
     }
 
     var frame by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }

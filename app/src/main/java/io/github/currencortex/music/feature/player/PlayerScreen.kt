@@ -550,10 +550,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     )
                 }
             }) {
-        if (concept && backgroundImage == null) {
+        if (concept && backgroundImage == null && appearance.playerDynamicBackground) {
             ConceptBackdrop(currentSong?.cover.orEmpty(), vm.container.dockAudioLevel,
                 state.playing && !(fullMotion && dynamicCoverActive) && pageActive && expanded && !sidePage.active && !queueGesture &&
-                    overlay == PlayerOverlay.NONE && appearance.playerDynamicBackground && !mvBackground,
+                    overlay == PlayerOverlay.NONE && !mvBackground,
                 Modifier.matchParentSize())
         } else PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
             active = expanded && !sidePage.active, dynamicBackground = appearance.playerDynamicBackground,
