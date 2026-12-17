@@ -119,8 +119,11 @@ import io.github.suqi8.coui.kmp.utils.scrollEndHaptic
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.filled.Person
@@ -419,6 +422,12 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             directRoamingJob = null
             container.cancelPendingRoamingStarts()
         }
+        fun resetToRoot() {
+            cancelPendingRoamingStart()
+            playerSheetMotion = PlayerSheetMotion.NONE
+            if ("lib/video" in backStack) container.playerController.closeVideo()
+            backStack = listOf(ROOT.toString())
+        }
         val accountBackOverride = remember { mutableStateOf<(() -> Unit)?>(null) }
         fun navigateBack() {
             cancelPendingRoamingStart()
@@ -590,9 +599,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 val target = webLinkResolver.resolve(request)
                 when (target) {
                     MusicWebLink.Home -> {
-                        cancelPendingRoamingStart()
-                        playerSheetMotion = PlayerSheetMotion.NONE
-                        backStack = listOf(ROOT.toString())
+                        resetToRoot()
                         selected = HOME_TAB
                     }
                     is MusicWebLink.Page -> navigateLibrary(target.route)
@@ -713,6 +720,16 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             }
             selected = index
         }
+        fun switchRootTab(index: Int) {
+            if (miniQueueOpen) miniQueueOpen = false
+            if (backStack.size > 1) {
+                searchFocus = false
+                searchFocusManager.clearFocus()
+                searchKeyboard?.hide()
+                resetToRoot()
+            }
+            selectTab(index)
+        }
         androidx.activity.compose.BackHandler(enabled = backStack.size == 1 && (selected == SETTINGS_TAB || (selected == ME_TAB && account.account != null)) && !announcementVisible) {
             selectTab(HOME_TAB)
         }
@@ -752,16 +769,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             Key.Three -> ME_TAB
                             else -> SETTINGS_TAB
                         }
-                        if (miniQueueOpen) miniQueueOpen = false
-                        if (backStack.size > 1) {
-                            searchFocus = false
-                            searchFocusManager.clearFocus()
-                            searchKeyboard?.hide()
-                            cancelPendingRoamingStart()
-                            playerSheetMotion = PlayerSheetMotion.NONE
-                            backStack = listOf(ROOT.toString())
-                        }
-                        selectTab(targetTab)
+                        switchRootTab(targetTab)
                         true
                     }
                     event.isCtrlPressed && event.key == Key.DirectionLeft -> {
@@ -810,7 +818,15 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val wideFullScreenRoute = sceneStack.last() in setOf("lib/video", "appearance-font") ||
             ((settings.playlistRecordShelf || settings.playlistDepthRibbon) && supportsPlaylistOverlay(sceneStack.last()))
         val sideRailAvatarDocked = wideLayout && !wideFullScreenRoute
-        val sideRailPlatformDocked = wideLayout && !wideFullScreenRoute && windowLayout.height >= 460.dp
+        val railPadding = 12.dp
+        // The IME hides the dock separately. Keep its placement stable during keyboard animations.
+        val railInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        val railHeight = if (wideLayout && !wideFullScreenRoute) with(density) {
+            (constraints.maxHeight - railInsets.getTop(this) - railInsets.getBottom(this) -
+                2 * railPadding.roundToPx()).toDp()
+        } else 0.dp
+        val sideRailPlatformDocked = railHeight >= 460.dp
+        val miniDockedInSideRail = railHeight >= 380.dp
         val openPlayerFromHeader: () -> Unit = {
             if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER)
         }
@@ -829,7 +845,6 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             } else null,
         ) {
         val showSideRail = wideLayout && !playerPresented && !keyboardOpen && !wideFullScreenRoute
-        val miniDockedInSideRail = wideLayout && !wideFullScreenRoute && windowLayout.height >= 380.dp
         val renderSideRail = wideLayout && !keyboardOpen && !wideFullScreenRoute && (!playerPresented || playerExpansion.value < 0.995f)
         val showRootNavigation = rootPage && !playerPresented && (!hideDockForChat || wideLayout)
         val embyDock = embyNavigation.takeIf { backStack.lastOrNull { it != PLAYER.toString() } == "emby" }
@@ -838,22 +853,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val dockLabels = if (hasEmbyDock) io.github.currencortex.music.feature.emby.EmbyNavigation.labels else labels
         val dockIcons = if (hasEmbyDock) io.github.currencortex.music.feature.emby.EmbyNavigation.icons else icons
         val dockSelect: (Int) -> Unit = embyDock?.onSelect ?: ::selectTab
-        val sideRailSelect: (Int) -> Unit = { index ->
-            if (hasEmbyDock) {
-                embyDock.onSelect(index)
-            } else {
-                if (miniQueueOpen) miniQueueOpen = false
-                if (backStack.size > 1) {
-                    searchFocus = false
-                    searchFocusManager.clearFocus()
-                    searchKeyboard?.hide()
-                    cancelPendingRoamingStart()
-                    playerSheetMotion = PlayerSheetMotion.NONE
-                    backStack = listOf(ROOT.toString())
-                }
-                selectTab(index)
-            }
-        }
+        val sideRailSelect: (Int) -> Unit = embyDock?.onSelect ?: ::switchRootTab
         val dockPage = if (hasEmbyDock) 100 + dockSelected else selected * 4 + if (selected == DISCOVER_TAB) discoverPager.targetPage else 0
         val dockScroll = rememberRootDockScrollBehavior(dockPage, miniRetainedAvailable,
             enabled = (rootPage || hasEmbyDock) && !hideDockForChat && !playerPresented && !miniQueueOpen && miniAvailable && !wideLayout)
@@ -1882,8 +1882,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         )
                     }
                 } else null,
-                modifier = Modifier.align(Alignment.CenterEnd).windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(end = 12.dp, top = 12.dp, bottom = 12.dp)
+                modifier = Modifier.align(Alignment.CenterEnd).windowInsetsPadding(railInsets)
+                    .padding(end = railPadding, top = railPadding, bottom = railPadding)
                     .then(if (playerPresented || miniQueueOpen) Modifier.clearAndSetSemantics {} else Modifier)
                     .graphicsLayer { alpha = 1f - playerSheetSurfaceAlpha(playerExpansion.value) },
             )

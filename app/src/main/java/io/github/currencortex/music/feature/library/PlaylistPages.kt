@@ -536,11 +536,6 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         } else playTracks(songs)
     }
     val context = LocalContext.current
-    val isDualPaneWindow = LocalMusicWindowLayout.current.width >= 820.dp
-    // Opening only transforms the toolbar. Reveal results when filtering starts.
-    LaunchedEffect(searching && query.isNotBlank(), isDualPaneWindow) {
-        if (searching && query.isNotBlank()) list.animateScrollToItem(if (isDualPaneWindow) 0 else 1)
-    }
     fun share() {
         val text = buildString {
             appendLine("《$title》 · ${state.songs.size} 首歌曲")
@@ -550,9 +545,20 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
             .putExtra(Intent.EXTRA_TEXT, text), "分享$collectionKind")) }.onFailure { library.container.errorNotices.show("暂时无法打开分享") }
     }
+    val windowLayout = LocalMusicWindowLayout.current
+    // The navigation host may already have consumed the horizontal insets for the side rail.
+    val safeColumn = if (windowLayout.isWide) Modifier.windowInsetsPadding(
+        WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier
+    BoxWithConstraints(Modifier.fillMaxSize().then(safeColumn)) {
+    val contentWidth = maxWidth.coerceAtMost(windowLayout.contentMaxWidth)
+    val isDualPane = contentWidth >= 820.dp
+    // Opening only transforms the toolbar. Reveal results when filtering starts.
+    LaunchedEffect(searching && query.isNotBlank(), isDualPane) {
+        if (searching && query.isNotBlank()) list.animateScrollToItem(if (isDualPane) 0 else 1)
+    }
     PlaylistPageLayout(cover, list, heroHeightPx,
         if (localMusic != null) "local_music_screen" else "library_detail", toolbar = { progress ->
-            GlassSearchToolbar(title, if (isDualPaneWindow) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
+            GlassSearchToolbar(title, if (isDualPane) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
                 { if (selecting) { if (!batch.running) exitSelection() } else onBack() },
                 searching, { searching = it }, query, { query = it },
                 action = GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
@@ -561,7 +567,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 trailing = GlassToolbarAction(Icons.Default.MoreVert, "歌单操作", { menuOpen = true }, "playlist_more"),
                 modifier = Modifier.testTag("playlist_top_bar"), inputTag = "playlist_query", searchTag = "playlist_search_toggle",
                 placeholder = "搜索$collectionKind")
-        }, pinnedBackdrop = isDualPaneWindow) { topInset ->
+        }, pinnedBackdrop = isDualPane) { topInset ->
         // Track rows start below the artwork even while the hero itself is visible.
         // The hero and toolbar keep their own live sources.
         val trackBackdrop = rememberSolidGlassBackdrop(LocalGlassBackdrop.current, surface)
@@ -751,16 +757,15 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     { vm.reload(more = true) }, Modifier.fillMaxWidth().testTag("playlist_load_more"), enabled = !state.loading)
             }
         }
-        BoxWithConstraints(Modifier.fillMaxSize().testTag("playlist_refresh")) {
-            val isDualPane = isDualPaneWindow && maxWidth >= 820.dp
+        Box(Modifier.fillMaxSize().testTag("playlist_refresh")) {
             if (isDualPane) {
                 val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
                 val colors = COUITheme.colorScheme
                 val cardShape = remember { RoundedCornerShape(24.dp) }
                 val cardBg = colors.cardBackground.copy(alpha = if (dark) .86f else .94f)
                 val cardBorder = colors.labelPrimary.copy(alpha = if (dark) .08f else .06f)
-                val leftWidth = (maxWidth * 0.29f).coerceIn(292.dp, 344.dp)
-                val rightWidth = maxWidth - leftWidth - 60.dp
+                val leftWidth = (contentWidth * 0.29f).coerceIn(292.dp, 344.dp)
+                val rightWidth = contentWidth - leftWidth - 60.dp
                 val showAlbumColumn = rightWidth >= 520.dp
                 val paneBottom = 16.dp + maxOf(bottomClearance, searchClearance)
                 Row(
@@ -944,6 +949,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 }
             }
         }
+    }
     }
     SettingsUiScope {
     if (sortOpen) MusicChoiceDialog("歌曲排序", onDismiss = { sortOpen = false }) {

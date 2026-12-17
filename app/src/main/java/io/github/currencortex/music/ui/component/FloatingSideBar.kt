@@ -85,8 +85,6 @@ internal data class DuoSideAction(
 ) {
     BoxWithConstraints(modifier.fillMaxHeight().width(60.dp).testTag("duo_side_rail")) {
         val compactPlayer = compact || maxHeight < 630.dp
-        val showMiddle = middleContent != null && maxHeight >= 460.dp
-        val showBottom = (bottomContent != null && maxHeight >= 380.dp) || actions.isNotEmpty()
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -105,14 +103,12 @@ internal data class DuoSideAction(
                 modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                if (showMiddle) middleContent()
+                middleContent?.invoke()
             }
-            if (showBottom) {
-                if (bottomContent != null) {
-                    bottomContent(compactPlayer)
-                } else if (actions.isNotEmpty()) {
-                    DuoSideUtilityCapsule(actions, compact = compact)
-                }
+            if (bottomContent != null) {
+                bottomContent(compactPlayer)
+            } else if (actions.isNotEmpty()) {
+                DuoSideUtilityCapsule(actions, compact = compact)
             }
         }
     }
