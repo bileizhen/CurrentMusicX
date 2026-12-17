@@ -40,7 +40,10 @@ data class DynamicCoverMedia(
     val source: String,
     val squareUrl: String? = null,
     val tallUrl: String? = null,
+    val previewColor: Int? = null,
 ) {
+    val isAppleMotion: Boolean get() = source == "applemusic"
+
     /** Pick aspect-matched video stream for immersive vs compact cover frames. */
     fun urlFor(immersive: Boolean): String = if (immersive) tallUrl ?: videoUrl else squareUrl ?: videoUrl
 }
@@ -85,6 +88,7 @@ class DynamicCoverRepository(
         val neteaseRevision: Long?,
         val kugouRevision: Long?,
         val allowExternalLookup: Boolean,
+        val concept: Boolean = false,
     )
 
     private data class CacheEntry(
@@ -101,15 +105,26 @@ class DynamicCoverRepository(
     @Volatile private var tokenExpiresAt: Long = 0L
 
     /** Resolve dynamic cover media for [song], returning null when unavailable or disabled. */
-    suspend fun resolve(song: Song?): DynamicCoverMedia? {
+    suspend fun resolve(song: Song?, concept: Boolean = false): DynamicCoverMedia? {
         if (song == null || song.video || song.name.isBlank()) return null
-        val key = cacheKey(song)
+        val key = cacheKey(song).copy(concept = concept)
         return locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
             synchronized(cacheLock) {
                 cache.entries.removeAll { it.value.expiresAt <= now() }
                 cache[key]?.let { return@withLock it.media }
             }
             val resolved = withTimeoutOrNull(timeoutMs) {
+                if (concept) {
+                    return@withTimeoutOrNull resolveConceptMotion(
+                        apple = {
+                            if (song.musicSource == MusicSource.SERVICE || song.musicSource == MusicSource.BILIBILI) null
+                            else withTimeoutOrNull(9500L) {
+                                resolveAppleMusic(song, albumOnly = song.album.isNotBlank() && song.artists.isNotBlank())
+                            }
+                        },
+                        native = { resolveCompactCover(song) },
+                    )
+                }
                 when (song.musicSource) {
                     MusicSource.NETEASE -> resolveNetease(song) ?: resolveAppleMusic(song)
                     MusicSource.QQ_MUSIC -> resolveWithFallback(song) { resolveQq(song) }
@@ -130,11 +145,25 @@ class DynamicCoverRepository(
         }
     }
 
+    /** Never retry a failed Apple stream through the normal provider race. */
+    internal suspend fun resolveCompactCover(song: Song): DynamicCoverMedia? = withTimeoutOrNull(timeoutMs) {
+        if (song.video || song.name.isBlank()) return@withTimeoutOrNull null
+        val own = when (song.musicSource) {
+            MusicSource.NETEASE -> return@withTimeoutOrNull resolveNetease(song)
+            MusicSource.QQ_MUSIC -> resolveQq(song)
+            MusicSource.KUGOU -> resolveKugou(song)
+            MusicSource.SERVICE, MusicSource.BILIBILI -> return@withTimeoutOrNull null
+            else -> null
+        }
+        own ?: if (allowExternalLookup && api?.hasLocalNeteaseLogin == true) resolveNeteaseBySearch(song) else null
+    }
+
     /** Evict any cached stream URL for [song] after a playback failure so it falls back or refreshes cleanly. */
     fun invalidate(song: Song?) {
         if (song == null) return
+        val key = cacheKey(song)
         synchronized(cacheLock) {
-            cache.keys.removeAll { it.musicSource == song.musicSource && it.songId == song.id && it.name == song.name }
+            cache.keys.removeAll { it.musicSource == key.musicSource && it.songId == key.songId && it.name == key.name }
         }
     }
 
@@ -295,7 +324,7 @@ class DynamicCoverRepository(
         }
     }
 
-    private suspend fun resolveAppleMusic(song: Song): DynamicCoverMedia? {
+    private suspend fun resolveAppleMusic(song: Song, albumOnly: Boolean = false): DynamicCoverMedia? {
         if (!allowExternalLookup) return null
         val title = cleanQueryTitle(song.name)
         val album = cleanQueryTitle(song.album)
@@ -306,12 +335,14 @@ class DynamicCoverRepository(
         val ampBase = appleAmpApiBaseUrl.toHttpUrlOrNull() ?: return null
         return withContext(Dispatchers.IO) {
             var token = ensureAppleToken() ?: return@withContext null
-            for (storefront in listOf("cn", "us")) {
-                var result = searchAppleEditorialVideo(ampBase, storefront, token, title, album, primaryArtist, allArtists)
+            val regions = if (albumOnly && (primaryArtist + album).none { it in '一'..'龥' })
+                listOf("us", "cn") else listOf("cn", "us")
+            for (storefront in regions) {
+                var result = searchAppleEditorialVideo(ampBase, storefront, token, title, album, primaryArtist, allArtists, albumOnly)
                 if (result == SearchAttempt.Unauthorized) {
                     invalidateAppleToken(token)
                     token = ensureAppleToken() ?: return@withContext null
-                    result = searchAppleEditorialVideo(ampBase, storefront, token, title, album, primaryArtist, allArtists)
+                    result = searchAppleEditorialVideo(ampBase, storefront, token, title, album, primaryArtist, allArtists, albumOnly)
                 }
                 if (result is SearchAttempt.Found) {
                     return@withContext result.media
@@ -335,16 +366,17 @@ class DynamicCoverRepository(
         album: String,
         primaryArtist: String,
         allArtists: List<String>,
+        albumOnly: Boolean,
     ): SearchAttempt {
         if (album.isNotBlank()) {
-            val term = listOf(album, primaryArtist).filter(String::isNotBlank).joinToString(" ")
-            val albumResponse = executeAppleSearch(ampBase, storefront, token, term, types = "albums", extendVideo = true)
+            val term = (if (albumOnly) listOf(primaryArtist, album) else listOf(album, primaryArtist)).filter(String::isNotBlank).joinToString(" ")
+            val albumResponse = executeAppleSearch(ampBase, storefront, token, term, types = "albums", extendVideo = true, limit = if (albumOnly) 8 else 5)
             if (albumResponse.unauthorized) return SearchAttempt.Unauthorized
             albumResponse.json?.let { root ->
                 extractMatchingAlbumVideo(root, album, allArtists)?.let { return SearchAttempt.Found(it) }
             }
         }
-        if (title.isNotBlank()) {
+        if (!albumOnly && title.isNotBlank()) {
             val term = listOf(title, primaryArtist).filter(String::isNotBlank).joinToString(" ")
             val songResponse = executeAppleSearch(ampBase, storefront, token, term, types = "songs", extendVideo = false)
             if (songResponse.unauthorized) return SearchAttempt.Unauthorized
@@ -372,12 +404,13 @@ class DynamicCoverRepository(
         term: String,
         types: String,
         extendVideo: Boolean,
+        limit: Int = 5,
     ): AppleSearchResult {
         val url = ampBase.newBuilder()
             .addPathSegments("v1/catalog/$storefront/search")
             .addQueryParameter("term", term)
             .addQueryParameter("types", types)
-            .addQueryParameter("limit", "5")
+            .addQueryParameter("limit", limit.toString())
             .apply { if (extendVideo) addQueryParameter("extend", "editorialVideo") }
             .build()
         val request = Request.Builder()
@@ -420,6 +453,7 @@ class DynamicCoverRepository(
                 source = "applemusic",
                 squareUrl = squareUrl,
                 tallUrl = tallUrl,
+                previewColor = motionPreviewColor(editorialVideo),
             )
         }
         return null
@@ -467,7 +501,7 @@ class DynamicCoverRepository(
 
     private suspend fun fetchAppleToken(browseBase: HttpUrl): Pair<String, Long>? {
         val pageUrl = browseBase.newBuilder().addPathSegments("us/browse").build()
-        val html = executeGetText(pageUrl) ?: return null
+        val html = executeGetText(pageUrl, maxBytes = 5_000_000L) ?: return null
         val scriptMatches = SCRIPT_PATH_REGEX.findAll(html).map { it.groupValues[1] }.distinct().toList()
         for (scriptPath in scriptMatches) {
             val scriptUrl = browseBase.resolve(scriptPath) ?: continue
@@ -573,6 +607,31 @@ class DynamicCoverRepository(
         private val JWT_REGEX = Regex("""eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}""")
         private val BRACKETED_SUFFIX_REGEX = Regex("""\s*[\(\[（【][^()\[\]（）【】]*(?:Deluxe|Expanded|Remaster|Edition|Version|Bonus|Live|EP|Single|Explicit|Clean|Audio|版|专辑|精选)[^()\[\]（）【】]*[\)\]）】]""", RegexOption.IGNORE_CASE)
         private val WHITESPACE_PUNCT_REGEX = Regex("""[\s\p{Punct}]+""")
+
+        internal suspend fun resolveConceptMotion(
+            apple: suspend () -> DynamicCoverMedia?,
+            native: suspend () -> DynamicCoverMedia?,
+        ): DynamicCoverMedia? = supervisorScope {
+            // Both providers share the outer deadline, but only Apple can win early.
+            val compact = async { native() }
+            try {
+                apple() ?: compact.await()
+            } finally {
+                compact.cancel()
+            }
+        }
+
+        // QsMusic MotionArtworkRepository: prefer the square preview even for a tall stream.
+        internal fun motionPreviewColor(video: JsonObject): Int? =
+            listOf("motionDetailSquare", "motionSquareVideo1x1", "motionDetailTall", "motionTallVideo3x4")
+                .firstNotNullOfOrNull { key ->
+                    val frame = video[key] as? JsonObject
+                    val preview = frame?.get("previewFrame") as? JsonObject
+                    (preview?.get("bgColor") as? JsonPrimitive)?.contentOrNull?.let(::parsePreviewColor)
+                }
+
+        internal fun parsePreviewColor(value: String): Int? = value.trim().removePrefix("#")
+            .takeIf { it.matches(Regex("[a-fA-F0-9]{6}")) }?.toInt(16)?.or(0xff000000.toInt())
 
         internal fun cleanQueryTitle(raw: String): String = raw
             .replace(BRACKETED_SUFFIX_REGEX, " ")

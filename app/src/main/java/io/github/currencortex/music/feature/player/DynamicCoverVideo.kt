@@ -115,6 +115,8 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
     httpClient: OkHttpClient,
     modifier: Modifier = Modifier,
     visible: Boolean = active,
+    playing: Boolean = true,
+    frameAlpha: androidx.compose.runtime.MutableFloatState? = null,
     instantHide: Boolean = false,
     onPlaybackError: (String) -> Unit = {},
 ) {
@@ -143,7 +145,7 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
         }
     }
 
-    LaunchedEffect(playable, effectiveUrl) {
+    LaunchedEffect(playable, effectiveUrl, playing) {
         val url = if (playable) effectiveUrl else null
         if (url != null) {
             val instance = player ?: run {
@@ -199,7 +201,7 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
                 instance.setMediaItem(MediaItem.fromUri(url))
                 instance.prepare()
             }
-            instance.playWhenReady = true
+            instance.playWhenReady = playing
         } else {
             player?.pause()
         }
@@ -215,11 +217,15 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
     val shown = playable && visible && rendered && currentUrl == effectiveUrl
     val animatedAlpha by animateFloatAsState(
         targetValue = if (shown) 1f else 0f,
-        animationSpec = tween(durationMillis = if (shown) 280 else 160),
+        animationSpec = tween(durationMillis = if (!shown) 160 else if (frameAlpha != null) 700 else 280),
         label = "dynamicCoverVideoAlpha",
     )
     val visibleAlpha = if ((instantHide && !shown) || !rendered || currentUrl != effectiveUrl) 0f else animatedAlpha
 
+    androidx.compose.runtime.SideEffect { frameAlpha?.floatValue = visibleAlpha }
+    androidx.compose.runtime.DisposableEffect(frameAlpha) {
+        onDispose { frameAlpha?.floatValue = 0f }
+    }
     if (effectiveUrl == null && visibleAlpha <= 0.001f) return
 
     Box(

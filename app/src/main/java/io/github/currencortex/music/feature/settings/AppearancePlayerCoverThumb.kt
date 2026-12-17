@@ -12,7 +12,7 @@ import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.data.settings.PlayerCoverStyle
 
-/** CurrentMusic's three player compositions, rather than another app's interface thumbnail. */
+/** CurrentMusic's player compositions, rather than another app's interface thumbnail. */
 @Composable internal fun AppearancePlayerCoverThumb(style: PlayerCoverStyle) {
     Canvas(Modifier.size(44.dp, 36.dp).clip(RoundedCornerShape(7.dp))) {
         withTransform({ scale(size.width / 44f, size.height / 36f, Offset.Zero) }) {
@@ -23,6 +23,11 @@ import io.github.currencortex.music.data.settings.PlayerCoverStyle
                 PlayerCoverStyle.IMMERSIVE -> {
                     drawRect(art, size = Size(44f, 28f))
                     drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF1C2432)), 10f, 30f), size = Size(44f, 36f))
+                }
+                PlayerCoverStyle.CONCEPT -> {
+                    drawRect(Brush.radialGradient(listOf(Color(0xFFFF7049), Color(0xFF95243C), Color(0xFF201320)),
+                        Offset(23f, 9f), 26f), size = Size(44f, 36f))
+                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF150F14)), 10f, 30f), size = Size(44f, 36f))
                 }
                 PlayerCoverStyle.SQUARE -> drawRoundRect(art, Offset(12f, 3f), Size(20f, 20f), CornerRadius(1.2f))
             }
