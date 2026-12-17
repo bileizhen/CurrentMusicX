@@ -563,3 +563,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Concept player colors
+
+The album background, preview-frame color selection and motion-artwork gradients are adapted from QsMusic (https://github.com/Qiersee/QsMusic, revision 5b538aa, AlbumBackdrop.kt, MotionArtworkRepository.kt and NowPlaying.kt). Copyright (c) 2026 Qiersee and QsMusic contributors. The MIT license is bundled in `legal/QsMusic-MIT.txt`.
