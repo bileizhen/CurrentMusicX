@@ -282,12 +282,12 @@ class QqDirectMusicClient(
         AndroidDevice(
             openUdid = playbackGuid,
             androidId = runCatching {
-                Build.FINGERPRINT.hashCode().toUInt().toString(16).padStart(16, '0')
+                Build.FINGERPRINT.orEmpty().hashCode().toUInt().toString(16).padStart(16, '0')
             }.getOrDefault("0000000000000000"),
-            osRelease = runCatching { Build.VERSION.RELEASE }.getOrDefault(""),
-            model = runCatching { Build.MODEL }.getOrDefault(""),
+            osRelease = runCatching { Build.VERSION.RELEASE.orEmpty() }.getOrDefault(""),
+            model = runCatching { Build.MODEL.orEmpty() }.getOrDefault(""),
             sdk = runCatching { Build.VERSION.SDK_INT }.getOrDefault(0),
-            fingerprint = runCatching { Build.FINGERPRINT }.getOrDefault(""),
+            fingerprint = runCatching { Build.FINGERPRINT.orEmpty() }.getOrDefault(""),
         )
     }
     @Volatile private var androidSession: AndroidSession? = null
@@ -2442,17 +2442,23 @@ class QqDirectMusicClient(
         return wrapped(buildJsonObject { put("verified", data.firstLong("code", "retCode") == 0L) })
     }
 
-    private fun renamePlaylist(credential: DirectCredential, body: JsonObject): JsonObject {
-        val tid = body.firstLong("tid").takeIf { it > 0 } ?: throw ApiException(ErrorKind.NotFound)
-        val name = body.firstText("name").trim()
-        if (name.isBlank() || name.codePointCount(0, name.length) > 20) throw IllegalArgumentException("歌单名称无效")
+    private fun resolveOwnedPlaylistDirId(credential: DirectCredential, tid: Long): Long {
         var directory = ownedPlaylistDirectories[tid.toString()]
         if (directory.isNullOrBlank()) {
             userPlaylists(credential)
             directory = ownedPlaylistDirectories[tid.toString()]
         }
-        val dirId = directory?.toLongOrNull()?.takeIf { it > 0 } ?: throw ApiException(ErrorKind.NotFound,
-            userMessage = "找不到 QQ 音乐歌单目录，请刷新后重试")
+        return directory?.toLongOrNull()?.takeIf { it > 0 }
+            ?: ownedPlaylistDirectories.values.firstOrNull { it == tid.toString() }?.toLongOrNull()?.takeIf { it > 0 }
+            ?: throw ApiException(ErrorKind.NotFound,
+                userMessage = "找不到 QQ 音乐歌单目录，请刷新后重试")
+    }
+
+    private fun renamePlaylist(credential: DirectCredential, body: JsonObject): JsonObject {
+        val tid = body.firstLong("tid").takeIf { it > 0 } ?: throw ApiException(ErrorKind.NotFound)
+        val name = body.firstText("name").trim()
+        if (name.isBlank() || name.codePointCount(0, name.length) > 20) throw IllegalArgumentException("歌单名称无效")
+        val dirId = resolveOwnedPlaylistDirId(credential, tid)
         fun read(): JsonObject {
             val data = cgi("music.srfDissInfo.aiDissInfo", "uniform_get_Dissinfo", buildJsonObject {
                 put("dirid", dirId)
@@ -2493,14 +2499,13 @@ class QqDirectMusicClient(
     }
 
     private fun editPlaylistTracks(credential: DirectCredential, body: JsonObject): JsonObject {
-        val tid = body.firstLong("tid")
+        val tid = body.firstLong("tid").takeIf { it > 0 } ?: throw ApiException(ErrorKind.NotFound)
         val operation = body.firstText("op")
         val method = if (operation == "add") "AddSonglist" else "DelSonglist"
         val songs = body.array("songs").mapNotNull { it as? JsonObject }
-        val data = cgi("music.musicasset.PlaylistDetailWrite", method, buildJsonObject {
-            put("dirId", tid)
-            put("tid", tid)
-            put("bFmtUtf8", true)
+        val dirId = resolveOwnedPlaylistDirId(credential, tid)
+        val data = cgiAndroidWrite("music.musicasset.PlaylistDetailWrite", method, buildJsonObject {
+            put("dirId", dirId)
             put("v_songInfo", buildJsonArray {
                 songs.forEach { song ->
                     add(buildJsonObject {
@@ -2510,7 +2515,8 @@ class QqDirectMusicClient(
                 }
             })
         }, credential)
-        val result = data.firstLong("retCode").toInt()
+        val result = data.firstLong("retCode", "code").toInt()
+        log("QQ direct $method dirId=$dirId retCode=$result")
         return wrapped(buildJsonObject {
             put("changed", result == 0 || result == 80092)
             put("verification", buildJsonObject {
