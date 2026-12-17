@@ -10,7 +10,6 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.CurrentMusicApplication
-import io.github.currencortex.music.R
 import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.data.qishui.mergeQishuiRecent
 import io.github.currencortex.music.data.settings.MusicPlatform
@@ -25,8 +24,8 @@ class WidgetPlatformActivity : ComponentActivity() {
     private var tab = 0
     private var job: Job? = null
     private val blue = Color.rgb(30,108,245)
-    private val platforms = listOf(MusicPlatform.QQ_MUSIC, MusicPlatform.NETEASE, MusicPlatform.KUGOU, MusicPlatform.QISHUI)
-    private val icons = listOf(R.drawable.ic_platform_qq_music,R.drawable.ic_platform_netease,R.drawable.ic_platform_kugou,R.drawable.ic_platform_qishui)
+    private val platforms = listOf(MusicPlatform.QQ_MUSIC, MusicPlatform.NETEASE, MusicPlatform.KUGOU, MusicPlatform.QISHUI, MusicPlatform.BILIBILI)
+    private val icons = platforms.map { io.github.currencortex.music.ui.component.platformIcon(it) }
     private fun dp(n: Int) = (resources.displayMetrics.density*n+.5f).toInt()
     private fun rounded(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius=dp(radius).toFloat() }
     private fun label(value: String, size: Int, color: Int = Color.BLACK) = TextView(this).apply {
@@ -85,7 +84,8 @@ class WidgetPlatformActivity : ComponentActivity() {
         header("歌单",true)
         chips(platforms.map { it.label },platforms.indexOf(platform)) { platform=platforms[it]; tab=0; playlist() }
         val first=when(platform) { MusicPlatform.QQ_MUSIC->"本周常听"; MusicPlatform.KUGOU->"当前队列"; else->"最近播放" }
-        chips(listOf(first,if(platform==MusicPlatform.QISHUI) "为你推荐" else "今日推荐","我的收藏"),tab) { tab=it; playlist() }
+        if (platform == MusicPlatform.BILIBILI) chips(listOf("当前队列"), 0) {}
+        else chips(listOf(first,if(platform==MusicPlatform.QISHUI) "为你推荐" else "今日推荐","我的收藏"),tab) { tab=it; playlist() }
         val play=label("▶   播放全部",16).apply { isEnabled=false; alpha=.45f }
         panel.addView(play,-1,dp(44))
         val message=label("正在加载…",14,Color.GRAY); panel.addView(message)
@@ -134,11 +134,12 @@ class WidgetPlatformActivity : ComponentActivity() {
         MusicPlatform.KUGOU -> when(t) {
             0->app.playbackQueue.state.value.songs; 1->app.kugou.daily().songs; else->app.kugou.likedSongs()
         }
+        MusicPlatform.BILIBILI -> app.playbackQueue.state.value.songs
         MusicPlatform.QISHUI -> when(t) {
             0->{
                 val a=app.qishui.state.value
-                val local=app.qishuiRecent.loadSongs(a.userId, limit = 200)
-                val remote=if(!a.loggedIn) emptyList() else try { app.qishui.recent(limit=100).songs }
+                val local=app.qishuiRecent.loadSongs(a.effectiveUserId, limit = 200)
+                val remote=if(!a.hasAccountSession) emptyList() else try { app.qishui.recent(limit=100).songs }
                     catch(e: CancellationException) { throw e } catch(e: Exception) { if(local.isEmpty()) throw e else emptyList() }
                 mergeQishuiRecent(local,remote)
             }

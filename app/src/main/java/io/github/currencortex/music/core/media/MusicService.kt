@@ -263,6 +263,8 @@ class MusicService : MediaSessionService() {
         if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) container.qqMusic.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) container.kugou.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.session()
+        else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
+            RequestSession("https://api.bilibili.com/", null, container.biliSession.revision.value)
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.session()
         else if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY) container.emby.session()
         else container.musicSession()
@@ -295,6 +297,7 @@ class MusicService : MediaSessionService() {
     }
     private fun recordRecentPlayback(song: Song) {
         when (song.musicSource) {
+            MusicSource.BILIBILI -> container.biliRecent.add(song, container.biliSession.profile?.mid?.toString().orEmpty())
             MusicSource.QQ_MUSIC -> container.qqRecent.add(song, container.qqMusic.state.value.uin)
             MusicSource.KUGOU -> container.kugouRecent.add(song,
                 container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty())
@@ -312,13 +315,14 @@ class MusicService : MediaSessionService() {
         listening.update(SystemClock.elapsedRealtime(), isPlaying)
         recentPlayback.onPlaybackUpdate(song, owner, isPlaying)
         if (isPlaying && !recorded && song != null && !song.video &&
-            (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.accepts(song)
+            (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) false
+            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) container.qishui.accepts(song)
             else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) container.navidrome.accepts(song)
             else container.accountRepository.token != null ||
                 container.nativeNetease != null && container.neteaseSessions.state.value.loggedIn && !container.neteaseSessions.state.value.stale)) {
             recorded = true
             if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
-                container.qishuiRecent.add(song, container.qishui.state.value.userId)
+                container.qishuiRecent.add(song, container.qishui.state.value.effectiveUserId)
             container.listeningReports.report(song, trackedSession)
         }
         if (!isPlaying) flushListening()
@@ -588,6 +592,15 @@ class MusicService : MediaSessionService() {
                 }
             }
         }
+        scope.launch {
+            container.ready.await()
+            container.biliSession.profileRevision.map { container.biliSession.audioIdentity }.distinctUntilChanged().drop(1).collect {
+                if (container.playbackQueue.state.value.current?.musicSource ==
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+                    container.playerController.qualityChanged()
+                }
+            }
+        }
         scope.launch(Dispatchers.Default) {
             queueCheckpoints.writeTo(
                 save = { snapshot ->
@@ -652,6 +665,7 @@ class MusicService : MediaSessionService() {
             }.combine(container.playbackNetworkStatus) { data, _ -> data }
             .combine(container.audioSettings.state) { data, _ -> data }
             .combine(container.neteaseSessions.state) { data, _ -> data }
+            .combine(container.biliSession.profileRevision.map { container.biliSession.audioIdentity }.distinctUntilChanged()) { data, _ -> data }
             .combine(container.navidrome.state) { data, _ -> data }
             .combine(container.emby.state) { data, _ -> data }
             .combine(dolbyAvailable) { data, _ -> data }
@@ -788,9 +802,52 @@ class MusicService : MediaSessionService() {
         val slot = PlayerSlot(meter, secondaryEqualizer, formats, hapticTimeline, loudness = loudnessRef)
         playerSlots[source] = slot
         deckVolume(source, 1f)
+        source.addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+            private fun primary() = ::transitions.isInitialized && source === player
+            override fun onAudioDecoderInitialized(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderName: String,
+                initializedTimestampMs: Long,
+                initializationDurationMs: Long,
+            ) {
+                formats.decoder(decoderName, isHardwareAudioDecoder(decoderName))
+                if (primary()) formats.publish(container.audioDiagnostics)
+            }
+            override fun onAudioInputFormatChanged(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                format: Format,
+                decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+            ) {
+                val mime = format.sampleMimeType?.takeIf(String::isNotBlank)
+                    ?: format.containerMimeType?.takeIf(String::isNotBlank)
+                val bitrate = format.bitrate.takeIf { it > 0 }?.toLong()
+                    ?: format.averageBitrate.takeIf { it > 0 }?.toLong()
+                    ?: format.peakBitrate.takeIf { it > 0 }?.toLong()
+                formats.input(
+                    mimeType = mime,
+                    bitrate = bitrate,
+                    source = AudioPcmFormat(
+                        sampleRate = format.sampleRate.takeIf { it > 0 },
+                        encoding = format.pcmEncoding.takeIf { it > 0 },
+                        channels = format.channelCount.takeIf { it > 0 },
+                    ),
+                )
+                decoderReuseEvaluation?.decoderName?.takeIf(String::isNotBlank)?.let { reused ->
+                    formats.decoder(reused, isHardwareAudioDecoder(reused))
+                }
+                if (primary()) formats.publish(container.audioDiagnostics)
+            }
+            override fun onAudioDisabled(
+                eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                decoderCounters: androidx.media3.exoplayer.DecoderCounters,
+            ) {
+                formats.decoder(null, null)
+            }
+        })
         source.addListener(object : Player.Listener {
             private fun primary() = ::transitions.isInitialized && source === player
             override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) formats.clearTrack()
                 slot.startedPlayback = false
                 slot.startPositionMs = source.currentPosition.coerceAtLeast(0)
                 scheduleLoudnessEnrichment(mediaItem, slot)

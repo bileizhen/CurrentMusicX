@@ -1,7 +1,9 @@
 package io.github.currencortex.music.core.download
 
+import io.github.currencortex.music.data.settings.MusicSettings
 import io.github.currencortex.music.data.song.AudioSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -46,5 +48,16 @@ class SongDownloadEngineTest {
         assertEquals("", mp3UnknownQuality.inferredLevel())
         assertEquals("local", mp3UnknownQuality.toAudioSource().level)
         assertEquals("已下载", mp3UnknownQuality.toAudioSource().qualityLabel)
+    }
+
+    @Test
+    fun `companion lyrics and cover files default to off`() {
+        val options = SongDownloadOptions()
+        assertFalse(options.lyricsFile)
+        assertFalse(options.coverFile)
+
+        val settings = MusicSettings()
+        assertFalse(settings.downloadLyricsFile)
+        assertFalse(settings.downloadCoverFile)
     }
 }

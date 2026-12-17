@@ -95,15 +95,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val qq = platform == MusicPlatform.QQ_MUSIC
     val kugou = platform == MusicPlatform.KUGOU
     val qishui = platform == MusicPlatform.QISHUI
+    val bilibili = platform == MusicPlatform.BILIBILI
     val colors = COUITheme.colorScheme
     ProfileCardGroup("我的音乐") {
         CardListGroup {
-            if (showLikes) item {
+            if (showLikes && !bilibili) item {
                 ProfileDestination("我喜欢", "收藏的歌曲", COUIIcons.Favorites, "open_likes", iconColor = colors.red) {
                     navigate(when { qishui -> "qishui/likes"; kugou -> "kugou/likes"; qq -> "qq/likes"; else -> "lib/likes" })
                 }
             }
-            item {
+            if (!bilibili) item {
                 ProfileDestination("歌单", if (qishui) "自有与收藏的汽水歌单" else "创建与收藏的歌单",
                     COUIIcons.Playlist, "open_playlists", iconColor = colors.blue) {
                     navigate(when { qishui -> "qishui/playlists"; kugou -> "kugou/playlists"; qq -> "qq/playlists"; else -> "lib/playlists" })

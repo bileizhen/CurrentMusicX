@@ -81,10 +81,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val queue by vm.queue.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
     val isQq = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC
+    val isKugou = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU
+    val isQishui = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
+    val isBilibili = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI
     val playbackNetworkStatus by vm.container.playbackNetworkStatus.collectAsStateWithLifecycle()
     val requestedQuality = settings.qualityFor(queue.current?.musicSource, playbackNetworkStatus.kind)
     val displayedQuality = if (state.song?.privateLibrary == true) state.song?.originalQualityLabel.orEmpty()
-        else state.audioInfo?.label ?: requestedQuality.qualityLabel(isQq)
+        else state.audioInfo?.label?.takeIf(String::isNotBlank)
+            ?: requestedQuality.qualityLabel(isQq, isKugou, isQishui, isBilibili)
     val playbackSource = state.audioInfo?.takeIf { state.song == queue.current && !state.resolving && queue.current?.video == false }?.let { info ->
         val platform = musicSourceLabelRes(state.song?.musicSource)?.let { stringResource(it) }
         val provider = if (info.fromDownload) "已下载" else info.lxSourceId?.let { id ->
@@ -219,15 +223,19 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var controlsRevealed by rememberSaveable { mutableStateOf(false) }
     var controlsHidden by rememberSaveable { mutableStateOf(false) }
     var controlsAutoHidden by rememberSaveable { mutableStateOf(false) }
+    var revealHintHidden by rememberSaveable { mutableStateOf(false) }
     var controlsInteraction by remember { mutableIntStateOf(0) }
+    var controlsReleaseCount by remember { mutableIntStateOf(0) }
     var controlsTouching by remember { mutableStateOf(false) }
     LaunchedEffect(appearance.playerCoverHideControls, settings.lyricsDisplay.hideControls) {
         controlsRevealed = false
+        revealHintHidden = false
         if (!appearance.playerCoverHideControls && !settings.lyricsDisplay.hideControls) controlsAutoHidden = false
         if (!settings.lyricsDisplay.hideControls) controlsHidden = false
     }
     LaunchedEffect(pager.settledPage) {
         controlsRevealed = false
+        revealHintHidden = false
         val pageAutoHide = if (pager.settledPage == PlayerContent.COVER.ordinal) {
             appearance.playerCoverHideControls
         } else {
@@ -382,12 +390,22 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
         val coverAutoHide = appearance.playerCoverHideControls
         val lyricsAutoHide = settings.lyricsDisplay.hideControls
+        val coverControlsHidden = coverAutoHide && controlsAutoHidden && !controlsRevealed
+        val lyricsControlsHidden = (controlsHidden || (lyricsAutoHide && controlsAutoHidden)) && !controlsRevealed
+        val controlsTargetHidden = if (pager.settledPage == PlayerContent.COVER.ordinal) {
+            coverControlsHidden
+        } else {
+            lyricsControlsHidden
+        }
         val coverHideAmount = animateFloatAsState(
-            if (coverAutoHide && controlsAutoHidden && !controlsRevealed) 1f else 0f,
+            if (coverControlsHidden) 1f else 0f,
             tween(260, easing = LinearOutSlowInEasing), label = "coverControls")
         val lyricsHideAmount = animateFloatAsState(
-            if ((controlsHidden || (lyricsAutoHide && controlsAutoHidden)) && !controlsRevealed) 1f else 0f,
+            if (lyricsControlsHidden) 1f else 0f,
             tween(260, easing = LinearOutSlowInEasing), label = "lyricsControls")
+        val revealHintAlpha = animateFloatAsState(
+            if (controlsTargetHidden && !revealHintHidden) 1f else 0f,
+            tween(260, easing = LinearOutSlowInEasing), label = "revealControlsHint")
         // The neighbour page used to mount its complete Apple rail on the first drag frame.
         // Prepare it after the opening flight and other player transitions have settled,
         // while preserving the cheaper classic-page deferral and the immediate-swipe fallback.
@@ -400,6 +418,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     (lyricsHideAmount.value <= .0001f || lyricsHideAmount.value >= .9999f)
             }
         }
+        LaunchedEffect(controlsTargetHidden) {
+            if (!controlsTargetHidden) revealHintHidden = false
+        }
+        LaunchedEffect(controlsReleaseCount) {
+            if (controlsReleaseCount > 0 && controlsTargetHidden && revealHintHidden) {
+                revealHintHidden = false
+            }
+        }
         LaunchedEffect(coverAutoHide, lyricsAutoHide, pager.settledPage, pager.isScrollInProgress, expanded,
             idleForLyrics, controlsRevealed, controlsHidden, controlsAutoHidden, controlsInteraction, controlsTouching,
             overlay, widePlayer) {
@@ -409,6 +435,13 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             delay(3_000)
             controlsAutoHidden = true
             controlsRevealed = false
+        }
+        LaunchedEffect(controlsTargetHidden, revealHintHidden, pager.isScrollInProgress, expanded,
+            idleForLyrics, controlsInteraction, controlsTouching, overlay, widePlayer) {
+            if (!controlsTargetHidden || revealHintHidden || pager.isScrollInProgress || !expanded ||
+                !idleForLyrics || controlsTouching || overlay != PlayerOverlay.NONE || widePlayer) return@LaunchedEffect
+            delay(3_000)
+            revealHintHidden = true
         }
         val appleLyrics = settings.lyricsDisplay.style == LyricsStyle.APPLE_MUSIC
         var lyricsPrepared by remember { mutableStateOf(false) }
@@ -434,7 +467,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 overlay = PlayerOverlay.COMMENTS
             }, openQueue,
                 { overlay = PlayerOverlay.SLEEP }, onLike, onEffects = onEqualizer,
-                onOptions = if (widePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }))
+                onOptions = if (widePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }),
+                onBiliLogin = { onAiNavigate("bili/account") })
         }
         val header: @Composable () -> Unit = {
             val headerAlpha = headerVisibility().coerceIn(0f, 1f)
@@ -448,7 +482,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                     if (roaming.active) Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
                         state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
-                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
                         "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
                         Modifier.testTag("open_roaming_modes")
                             .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
@@ -471,24 +505,35 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             openingDirection = { if (kotlin.math.abs(pager.currentPageOffsetFraction) > .001f) 0f
                 else if (pager.currentPage == 0) 1f else -1f },
             pagerScrolling = { pager.isScrollInProgress },
-            excludedArea = { controlsCoordinates }, side = {
+            excludedArea = { controlsCoordinates },
+            side = {
                 COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkColors = colors) }) {
                     if (sidePage.direction > 0f) PlayerListeningPage(vm.container, onPlay = sidePage::close,
                         onBinding = { sidePage.close(); onAiNavigate(when {
                             vm.container.activePersonalRoamingIsKugou -> "kugou/account"
                             vm.container.activePersonalRoamingIsQq -> "qq/account"
+                            vm.container.activePersonalRoaming === vm.container.biliPersonalRoaming -> "bili/account"
                             vm.container.activePersonalRoamingIsQishui -> "qishui/account"
                             else -> "user/binding"
                         }) },
                         onListening = { sidePage.close(); onAiNavigate("user/listening") },
                         onDialogActive = { sideDialog = it })
-                    else PlayerSidePageContent(queue.current, songNavigation, vm.container,
+                    else PlayerDetailsPage(
+                        vm = vm,
+                        song = queue.current,
+                        displayedQuality = displayedQuality,
+                        navigation = songNavigation,
                         aiEnabled = io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(queue.current) != null,
                         onAi = {
                             vm.openAi()
                             vm.ai.draft("请解读这首歌的创作背景和歌词含义。")
                             overlay = PlayerOverlay.AI
-                        })
+                        },
+                        onOpenQuality = { overlay = PlayerOverlay.QUALITY },
+                        onOpenLyricsManagement = queue.current?.takeUnless { it.video }?.let {
+                            { overlay = PlayerOverlay.LYRICS_MANAGEMENT }
+                        },
+                    )
                 }
             }) {
         PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
@@ -599,8 +644,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     }
                     PlayerIconButton(PlayerIcon.MORE, "播放与歌词设置", { overlay = PlayerOverlay.OPTIONS },
                         Modifier.align(Alignment.TopEnd).testTag("lyrics_options"))
-                } else Column(Modifier.fillMaxSize().pointerInput(coverAutoHide || lyricsAutoHide) {
-                    if (coverAutoHide || lyricsAutoHide) {
+                } else Column(Modifier.fillMaxSize().pointerInput(coverAutoHide || lyricsAutoHide || controlsHidden) {
+                    if (coverAutoHide || lyricsAutoHide || controlsHidden) {
                         try {
                             awaitPointerEventScope {
                                 while (true) {
@@ -611,6 +656,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                     }
                                     if (event.changes.any { !it.pressed && it.previousPressed }) {
                                         controlsInteraction++
+                                        controlsReleaseCount++
                                         controlsTouching = false
                                     }
                                 }
@@ -680,11 +726,26 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             }
             if (!widePlayer) {
                 PlayerControlsRegion({ 1f - controlsVisibility() }) {
-                    Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                    val hintAlpha = revealHintAlpha.value.coerceIn(0f, 1f)
+                    val hintEnabled = hintAlpha > .5f
+                    Box(Modifier.fillMaxWidth().height(48.dp)
+                        .then(if (!hintEnabled) Modifier.pointerInput(coverAutoHide) {
+                            detectTapGestures(onTap = {
+                                if (pager.settledPage == PlayerContent.COVER.ordinal && coverAutoHide) {
+                                    controlsAutoHidden = false; controlsRevealed = true; revealHintHidden = false
+                                } else {
+                                    revealHintHidden = false
+                                }
+                            })
+                        } else Modifier),
+                        contentAlignment = Alignment.Center) {
                         Text("显示控制面板", color = Color.White.copy(alpha = .65f), fontSize = 12.sp,
-                            modifier = Modifier.testTag("lyrics_reveal_controls").clickable(role = Role.Button) {
-                                controlsHidden = false; controlsAutoHidden = false; controlsRevealed = true
-                            }
+                            modifier = Modifier.testTag("lyrics_reveal_controls")
+                                .then(if (hintEnabled) Modifier else Modifier.clearAndSetSemantics {})
+                                .graphicsLayer { alpha = hintAlpha }
+                                .clickable(enabled = hintEnabled, role = Role.Button) {
+                                    controlsHidden = false; controlsAutoHidden = false; controlsRevealed = true; revealHintHidden = false
+                                }
                                 .padding(horizontal = 24.dp, vertical = 14.dp))
                     }
                 }
@@ -743,14 +804,16 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐评论"
                     io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗评论"
                     io.github.currencortex.music.data.song.MusicSource.QISHUI -> "汽水音乐评论"
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI -> "哔哩哔哩评论"
                     else -> "网易云评论"
                 },
                 fallbackUser = when (queue.current?.musicSource) {
                     io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> "QQ 音乐用户"
                     io.github.currencortex.music.data.song.MusicSource.KUGOU -> "酷狗用户"
                     io.github.currencortex.music.data.song.MusicSource.QISHUI -> "汽水音乐用户"
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI -> "哔哩哔哩用户"
                     else -> "网易云用户"
-                }, readOnly = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+                }, readOnly = isQishui, showRecommended = !isBilibili)
             PlayerOverlay.QUEUE -> Unit
             PlayerOverlay.ROAMING -> {
                 val container = vm.container
@@ -758,6 +821,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     "lib" -> container.personalRoaming
                     "qq" -> container.qqMusicPersonalRoaming
                     "kugou" -> container.kugouPersonalRoaming
+                    "bili" -> container.biliPersonalRoaming
                     "qishui" -> container.qishuiPersonalRoaming
                     else -> container.activePersonalRoaming
                 }
@@ -765,6 +829,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     onAiNavigate(when (station) {
                         container.kugouPersonalRoaming -> "kugou/account"
                         container.qqMusicPersonalRoaming -> "qq/account"
+                        container.biliPersonalRoaming -> "bili/account"
                         container.qishuiPersonalRoaming -> "qishui/account"
                         else -> "user/binding"
                     })
@@ -781,12 +846,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 onNetwork = onNetwork, song = queue.current, insights = vm.container.musicRepository.insights,
                 audioInfo = state.audioInfo, sourceSummary = playbackSource, onRefresh = if (state.mode == PlayerMode.LOCAL && !state.resolving &&
                     state.song?.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.NETEASE,
-                        io.github.currencortex.music.data.song.MusicSource.QISHUI))
+                        io.github.currencortex.music.data.song.MusicSource.QISHUI,
+                        io.github.currencortex.music.data.song.MusicSource.BILIBILI))
                     ({ vm.container.playerController.refreshSource() }) else null, container = vm.container,
                 onEffects = if (onEqualizer != null) ({ dismiss(); onEqualizer() }) else null,
-                onAccount = if (queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) ({
-                    dismiss(); onAiNavigate("qishui/account")
-                }) else null)
+                onAccount = when (queue.current?.musicSource) {
+                    io.github.currencortex.music.data.song.MusicSource.QISHUI -> ({ dismiss(); onAiNavigate("qishui/account") })
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI -> ({ dismiss(); onAiNavigate("bili/account") })
+                    else -> null
+                })
             PlayerOverlay.ACTIONS -> if (queue.current != null) MusicChoiceDialog("歌曲操作", dismiss) { actions?.invoke(queue.current!!) }
             PlayerOverlay.OPTIONS -> MusicChoiceDialog("播放与歌词", dismiss) {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
@@ -825,7 +893,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 MusicDestinationRow(if (queue.current?.musicSource in setOf(
                         io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
                         io.github.currencortex.music.data.song.MusicSource.KUGOU,
-                        io.github.currencortex.music.data.song.MusicSource.QISHUI)) "猜你喜欢" else "私人漫游",
+                        io.github.currencortex.music.data.song.MusicSource.QISHUI) || isBilibili) "猜你喜欢" else "私人漫游",
                     summary = if (roaming.active) roaming.choice.title else "推荐歌曲",
                     modifier = Modifier.testTag("open_player_roaming"), onClick = { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING })
                 if (onEqualizer != null) MusicDestinationRow("音效", onClick = { dismiss(); onEqualizer() },
@@ -838,9 +906,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 MusicDestinationRow("歌词显示", summary = "${settings.lyricsDisplay.style.label} · ${settings.lyricsFont.label} · 字号 ${settings.lyricsFontSize.toInt()}",
                     modifier = Modifier.testTag("open_lyrics_display"), onClick = { overlay = PlayerOverlay.LYRICS })
                 if (queue.current != null && queue.current?.video != true)
-                    MusicDestinationRow("歌词管理", summary = "来源 · 在线匹配 · 单曲偏移 · 导入导出",
+                    MusicDestinationRow(if (isBilibili) "字幕管理" else "歌词管理",
+                        summary = if (isBilibili) "AI 字幕语言 · 单曲偏移 · 导入导出" else "来源 · 在线匹配 · 单曲偏移 · 导入导出",
                         modifier = Modifier.testTag("open_lyrics_management"), onClick = { overlay = PlayerOverlay.LYRICS_MANAGEMENT })
-                if (onRoom != null && state.song?.privateLibrary != true &&
+                if (onRoom != null && !isBilibili && state.song?.privateLibrary != true &&
                     state.song?.musicSource !in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
                         io.github.currencortex.music.data.song.MusicSource.KUGOU,
                         io.github.currencortex.music.data.song.MusicSource.QISHUI)) MusicDestinationRow(if (state.mode == PlayerMode.ROOM) "房间控制" else "一起听", onClick = { dismiss(); onRoom() })

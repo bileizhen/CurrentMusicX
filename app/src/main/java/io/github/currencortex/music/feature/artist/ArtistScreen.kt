@@ -31,9 +31,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val state by vm.state.collectAsPageState()
     val playback by vm.container.playerController.state.collectAsPageState()
     val room = LocalRoomSongRequest.current
-    var tab by rememberSaveable(vm.id, vm.kugou, vm.qishuiId) { mutableStateOf("home") }
-    var encyclopedia by rememberSaveable(vm.id, vm.kugou, vm.qishuiId) { mutableStateOf(false) }
-    var filter by rememberSaveable(vm.id, vm.kugou, vm.qishuiId) { mutableStateOf("all") }
+    var tab by rememberSaveable(vm.id, vm.kugou, vm.qishuiId, vm.biliId) { mutableStateOf("home") }
+    var encyclopedia by rememberSaveable(vm.id, vm.kugou, vm.qishuiId, vm.biliId) { mutableStateOf(false) }
+    var filter by rememberSaveable(vm.id, vm.kugou, vm.qishuiId, vm.biliId) { mutableStateOf("all") }
     val homeScroll = rememberLazyListState()
     val songsScroll = rememberLazyListState()
     val albumsScroll = rememberLazyListState()
@@ -43,7 +43,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val hotSongs = state.overview?.songs?.takeIf { it.isNotEmpty() } ?: state.songs.take(50)
     val previewAlbums = state.overview?.albums?.takeIf { it.isNotEmpty() } ?: state.albums.take(6)
     val playingSongs = if (tab == "home") hotSongs else state.songs
-    LaunchedEffect(state.songs, hotSongs, vm.kugou, vm.qishui) {
+    LaunchedEffect(state.songs, hotSongs, vm.kugou, vm.songsOnly) {
         val all = (state.songs + hotSongs).distinctBy { song ->
             when {
                 vm.qishui -> song.externalIds.qishuiId?.ifBlank { song.id.toString() } ?: song.id.toString()
@@ -51,47 +51,47 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 else -> song.id.toString()
             }
         }
-        if (vm.kugou || vm.qishui) library.refreshSearchLikes(all) else library.refreshStatuses(all)
+        if (vm.kugou || vm.songsOnly) library.refreshSearchLikes(all) else library.refreshStatuses(all)
     }
     LaunchedEffect(filter, state.albumOrder) { albumsScroll.scrollToItem(0) }
     BackHandler(encyclopedia) { encyclopedia = false }
-    if (!vm.qishui) {
+    if (!vm.songsOnly) {
         PreloadMusicCovers(if (tab == "albums") albums.take(10).map { it.cover } else state.songs.take(12).map { it.cover })
     }
     if (encyclopedia) {
         ArtistEncyclopedia(state, { encyclopedia = false }, { vm.loadBiography() }, vm::loadProfile)
         return
     }
-    val defaultTitle = if (vm.qishui) "汽水音乐人" else "艺人主页"
-    val showArtistTitle = !vm.qishui || tab != "home" || scroll.firstVisibleItemIndex > 0
+    val defaultTitle = if (vm.biliId != null) "UP 主" else if (vm.qishui) "汽水音乐人" else "艺人主页"
+    val showArtistTitle = !vm.songsOnly || tab != "home" || scroll.firstVisibleItemIndex > 0
     val pageTitle = state.displayArtist?.name?.takeIf { showArtistTitle && it.isNotBlank() } ?: defaultTitle
     MusicSubpage(pageTitle, "artist_page", onBack, backTag = "artist_back") { topInset ->
         MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize().padding(top = topInset)) {
             SpringLazyColumn(Modifier.fillMaxSize().testTag("artist_home"), state = scroll,
                 contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
-                verticalArrangement = Arrangement.spacedBy(if (vm.qishui) 6.dp else 16.dp)) {
+                verticalArrangement = Arrangement.spacedBy(if (vm.songsOnly) 6.dp else 16.dp)) {
                 if (tab == "home") item("hero") {
-                    if (vm.qishui) QishuiArtistHeader(state)
+                    if (vm.songsOnly) MusicArtistHeader(state, defaultTitle)
                     else ArtistHero(state.displayArtist, state.fans) { encyclopedia = true }
                 }
                 stickyHeader("tabs") {
                     MusicCategoryTabs(
-                        if (vm.qishui) listOf("home" to "主页", "songs" to "歌曲")
+                        if (vm.songsOnly) listOf("home" to "主页", "songs" to "歌曲")
                         else listOf("home" to "音乐", "songs" to "歌曲", "albums" to "专辑", "mvs" to "MV"),
                         tab, { tab = it }, "artist_tab", Modifier.background(COUITheme.colorScheme.background))
                 }
                 state.error?.let { error -> item("main_error") {
-                    ArtistSectionError(error, if (vm.qishui) "重试歌曲" else "重试艺人主页", vm::reload, state.loading)
+                    ArtistSectionError(error, if (vm.songsOnly) "重试歌曲" else "重试艺人主页", vm::reload, state.loading)
                 } }
-                if (vm.qishui && tab == "home" && state.error == null) state.profileError?.let { error ->
+                if (vm.songsOnly && tab == "home" && state.error == null) state.profileError?.let { error ->
                     item("profile_error") { ArtistSectionError(error, "重新加载", vm::reload, state.profileLoading) }
                 }
-                if (state.loading && (if (vm.qishui) playingSongs.isEmpty() else state.artist == null)) {
+                if (state.loading && (if (vm.songsOnly) playingSongs.isEmpty() else state.artist == null)) {
                     item("loading") { LoadingSongList(4) }
                 }
                 if (tab == "home" || tab == "songs") {
                     if (playingSongs.isNotEmpty()) item("play") {
-                        ArtistPlayHeader(if (tab == "home") "播放热门歌曲" else "播放已加载歌曲", playingSongs.size,
+                        ArtistPlayHeader(if (vm.biliId != null) "播放已加载歌曲" else if (tab == "home") "播放热门歌曲" else "播放已加载歌曲", playingSongs.size,
                             room == null && playback.mode == PlayerMode.LOCAL) {
                             vm.container.playerController.setMode(PlaybackMode.LIST); play(playingSongs, 0)
                         }
@@ -117,11 +117,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         }
                     } else {
                         if (state.songs.isNotEmpty()) item("all_songs") {
-                            val label = if (vm.qishui) "查看全部歌曲 ›"
+                            val label = if (vm.songsOnly) "查看全部歌曲 ›"
                                 else "全部 ${maxOf(state.displayArtist?.songTotal ?: 0, state.songs.size)} 首歌曲 ›"
                             MusicTextAction(label, { tab = "songs" }, Modifier.fillMaxWidth().testTag("artist_all_songs"))
                         }
-                        if (!vm.qishui) item("albums_preview") {
+                        if (!vm.songsOnly) item("albums_preview") {
                             ArtistSectionTitle("专辑", "查看全部") { tab = "albums" }
                             if (state.albumsLoading && previewAlbums.isEmpty()) LoadingTextList(2)
                             else if (previewAlbums.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -129,7 +129,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             } else if (state.albumsError == null) ArtistEmpty("暂无专辑")
                             state.albumsError?.let { ArtistSectionError(it, "重试专辑", vm::moreAlbums, state.albumsLoading) }
                         }
-                        if (!vm.qishui) item("mvs_preview") {
+                        if (!vm.songsOnly) item("mvs_preview") {
                             ArtistSectionTitle("MV", "查看全部") { tab = "mvs" }
                             if (state.mvsLoading && state.mvs.isEmpty()) LoadingTextList(2)
                             else if (state.mvs.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -137,13 +137,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             } else if (state.mvsError == null) ArtistEmpty("暂无 MV")
                             state.mvsError?.let { ArtistSectionError(it, "重试 MV", vm::moreMvs, state.mvsLoading) }
                         }
-                        if (!vm.qishui) item("encyclopedia") { ArtistBiographyPreview(state) { encyclopedia = true } }
-                        if (vm.qishui && !state.displayArtist?.description.isNullOrBlank()) item("artist_intro") {
+                        if (!vm.songsOnly) item("encyclopedia") { ArtistBiographyPreview(state) { encyclopedia = true } }
+                        if (vm.songsOnly && !state.displayArtist?.description.isNullOrBlank()) item("artist_intro") {
                             ArtistSectionTitle("简介")
                             Text(state.displayArtist?.description.orEmpty(), fontSize = 14.sp, lineHeight = 24.sp,
                                 color = COUITheme.colorScheme.labelSecondaryVariant)
                         }
-                        if (!vm.qishui) item("similar") {
+                        if (!vm.songsOnly) item("similar") {
                             ArtistSectionTitle("相似艺人")
                             if (state.similarLoading && state.similar.isEmpty()) LoadingTextList(2)
                             else if (state.similar.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {

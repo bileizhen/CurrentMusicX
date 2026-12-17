@@ -11,8 +11,8 @@ data class RoamingSettings(
     val remembered: Boolean = false,
     val directPlay: Boolean = true,
 )
-class RoamingPreferences(private val store: DataStore<Preferences>) {
-    private fun key(uid: Long, field: String) = "roaming.$uid.$field"
+class RoamingPreferences(private val store: DataStore<Preferences>, private val namespace: String = "roaming") {
+    private fun key(uid: Long, field: String) = "$namespace.$uid.$field"
     suspend fun load(uid: Long): RoamingSettings {
         val p = store.data.first()
         val savedChoice = p[stringPreferencesKey(key(uid, "choice"))]

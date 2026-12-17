@@ -73,7 +73,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     .testTag("lyrics_match_header_back"), contentAlignment = Alignment.Center) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(20.dp), tint = colors.labelPrimary)
                 }
-                Text(if (matching) "匹配歌词" else "歌词管理", Modifier.weight(1f), fontSize = 20.sp,
+                Text(if (matching) "匹配歌词" else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
+                    "字幕管理" else "歌词管理", Modifier.weight(1f), fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold)
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = close)
                     .semantics { contentDescription = "关闭歌词管理"; role = Role.Button }
@@ -103,7 +104,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     canExport: Boolean, onOffsetInput: (String) -> Unit, onOffsetStep: (Long) -> Unit,
     onOffsetApply: () -> Unit, onOffsetReset: () -> Unit, onDefault: () -> Unit, onMatched: () -> Unit,
     onImported: () -> Unit, onReset: () -> Unit, onMatch: () -> Unit, onImport: () -> Unit,
-    onExportFia: () -> Unit, onExportLrc: () -> Unit, onClose: () -> Unit, alignmentLabel: String? = null) {
+    onExportFia: () -> Unit, onExportLrc: () -> Unit, onClose: () -> Unit, alignmentLabel: String? = null,
+    biliLanguages: Map<String, String>? = null, onRefreshLanguages: () -> Unit = {}, onBiliLanguage: ((String) -> Unit)? = null) {
     val colors = COUITheme.colorScheme
     val hint = colors.labelSecondaryVariant
     var fileHelp by remember { mutableStateOf(false) }
@@ -114,17 +116,41 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             .padding(horizontal = 16.dp, vertical = 16.dp).testTag("lyrics_management"),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("歌词来源", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (onBiliLanguage != null) "字幕语言" else "歌词来源", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text(if (loading) "读取中…" else "当前 · $currentSource", Modifier.weight(1f).padding(start = 12.dp).testTag("lyrics_source_current"),
                     fontSize = 12.sp, color = hint, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
             }
             recoveryMessage?.let { Text(it, Modifier.testTag("lyrics_storage_recovery"), fontSize = 12.sp, color = colors.error) }
             loadError?.let { Text(it, Modifier.testTag("lyrics_management_load_error"), fontSize = 12.sp, color = colors.error) }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.labelPrimary.copy(alpha = .035f))) {
-                LyricsSourceChoice(if (automatic) "自动择优" else "默认来源 · $defaultSource",
+                if (onBiliLanguage != null) {
+                    val selected = options.biliSubtitle.orEmpty()
+                    val active = options.activeOrigin == null
+                    LyricsSourceChoice("自动", "仅使用本视频的字幕", active && selected.isEmpty(), !blocked,
+                        { onBiliLanguage("") }, Modifier.testTag("bili_subtitle_auto"))
+                    if (biliLanguages == null) {
+                        Text("正在读取字幕语言…", Modifier.padding(14.dp), fontSize = 12.sp, color = hint)
+                    } else {
+                        if (biliLanguages.isEmpty() && loadError == null) {
+                            Text("暂无字幕", Modifier.padding(14.dp), fontSize = 12.sp, color = hint)
+                        }
+                        if (active && selected.isNotEmpty() && selected !in biliLanguages) {
+                            LyricsSourceChoice(selected, "本视频暂无此字幕", true, false, {})
+                        }
+                        biliLanguages.forEach { (code, label) ->
+                            LyricsSourceChoice(label, if (code.startsWith("ai-")) "AI 字幕" else "视频字幕",
+                                active && selected == code, !blocked, { onBiliLanguage(code) },
+                                Modifier.testTag("bili_subtitle_$code"))
+                        }
+                        Text("刷新字幕语言", Modifier.fillMaxWidth()
+                            .clickable(enabled = !blocked && !loading, role = Role.Button, onClick = onRefreshLanguages)
+                            .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("bili_subtitle_refresh"), fontSize = 13.sp, color = colors.primary)
+                    }
+                } else LyricsSourceChoice(if (automatic) "自动择优" else "默认来源 · $defaultSource",
                     if (automatic) "按来源顺序 · 逐字优先 · 逐行兜底" else "使用默认歌词服务", options.matchedOrigin == null && !options.useImported,
                     !blocked, onDefault, Modifier.testTag("lyrics_source_default"))
-                options.matchedOrigin?.let { LyricsSourceChoice("匹配歌词", it.label, !options.useImported, !blocked,
+                if (onBiliLanguage == null) options.matchedOrigin?.let { LyricsSourceChoice("匹配歌词", it.label, !options.useImported, !blocked,
                     onMatched, Modifier.testTag("lyrics_source_matched")) }
                 options.importedOrigin?.let { LyricsSourceChoice("导入文件", it.label, options.useImported, !blocked,
                     onImported, Modifier.testTag("lyrics_source_imported")) }
@@ -160,7 +186,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Text("$it · 手动偏移额外叠加", Modifier.testTag("lyrics_adaptive_alignment"), fontSize = 11.sp, color = hint)
             }
             LyricsManagementDivider()
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.primary.copy(alpha = .09f))
+            if (onBiliLanguage == null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.primary.copy(alpha = .09f))
                 .clickable(enabled = !blocked, role = Role.Button, onClick = onMatch).padding(14.dp)
                 .testTag("lyrics_match_open"), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

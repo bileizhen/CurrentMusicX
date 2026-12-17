@@ -5,6 +5,7 @@ package io.github.currencortex.music.ui.component.nativeui
 
 import android.os.Build
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -98,9 +99,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 /** Circular toolbar control. The opening press is carried into its popup without lifting a finger. */
 @Composable fun GlassIconButton(onClick: () -> Unit, description: String, modifier: Modifier = Modifier,
     backdrop: Backdrop? = LocalGlassBackdrop.current, size: Dp = 44.dp, enabled: Boolean = true, opensMenu: Boolean = false,
-    onBoundsChanged: ((Rect) -> Unit)? = null, surface: Boolean = true, content: @Composable () -> Unit) {
+    onBoundsChanged: ((Rect) -> Unit)? = null, surface: Boolean = true,
+    onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, content: @Composable () -> Unit) {
     // Settings pages use COUI's icon button, whose press feedback is already COUI's own.
-    if (LocalCouiSettingsPage.current && !opensMenu) {
+    if (LocalCouiSettingsPage.current && !opensMenu && onLongClick == null) {
         io.github.suqi8.coui.kmp.basic.IconButton(
             onClick = onClick,
             modifier = modifier.size(size).semantics { contentDescription = description },
@@ -152,11 +154,33 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             onBoundsChanged?.invoke(bounds)
         }
     }
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = {
+                if (trigger != null) trigger.layer = sourceLayer
+                onClick()
+            },
+            onLongClick = onLongClick,
+            onLongClickLabel = onLongClickLabel,
+        )
+    } else {
+        Modifier.clickable(
+            enabled = enabled,
+            role = Role.Button,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = {
+                if (trigger != null) trigger.layer = sourceLayer
+                onClick()
+            },
+        )
+    }
     ElasticPress(modifier.size(size).then(anchor).semantics { contentDescription = description }
-        .clickable(enabled=enabled,role=Role.Button,interactionSource=remember{MutableInteractionSource()},indication=null,onClick={
-            if (trigger != null) trigger.layer = sourceLayer
-            onClick()
-        }), enabled, press) {
+        .then(clickModifier), enabled, press) {
         val visibility = if (trigger == null) Modifier else Modifier.graphicsLayer {
             alpha = if (trigger.hidden && trigger.layer === sourceLayer) 0f else 1f
         }
@@ -212,12 +236,31 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** An action inside GlassButtonGroup: feedback and semantics without another glass outline. */
 @Composable fun GlassGroupIconButton(onClick: () -> Unit, description: String, modifier: Modifier = Modifier,
-    size: Dp = 44.dp, enabled: Boolean = true, content: @Composable () -> Unit) {
+    size: Dp = 44.dp, enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, content: @Composable () -> Unit) {
     val press = rememberElasticPressState()
     val ink = COUITheme.colorScheme.labelPrimary
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            enabled = enabled,
+            role = Role.Button,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = onLongClickLabel,
+        )
+    } else {
+        Modifier.clickable(
+            enabled = enabled,
+            role = Role.Button,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+        )
+    }
     ElasticPress(modifier.size(size).semantics { contentDescription = description }
-        .clickable(enabled = enabled, role = Role.Button, interactionSource = remember { MutableInteractionSource() },
-            indication = null, onClick = onClick), enabled, press) {
+        .then(clickModifier), enabled, press) {
         Box(Modifier.size(size).clip(CircleShape).drawBehind {
             drawCircle(ink.copy(alpha = .06f * press.amount.coerceIn(0f, 1f)))
         }, contentAlignment = Alignment.Center) { content() }

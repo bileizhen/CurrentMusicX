@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -148,6 +149,8 @@ private fun isPlaylistRoute(route: String) = route == "lib/local" ||
     route.startsWith("qq/chart/") || route.startsWith("qq/album/") ||
     route.startsWith("kugou/playlist/") || route.startsWith("kugou/user-playlist/") ||
     route.startsWith("kugou/rank/") || route.startsWith("kugou/album/") ||
+    route.startsWith("bili/folder/") || route.startsWith("bili/season/") ||
+    route in setOf("bili/daily", "bili/chart", "bili/new", "bili/recent", "bili/later") ||
     route.startsWith("qishui/playlist/") || route.startsWith("qishui/artist/") ||
     route.startsWith("qishui/scene/") || route.startsWith("qishui/search/artist/") ||
     route in setOf("lib/likes", "lib/daily", "lib/foryou", "lib/recent", "lib/cloud",
@@ -217,6 +220,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     val qqSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC
     val kugouSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.KUGOU
     val qishuiSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QISHUI
+    val bilibiliSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.BILIBILI
     val lyricsFont = io.github.currencortex.music.feature.lyrics.ui.rememberLyricsFont(lyricsFontSettings)
     AppRefreshRateRequest(settings.refreshRate)
     val settingsVm: SettingsViewModel = viewModel(factory = viewModelFactory { SettingsViewModel(container.settings, container.rootBackgrounds) })
@@ -498,17 +502,48 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
         var pendingPlay by remember { mutableStateOf<(() -> Unit)?>(null) }
         var pendingWebLinkId by remember { mutableStateOf<String?>(null) }
-        var explained by rememberSaveable { mutableStateOf(false) }
+        var notificationPromptLoaded by remember { mutableStateOf(false) }
+        var notificationPrompted by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(container) {
+            if (container.musicSettings.isNotificationPermissionPrompted()) notificationPrompted = true
+            notificationPromptLoaded = true
+        }
+        fun markNotificationPrompted() {
+            notificationPrompted = true
+            notificationPromptLoaded = true
+            scope.launch {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    container.musicSettings.markNotificationPermissionPrompted()
+                }
+            }
+        }
         val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
             val action = pendingPlay
             pendingPlay = null
             action?.invoke()
         }
         fun playWithPermission(action: () -> Unit) {
-            if (Build.VERSION.SDK_INT >= 33 && !explained &&
-                ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            val permissionGranted = Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!shouldPromptNotificationPermission(Build.VERSION.SDK_INT, notificationPrompted, permissionGranted)) {
+                action()
+                return
+            }
+            if (notificationPromptLoaded) {
                 pendingPlay = action
-            else action()
+            } else {
+                scope.launch {
+                    if (container.musicSettings.isNotificationPermissionPrompted()) notificationPrompted = true
+                    notificationPromptLoaded = true
+                    val grantedNow = Build.VERSION.SDK_INT < 33 ||
+                        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                    if (shouldPromptNotificationPermission(Build.VERSION.SDK_INT, notificationPrompted, grantedNow)) {
+                        pendingPlay = action
+                    } else {
+                        action()
+                    }
+                }
+            }
         }
         val webLinkResolver = remember { MusicWebLinkResolver() }
         var failedWebLinkId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -608,6 +643,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         fun requestSong(song: Song) {
             if (song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC,
                     io.github.currencortex.music.data.song.MusicSource.KUGOU,
+                    io.github.currencortex.music.data.song.MusicSource.BILIBILI,
                     io.github.currencortex.music.data.song.MusicSource.QISHUI)) {
                 libraryVm.message.value = "一起听房间当前支持网易云歌曲"; return
             }
@@ -777,7 +813,24 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             Box(Modifier.fillMaxSize().then(if (tab == HOME_TAB && navidromeAccount.configured && navidromeAccount.home)
                                 Modifier.statusBarsPadding() else Modifier)) {
                             when (tab) {
-                                HOME_TAB -> if (qishuiSelected)
+                                HOME_TAB -> if (bilibiliSelected)
+                                    io.github.currencortex.music.feature.bilibili.BilibiliHomeScreen(
+                                        container = container,
+                                        libraryVm = libraryVm,
+                                        play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
+                                        searchQuery = searchQuery,
+                                        hideSearch = searchPresented,
+                                        onSearch = { navigateTo(SEARCH) },
+                                        onSearchBounds = { searchBounds = it },
+                                        onSearchSubmit = {
+                                            navigateTo(SEARCH)
+                                            val query = searchVm.state.value.query
+                                            if (query.isNotBlank()) { searchVm.search(query); searchFocus = false }
+                                        },
+                                        onProfile = { selectTab(ME_TAB) },
+                                        navigate = ::navigateLibrary,
+                                    )
+                                else if (qishuiSelected)
                                     io.github.currencortex.music.feature.qishui.QishuiHomeScreen(
                                         container = container,
                                         libraryVm = libraryVm,
@@ -845,6 +898,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                         musicPage = {
                                             io.github.currencortex.music.feature.qishui.QishuiDiscoverMusicPage(container, ::navigateLibrary)
                                         })
+                                    else if (bilibiliSelected) DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary,
+                                        musicPage = { io.github.currencortex.music.feature.bilibili.BilibiliDiscoverMusicPage(container, ::navigateLibrary, { navigateTo(SEARCH) }) })
                                     else if (kugouSelected) DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary,
                                         musicPage = {
                                             io.github.currencortex.music.feature.kugou.KugouDiscoverMusicPage(container, ::navigateLibrary)
@@ -855,7 +910,10 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                         })
                                     else DiscoverScreen(discoverVm, discoverPager, ::navigateLibrary)
                                 }
-                                ME_TAB -> if (qishuiSelected)
+                                ME_TAB -> if (bilibiliSelected)
+                                    io.github.currencortex.music.feature.profile.BilibiliMeScreen(container, ::navigateLibrary,
+                                        { selectTab(SETTINGS_TAB) })
+                                else if (qishuiSelected)
                                     MeScreen(profileVm, authVm, ::navigateLibrary, { selectTab(SETTINGS_TAB) },
                                         play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
                                         platform = io.github.currencortex.music.data.settings.MusicPlatform.QISHUI)
@@ -893,7 +951,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     io.github.currencortex.music.feature.search.SearchSheetHost(searchOpen, searchSheet, predictiveBack,
                         backEnabled = backStack.last() == SEARCH.toString() && !playerPresented && songMenu == null && !miniQueueOpen && libraryDialogSong == null,
                         onBack = ::navigateBack) {
-                        CompositionLocalProvider(LocalMusicBottomInset provides if (miniAvailable) miniHeight else 0.dp) {
+                        val searchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        CompositionLocalProvider(LocalMusicBottomInset provides (if (miniAvailable) miniHeight else 0.dp) + searchNavBottom) {
                             SearchScreen(searchVm, container.playerController,
                                 quickActions = { song, showLike, playNext ->
                                     io.github.currencortex.music.feature.search.SearchResultLibraryActions(libraryVm, song, showLike, playNext)
@@ -905,13 +964,13 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 onPlayAll = { songs -> playWithPermission { container.playerController.playList(songs, 0) } },
                                 actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) }, navigate = ::navigateLibrary,
                                 onBack = ::navigateBack, sheet = searchSheet, autoFocus = searchFocus, onFocused = { searchFocus = false },
-                                recommendations = if (qqSelected || kugouSelected || qishuiSelected) emptyList() else libraryHome.daily + libraryHome.forYou,
-                                recent = if (qqSelected || kugouSelected || qishuiSelected) emptyList() else libraryHome.recent,
+                                recommendations = if (qqSelected || kugouSelected || qishuiSelected || bilibiliSelected) emptyList() else libraryHome.daily + libraryHome.forYou,
+                                recent = if (qqSelected || kugouSelected || qishuiSelected || bilibiliSelected) emptyList() else libraryHome.recent,
                                 qqMusic = qqSelected,
                                 kugouMusic = kugouSelected,
-                                qishuiMusic = qishuiSelected) { song ->
-                                playWithPermission { container.playerController.playSong(song) }
-                            }
+                                qishuiMusic = qishuiSelected,
+                                bilibiliMusic = bilibiliSelected,
+                                onPlay = { song -> playWithPermission { container.playerController.playSong(song) } })
                         }
                     }
                     }
@@ -978,11 +1037,14 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     StorageScreen(vm)
                 }
                 entry("room/search") {
-                    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                        SearchScreen(searchVm, container.playerController, actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) },
-                            navigate = ::navigateLibrary,
-                            roomName = if (nativeTogether.active) "网易云双人一起听" else roomLive.detail?.room?.name.orEmpty(),
-                            onBack = ::navigateBack, onPlay = ::requestSong)
+                    val roomSearchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    CompositionLocalProvider(LocalMusicBottomInset provides (LocalMusicBottomInset.current + roomSearchNavBottom)) {
+                        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
+                            SearchScreen(searchVm, container.playerController, actions = { LibrarySongActions(libraryVm, it, ::navigateLibrary) },
+                                navigate = ::navigateLibrary,
+                                roomName = if (nativeTogether.active) "网易云双人一起听" else roomLive.detail?.room?.name.orEmpty(),
+                                onBack = ::navigateBack, onPlay = ::requestSong)
+                        }
                     }
                 }
                 entry("room/list") {
@@ -1290,6 +1352,35 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         }
                     }
                 }
+                backStack.filter { it.startsWith("bili/") && it !in musicAccountRoutes }.distinct().forEach { route ->
+                    entry(route) {
+                        val playBili: (List<Song>, Int) -> Unit = { songs, index ->
+                            playWithPermission { container.playerController.playList(songs, index) }
+                        }
+                        when {
+                            route in setOf("bili/playlists", "bili/folders", "bili/collected") ->
+                                io.github.currencortex.music.feature.bilibili.BiliPlaylistIndex(
+                                    libraryVm, route, ::navigateLibrary, ::navigateBack, playBili)
+                            route.startsWith("bili/creator/") -> {
+                                val key = route.substringAfterLast('/')
+                                val artistVm: io.github.currencortex.music.feature.artist.ArtistViewModel = viewModel(key = route,
+                                    factory = viewModelFactory {
+                                        io.github.currencortex.music.feature.artist.ArtistViewModel(
+                                            container, key.toLongOrNull() ?: 0L, biliId = key)
+                                    })
+                                io.github.currencortex.music.feature.artist.ArtistScreen(
+                                    artistVm, libraryVm, ::navigateBack, ::navigateLibrary, playBili)
+                            }
+                            else -> {
+                                val detailVm: LibraryDetailViewModel = viewModel(key = route,
+                                    factory = viewModelFactory { LibraryDetailViewModel(container, route) })
+                                LibraryDetailScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
+                                    play = playBili, playMv = {}, deleted = ::navigateBack,
+                                    onDialogActive = { playerDialogOpen = it })
+                            }
+                        }
+                    }
+                }
                 backStack.filter { it.startsWith("lib/") }.distinct().forEach { route ->
                     entry(route) {
                         when {
@@ -1559,7 +1650,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 if (updateTransitionVisible && !presented) updateLaunchOrigin = null
                 updateTransitionVisible = presented
             }, versionPreview = updatePreviewVersion, sourceCheck = container.updateSourceCheck)
-        LibraryDialogs(libraryVm)
+        LibraryDialogs(libraryVm, ::navigateLibrary)
         ProfileDialogs(profileVm, authVm)
         if (profileMessage != null) MusicDialog("账号操作", onDismiss = { profileVm.message.value = null }) {
             Text(profileMessage.orEmpty()); MusicDialogButton("关闭", onClick = { profileVm.message.value = null })
@@ -1588,16 +1679,22 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             }
         }
         if (pendingPlay != null) MusicDialog("后台播放通知", onDismiss = {
+            markNotificationPrompted()
             pendingPlay = null
             pendingWebLinkId?.let(onWebLinkConsumed)
             pendingWebLinkId = null
         }) {
             Text("允许通知后，可从通知栏控制播放；锁屏和蓝牙媒体控制也由播放服务提供。")
             MusicDialogButton("允许通知并播放", onClick = {
-                explained = true
+                markNotificationPrompted()
                 if (Build.VERSION.SDK_INT >= 33) permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             })
-            MusicDialogButton("继续播放", onClick = { explained = true; val action = pendingPlay; pendingPlay = null; action?.invoke() })
+            MusicDialogButton("继续播放", onClick = {
+                markNotificationPrompted()
+                val action = pendingPlay
+                pendingPlay = null
+                action?.invoke()
+            })
         }
         io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsRecommendation(container,
             eligible = launchFinished && announcements.isEmpty() && !updateDialogVisible && pendingPlay == null)
@@ -1642,3 +1739,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
     }
 }
+
+internal fun shouldPromptNotificationPermission(
+    sdkInt: Int,
+    alreadyPrompted: Boolean,
+    permissionGranted: Boolean,
+): Boolean = sdkInt >= 33 && !alreadyPrompted && !permissionGranted

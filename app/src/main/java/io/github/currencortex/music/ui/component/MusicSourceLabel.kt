@@ -10,6 +10,7 @@ internal fun musicSourceLabelRes(source: MusicSource?): Int? = when (source) {
     MusicSource.QQ_MUSIC -> R.string.widget_source_qq
     MusicSource.KUGOU -> R.string.widget_source_kugou
     MusicSource.QISHUI -> R.string.widget_source_qishui
+    MusicSource.BILIBILI -> R.string.widget_source_bilibili
     MusicSource.NAVIDROME -> R.string.widget_source_navidrome
     MusicSource.EMBY -> R.string.widget_source_emby
     MusicSource.LOCAL -> R.string.widget_source_local

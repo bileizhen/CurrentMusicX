@@ -22,7 +22,11 @@ import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.suqi8.coui.kmp.basic.TextField
 
 /** Uses the same grouped lists and anchored choice menu as the other source settings. */
-@Composable internal fun LxSourceSettings(vm: MusicSettingsViewModel, platform: LxPlatform) {
+@Composable internal fun LxSourceSettings(
+    vm: MusicSettingsViewModel,
+    platform: LxPlatform,
+    onQualityProbe: () -> Unit = {},
+) {
     val sources by vm.lxSources.collectAsStateWithLifecycle()
     val provider by vm.audioProvider.collectAsStateWithLifecycle()
     val state by vm.audioState.collectAsStateWithLifecycle()
@@ -67,6 +71,11 @@ import io.github.suqi8.coui.kmp.basic.TextField
             SettingsSwitch("多音源智能切换", provider.lxSmartSwitch, vm::lxSmartSwitch,
                 Modifier.testTag("lx_smart_switch"), summary = "优先使用取链更快的插件，取链或播放失败时自动尝试其他已导入音源。",
                 enabled = !state.busy)
+            if (selected != null) {
+                SettingsDivider()
+                SettingsPreference("音质检测", "手动检测各平台标准至母带取链情况",
+                    Modifier.testTag("lx_quality_probe"), enabled = !state.busy, onClick = onQualityProbe)
+            }
             SettingsDivider()
         } else if (needsRecovery) {
             SettingsPreference(stringResource(R.string.lx_recover_title), stringResource(R.string.lx_recover_hint),

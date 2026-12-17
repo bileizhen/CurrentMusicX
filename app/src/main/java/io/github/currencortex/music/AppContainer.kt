@@ -180,7 +180,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             var result = KugouEffectsInstallState()
             try {
                 action()
-                if (removing) result = KugouEffectsInstallState(message = "酷狗音效包已移除")
+                result = when {
+                    removing -> KugouEffectsInstallState(message = "酷狗音效包已移除")
+                    KugouEngineLibraries.hasPendingUpdate(originalEngineContext) ->
+                        KugouEffectsInstallState(message = "新版本引擎已暂存，重启应用后生效")
+                    else -> KugouEffectsInstallState()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -252,7 +257,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             var result = NeteaseEffectsInstallState()
             try {
                 action()
-                if (removing) result = NeteaseEffectsInstallState(message = "网易云音效包已移除")
+                result = when {
+                    removing -> NeteaseEffectsInstallState(message = "网易云音效包已移除")
+                    NeteaseEngineLibraries.hasPendingUpdate(originalEngineContext) ->
+                        NeteaseEffectsInstallState(message = "新版本引擎已暂存，重启应用后生效")
+                    else -> NeteaseEffectsInstallState()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -267,7 +277,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val accountVault = EncryptedAccountVault.create(context, storageSuffix, settingsStore, appScope)
     val accountRepository = AccountRepository(SecureTokenStore(context, storageSuffix), appScope, accountVault)
     val audioSettings = io.github.currencortex.music.data.settings.AudioSourceSettings(settingsStore,
-        SecureTokenStore(context, ".leiz$storageSuffix"), appScope, ::serverAudioSourceOwner)
+        appScope, ::serverAudioSourceOwner)
     val lxSources = io.github.currencortex.music.data.lx.LxSourceStore(context,
         SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope,
         onLibraryReadFailure = { kind -> logger.warn("LX", "Source library read failed: $kind") })
@@ -346,6 +356,14 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         apiHttpClient ?: ApiClient.defaultHttpClient(),
         log = { logger.info("Network", it) },
     )
+    val biliSession = io.github.currencortex.music.core.alt.BiliSessionStore(context.applicationContext, storageSuffix)
+    val songLyrics = io.github.currencortex.music.feature.lyrics.data.SongLyricsStore(
+        java.io.File(context.filesDir, "song-lyrics$storageSuffix"))
+    val bilibili = io.github.currencortex.music.data.bilibili.BilibiliRepository(context, biliSession, storageSuffix) {
+        songLyrics.settings(it).biliSubtitle.orEmpty()
+    }
+    val biliRecent = RecentPlaybackStore(context, MusicSource.BILIBILI,
+        RecentPlaybackStore.preferenceName(MusicSource.BILIBILI, storageSuffix), appScope)
     val qishuiRecent = RecentPlaybackStore(context, MusicSource.QISHUI,
         RecentPlaybackStore.preferenceName(MusicSource.QISHUI, storageSuffix), appScope)
     val qqRecent = RecentPlaybackStore(context, MusicSource.QQ_MUSIC,
@@ -366,7 +384,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 .collect { owner -> kugouRecent.mergeGuestInto(owner) }
         }
         appScope.launch {
-            qishui.state.map { if (it.loggedIn) it.userId else "" }
+            qishui.state.map { if (it.hasAccountSession) it.effectiveUserId else "" }
                 .distinctUntilChanged()
                 .filter(String::isNotBlank)
                 .collect { owner -> qishuiRecent.mergeGuestInto(owner) }
@@ -375,7 +393,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val serverAudioSources = ServerAudioSources(apiClient)
     val musicRepository = MusicRepository(apiClient, audioSettings::access, navidrome = navidrome,
         lx = lxSources, emby = emby, qqMusic = qqMusic, kugou = kugou, qishui = qishui,
+        bilibili = bilibili,
         serverAudioSources = serverAudioSources)
+    internal val audioQualityProbe by lazy {
+        io.github.currencortex.music.data.song.AudioQualityProbeRunner(
+            io.github.currencortex.music.data.song.AppAudioQualityProbeExecutor(this),
+        )
+    }
     val dynamicCovers = io.github.currencortex.music.data.song.DynamicCoverRepository(
         api = apiClient,
         qqMusic = qqMusic,
@@ -412,6 +436,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(), song)
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
             return AudioRequest(song.id, quality, 0L, qishui.session(), qishuiAudioIdentity(), song)
+        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+            val accountId = biliSession.profile?.mid ?: 0L
+            return AudioRequest(song.id, quality, accountId,
+                RequestSession("https://api.bilibili.com/", null, biliSession.revision.value),
+                "bilibili:$accountId:${biliSession.audioIdentity}", song,
+                supportsDolby = supportsDolby && quality == AudioQuality.AUTO)
+        }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
             return AudioRequest(song.id, quality, 0L, navidrome.session(), "navidrome:" + navidrome.state.value.identity, song)
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.EMBY)
@@ -482,7 +513,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val bannerVideoCache = BannerVideoCache(appContext, java.io.File(appContext.cacheDir, "banner_video$storageSuffix"))
     val audioCache = AudioCache(context.applicationContext, java.io.File(context.cacheDir, "audio$storageSuffix"), navidromeMedia,
         initialMaxBytes = AudioCache.UNLIMITED_BYTES, initialCapacityReady = false,
-        cencKeyProvider = qishui::cencKeyFor)
+        cencKeyProvider = qishui::cencKeyFor,
+        requestHeaders = biliSession::mediaHeaders)
     // The lyrics cache is mostly rows in the music database, so the storage page measures and
     // clears them through it rather than only counting cache/lyrics files.
     val storage = io.github.currencortex.music.core.storage.StorageStore(context.applicationContext, audioCache,
@@ -506,6 +538,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                     true
                 }
             }
+        } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI }?.let {
+            validateBilibiliAudioRequest(request, biliSession)
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU }?.let {
             if (!kugou.accepts(it) || request.session != kugou.session()) false
             else {
@@ -526,7 +560,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                     if (request.providerIdentity != qishuiAudioIdentity(accountIdentity, audioSettings.access()))
                         throw ApiException(ErrorKind.AudioSourceChanged)
                     request.providerIdentity != accountIdentity ||
-                        request.quality == AudioQuality.STANDARD || qishui.state.value.loggedIn
+                        request.quality == AudioQuality.STANDARD || qishui.state.value.hasPlaybackSession
                 }
             }
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME }?.let {
@@ -626,8 +660,6 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private val projectLyricsProvider = io.github.currencortex.music.feature.lyrics.data.CurrentMusicLyricsProvider(
         musicRepository, database.music(), io.github.currencortex.music.data.settings.LyricsSource.CURRENT_MUSIC,
         { accountRepository.server }) { logger.debug("Lyrics", it) }
-    val songLyrics = io.github.currencortex.music.feature.lyrics.data.SongLyricsStore(
-        java.io.File(context.filesDir, "song-lyrics$storageSuffix"))
     private val qqLyricsMatching = io.github.currencortex.music.feature.lyrics.data.QqLyricsMatchSource(
         log = { logger.debug("Lyrics", it) })
     private val qishuiLyricsMatching = io.github.currencortex.music.feature.lyrics.data.QishuiLyricsMatchSource()
@@ -695,6 +727,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         } else null, alignMatch = if (storageNamespace.isEmpty() && ttmlProvider == null) onlineLyrics::align else null,
         localLyrics = io.github.currencortex.music.feature.lyrics.data.LocalLyricsProvider(context)::load)
+    init {
+        lyricsRepository.directBili = { song ->
+            val preferCjk = song.name.any { it in '\u3400'..'\u9fff' }
+            bilibili.lyrics(song, preferCjk)?.let(io.github.currencortex.music.feature.lyrics.parser.LyricsParser::lrc)
+        }
+    }
     val playbackQueue = PlaybackQueue()
     val dockAudioLevel = DockAudioLevel()
     val autoSkip = AutoSkipPolicy { musicSettings.state.value.autoSkipShortOrFailed }
@@ -750,14 +788,23 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name),
         initialCatalog = io.github.currencortex.music.data.roaming.QishuiRoamingRepository.initialCatalog,
         followOwnerInsteadOfTicket = true)
+    val biliPersonalRoaming = io.github.currencortex.music.feature.roaming.PersonalRoamingController(
+        io.github.currencortex.music.data.roaming.BiliRoamingRepository(bilibili, biliSession),
+        io.github.currencortex.music.feature.roaming.BiliRoamingSessionStore(biliSession), playerController,
+        io.github.currencortex.music.data.roaming.RoamingPreferences(settingsStore, "roaming.bili"), playerScope,
+        musicSettings.state.map { it.musicPlatform.name }.distinctUntilChanged()
+            .stateIn(playerScope, SharingStarted.Eagerly, musicSettings.state.value.musicPlatform.name),
+        initialCatalog = io.github.currencortex.music.data.roaming.BiliRoamingRepository.initialCatalog)
     /** Abandons roaming starts that have not touched the player yet so the newest entry owns the next queue. */
     fun cancelPendingRoamingStarts() {
         roamingStations.forEach { it.cancelPendingDirect() }
     }
     private val roamingStations =
-        listOf(personalRoaming, qqMusicPersonalRoaming, kugouPersonalRoaming, qishuiPersonalRoaming)
+        listOf(personalRoaming, qqMusicPersonalRoaming, kugouPersonalRoaming, qishuiPersonalRoaming, biliPersonalRoaming)
     val activePersonalRoaming
         get() = when {
+            musicSettings.state.value.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.BILIBILI ||
+                playerController.state.value.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI -> biliPersonalRoaming
             musicSettings.state.value.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.QISHUI ->
                 qishuiPersonalRoaming
             playerController.state.value.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI ||
@@ -908,6 +955,16 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             navidrome.state.map { it.revision }.distinctUntilChanged(),
             musicSettings.state.map { it.server to it.lyricsSource }.distinctUntilChanged()) { song, account, netease, navidrome, lyricsSettings ->
             io.github.currencortex.music.feature.lyrics.data.LyricsRequest(song, listOf(account, netease, navidrome, lyricsSettings))
+        }.combine(biliSession.revision) { request, revision ->
+            if (request.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
+                request.copy(session = listOf(revision)) else request
+        }.distinctUntilChanged { old, new ->
+            // Enriching the currently playing video's metadata must not restart subtitle polling.
+            val a = old.song
+            val b = new.song
+            old == new || (a?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI &&
+                b?.musicSource == a.musicSource && a.id == b.id && old.session == new.session &&
+                (a.externalIds.bilibiliCid.isNullOrBlank() || a.externalIds.bilibiliCid == b.externalIds.bilibiliCid))
         }, songLyrics.state), lyricsRepository::load, playerScope, songLyrics.state,
         playerController.state.map { state ->
             state.song?.takeIf {
@@ -1040,15 +1097,16 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         playerScope.launch {
             sessionRestored.await()
             var identity = qishui.audioIdentity
-            var owner = qishui.state.value.userId
+            var owner = qishui.state.value.userId to qishui.state.value.mobileUserId
             qishui.state.collect { account ->
                 val next = qishui.audioIdentity
                 if (next != identity) {
                     identity = next
                     audioSources.invalidate()
-                    if (owner != account.userId && playbackQueue.state.value.current?.musicSource == MusicSource.QISHUI)
+                    val nextOwner = account.userId to account.mobileUserId
+                    if (owner != nextOwner && playbackQueue.state.value.current?.musicSource == MusicSource.QISHUI)
                         appResult { playerController.discardLoadedLocalAudio() }
-                    owner = account.userId
+                    owner = nextOwner
                 }
             }
         }
@@ -1124,6 +1182,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             appForeground.filter { it }.collect {
                 if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
                 if (qishui.state.value.loggedIn) appResult { qishui.loginStatus() }
+                if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }
             }
         }
     }
@@ -1195,4 +1254,19 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         bannerVideoCache.close()
         trackLoudnessStore.close()
     }
+}
+
+internal fun validateBilibiliAudioRequest(
+    request: io.github.currencortex.music.core.media.AudioRequest,
+    biliSession: io.github.currencortex.music.core.alt.BiliSessionStore,
+): Boolean {
+    val accountId = biliSession.profile?.mid ?: 0L
+    val expectedRevision = request.session.neteaseRevision ?: return false
+    if (!biliSession.isSameAuthSession(expectedRevision) || request.accountId != accountId) {
+        return false
+    }
+    if (request.providerIdentity != "bilibili:$accountId:${biliSession.audioIdentity}") {
+        throw ApiException(ErrorKind.AudioSourceChanged)
+    }
+    return true
 }

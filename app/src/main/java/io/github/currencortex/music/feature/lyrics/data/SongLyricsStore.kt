@@ -29,8 +29,8 @@ import java.util.UUID
     val timingAlignment: io.github.currencortex.music.feature.lyrics.model.LyricsTimingAlignment? = null)
 @Serializable data class LyricsSongSettings(val offsetMs: Long = 0,
     val importedOrigin: LyricsOrigin? = null, val matchedOrigin: LyricsOrigin? = null,
-    val useImported: Boolean = false, val contentRevision: Long = 0) {
-    val activeOrigin: LyricsOrigin? get() = if (useImported) importedOrigin ?: matchedOrigin else matchedOrigin
+    val useImported: Boolean = false, val contentRevision: Long = 0, val biliSubtitle: String? = null) {
+    val activeOrigin: LyricsOrigin? get() = if (biliSubtitle != null) null else if (useImported) importedOrigin ?: matchedOrigin else matchedOrigin
 }
 
 /** Durable user choices, separate from disposable provider caches. Positive offset delays lyrics. */
@@ -53,9 +53,19 @@ class SongLyricsStore(private val directory: File) {
 
     suspend fun active(song: Song): SavedLyrics? = mutex.withLock { withContext(Dispatchers.IO) {
         val entry = entries[identity(song)] ?: return@withContext null
+        if (song.musicSource == MusicSource.BILIBILI) {
+            // A legacy matched lyric must not replace missing video subtitles.
+            return@withContext if (entry.settings.useImported) entry.imported?.let { readSaved(it) } else null
+        }
         val name = if (entry.settings.useImported) entry.imported ?: entry.matched else entry.matched
         name?.let { readSaved(it) }
     } }
+
+    suspend fun selectBiliSubtitle(song: Song, code: String) = mutate(song) { previous ->
+        require(song.musicSource == MusicSource.BILIBILI && code.length <= 128)
+        previous.copy(settings = previous.settings.copy(biliSubtitle = code, useImported = false,
+            contentRevision = nextRevision(previous)))
+    }
 
     suspend fun setOffset(song: Song, value: Long) = mutate(song) { previous ->
         previous.copy(settings = previous.settings.copy(offsetMs = value.coerceIn(-60_000, 60_000)))
@@ -66,14 +76,14 @@ class SongLyricsStore(private val directory: File) {
 
     suspend fun selectImported(song: Song, enabled: Boolean) = mutate(song) { previous ->
         require(!enabled || previous.imported != null) { "尚未导入这首歌的歌词" }
-        if (previous.settings.useImported == enabled) previous else previous.copy(settings = previous.settings.copy(
-            useImported = enabled, contentRevision = nextRevision(previous)))
+        if (previous.settings.useImported == enabled && previous.settings.biliSubtitle == null) previous else previous.copy(settings = previous.settings.copy(
+            useImported = enabled, biliSubtitle = null, contentRevision = nextRevision(previous)))
     }
 
     /** Restore provider lookup while retaining the user's independent timing correction. */
     suspend fun reset(song: Song) = mutate(song) { previous ->
-        if (previous.imported == null && previous.matched == null) previous else Entry(previous.settings.copy(
-            importedOrigin = null, matchedOrigin = null, useImported = false, contentRevision = nextRevision(previous)))
+        if (previous.imported == null && previous.matched == null && previous.settings.biliSubtitle == null) previous else Entry(previous.settings.copy(
+            importedOrigin = null, matchedOrigin = null, useImported = false, biliSubtitle = null, contentRevision = nextRevision(previous)))
     }
 
     private suspend fun save(song: Song, saved: SavedLyrics, imported: Boolean, offsetMs: Long?) = mutex.withLock {
@@ -99,7 +109,7 @@ class SongLyricsStore(private val directory: File) {
                     offsetMs = offsetMs?.coerceIn(-60_000, 60_000) ?: previous.settings.offsetMs,
                     importedOrigin = if (imported) clean.origin else previous.settings.importedOrigin,
                     matchedOrigin = if (imported) previous.settings.matchedOrigin else clean.origin,
-                    useImported = imported,
+                    useImported = imported, biliSubtitle = null,
                     contentRevision = nextRevision(previous))
                 val next = if (imported) previous.copy(settings = options, imported = name)
                     else previous.copy(settings = options, matched = name)
@@ -264,6 +274,7 @@ class SongLyricsStore(private val directory: File) {
                 MusicSource.SPOTIFY -> song.externalIds.spotifyId
                 MusicSource.KUGOU -> song.kugou?.hash
                 MusicSource.QISHUI -> song.externalIds.qishuiId
+                MusicSource.BILIBILI -> song.externalIds.bilibiliBvid
                 MusicSource.EMBY, MusicSource.NAVIDROME, MusicSource.LOCAL, MusicSource.SERVICE -> null
             }
             return "${song.musicSource.name.lowercase(Locale.ROOT)}:${external?.takeIf { it.isNotBlank() } ?: song.id}"

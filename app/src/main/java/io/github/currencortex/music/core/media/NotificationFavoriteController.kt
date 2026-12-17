@@ -54,6 +54,7 @@ internal fun resolveNotificationFavoriteTarget(
     return when (mode) {
         NotificationFavoriteMode.APP_ONLY -> when (song.musicSource) {
             MusicSource.NETEASE -> NotificationFavoriteTarget.CURRENT_MUSIC
+            MusicSource.BILIBILI -> NotificationFavoriteTarget.UNSUPPORTED
             MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI, MusicSource.NAVIDROME, MusicSource.EMBY -> NotificationFavoriteTarget.UNSUPPORTED
             else -> if (hasCurrentMusicAccount) NotificationFavoriteTarget.CURRENT_MUSIC else NotificationFavoriteTarget.UNSUPPORTED
         }
@@ -68,6 +69,7 @@ internal fun resolveNotificationFavoriteTarget(
             MusicSource.QISHUI -> NotificationFavoriteTarget.QISHUI
             MusicSource.NAVIDROME -> NotificationFavoriteTarget.NAVIDROME
             MusicSource.EMBY -> NotificationFavoriteTarget.EMBY
+            MusicSource.BILIBILI -> NotificationFavoriteTarget.UNSUPPORTED
             else -> if (hasCurrentMusicAccount) NotificationFavoriteTarget.CURRENT_MUSIC else NotificationFavoriteTarget.UNSUPPORTED
         }
     }

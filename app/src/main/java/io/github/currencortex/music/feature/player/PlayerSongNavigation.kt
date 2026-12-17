@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.player
 
+import io.github.currencortex.music.data.bilibili.biliCreatorRoute
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -94,6 +95,7 @@ internal class PlayerSongNavigation(val artistsEnabled: Boolean, val albumEnable
     return PlayerSongNavigation(artistsEnabled, albumEnabled, albumLoading, chooseBiography != null,
         openArtists = { biography ->
             when {
+                song?.musicSource == MusicSource.BILIBILI -> currentNavigate(song.biliCreatorRoute())
                 song?.musicSource == MusicSource.QQ_MUSIC -> currentNavigate(
                     song.qqMusic?.singerMids?.firstOrNull()?.let { "qq/artist/$it" }
                         ?: "qq/search/artist/${java.net.URLEncoder.encode(song.artists, "UTF-8")}")

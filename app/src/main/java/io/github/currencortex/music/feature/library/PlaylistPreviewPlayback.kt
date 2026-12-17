@@ -37,6 +37,7 @@ internal class PlaylistPreviewPlayback(val enabled: Boolean, val play: (Playlist
     return PlaylistPreviewPlayback(allowed && !loading) { playlist, shuffle ->
         if (!loading && allowed) {
             val expected = vm.container.musicSession()
+            val biliRevision = vm.container.biliSession.revision.value
             loading = true
             vm.message.value = "正在加载歌单…"
             job = scope.launch {
@@ -54,12 +55,14 @@ internal class PlaylistPreviewPlayback(val enabled: Boolean, val play: (Playlist
                                 playlist.remoteId.toIntOrNull() ?: playlist.id.toInt(),
                                 playlist.name,
                             ).songs
+                            "bilibili" -> vm.container.bilibili.allPlaylistTracks(playlist.remoteId, biliRevision)
                             "qishui" -> vm.container.qishui.allPlaylistTracks(
                                 playlist.remoteId.ifBlank { playlist.id.toString() },
                             )
                             else -> vm.container.libraryRepository.playlist(playlist.id).songs
                         }
                     }
+                    if (playlist.source == "bilibili" && biliRevision != vm.container.biliSession.revision.value) return@launch
                     if (expected != vm.container.musicSession() || !allowed ||
                         vm.container.playerController.state.value.mode != PlayerMode.LOCAL) return@launch
                     when (result) {

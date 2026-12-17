@@ -26,8 +26,8 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
             val engine = createEngine()
             val result = engine.download(song, AudioQuality.from(inputData.getString("quality").orEmpty()),
                 inputData.getString("directory")?.let(Uri::parse), id.toString(),
-                SongDownloadOptions(inputData.getBoolean("lyrics_file", true),
-                    inputData.getBoolean("cover_file", true))) { progress ->
+                SongDownloadOptions(inputData.getBoolean("lyrics_file", false),
+                    inputData.getBoolean("cover_file", false))) { progress ->
                 setProgress(workDataOf("phase" to progress.phase, "received" to progress.received, "total" to progress.total))
                 setForeground(notification(song, progress))
             }

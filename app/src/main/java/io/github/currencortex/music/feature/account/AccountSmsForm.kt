@@ -49,6 +49,8 @@ private enum class SmsFormSpec(
         "kugou_send_sms", "kugou_sms_submit", R.string.account_sms_login),
     Qq("qq_phone_country", "qq_phone_input", "qq_phone_code_input",
         "qq_phone_send_code", "qq_phone_submit", R.string.account_sms_login_qq),
+    Bilibili("bili_sms_country", "bili_sms_phone", "bili_sms_code",
+        "bili_send_sms", "bili_sms_submit", R.string.account_sms_login),
 }
 
 @Composable
@@ -73,6 +75,7 @@ internal fun AccountSmsForm(
         MusicPlatform.NETEASE -> SmsFormSpec.Netease
         MusicPlatform.KUGOU -> SmsFormSpec.Kugou
         MusicPlatform.QQ_MUSIC -> SmsFormSpec.Qq
+        MusicPlatform.BILIBILI -> SmsFormSpec.Bilibili
         MusicPlatform.QISHUI -> return // QR login only.
     }
     val focus = LocalFocusManager.current
