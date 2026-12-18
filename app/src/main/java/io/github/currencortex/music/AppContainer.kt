@@ -339,7 +339,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         routeServer = serverRouter::resolve,
     )
     val authRepository = AuthRepository(apiClient, accountRepository, "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
-        persistServer = musicSettings::setServer, persistAccount = musicSettings::setAccount)
+        persistServer = musicSettings::setServer,
+        beforeSessionLeave = { leaving -> listeningReports.clearListeningBeforeLogout(leaving) },
+        onSessionLeaveAborted = { session -> listeningReports.resumeListeningSession(session) },
+        persistAccount = musicSettings::setAccount)
     val navidrome = io.github.currencortex.music.data.navidrome.NavidromeRepository(SecureTokenStore(context, ".navidrome$storageSuffix"), appScope)
     val emby = io.github.currencortex.music.data.emby.EmbyRepository(SecureTokenStore(context, ".emby$storageSuffix"), appScope)
     val navidromeMedia = okhttp3.OkHttpClient.Builder().addInterceptor(navidrome.client.mediaInterceptor()).addInterceptor(emby.client.mediaInterceptor()).build()
@@ -610,9 +613,17 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         ListeningReportQueue(appScope,
             currentSession = { song -> if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
                 navidrome.session() else musicSession() },
+            projectSession = ::projectSession,
             currentMusic = { song, ms, owner ->
                 if (ms == null) libraryRepository.recordPlay(song, owner) else libraryRepository.listen(song, ms, owner)
             },
+            listeningUpdate = { payload, owner ->
+                libraryRepository.updateListeningStatus(payload, owner).expiresIn
+            },
+            listeningClear = { owner ->
+                libraryRepository.clearListeningStatus(owner)
+            },
+            clock = android.os.SystemClock::elapsedRealtime,
             netease = nativeNetease?.let { gateway -> { song, ms, owner ->
                 gateway.recordPlay(song.id, ms, owner.neteaseRevision)
                 if (ms == null) libraryRepository.invalidate()
@@ -1096,6 +1107,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         }
         playerScope.launch {
             accountRepository.sessionRevision.collect {
+                listeningReports.onProjectSessionChanged(projectSession())
                 qqMusic.selectOwner()
                 audioSources.invalidate(); roomSession.disconnect(); listenTogether.disconnect()
                 bindingRepository.clearSession(); neteaseLibrary.invalidate(); neteaseSongActions.clearSession()

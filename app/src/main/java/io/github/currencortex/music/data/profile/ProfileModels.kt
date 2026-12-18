@@ -36,21 +36,28 @@ fun userRole(isAdmin: Boolean, isSuper: Boolean, isOwner: Boolean = false): User
     val isVideoBanner get() = bannerType.equals("video", ignoreCase = true) && bannerUrl.isNotBlank()
 }
 @Serializable data class ProfileDto(val user: ProfileUser, val stat: ProfileStats = ProfileStats(),
-    val current: SongDto? = null, val recent: List<SongDto> = emptyList(), val playlists: List<PlaylistDto> = emptyList())
+    val current: SongDto? = null, val listening: ListeningStatus? = null,
+    val recent: List<SongDto> = emptyList(), val playlists: List<PlaylistDto> = emptyList()) {
+    val activeListening: ListeningStatus? get() = listening ?: current?.let(ListeningStatus::fromLegacySong)
+    val playableCurrentSong get() = current?.toDomain() ?: listening?.toNeteaseSongOrNull()
+}
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable data class SquareUser(val id: Long, val nickname: String = "", val avatar: String = "", val bio: String = "",
     val avatarDecoration: String = "", @SerialName("avatar_decoration") val legacyDecoration: String = "",
     val likes: Int = 0, val playlists: Int = 0, val days: Int = 0, val listenMs: Long = 0, val current: SongDto? = null,
+    val listening: ListeningStatus? = null,
     @JsonNames("is_admin") @Serializable(with = ApiBooleanSerializer::class) val isAdmin: Boolean = false,
     @JsonNames("is_super") @Serializable(with = ApiBooleanSerializer::class) val isSuper: Boolean = false,
     val title: String = "", @JsonNames("ip_region") val ipRegion: String = "",
     @JsonNames("is_owner") @Serializable(with = ApiBooleanSerializer::class) val isOwner: Boolean = false, val level: Int? = null) {
     val role get() = userRole(isAdmin, isSuper, isOwner)
+    val activeListening: ListeningStatus? get() = listening ?: current?.let(ListeningStatus::fromLegacySong)
     fun profileUser() = ProfileUser(id = id, nickname = nickname, avatar = avatar, bio = bio,
         avatarDecoration = avatarDecoration.ifBlank { legacyDecoration }, isAdmin = isAdmin, isSuper = isSuper,
         title = title, ipRegion = ipRegion, isOwner = isOwner, level = level)
 }
-@Serializable data class SquareStats(val users: Int = 0, val listening: Int = 0)
+@Serializable data class SquareStats(val users: Int = 0, val listening: Int = 0,
+    val platforms: Map<String, Int> = emptyMap())
 @Serializable data class SquareDto(val total: Int = 0, val users: List<SquareUser> = emptyList(), val stats: SquareStats = SquareStats())
 @Serializable data class Decoration(val id: String, val name: String = "")
 @Serializable data class DecorationsDto(val decorations: List<Decoration> = emptyList(), val current: String = "",

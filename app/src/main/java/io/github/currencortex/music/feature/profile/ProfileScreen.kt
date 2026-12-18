@@ -410,13 +410,15 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                 item("account") { ProfileAccountSection(navigate) }
             }
             if (platform == MusicPlatform.NETEASE || !privateOwnProfile) {
-                state.profile?.current?.let { song -> item("current_song") {
+                state.profile?.activeListening?.let { activeListening -> item("current_song") {
                     ProfileCardGroup("当前在听") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            SongRow(SongRowUi(song.toDomain()), { play(listOf(song.toDomain()), 0) },
-                                { vm.container.playerController.add(song.toDomain(), true) },
-                                { vm.container.playerController.add(song.toDomain()) })
-                        }
+                        ProfileListeningStatusContent(
+                            listening = activeListening,
+                            playableSong = state.profile.playableCurrentSong,
+                            onPlay = { song -> play(listOf(song), 0) },
+                            onNext = { song -> vm.container.playerController.add(song, true) },
+                            onQueue = { song -> vm.container.playerController.add(song) },
+                        )
                     }
                 } }
                 val recent = state.profile?.recent.orEmpty().map { it.toDomain() }
