@@ -77,7 +77,13 @@ class AccountRepository(private val store: TokenStore, private val scope: Corout
 class AuthRepository(private val api: ApiClient, val accounts: AccountRepository,
                      private val device: String, private val persistServer: suspend (String) -> Unit = {},
                      private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+                     private val beforeSessionLeave: suspend (RequestSession) -> Unit = {},
                      private val persistAccount: suspend (Long, String) -> Unit) {
+    private suspend fun notifySessionLeave() {
+        val leaving = RequestSession(accounts.server, accounts.token)
+        if (leaving.token.isNullOrBlank()) return
+        try { beforeSessionLeave(leaving) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+    }
     private val sessionMutex = Mutex()
     @Volatile private var loginChallenge: LoginChallenge? = null
     suspend fun validateRestored() = sessionMutex.withLock {
@@ -222,6 +228,7 @@ class AuthRepository(private val api: ApiClient, val accounts: AccountRepository
     }
     suspend fun switchAccount(key: String): AppResult<UserDto> = sessionMutex.withLock { appResult {
         loginChallenge = null
+        notifySessionLeave()
         val selected = accounts.activate(key)
         persistServer(selected.server); persistAccount(selected.id, selected.nickname)
         when (val result = appResult { api.get<UserDto>("auth/me", authenticated = true) }) {
@@ -268,11 +275,14 @@ class AuthRepository(private val api: ApiClient, val accounts: AccountRepository
     }
     suspend fun resetServer(server: String) = sessionMutex.withLock {
         loginChallenge = null
+        notifySessionLeave()
         accounts.clear(rememberSaved = true); persistAccount(0, ""); accounts.server = server
     }
     suspend fun logout() = sessionMutex.withLock {
         loginChallenge = null
-        try { api.request("POST", "auth/logout", authenticated = true) }
-        finally { accounts.clear(); persistAccount(0, "") }
+        try {
+            notifySessionLeave()
+            api.request("POST", "auth/logout", authenticated = true)
+        } finally { accounts.clear(); persistAccount(0, "") }
     }
 }
