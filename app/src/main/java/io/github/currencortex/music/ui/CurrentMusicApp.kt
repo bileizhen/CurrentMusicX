@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only.
 package io.github.currencortex.music.ui
 
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.map as flowMap
 import kotlinx.coroutines.flow.emitAll
 
 import android.os.Build
@@ -188,6 +188,8 @@ private const val HOME_TAB = 0
 private const val DISCOVER_TAB = 1
 private const val ME_TAB = 2
 private const val SETTINGS_TAB = 3
+private val SIDE_TAB_ORDER = listOf(ME_TAB, HOME_TAB, DISCOVER_TAB, SETTINGS_TAB)
+private val SIDE_TAB_TAGS = SIDE_TAB_ORDER.map { "tab_$it" }
 private fun LegalDocument.route() = 3 + ordinal
 private data class MusicPageKey(val route: String, val position: Int) : NavKey
 private val NavigationStackSaver = androidx.compose.runtime.saveable.listSaver<List<String>, String>(
@@ -1344,7 +1346,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             kotlinx.coroutines.flow.flow {
                                 container.sessionRestored.await()
                                 emitAll(kotlinx.coroutines.flow.combine(container.accountRepository.sessionRevision,
-                                    container.musicSettings.state.map { it.server }) { _, _ -> container.projectSession() })
+                                    container.musicSettings.state.flowMap { it.server }) { _, _ -> container.projectSession() })
                             })
                     })
                     io.github.currencortex.music.feature.support.OfficialDonationScreen(vm, ::navigateBack,
@@ -1379,7 +1381,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     val vm: io.github.currencortex.music.feature.announcement.AnnouncementArchiveViewModel =
                                         viewModel(key = route, factory = viewModelFactory {
                                             io.github.currencortex.music.feature.announcement.AnnouncementArchiveViewModel(
-                                                container.announcements, container.musicSettings.state.map { it.server })
+                                                container.announcements, container.musicSettings.state.flowMap { it.server })
                                         })
                                     io.github.currencortex.music.feature.announcement.AnnouncementArchiveScreen(vm, ::navigateBack)
                                 }
@@ -1396,7 +1398,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     val vm: LevelsViewModel = viewModel(key = route, factory = viewModelFactory {
                                         LevelsViewModel(io.github.currencortex.music.data.profile.LevelsRepository(container.apiClient),
                                             kotlinx.coroutines.flow.combine(container.accountRepository.sessionRevision,
-                                                container.musicSettings.state.map { it.server }) { _, _ ->
+                                                container.musicSettings.state.flowMap { it.server }) { _, _ ->
                                                 io.github.currencortex.music.core.network.RequestSession(container.accountRepository.server,
                                                     container.accountRepository.token)
                                             }) { owner, progress ->
@@ -1811,12 +1813,11 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 if (!searchOpen && !homeInlineSearchVisible) add(DuoSideAction("search", "搜索", MusicIcons.Search, onClick = { navigateTo(SEARCH) }))
             }
             // Wide side rail order: 我的 (avatar only) -> 首页 -> 发现 -> 设置, keeping Emby's own dock intact.
-            val sideTabOrder = remember { listOf(ME_TAB, HOME_TAB, DISCOVER_TAB, SETTINGS_TAB) }
-            val railSelected = if (hasEmbyDock) dockSelected else sideTabOrder.indexOf(selected).coerceAtLeast(0)
-            val railLabels = if (hasEmbyDock) dockLabels else sideTabOrder.map { labels[it] }
-            val railIcons = if (hasEmbyDock) dockIcons else sideTabOrder.map { icons[it] }
-            val railTabTags = if (hasEmbyDock) null else sideTabOrder.map { "tab_$it" }
-            val railOnSelect: (Int) -> Unit = if (hasEmbyDock) sideRailSelect else { pos -> sideRailSelect(sideTabOrder[pos]) }
+            val railSelected = if (hasEmbyDock) dockSelected else SIDE_TAB_ORDER.indexOf(selected).coerceAtLeast(0)
+            val railLabels = if (hasEmbyDock) dockLabels else remember(labels) { SIDE_TAB_ORDER.map { labels[it] } }
+            val railIcons = if (hasEmbyDock) dockIcons else remember(icons) { SIDE_TAB_ORDER.map { icons[it] } }
+            val railTabTags = if (hasEmbyDock) null else SIDE_TAB_TAGS
+            val railOnSelect: (Int) -> Unit = if (hasEmbyDock) sideRailSelect else { pos -> sideRailSelect(SIDE_TAB_ORDER[pos]) }
             val avatarSize = if (windowLayout.compactSideRail) 34.dp else 36.dp
             DuoSideRail(
                 selected = railSelected,
