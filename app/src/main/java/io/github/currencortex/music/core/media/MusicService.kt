@@ -99,6 +99,7 @@ class MusicService : MediaSessionService() {
         var durationChecked: Boolean = false,
         var startPositionMs: Long = 0,
         var startedPlayback: Boolean = false,
+        var spatialFallbackAttempted: Boolean = false,
         var kugouProcessed: KugouOriginalPreset? = null,
         var kugouFailed: Pair<KugouOriginalPreset, String>? = null)
     private val playerSlots = mutableMapOf<ExoPlayer, PlayerSlot>()
@@ -271,7 +272,7 @@ class MusicService : MediaSessionService() {
     private fun updateDolbySupport() = dolbyPlayback.supports(container.playerController.state.value.mode,
         container.audioOutput.state.value).also { dolbyAvailable.value = it }
     private fun audioRequest(song: Song, quality: AudioQuality, allowDolby: Boolean = dolbyAvailable.value,
-        allowVivid: Boolean = true) =
+        allowVivid: Boolean = supportsVividPlayback()) =
         container.audioRequest(song, quality, supportsDolby = allowDolby, supportsVivid = allowVivid)
     private fun playbackQuality(song: Song? = container.playbackQueue.state.value.current) =
         container.musicSettings.state.value.qualityFor(song?.musicSource, container.playbackNetworkStatus.value.kind)
@@ -288,6 +289,34 @@ class MusicService : MediaSessionService() {
             ?: return false
         container.logger.info("Player", if (vivid) "Retrying playback without Vivid" else "Retrying playback without Dolby")
         prepareSong(resume.play, resume.positionMs, retryWithoutDolby = true, retryWithoutVivid = vivid, direction = loadDirection)
+        return true
+    }
+
+    private fun retryFixedSpatial(positionMs: Long = player.currentPosition): Boolean {
+        val item = player.currentMediaItem ?: return false
+        val current = container.playbackQueue.state.value.current
+        val sameTrack = current == trackedSong && item.mediaId == current?.id?.toString()
+        val info = AudioStreamInfo.decode(item.mediaMetadata.extras?.getString("cm.audio.info"))
+        val requested = playbackQuality(current)
+        val fallback = fixedSpatialFallbackQuality(
+            musicSource = current?.musicSource,
+            requestedQuality = requested,
+            playingLevel = info?.level,
+            sameTrack = sameTrack,
+            state = container.playerController.state.value,
+            alreadyRetried = playerSlots[player]?.spatialFallbackAttempted == true,
+        ) ?: return false
+        val failedLabel = info?.label?.takeIf(String::isNotBlank) ?: requested.label
+        container.logger.info("Player", "Retrying NetEase playback without spatial ($failedLabel -> ${fallback.value})")
+        container.errorNotices.showMessage("当前设备暂不支持$failedLabel，已自动回退到可用最高音质")
+        prepareSong(
+            play = player.playWhenReady && !pauseFade.pausedIntent,
+            position = positionMs.coerceAtLeast(0),
+            retryWithoutDolby = true,
+            retryWithoutVivid = true,
+            retryWithoutSpatial = true,
+            direction = loadDirection,
+        )
         return true
     }
     private fun flushListening() {
@@ -601,6 +630,19 @@ class MusicService : MediaSessionService() {
                 }
             }
         }
+        scope.launch {
+            container.ready.await()
+            container.neteaseSessions.state.map { Triple(it.loggedIn, it.stale, it.profile?.uid ?: 0L) }
+                .distinctUntilChanged().drop(1).collect { (loggedIn, stale, _) ->
+                    val current = container.playbackQueue.state.value.current
+                    val playback = container.playerController.state.value
+                    if (loggedIn && !stale &&
+                        current?.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE &&
+                        playback.mode == PlayerMode.LOCAL && playback.audioInfo?.preview == true) {
+                        container.playerController.qualityChanged()
+                    }
+                }
+        }
         scope.launch(Dispatchers.Default) {
             queueCheckpoints.writeTo(
                 save = { snapshot ->
@@ -885,13 +927,16 @@ class MusicService : MediaSessionService() {
                 // A listener may already have replaced the item while Media3 is dispatching events.
                 if (!::transitions.isInitialized || state != source.playbackState) return
                 val item = source.currentMediaItem
-                if (state == Player.STATE_READY && (item?.autoDolby == true || item?.autoVivid == true) &&
-                    !source.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) {
-                    if (primary()) {
-                        if (retryAutoSpatial(vivid = item.autoVivid)) return
-                    } else if (transitions.failed(source) {
-                        failedStagedSpatial = StagedSpatialFailure(it, dolby = item.autoDolby, vivid = item.autoVivid)
-                    }) return
+                if (state == Player.STATE_READY && !source.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO)) {
+                    if (item?.autoDolby == true || item?.autoVivid == true) {
+                        if (primary()) {
+                            if (retryAutoSpatial(vivid = item.autoVivid)) return
+                        } else if (transitions.failed(source) {
+                            failedStagedSpatial = StagedSpatialFailure(it, dolby = item.autoDolby, vivid = item.autoVivid)
+                        }) return
+                    } else if (primary() && retryFixedSpatial(positionMs = slot.startPositionMs)) {
+                        return
+                    }
                 }
                 if (primary()) readyForPreload.value = state == Player.STATE_READY
                 if (state != Player.STATE_ENDED) return
@@ -911,6 +956,7 @@ class MusicService : MediaSessionService() {
                 val failedDolby = formatFailure && item?.autoDolby == true
                 val failedVivid = formatFailure && item?.autoVivid == true
                 if ((failedDolby || failedVivid) && primary() && retryAutoSpatial(vivid = failedVivid)) return
+                if (formatFailure && primary() && retryFixedSpatial(positionMs = if (slot.startedPlayback) player.currentPosition else slot.startPositionMs)) return
                 if (primary() && recoverOutput(error)) return
                 if (!::transitions.isInitialized || transitions.failed(source) {
                     if (failedDolby || failedVivid) {
@@ -1201,11 +1247,14 @@ class MusicService : MediaSessionService() {
             position, duration, slot.startPositionMs, unstartedAutoSpatial = autoSpatial && !slot.startedPlayback)) {
             LocalPlaybackEnd.IGNORE -> Unit
             LocalPlaybackEnd.PREMATURE -> {
+                val audioInfo = AudioStreamInfo.decode(item?.mediaMetadata?.extras?.getString("cm.audio.info"))
                 container.logger.warn("Player", "Audio ended early: selected=$hasAudio started=${slot.startedPlayback} " +
-                    "positionMs=$position durationMs=${source.duration} autoSpatial=$autoSpatial")
+                    "positionMs=$position durationMs=${source.duration} autoSpatial=$autoSpatial " +
+                    "source=${song?.musicSource} level=${audioInfo?.level} req=${audioInfo?.requestedLevel} fmt=${audioInfo?.format}")
                 // An ended spatial stream may report its full duration as the position. Retry from
                 // the original start/seek target, not that synthetic end position.
                 if (autoSpatial && retryAutoSpatial(vivid = vivid, positionMs = slot.startPositionMs)) return
+                if (retryFixedSpatial(positionMs = slot.startPositionMs)) return
                 transitions.cancel()
                 source.pause()
                 state.value = state.value.copy(playing = false, playRequested = false, loading = false,
@@ -1355,7 +1404,7 @@ class MusicService : MediaSessionService() {
                     .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
                 val request = audioRequest(song, quality,
                     allowDolby = quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
-                    allowVivid = true)
+                    allowVivid = supportsVividPlayback())
                 val offline = runCatching { container.audioSources.resolveOfflineFallback(request) }.getOrNull()
                     ?.takeUnless { currentUri.startsWith("cache://audio/") && it.source.url == currentUri }
                 val recovered = offline ?: if (online) {
@@ -1399,7 +1448,8 @@ class MusicService : MediaSessionService() {
         return true
     }
     private fun prepareSong(play: Boolean, position: Long, newPlayback: Boolean = false, refreshSource: Boolean = false,
-        retryWithoutDolby: Boolean = false, retryWithoutVivid: Boolean = false, direction: Int = SKIP_EXPLICIT) {
+        retryWithoutDolby: Boolean = false, retryWithoutVivid: Boolean = false, retryWithoutSpatial: Boolean = false,
+        direction: Int = SKIP_EXPLICIT) {
         if (container.playerController.state.value.mode != PlayerMode.LOCAL) return
         loadDirection = direction; loadStartedAt = SystemClock.elapsedRealtime()
         loading?.cancel()
@@ -1436,7 +1486,7 @@ class MusicService : MediaSessionService() {
             skipShortTrack(song, charge = false)
             return
         }
-        if (retryWithoutDolby) {
+        if (retryWithoutDolby || retryWithoutSpatial) {
             container.playbackQueue.state.value = container.playbackQueue.state.value.copy(positionMs = position)
             player.clearForDolbyRetry()
         }
@@ -1450,11 +1500,14 @@ class MusicService : MediaSessionService() {
                     val url = container.resolveMvVideo(song)
                     Triple(ResolvedAudio(io.github.currencortex.music.data.song.AudioSource(url, "video", 0, 0), ""), false, false)
                 } else {
-                    val quality = container.musicSettings.snapshot()
+                    val configuredQuality = container.musicSettings.snapshot()
                         .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
+                    val quality = if (retryWithoutSpatial && song.musicSource == MusicSource.NETEASE) {
+                        AudioQuality.JYMASTER
+                    } else configuredQuality
                     val request = audioRequest(song, quality,
                         allowDolby = !retryWithoutDolby && quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
-                        allowVivid = !retryWithoutVivid)
+                        allowVivid = !retryWithoutVivid && supportsVividPlayback())
                         .let { candidate ->
                             if (stagedFailure != null &&
                                 candidate.copy(supportsDolby = stagedFailure.offer.request.supportsDolby) == stagedFailure.offer.request) {
@@ -1500,13 +1553,14 @@ class MusicService : MediaSessionService() {
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false, error = null,
                         audioFullyCached = fullyLocal, audioInfo = AudioStreamInfo.from(source),
                         mvCroppedAspectRatio = framing?.croppedAspectRatio ?: 0f)
-                    handOff(item.withMvFraming(framing), position, play)
+                    handOff(item.withMvFraming(framing), position, play, spatialFallbackAttempted = retryWithoutSpatial)
                 }
             }
         }
     }
-    private fun handOff(item: MediaItem, position: Long, play: Boolean) {
+    private fun handOff(item: MediaItem, position: Long, play: Boolean, spatialFallbackAttempted: Boolean = false) {
         playerSlots[player]?.durationChecked = false
+        playerSlots[player]?.spatialFallbackAttempted = spatialFallbackAttempted
         engine.prepare(item, position, play)
     }
     /** LX reports a song it cannot resolve as a plain I/O failure; offline, that is no evidence against the song. */

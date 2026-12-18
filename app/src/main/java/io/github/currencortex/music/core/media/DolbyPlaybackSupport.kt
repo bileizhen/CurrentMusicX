@@ -63,12 +63,34 @@ internal fun canPreferDolby(mode: PlayerMode, output: AudioOutputMode,
     routeSupportsPcm: () -> Boolean, decoderAvailable: () -> Boolean): Boolean =
     mode == PlayerMode.LOCAL && output == AudioOutputMode.AUDIO_TRACK && routeSupportsPcm() && decoderAvailable()
 
+/**
+ * Stock Media3 Mp4Extractor does not parse Audio Vivid (`av3a` / AVS3-P3) sample entries,
+ * causing zero selected audio tracks and immediate STATE_ENDED with no decoder error.
+ */
+internal fun supportsVividPlayback(): Boolean = false
+
 internal data class DolbyResume(val positionMs: Long, val play: Boolean)
 
 internal fun dolbyResume(autoDolby: Boolean, sameTrack: Boolean, state: PlayerState, quality: AudioQuality,
     positionMs: Long, play: Boolean): DolbyResume? {
     if (!autoDolby || !sameTrack || state.mode != PlayerMode.LOCAL || state.resolving || quality != AudioQuality.AUTO) return null
     return DolbyResume(positionMs.coerceAtLeast(0), play)
+}
+
+internal fun fixedSpatialFallbackQuality(
+    musicSource: io.github.currencortex.music.data.song.MusicSource?,
+    requestedQuality: AudioQuality,
+    playingLevel: String?,
+    sameTrack: Boolean,
+    state: PlayerState,
+    alreadyRetried: Boolean,
+): AudioQuality? {
+    if (alreadyRetried || !sameTrack || state.mode != PlayerMode.LOCAL || state.resolving) return null
+    if (musicSource != io.github.currencortex.music.data.song.MusicSource.NETEASE) return null
+    val isSpatialRequest = requestedQuality in setOf(AudioQuality.VIVID, AudioQuality.DOLBY, AudioQuality.SKY)
+    val isSpatialStream = !playingLevel.isNullOrBlank() && isSpatialAudioLevel(playingLevel)
+    if (!isSpatialRequest && !isSpatialStream) return null
+    return AudioQuality.JYMASTER
 }
 
 internal fun Player.clearForDolbyRetry() {

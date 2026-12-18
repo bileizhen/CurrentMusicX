@@ -281,7 +281,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val lxSources = io.github.currencortex.music.data.lx.LxSourceStore(context,
         SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope,
         onLibraryReadFailure = { kind -> logger.warn("LX", "Source library read failed: $kind") })
-    val neteaseSessions = NeteaseSessionStore(SecureTokenStore(context, ".netease$storageSuffix"), appScope)
+    val neteaseSessions = NeteaseSessionStore(
+        SecureTokenStore(context, ".netease$storageSuffix"),
+        appScope,
+        onVaultReadFailure = { kind -> logger.warn("NetEase", "Session vault read failed: $kind") },
+    )
     private val neteaseTransport = NeteaseTransport(neteaseSessions, neteaseEndpoints,
         log = { logger.info("Network", it) })
     val nativeNetease = if (useNativeNetease) NeteaseGateway(neteaseTransport) else null
@@ -968,7 +972,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         }, songLyrics.state), lyricsRepository::load, playerScope, songLyrics.state,
         playerController.state.map { state ->
             state.song?.takeIf {
-                it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
+                it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI ||
+                    it.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE
             }?.let { state.audioInfo?.clipStartMs } ?: 0L
         }.distinctUntilChanged())
     private val lyriconBridge = io.github.currencortex.music.feature.lyrics.data.LyriconBridge(
@@ -1026,6 +1031,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             var previous = neteaseSessions.state.value.revision
             neteaseSessions.state.map { it.revision }.distinctUntilChanged().collect { revision ->
                 if (revision != previous) {
+                    audioSources.invalidate()
                     listenTogether.disconnect(if (listenTogether.state.value.active) "网易云账号已变更，请重新进入一起听" else null)
                     previous = revision
                 }
