@@ -281,7 +281,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val lxSources = io.github.currencortex.music.data.lx.LxSourceStore(context,
         SecureTokenStore(context, ".lx-sources$storageSuffix"), appScope,
         onLibraryReadFailure = { kind -> logger.warn("LX", "Source library read failed: $kind") })
-    val neteaseSessions = NeteaseSessionStore(SecureTokenStore(context, ".netease$storageSuffix"), appScope)
+    val neteaseSessions = NeteaseSessionStore(
+        SecureTokenStore(context, ".netease$storageSuffix"),
+        appScope,
+        onVaultReadFailure = { kind -> logger.warn("NetEase", "Session vault read failed: $kind") },
+    )
     private val neteaseTransport = NeteaseTransport(neteaseSessions, neteaseEndpoints,
         log = { logger.info("Network", it) })
     val nativeNetease = if (useNativeNetease) NeteaseGateway(neteaseTransport) else null
@@ -428,6 +432,17 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private fun qishuiAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
+    suspend fun prepareAudioRequest(
+        song: io.github.currencortex.music.data.song.Song,
+        quality: AudioQuality,
+        supportsDolby: Boolean = false,
+        supportsVivid: Boolean = false,
+    ): AudioRequest {
+        if (song.musicSource == MusicSource.NETEASE || song.neteaseCloud) {
+            neteaseSessions.ensureLoaded()
+        }
+        return audioRequest(song, quality, supportsDolby = supportsDolby, supportsVivid = supportsVivid)
+    }
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
@@ -979,7 +994,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         }, songLyrics.state), lyricsRepository::load, playerScope, songLyrics.state,
         playerController.state.map { state ->
             state.song?.takeIf {
-                it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
+                it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI ||
+                    it.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE
             }?.let { state.audioInfo?.clipStartMs } ?: 0L
         }.distinctUntilChanged())
     private val lyriconBridge = io.github.currencortex.music.feature.lyrics.data.LyriconBridge(
@@ -995,8 +1011,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         io.github.currencortex.music.data.netease.listen.NeteaseListenTogetherRepository(neteaseTransport,
             trace = { if (BuildConfig.DEBUG) android.util.Log.d("ListenTogetherSync", it) }),
         externalPlayer ?: playerController, playerScope, musicRepository::detail,
-        { song -> musicRepository.source(song, musicSettings.state.value
-            .qualityFor(song.musicSource, playbackNetworkStatus.value.kind), audioSession()).url },
+        { song ->
+            if (song.musicSource == MusicSource.NETEASE || song.neteaseCloud) neteaseSessions.ensureLoaded()
+            musicRepository.source(song, musicSettings.state.value
+                .qualityFor(song.musicSource, playbackNetworkStatus.value.kind), audioSession()).url
+        },
         details = musicRepository::details,
         trace = { if (BuildConfig.DEBUG) android.util.Log.d("ListenTogetherSync", it) })
     val ready = CompletableDeferred<Unit>()
@@ -1037,6 +1056,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             var previous = neteaseSessions.state.value.revision
             neteaseSessions.state.map { it.revision }.distinctUntilChanged().collect { revision ->
                 if (revision != previous) {
+                    audioSources.invalidate()
                     listenTogether.disconnect(if (listenTogether.state.value.active) "网易云账号已变更，请重新进入一起听" else null)
                     previous = revision
                 }
@@ -1192,6 +1212,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         appScope.launch {
             sessionRestored.await()
             appForeground.filter { it }.collect {
+                if (nativeNetease != null) neteaseSessions.ensureLoaded()
                 if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
                 if (qishui.state.value.loggedIn) appResult { qishui.loginStatus() }
                 if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }

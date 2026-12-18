@@ -491,4 +491,40 @@ class AudioSourceResolverTest {
         assertEquals("content://media/external/downloads/502", embyResolved.source.url)
         assertEquals(0, networkCalls.get())
     }
+
+    @Test
+    fun `netease preview audio is never reused as a full cached track`() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val req = AudioRequest(song.id, AudioQuality.AUTO, 7L, session, "netease", song)
+        val preview = AudioSource(
+            url = "https://m701.music.126.net/trial.mp3",
+            level = AudioQuality.STANDARD.value,
+            sampleRate = 44100,
+            channelCount = 2,
+            format = "mp3",
+            durationMs = 30040L,
+            preview = true,
+            clipStartMs = 0L,
+        )
+        val previewKey = sourceCacheKey(req.key, preview)
+        cache.putComplete(previewKey, preview)
+        cache.rememberSelection(req.key, previewKey)
+
+        val resolver = AudioSourceResolver(cache, { session }, currentProvider = { "netease" }) { _, _, _ ->
+            AudioSource(
+                url = "https://m801.music.126.net/full.flac",
+                level = AudioQuality.JYMASTER.value,
+                sampleRate = 48000,
+                channelCount = 2,
+                format = "flac",
+                durationMs = 215000L,
+                preview = false,
+            )
+        }
+        assertNull(resolver.resolveOfflineFallback(req))
+        val resolved = resolver.resolve(req)
+        assertFalse(resolved.source.preview)
+        assertEquals("https://m801.music.126.net/full.flac", resolved.source.url)
+        assertEquals(AudioQuality.JYMASTER.value, resolved.source.level)
+    }
 }

@@ -63,6 +63,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     var afterDismiss by remember { mutableStateOf<(() -> Unit)?>(null) }
     val dismiss by rememberUpdatedState(onDismiss)
     var songQualities by remember(song?.id, song?.musicSource) { mutableStateOf<Set<AudioQuality>?>(null) }
+    val isNetease = !isQq && !isKugou && !isQishui && !isBilibili && song?.musicSource == MusicSource.NETEASE
+    val neteaseSession = if (container != null && isNetease) {
+        container.neteaseSessions.state.collectAsStateWithLifecycle().value
+    } else null
+    val neteaseDirectProvider = if (container != null && isNetease) {
+        container.audioSettings.state.collectAsStateWithLifecycle().value.provider == AudioProvider.NETEASE
+    } else false
     val qishuiAccount = if (container != null && isQishui) {
         container.qishui.state.collectAsStateWithLifecycle().value
     } else null
@@ -146,8 +153,23 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 biliQualityFallbackNotice(isBilibili, selected, info, biliLoggedIn, biliIsVip, biliCapabilities)?.let { notice ->
                     Text(notice, Modifier.padding(4.dp).testTag("bili_quality_fallback"), fontSize = 12.sp)
                 }
+                neteasePlaybackNotice(
+                    isNetease = isNetease,
+                    directProvider = neteaseDirectProvider,
+                    selected = selected,
+                    info = info,
+                    localLoggedIn = neteaseSession?.loggedIn == true,
+                    localStale = neteaseSession?.stale == true,
+                )?.let { notice ->
+                    Text(notice, Modifier.padding(4.dp).testTag("netease_quality_notice"), fontSize = 12.sp)
+                }
                 if (info.matched) Text("官方音源暂不可用，正在播放匹配音源。音质与版本以实际文件为准。",
                     Modifier.padding(4.dp), fontSize = 12.sp)
+            }
+            if (isNetease && onAccount != null && neteaseDirectProvider &&
+                (audioInfo?.preview == true || neteaseSession?.loggedIn != true || neteaseSession?.stale == true)) {
+                MusicTextAction("网易云账号 ›", { afterDismiss = onAccount; visible = false },
+                    Modifier.testTag("netease_audio_login"))
             }
             if (isQishui && onAccount != null) {
                 MusicTextAction("汽水登录授权 ›", { afterDismiss = onAccount; visible = false },
@@ -193,6 +215,29 @@ internal fun shouldShowQqQualityFallbackNotice(
 ): Boolean = isQq && !info.matched && info.requestedLevel == selected.value && selected != AudioQuality.AUTO &&
     info.level.isNotBlank() && info.level != selected.value &&
     !(selected == AudioQuality.HIGHER && info.level == AudioQuality.EXHIGH.value)
+
+internal fun neteasePlaybackNotice(
+    isNetease: Boolean,
+    directProvider: Boolean,
+    selected: AudioQuality,
+    info: io.github.currencortex.music.core.media.AudioStreamInfo,
+    localLoggedIn: Boolean,
+    localStale: Boolean,
+): String? {
+    if (!isNetease || info.matched) return null
+    if (info.preview) {
+        return if (directProvider && (!localLoggedIn || localStale)) {
+            "当前为网易云试听片段。平台直连播放 VIP 完整歌曲需在本机登录网易云账号。"
+        } else {
+            "当前为网易云试听片段，完整版需网易云相应会员或歌曲版权权限。"
+        }
+    }
+    if (directProvider && selected in setOf(AudioQuality.VIVID, AudioQuality.DOLBY, AudioQuality.SKY) &&
+        info.level.isNotBlank() && info.level != selected.value) {
+        return "当前设备或歌曲暂不支持${selected.label}，已自动切换到当前最高可用档位。"
+    }
+    return null
+}
 
 @Composable private fun qqNativeQualitiesEnabled(container: AppContainer?): Boolean {
     if (container == null) return false

@@ -989,6 +989,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     ({ vm.container.playerController.refreshSource() }) else null, container = vm.container,
                 onEffects = if (onEqualizer != null) ({ dismiss(); onEqualizer() }) else null,
                 onAccount = when (queue.current?.musicSource) {
+                    io.github.currencortex.music.data.song.MusicSource.NETEASE -> ({ dismiss(); onAiNavigate("user/binding") })
                     io.github.currencortex.music.data.song.MusicSource.QISHUI -> ({ dismiss(); onAiNavigate("qishui/account") })
                     io.github.currencortex.music.data.song.MusicSource.BILIBILI -> ({ dismiss(); onAiNavigate("bili/account") })
                     else -> null

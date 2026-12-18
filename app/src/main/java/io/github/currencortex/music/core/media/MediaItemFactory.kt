@@ -42,6 +42,8 @@ object MediaItemFactory {
 internal val MediaItem.autoDolby: Boolean get() = mediaMetadata.extras?.getBoolean("cm.audio.autoDolby") == true
 internal val MediaItem.autoVivid: Boolean get() = mediaMetadata.extras?.getBoolean("cm.audio.autoVivid") == true
 internal val MediaItem.previewAudio: Boolean get() = mediaMetadata.extras?.getBoolean("cm.audio.preview") == true
+internal val MediaItem.previewClipStartMs: Long
+    get() = mediaMetadata.extras?.getLong("cm.audio.preview.clipStartMs", 0L)?.coerceAtLeast(0L) ?: 0L
 internal val MediaItem.lxSourceId: String? get() = mediaMetadata.extras?.getString("cm.lx.source")
 internal val MediaItem.loudnessSpec: TrackLoudnessSpec?
     get() = mediaMetadata.extras?.getString("cm.loudness.track")?.let {

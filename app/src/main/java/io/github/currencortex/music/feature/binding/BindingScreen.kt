@@ -63,7 +63,8 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
     var country by rememberSaveable(account.account?.id, musicSettings.server, sessionRevision) { mutableStateOf("86") }
     var captcha by remember(account.account?.id, musicSettings.server, sessionRevision) { mutableStateOf("") }
     val binding = state.binding
-    val local = vm.container.apiClient.hasLocalNeteaseLogin
+    val neteaseSession by vm.container.neteaseSessions.state.collectAsStateWithLifecycle()
+    val local = neteaseSession.loggedIn
     var unbind by remember(binding?.profile?.uid, local, sessionRevision) { mutableStateOf(false) }
     var reauthenticate by rememberSaveable(account.account?.id, musicSettings.server, sessionRevision, binding?.stale) {
         mutableStateOf(binding?.stale == true)
@@ -219,7 +220,7 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
             }
             if (vm.container.nativeNetease != null && binding?.bound == true) {
                 SettingsHint(if (local) "本机登录信息已加密保存，云端资产独立同步。"
-                    else "当前使用云端绑定。本机登录可用于直连和原版音效。",
+                    else "当前仅使用云端绑定，平台直连播放 VIP 歌曲和原版音效需在本机重新登录。",
                     modifier = Modifier.testTag("netease_direct_notice"))
             }
         }

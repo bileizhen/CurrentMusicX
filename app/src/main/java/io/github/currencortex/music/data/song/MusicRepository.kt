@@ -250,6 +250,7 @@ class MusicRepository(private val api: ApiClient,
             put("id", "$id"); put("level", quality.value)
             if (quality == AudioQuality.AUTO && supportsDolby) put("supportsDolby", "1")
             if (quality == AudioQuality.AUTO && supportsVivid) put("supportsVivid", "1")
+            if (quality == AudioQuality.VIVID && !supportsVivid) put("supportsVivid", "0")
         }
         fun SongUrlDto.isDolby() = level == AudioQuality.DOLBY.value
         fun SongUrlDto.isUsableDolby() = url?.toHttpUrlOrNull() != null &&
@@ -274,18 +275,27 @@ class MusicRepository(private val api: ApiClient,
         if (imported && (url.username.isNotEmpty() || url.password.isNotEmpty()))
             throw ApiException(ErrorKind.Parse)
         if (!nativeCloud && audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
+        val (preview, clipStartMs) = parseNeteaseFreeTrial(dto.freeTrialInfo)
+        val resolvedDurationMs = dto.durationMs.takeIf { it > 0 } ?: dto.time.takeIf { it > 0 } ?: 0L
         // Both sources report expi. Bound reuse to five minutes when a server omits it.
         return AudioSource(url.toString(), dto.level, maxOf(dto.sr, dto.sampleRate), maxOf(dto.ch, dto.channelCount), dto.type, dto.md5,
             validForSeconds = dto.expi.takeIf { it > 0 } ?: if (dto.level == "matched" || dto.source == "netease-match") 120 else 300,
-            source = dto.source, requestedLevel = dto.requestedLevel, matchSource = dto.matchSource,
-            bitrate = dto.br, bits = dto.bits, size = dto.size, durationMs = dto.durationMs, expectedDurationMs = dto.expectedDurationMs,
-            gainDb = dto.gain, peak = dto.peak, provider = AudioProvider.SERVER.takeIf { imported })
+            source = dto.source, requestedLevel = dto.requestedLevel.ifBlank { quality.value }, matchSource = dto.matchSource,
+            bitrate = dto.br, bits = dto.bits, size = dto.size, durationMs = resolvedDurationMs, expectedDurationMs = dto.expectedDurationMs,
+            gainDb = dto.gain, peak = dto.peak, preview = preview, clipStartMs = clipStartMs,
+            provider = AudioProvider.SERVER.takeIf { imported })
     }
 }
 
 private const val SEARCH_NAME_ENRICHMENT_TIMEOUT_MS = 1_000L
 private const val LYRICS_MATCH_SEARCH_TIMEOUT_MS = 3_500L
 private const val LYRICS_MATCH_LOAD_TIMEOUT_MS = 5_000L
+
+internal fun parseNeteaseFreeTrial(freeTrialInfo: JsonElement?): Pair<Boolean, Long> {
+    if (freeTrialInfo == null || freeTrialInfo == JsonNull) return false to 0L
+    val startSec = (freeTrialInfo as? JsonObject)?.get("start")?.jsonPrimitive?.longOrNull ?: 0L
+    return true to (startSec.coerceAtLeast(0L) * 1000L)
+}
 
 /** Upstream highlights are display text, never rendered as markup. */
 internal fun cleanSearchLyric(value: String): String = value.replace(Regex("<[^>]*>"), "")
