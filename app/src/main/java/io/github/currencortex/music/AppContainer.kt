@@ -337,6 +337,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val authRepository = AuthRepository(apiClient, accountRepository, "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
         persistServer = musicSettings::setServer,
         beforeSessionLeave = { leaving -> listeningReports.clearListeningBeforeLogout(leaving) },
+        onSessionLeaveAborted = { session -> listeningReports.resumeListeningSession(session) },
         persistAccount = musicSettings::setAccount)
     val navidrome = io.github.currencortex.music.data.navidrome.NavidromeRepository(SecureTokenStore(context, ".navidrome$storageSuffix"), appScope)
     val emby = io.github.currencortex.music.data.emby.EmbyRepository(SecureTokenStore(context, ".emby$storageSuffix"), appScope)
@@ -607,6 +608,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             listeningClear = { owner ->
                 libraryRepository.clearListeningStatus(owner)
             },
+            clock = android.os.SystemClock::elapsedRealtime,
             netease = nativeNetease?.let { gateway -> { song, ms, owner ->
                 gateway.recordPlay(song.id, ms, owner.neteaseRevision)
                 if (ms == null) libraryRepository.invalidate()
@@ -1085,6 +1087,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         }
         playerScope.launch {
             accountRepository.sessionRevision.collect {
+                listeningReports.onProjectSessionChanged(projectSession())
                 qqMusic.selectOwner()
                 audioSources.invalidate(); roomSession.disconnect(); listenTogether.disconnect()
                 bindingRepository.clearSession(); neteaseLibrary.invalidate(); neteaseSongActions.clearSession()

@@ -78,11 +78,13 @@ class AuthRepository(private val api: ApiClient, val accounts: AccountRepository
                      private val device: String, private val persistServer: suspend (String) -> Unit = {},
                      private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
                      private val beforeSessionLeave: suspend (RequestSession) -> Unit = {},
+                     private val onSessionLeaveAborted: (RequestSession) -> Unit = {},
                      private val persistAccount: suspend (Long, String) -> Unit) {
-    private suspend fun notifySessionLeave() {
+    private suspend fun notifySessionLeave(): RequestSession? {
         val leaving = RequestSession(accounts.server, accounts.token)
-        if (leaving.token.isNullOrBlank()) return
+        if (leaving.token.isNullOrBlank()) return null
         try { beforeSessionLeave(leaving) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        return leaving
     }
     private val sessionMutex = Mutex()
     @Volatile private var loginChallenge: LoginChallenge? = null
@@ -228,8 +230,13 @@ class AuthRepository(private val api: ApiClient, val accounts: AccountRepository
     }
     suspend fun switchAccount(key: String): AppResult<UserDto> = sessionMutex.withLock { appResult {
         loginChallenge = null
-        notifySessionLeave()
-        val selected = accounts.activate(key)
+        val leaving = notifySessionLeave()
+        val selected = try { accounts.activate(key) } catch (e: Exception) {
+            if (leaving != null && RequestSession(accounts.server, accounts.token) == leaving) {
+                onSessionLeaveAborted(leaving)
+            }
+            throw e
+        }
         persistServer(selected.server); persistAccount(selected.id, selected.nickname)
         when (val result = appResult { api.get<UserDto>("auth/me", authenticated = true) }) {
             is AppResult.Success -> { accounts.save(accounts.token!!, result.value); persistAccount(result.value.id, result.value.nickname); result.value }

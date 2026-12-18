@@ -344,7 +344,7 @@ class MusicService : MediaSessionService() {
                 container.listeningReports.syncListening(payload, projectOwner, SystemClock.elapsedRealtime())
             }
         } else if (!transitioning) {
-            container.listeningReports.clearListening(projectOwner)
+            container.listeningReports.clearListening(projectOwner, SystemClock.elapsedRealtime())
         }
     }
     inner class VideoBinder : Binder() {
