@@ -26,6 +26,7 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.local.QueueSnapshotEntity
 import io.github.currencortex.music.data.lx.LxPlatform
 import io.github.currencortex.music.data.lx.LxSourceException
+import io.github.currencortex.music.data.profile.ListeningStatusPayload
 import io.github.currencortex.music.data.settings.AudioProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
@@ -243,6 +244,7 @@ class MusicService : MediaSessionService() {
     private var trackedSession = RequestSession("", null)
     private var recorded = false
     private var lastFlush = 0L
+    private var preparingPlayback = false
     private var videoView: PlayerView? = null
     private val readyForPreload = MutableStateFlow(false)
     private val dolbyAvailable = MutableStateFlow(false)
@@ -326,6 +328,24 @@ class MusicService : MediaSessionService() {
             container.listeningReports.report(song, trackedSession)
         }
         if (!isPlaying) flushListening()
+        syncListeningStatus(isPlaying)
+    }
+    private fun syncListeningStatus(isPlaying: Boolean, forceClear: Boolean = false) {
+        val projectOwner = container.projectSession()
+        val hasAccount = container.accountRepository.state.value.account != null && !projectOwner.token.isNullOrBlank()
+        val activeSong = trackedSong?.takeUnless { it.video }
+        val transitioning = !forceClear && !isPlaying &&
+            (preparingPlayback || (loading?.isActive == true && container.playerController.state.value.playRequested))
+        if (isPlaying && hasAccount && activeSong != null) {
+            val fallbackDurationMs = if (player.currentMediaItem?.mediaId == activeSong.id.toString()) {
+                player.duration.takeIf { it > 0L } ?: 0L
+            } else 0L
+            ListeningStatusPayload.fromSong(activeSong, fallbackDurationMs)?.let { payload ->
+                container.listeningReports.syncListening(payload, projectOwner, SystemClock.elapsedRealtime())
+            }
+        } else if (!transitioning) {
+            container.listeningReports.clearListening(projectOwner, SystemClock.elapsedRealtime())
+        }
     }
     inner class VideoBinder : Binder() {
         fun attach(view: PlayerView) {
@@ -1075,6 +1095,7 @@ class MusicService : MediaSessionService() {
                     loading?.cancel()
                     container.playerController.state.value = container.playerController.state.value.copy(playing = false, playRequested = false, loading = false, resolving = false)
                     pauseFade.pause(!directOutput() && player.isPlaying && container.playbackQueue.state.value.current?.video != true)
+                    if (!player.isPlaying) syncListeningStatus(false, forceClear = true)
                     return Futures.immediateVoidFuture()
                 }
                 val queue = container.playbackQueue.state.value
@@ -1112,6 +1133,7 @@ class MusicService : MediaSessionService() {
                 loading?.cancel()
                 transitions.cancel()
                 player.stop(); resetPauseFade()
+                syncListeningStatus(false, forceClear = true)
                 return Futures.immediateVoidFuture()
             }
         }
@@ -1299,6 +1321,7 @@ class MusicService : MediaSessionService() {
                 container.playerController.state.value = container.playerController.state.value.copy(
                     playing = false, playRequested = false, loading = false, resolving = false,
                     error = (failure as? LxSourceException)?.message ?: "已尝试其他落雪音源，仍无法播放")
+                syncListeningStatus(false, forceClear = true)
                 container.logger.warn("Player", "LX source fallback failed")
             }
         }
@@ -1392,6 +1415,7 @@ class MusicService : MediaSessionService() {
                 playing = false, playRequested = false, loading = false, resolving = false,
                 error = "音频播放失败，请重试或降低音质",
             )
+            syncListeningStatus(false, forceClear = true)
         }
         streamRecoveryJob = job
         loading = job
@@ -1415,32 +1439,39 @@ class MusicService : MediaSessionService() {
         container.adaptiveAudioRuntime.value = AdaptiveAudioRuntime()
         container.volumeNormalizationRuntime.value = VolumeNormalizationRuntime()
         transitions.cancel()
-        player.pause()
-        resetPauseFade()
-        val song = container.playbackQueue.state.value.current ?: return
-        val stagedFailure = failedStagedSpatial?.takeIf { newPlayback && it.offer.from == trackedSong && it.offer.next == song }
-        failedStagedSpatial = null
-        if (newPlayback || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
-            trackedSong?.video != song.video || trackedSession != currentSession(song)) {
-            flushListening(); trackedSong = song; trackedSession = currentSession(); recorded = false
-        }
-        recentPlayback.onTrackPrepared(song, trackedSession, forceReset = newPlayback)
-        container.playerController.state.value = PlayerState(song = song, loading = true, resolving = true,
-            playRequested = play, positionMs = position, durationMs = song.durationMs)
-        if (song.video && player.currentMediaItem != null) {
-            // A stopped MV must resolve the new rendition when resumed, even when its song ID matches.
-            player.stop()
-            player.clearMediaItems()
-        }
-        if (play && container.autoSkip.skips(song)) {
-            skipShortTrack(song, charge = false)
-            return
-        }
-        if (retryWithoutDolby) {
-            container.playbackQueue.state.value = container.playbackQueue.state.value.copy(positionMs = position)
-            player.clearForDolbyRetry()
-        }
-        loading = scope.launch {
+        val nextSong = container.playbackQueue.state.value.current
+        preparingPlayback = play && nextSong?.video == false
+        try {
+            player.pause()
+            resetPauseFade()
+            val song = nextSong ?: run {
+                syncListeningStatus(false, forceClear = true)
+                return
+            }
+            val stagedFailure = failedStagedSpatial?.takeIf { newPlayback && it.offer.from == trackedSong && it.offer.next == song }
+            failedStagedSpatial = null
+            if (newPlayback || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
+                trackedSong?.video != song.video || trackedSession != currentSession(song)) {
+                flushListening(); trackedSong = song; trackedSession = currentSession(); recorded = false
+            }
+            recentPlayback.onTrackPrepared(song, trackedSession, forceReset = newPlayback)
+            container.playerController.state.value = PlayerState(song = song, loading = true, resolving = true,
+                playRequested = play, positionMs = position, durationMs = song.durationMs)
+            if (song.video && player.currentMediaItem != null) {
+                // A stopped MV must resolve the new rendition when resumed, even when its song ID matches.
+                player.stop()
+                player.clearMediaItems()
+            }
+            if (song.video || !play) syncListeningStatus(false, forceClear = true)
+            if (play && container.autoSkip.skips(song)) {
+                skipShortTrack(song, charge = false)
+                return
+            }
+            if (retryWithoutDolby) {
+                container.playbackQueue.state.value = container.playbackQueue.state.value.copy(positionMs = position)
+                player.clearForDolbyRetry()
+            }
+            loading = scope.launch {
             audioFocusReady.await()
             container.ready.await()
             container.sessionRestored.await()
@@ -1478,8 +1509,11 @@ class MusicService : MediaSessionService() {
             }) {
                 is AppResult.Failure -> if (failureBlamesTrack(result.kind) &&
                     leaveFailedTrack(play = container.playerController.state.value.playRequested)) return@launch
-                else container.playerController.state.value = container.playerController.state.value.copy(playing = false,
-                    playRequested = false, loading = false, resolving = false, error = result.message)
+                else {
+                    container.playerController.state.value = container.playerController.state.value.copy(playing = false,
+                        playRequested = false, loading = false, resolving = false, error = result.message)
+                    syncListeningStatus(false, forceClear = true)
+                }
                 is AppResult.Success -> {
                     if (container.playbackQueue.state.value.current?.id != song.id) return@launch
                     val (resolved, autoDolby, autoVivid) = result.value
@@ -1503,6 +1537,9 @@ class MusicService : MediaSessionService() {
                     handOff(item.withMvFraming(framing), position, play)
                 }
             }
+            }
+        } finally {
+            preparingPlayback = false
         }
     }
     private fun handOff(item: MediaItem, position: Long, play: Boolean) {
@@ -1668,6 +1705,7 @@ class MusicService : MediaSessionService() {
                     // Removing a prepared last item can emit STATE_ENDED unless stopped first.
                     player.stop(); player.clearMediaItems(); player.setPlaybackSpeed(1f)
                     flushListening(); trackedSong = null; recentPlayback.reset()
+                    syncListeningStatus(false, forceClear = true)
                 }
                 ROOM_TRACK -> if (container.playerController.state.value.mode == PlayerMode.ROOM) {
                     val song = ApiJson.decodeFromString<Song>(args.getString("song") ?: return@future SessionResult(SessionError.ERROR_BAD_VALUE))
@@ -1830,6 +1868,7 @@ class MusicService : MediaSessionService() {
         desktopLyrics?.close(); desktopLyrics = null
         listening.update(SystemClock.elapsedRealtime(), false)
         flushListening(); trackedSong = null; recentPlayback.reset(); videoView?.player = null; videoView = null
+        syncListeningStatus(false, forceClear = true)
         activeCacheTarget.value = null
         streamRecoveryJob?.cancel()
         loading?.cancel()

@@ -104,7 +104,8 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
         }) {
             is AppResult.Success -> if (expected == session()) state.update { current ->
                 if (current.loading || current.profile !== before) current else current.copy(profile = before.copy(
-                    user = result.value.user, stat = result.value.stat, current = result.value.current))
+                    user = result.value.user, stat = result.value.stat, current = result.value.current,
+                    listening = result.value.listening))
             }
             is AppResult.Failure -> Unit
         }
@@ -433,7 +434,8 @@ class ProfileViewModel(val container: AppContainer, private val userId: Long? = 
 }
 
 data class DiscoverState(val query: String = "", val submitted: String = "", val sort: String = "composite",
-    val listening: Boolean = false, val loading: Boolean = false, val users: List<SquareUser> = emptyList(),
+    val listening: Boolean = false, val platform: String? = null, val loading: Boolean = false,
+    val users: List<SquareUser> = emptyList(),
     val total: Int = 0, val stats: SquareStats = SquareStats(), val error: String? = null,
     val loaded: Boolean = false, val nextOffset: Int = 0, val hasMore: Boolean = true,
     val loadingMore: Boolean = false, val failedMore: Boolean = false)
@@ -492,8 +494,17 @@ class DiscoverViewModel(val container: AppContainer) : ViewModel() {
         state.update { it.copy(sort = value) }; submit(useDraft = false)
     }
     fun filter(value: Boolean) {
-        if (value == state.value.listening) return
-        state.update { it.copy(listening = value) }; submit(useDraft = false)
+        if (value == state.value.listening && (value || state.value.platform == null)) return
+        state.update { it.copy(listening = value, platform = if (value) it.platform else null) }
+        submit(useDraft = false)
+    }
+    fun selectPlatform(value: String?) {
+        val candidate = value?.let(ListeningPlatform::canonicalize)?.takeIf { it.isNotEmpty() }
+        val allowedFromServer = state.value.stats.platforms.keys.any { ListeningPlatform.canonicalize(it) == candidate }
+        val normalized = candidate?.takeIf { ListeningPlatform.isSupported(it) || allowedFromServer }
+        if (normalized == state.value.platform && (normalized == null || state.value.listening)) return
+        state.update { it.copy(platform = normalized, listening = if (normalized != null) true else it.listening) }
+        submit(useDraft = false)
     }
     fun clearQuery() { val applied = state.value.submitted.isNotEmpty(); query(""); if (applied) submit() }
     fun refresh() = submit(useDraft = false, preserve = true)
@@ -510,7 +521,7 @@ class DiscoverViewModel(val container: AppContainer) : ViewModel() {
             nextOffset = if (more || preserve) request.nextOffset else 0)
         task = viewModelScope.launch {
             when (val r = appResult { container.profileRepository.square(request.submitted, request.sort,
-                if (more) request.nextOffset else 0, request.listening) }) {
+                if (more) request.nextOffset else 0, request.listening, platform = request.platform) }) {
                 is AppResult.Success -> if (generation == requestGeneration && server == container.musicSettings.state.value.server) {
                     val offset = (if (more) request.nextOffset else 0) + r.value.users.size
                     state.update { it.copy(loading = false, loadingMore = false, loaded = true, users =
@@ -534,10 +545,11 @@ class DiscoverViewModel(val container: AppContainer) : ViewModel() {
         val generation = requestGeneration
         val server = container.musicSettings.state.value.server
         if (before.loaded && !before.loading && before.error == null) when (val r = appResult { container.profileRepository.square(before.submitted, before.sort, 0,
-            before.listening, limit = before.nextOffset.coerceAtLeast(30)) }) {
+            before.listening, limit = before.nextOffset.coerceAtLeast(30), platform = before.platform) }) {
             is AppResult.Success -> if (server == container.musicSettings.state.value.server &&
                 generation == requestGeneration && !state.value.loading && before.sort == state.value.sort &&
-                before.submitted == state.value.submitted && before.listening == state.value.listening) {
+                before.submitted == state.value.submitted && before.listening == state.value.listening &&
+                before.platform == state.value.platform) {
                 val updates = r.value.users.associateBy(SquareUser::id)
                 val previousIds = before.users.map { it.id }.toSet()
                 // Keep rows under the user's finger in place; an explicit refresh reapplies the ranking.

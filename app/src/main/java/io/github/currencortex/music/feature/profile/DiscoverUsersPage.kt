@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import io.github.currencortex.music.data.profile.ListeningPlatform
 import io.github.currencortex.music.data.profile.SquareUser
 import io.github.currencortex.music.data.profile.listeningDuration
 import io.github.currencortex.music.ui.component.*
@@ -62,7 +63,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         if (active) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.pollStats() }
     }
     LaunchedEffect(active) { if (!active) { focus.clearFocus(); keyboard?.hide(); sorting = false } }
-    LaunchedEffect(state.submitted, state.sort, state.listening) { list.scrollToItem(0) }
+    LaunchedEffect(state.submitted, state.sort, state.listening, state.platform) { list.scrollToItem(0) }
     LaunchedEffect(list, active) {
         if (active) snapshotFlow {
             val last = list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -122,15 +123,29 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
             }
+            ListeningPlatformFilterRow(
+                platforms = state.stats.platforms,
+                selectedPlatform = state.platform,
+                listeningOnly = state.listening,
+                onSelectPlatform = { selected ->
+                    focus.clearFocus()
+                    keyboard?.hide()
+                    vm.selectPlatform(selected)
+                },
+                modifier = Modifier.padding(top = 4.dp, bottom = 4.dp),
+            )
             MusicPullToRefresh(state.loading && !state.loadingMore, vm::refresh, Modifier.weight(1f).fillMaxWidth()) {
                 SpringLazyColumn(Modifier.fillMaxSize().testTag("discover_users_list"), state = list,
                     contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 20.dp + bottom),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     rootMotionItems {
                         item(key = "summary") {
+                            val platformLabel = state.platform?.let(ListeningPlatform::label)
                             Text(when {
                                 !state.loaded && state.loading -> "正在查找用户…"
+                                state.submitted.isNotEmpty() && platformLabel != null -> "“${state.submitted}” · $platformLabel · ${state.total} 位用户"
                                 state.submitted.isNotEmpty() -> "“${state.submitted}” · ${state.total} 位用户"
+                                platformLabel != null -> "${state.total} 位正在使用 $platformLabel 听歌的用户"
                                 state.listening -> "${state.total} 位正在听歌的用户"
                                 else -> "${state.stats.users} 位用户 · ${state.stats.listening} 人正在听歌"
                             }, Modifier.padding(start = 2.dp, bottom = 4.dp), fontSize = 11.sp,
@@ -138,13 +153,19 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         }
                         if (state.loading && state.users.isEmpty()) items(4, key = { "placeholder-$it" }) { UserRowPlaceholder() }
                         if (state.loaded && !state.loading && state.users.isEmpty() && state.error == null) item(key = "empty") {
+                            val platformLabel = state.platform?.let(ListeningPlatform::label)
                             Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .28f))
-                                Text(if (state.listening) "当前没有正在听歌的用户" else "没有匹配的用户", fontSize = 14.sp)
+                                Text(when {
+                                    platformLabel != null -> "当前没有正在使用 $platformLabel 听歌的用户"
+                                    state.listening -> "当前没有正在听歌的用户"
+                                    else -> "没有匹配的用户"
+                                }, fontSize = 14.sp)
                                 Text(if (state.submitted.isNotEmpty()) "换个关键词，或清除搜索试试" else "稍后刷新，看看谁来了", fontSize = 12.sp,
                                     color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                                 if (state.submitted.isNotEmpty()) MusicTextAction("清除搜索", vm::clearQuery)
+                                else if (state.platform != null) MusicTextAction("查看全部正在听歌", { vm.selectPlatform(null) })
                                 else if (state.listening) MusicTextAction("查看全部用户", { vm.filter(false) })
                             }
                         }
@@ -225,11 +246,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
             Text("听歌 ${user.days} 天 · ${listeningDuration(user.listenMs)}", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f))
-            user.current?.let { current ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Default.PlayArrow, null, Modifier.size(13.dp), tint = COUITheme.colorScheme.primary)
-                    Text("正在听：${current.name}", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.primary)
-                }
+            user.activeListening?.let { activeListening ->
+                SquareListeningRow(activeListening)
             }
         }
     }
