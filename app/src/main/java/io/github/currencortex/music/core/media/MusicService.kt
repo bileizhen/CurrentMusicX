@@ -370,7 +370,18 @@ class MusicService : MediaSessionService() {
         val probe = TrackEnergyProbe()
         transitions = PlaybackTransitions(createPlaybackPlayer(probe), probe, scope, ::createPlaybackPlayer,
             ::transitionOffer, resolve = { offer ->
-                val resolved = container.audioSources.resolve(offer.request)
+                val isNetease = offer.next.musicSource == MusicSource.NETEASE || offer.next.neteaseCloud
+                val (request, resolved) = resolveWithNeteaseSessionRecovery(
+                    isNetease = isNetease,
+                    ensureLoaded = container.neteaseSessions::ensureLoaded,
+                ) {
+                    val effective = if (isNetease && offer.request.session.neteaseRevision != null &&
+                        offer.request.session.neteaseRevision != container.neteaseSessions.state.value.revision) {
+                        audioRequest(offer.next, offer.request.quality,
+                            allowDolby = offer.request.supportsDolby, allowVivid = offer.request.supportsVivid)
+                    } else offer.request
+                    effective to container.audioSources.resolve(effective)
+                }
                 resolvedTransitionSongs[offer.next.id.toString()] = offer.next
                 resolvedTransitionSongs[trackLoudnessKey(offer.next, resolved.source)] = offer.next
                 val fullyLocal = resolved.source.url.startsWith("cache://audio/") ||
@@ -378,13 +389,13 @@ class MusicService : MediaSessionService() {
                     resolved.source.level == "local"
                 if (!fullyLocal && !resolved.source.preview && resolved.key.isNotBlank()) {
                     resolvedTransitionCacheTargets[offer.next.id.toString()] =
-                        ActiveCacheTarget(offer.next.id, resolved.key, resolved.source, offer.request)
+                        ActiveCacheTarget(offer.next.id, resolved.key, resolved.source, request)
                 } else {
                     resolvedTransitionCacheTargets.remove(offer.next.id.toString())
                 }
-                val autoDolby = offer.request.selectedDolby(resolved.source)
+                val autoDolby = request.selectedDolby(resolved.source)
                 if (autoDolby && !updateDolbySupport()) null
-                else resolved.toPlaybackItem(offer.next, autoDolby, offer.request.selectedVivid(resolved.source))
+                else resolved.toPlaybackItem(offer.next, autoDolby, request.selectedVivid(resolved.source))
             }, promote = ::promoteTransition, discard = { playerSlots.remove(it)?.let { slot -> slot.loudnessJob?.cancel(); slot.equalizer.close() }; deckVolumes.remove(it) },
             currentSong = { container.playbackQueue.state.value.current },
             readVolume = { deckVolumes[it] ?: 1f }, writeVolume = ::deckVolume)
@@ -1402,18 +1413,34 @@ class MusicService : MediaSessionService() {
                 container.sessionRestored.await()
                 val quality = container.musicSettings.snapshot()
                     .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
-                val request = audioRequest(song, quality,
-                    allowDolby = quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
-                    allowVivid = supportsVividPlayback())
-                val offline = runCatching { container.audioSources.resolveOfflineFallback(request) }.getOrNull()
-                    ?.takeUnless { currentUri.startsWith("cache://audio/") && it.source.url == currentUri }
-                val recovered = offline ?: if (online) {
-                    container.audioSources.resolve(request, refresh = true)
-                } else null
+                val isNetease = song.musicSource == MusicSource.NETEASE || song.neteaseCloud
+                val (request, recovered) = resolveWithNeteaseSessionRecovery(
+                    isNetease = isNetease,
+                    ensureLoaded = container.neteaseSessions::ensureLoaded,
+                ) {
+                    val candidate = audioRequest(song, quality,
+                        allowDolby = quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
+                        allowVivid = supportsVividPlayback())
+                    val offline = runCatching { container.audioSources.resolveOfflineFallback(candidate) }.getOrNull()
+                        ?.takeUnless { currentUri.startsWith("cache://audio/") && it.source.url == currentUri }
+                    val resolved = offline ?: if (online) {
+                        container.audioSources.resolve(candidate, refresh = true)
+                    } else null
+                    candidate to resolved
+                }
                 if (container.playbackQueue.state.value.current?.id != song.id ||
                     container.playerController.state.value.mode != PlayerMode.LOCAL) return@launch
                 if (recovered != null) {
                     val source = recovered.source
+                    val targetPosition = translateStreamTransitionPosition(
+                        positionMs = position,
+                        outgoingPreview = failedItem.previewAudio,
+                        outgoingClipStartMs = failedItem.previewClipStartMs,
+                        incomingPreview = source.preview,
+                        incomingClipStartMs = source.clipStartMs,
+                        incomingDurationMs = source.durationMs.takeIf { it > 0 }
+                            ?: if (source.preview) 0L else song.durationMs.takeIf { it > 0 } ?: 0L,
+                    )
                     val autoDolby = request.selectedDolby(source)
                     val autoVivid = request.selectedVivid(source)
                     val fullyLocal = source.url.startsWith("cache://audio/") ||
@@ -1422,11 +1449,15 @@ class MusicService : MediaSessionService() {
                     activeCacheTarget.value = if (!fullyLocal && !source.preview && recovered.key.isNotBlank()) {
                         ActiveCacheTarget(song.id, recovered.key, source, request)
                     } else null
+                    if (targetPosition != position) {
+                        container.playbackQueue.state.value = container.playbackQueue.state.value.copy(positionMs = targetPosition)
+                    }
                     container.playerController.state.value = container.playerController.state.value.copy(
                         playing = false, loading = false, resolving = false, error = null, playRequested = play,
+                        positionMs = targetPosition,
                         audioFullyCached = fullyLocal, audioInfo = AudioStreamInfo.from(source),
                     )
-                    handOff(recovered.toPlaybackItem(song, autoDolby, autoVivid, position), position, play)
+                    handOff(recovered.toPlaybackItem(song, autoDolby, autoVivid, targetPosition), targetPosition, play)
                     return@launch
                 }
             } catch (cancelled: CancellationException) {
@@ -1449,7 +1480,7 @@ class MusicService : MediaSessionService() {
     }
     private fun prepareSong(play: Boolean, position: Long, newPlayback: Boolean = false, refreshSource: Boolean = false,
         retryWithoutDolby: Boolean = false, retryWithoutVivid: Boolean = false, retryWithoutSpatial: Boolean = false,
-        direction: Int = SKIP_EXPLICIT) {
+        direction: Int = SKIP_EXPLICIT, translatePreviewPosition: Boolean = false) {
         if (container.playerController.state.value.mode != PlayerMode.LOCAL) return
         loadDirection = direction; loadStartedAt = SystemClock.elapsedRealtime()
         loading?.cancel()
@@ -1468,6 +1499,15 @@ class MusicService : MediaSessionService() {
         player.pause()
         resetPauseFade()
         val song = container.playbackQueue.state.value.current ?: return
+        val previousItem = player.currentMediaItem
+        val sameOutgoingTrack = !newPlayback &&
+            trackedSong?.id == song.id &&
+            trackedSong?.musicSource == song.musicSource &&
+            trackedSong?.privateIdentity == song.privateIdentity &&
+            trackedSong?.video == song.video &&
+            previousItem?.mediaId == song.id.toString()
+        val outgoingPreview = translatePreviewPosition && sameOutgoingTrack && previousItem.previewAudio
+        val outgoingClipStartMs = if (outgoingPreview) previousItem.previewClipStartMs else 0L
         val stagedFailure = failedStagedSpatial?.takeIf { newPlayback && it.offer.from == trackedSong && it.offer.next == song }
         failedStagedSpatial = null
         if (newPlayback || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
@@ -1505,28 +1545,34 @@ class MusicService : MediaSessionService() {
                     val quality = if (retryWithoutSpatial && song.musicSource == MusicSource.NETEASE) {
                         AudioQuality.JYMASTER
                     } else configuredQuality
-                    val request = audioRequest(song, quality,
-                        allowDolby = !retryWithoutDolby && quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
-                        allowVivid = !retryWithoutVivid && supportsVividPlayback())
-                        .let { candidate ->
-                            if (stagedFailure != null &&
-                                candidate.copy(supportsDolby = stagedFailure.offer.request.supportsDolby) == stagedFailure.offer.request) {
-                                candidate.copy(
-                                    supportsDolby = if (stagedFailure.dolby || stagedFailure.vivid) false else candidate.supportsDolby,
-                                    supportsVivid = if (stagedFailure.vivid) false else candidate.supportsVivid,
-                                )
-                            } else candidate
-                        }
-                    resolvedRequest = request
-                    val resolved = container.audioSources.resolve(request, refresh = refreshSource)
-                    val autoDolby = request.selectedDolby(resolved.source)
-                    // The route can change during a CDN lookup or while the device is unplugged.
-                    if (autoDolby && !updateDolbySupport()) {
-                        val fallback = request.copy(supportsDolby = false)
-                        resolvedRequest = fallback
-                        val retry = container.audioSources.resolve(fallback, refresh = refreshSource)
-                        Triple(retry, false, fallback.selectedVivid(retry.source))
-                    } else Triple(resolved, autoDolby, request.selectedVivid(resolved.source))
+                    val isNetease = song.musicSource == MusicSource.NETEASE || song.neteaseCloud
+                    resolveWithNeteaseSessionRecovery(
+                        isNetease = isNetease,
+                        ensureLoaded = container.neteaseSessions::ensureLoaded,
+                    ) {
+                        val request = audioRequest(song, quality,
+                            allowDolby = !retryWithoutDolby && quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
+                            allowVivid = !retryWithoutVivid && supportsVividPlayback())
+                            .let { candidate ->
+                                if (stagedFailure != null &&
+                                    candidate.copy(supportsDolby = stagedFailure.offer.request.supportsDolby) == stagedFailure.offer.request) {
+                                    candidate.copy(
+                                        supportsDolby = if (stagedFailure.dolby || stagedFailure.vivid) false else candidate.supportsDolby,
+                                        supportsVivid = if (stagedFailure.vivid) false else candidate.supportsVivid,
+                                    )
+                                } else candidate
+                            }
+                        resolvedRequest = request
+                        val resolved = container.audioSources.resolve(request, refresh = refreshSource)
+                        val autoDolby = request.selectedDolby(resolved.source)
+                        // The route can change during a CDN lookup or while the device is unplugged.
+                        if (autoDolby && !updateDolbySupport()) {
+                            val fallback = request.copy(supportsDolby = false)
+                            resolvedRequest = fallback
+                            val retry = container.audioSources.resolve(fallback, refresh = refreshSource)
+                            Triple(retry, false, fallback.selectedVivid(retry.source))
+                        } else Triple(resolved, autoDolby, request.selectedVivid(resolved.source))
+                    }
                 }
             }) {
                 is AppResult.Failure -> if (failureBlamesTrack(result.kind) &&
@@ -1537,7 +1583,18 @@ class MusicService : MediaSessionService() {
                     if (container.playbackQueue.state.value.current?.id != song.id) return@launch
                     val (resolved, autoDolby, autoVivid) = result.value
                     val source = resolved.source
-                    val item = resolved.toPlaybackItem(song, autoDolby, autoVivid, position)
+                    val targetPosition = if (translatePreviewPosition && sameOutgoingTrack) {
+                        translateStreamTransitionPosition(
+                            positionMs = position,
+                            outgoingPreview = outgoingPreview,
+                            outgoingClipStartMs = outgoingClipStartMs,
+                            incomingPreview = source.preview,
+                            incomingClipStartMs = source.clipStartMs,
+                            incomingDurationMs = source.durationMs.takeIf { it > 0 }
+                                ?: if (source.preview) 0L else song.durationMs.takeIf { it > 0 } ?: 0L,
+                        )
+                    } else position
+                    val item = resolved.toPlaybackItem(song, autoDolby, autoVivid, targetPosition)
                     val framing = if (song.video) {
                         container.mvCrop.framing(song.mvRendition(), item)
                     } else null
@@ -1550,10 +1607,14 @@ class MusicService : MediaSessionService() {
                     activeCacheTarget.value = if (!song.video && !fullyLocal && !source.preview && resolved.key.isNotBlank()) {
                         resolvedRequest?.let { ActiveCacheTarget(song.id, resolved.key, source, it) }
                     } else null
+                    if (targetPosition != position) {
+                        container.playbackQueue.state.value = container.playbackQueue.state.value.copy(positionMs = targetPosition)
+                    }
                     container.playerController.state.value = container.playerController.state.value.copy(resolving = false, error = null,
+                        positionMs = targetPosition,
                         audioFullyCached = fullyLocal, audioInfo = AudioStreamInfo.from(source),
                         mvCroppedAspectRatio = framing?.croppedAspectRatio ?: 0f)
-                    handOff(item.withMvFraming(framing), position, play, spatialFallbackAttempted = retryWithoutSpatial)
+                    handOff(item.withMvFraming(framing), targetPosition, play, spatialFallbackAttempted = retryWithoutSpatial)
                 }
             }
         }
@@ -1752,7 +1813,8 @@ class MusicService : MediaSessionService() {
                     val direction = args.getInt("direction", SKIP_EXPLICIT)
                     if (direction == SKIP_EXPLICIT) container.autoSkip.reset()
                     prepareSong(args.getBoolean("play", true), args.getLong("position", 0),
-                        refreshSource = args.getBoolean("refreshSource"), direction = direction)
+                        refreshSource = args.getBoolean("refreshSource"), direction = direction,
+                        translatePreviewPosition = args.getBoolean("translatePreviewPosition"))
                 }
                 else -> return@future SessionResult(SessionError.ERROR_NOT_SUPPORTED)
             }

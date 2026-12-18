@@ -140,6 +140,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
                 "账号或音源已变化，请重新开始下载"
             }
         }
+        if (!qq && !kugou && !qishui && !emby && !nav) container.neteaseSessions.ensureLoaded()
         verifySession()
         fun currentSession() = if (qishui) container.qishui.session()
             else if (kugou) container.kugou.session() else if (qq) container.qqMusic.session()

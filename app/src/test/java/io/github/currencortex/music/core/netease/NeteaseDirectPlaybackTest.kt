@@ -6,6 +6,7 @@ import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.core.media.PlayerState
 import io.github.currencortex.music.core.media.fixedSpatialFallbackQuality
 import io.github.currencortex.music.core.media.supportsVividPlayback
+import io.github.currencortex.music.core.media.translateStreamTransitionPosition
 import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiJson
 import io.github.currencortex.music.core.security.TokenStore
@@ -385,6 +386,104 @@ class NeteaseDirectPlaybackTest {
                 info = previewInfo,
                 localLoggedIn = false,
                 localStale = false,
+            ),
+        )
+    }
+
+    @Test
+    fun translateStreamTransitionPositionPreservesSongPositionAcrossPreviewTransitions() {
+        // Preview starting at 15s played to 10s represents 25s in the full recording.
+        assertEquals(
+            25_000L,
+            translateStreamTransitionPosition(
+                positionMs = 10_000L,
+                outgoingPreview = true,
+                outgoingClipStartMs = 15_000L,
+                incomingPreview = false,
+                incomingClipStartMs = 0L,
+                incomingDurationMs = 215_000L,
+            ),
+        )
+        // Preview starting at 15s upgraded at position 0 preserves the 15s mark.
+        assertEquals(
+            15_000L,
+            translateStreamTransitionPosition(
+                positionMs = 0L,
+                outgoingPreview = true,
+                outgoingClipStartMs = 15_000L,
+                incomingPreview = false,
+                incomingClipStartMs = 0L,
+                incomingDurationMs = 215_000L,
+            ),
+        )
+        // Preview starting at 0s keeps the same position when upgraded.
+        assertEquals(
+            10_000L,
+            translateStreamTransitionPosition(
+                positionMs = 10_000L,
+                outgoingPreview = true,
+                outgoingClipStartMs = 0L,
+                incomingPreview = false,
+                incomingClipStartMs = 0L,
+                incomingDurationMs = 215_000L,
+            ),
+        )
+        // If login still yields the same preview window (e.g. non-VIP account), do not jump forward.
+        assertEquals(
+            10_000L,
+            translateStreamTransitionPosition(
+                positionMs = 10_000L,
+                outgoingPreview = true,
+                outgoingClipStartMs = 15_000L,
+                incomingPreview = true,
+                incomingClipStartMs = 15_000L,
+                incomingDurationMs = 30_000L,
+            ),
+        )
+        // Full track downgraded to a preview window maps inside the slice or resets to 0 if outside.
+        assertEquals(
+            10_000L,
+            translateStreamTransitionPosition(
+                positionMs = 25_000L,
+                outgoingPreview = false,
+                outgoingClipStartMs = 0L,
+                incomingPreview = true,
+                incomingClipStartMs = 15_000L,
+                incomingDurationMs = 30_000L,
+            ),
+        )
+        assertEquals(
+            0L,
+            translateStreamTransitionPosition(
+                positionMs = 120_000L,
+                outgoingPreview = false,
+                outgoingClipStartMs = 0L,
+                incomingPreview = true,
+                incomingClipStartMs = 15_000L,
+                incomingDurationMs = 30_000L,
+            ),
+        )
+        // Full-to-full keeps position unchanged; preview-to-full clamps to incoming duration.
+        assertEquals(
+            42_000L,
+            translateStreamTransitionPosition(
+                positionMs = 42_000L,
+                outgoingPreview = false,
+                outgoingClipStartMs = 0L,
+                incomingPreview = false,
+                incomingClipStartMs = 0L,
+                incomingDurationMs = 215_000L,
+            ),
+        )
+        assertEquals(
+            40_000L,
+            translateStreamTransitionPosition(
+                positionMs = 30_000L,
+                outgoingPreview = true,
+                outgoingClipStartMs = 15_000L,
+                incomingPreview = false,
+                incomingClipStartMs = 0L,
+                incomingDurationMs = 40_000L,
             ),
         )
     }

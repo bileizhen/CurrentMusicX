@@ -93,6 +93,58 @@ internal fun fixedSpatialFallbackQuality(
     return AudioQuality.JYMASTER
 }
 
+/**
+ * Translates a file-relative playback position across a same-track stream transition
+ * (for example, upgrading a mid-song preview clip with a non-zero [outgoingClipStartMs]
+ * to the full recording) without jumping backward or overshooting the target stream.
+ */
+internal fun translateStreamTransitionPosition(
+    positionMs: Long,
+    outgoingPreview: Boolean,
+    outgoingClipStartMs: Long,
+    incomingPreview: Boolean,
+    incomingClipStartMs: Long,
+    incomingDurationMs: Long = 0L,
+): Long {
+    val safePosition = positionMs.coerceAtLeast(0L)
+    val safeOutgoingStart = if (outgoingPreview) outgoingClipStartMs.coerceAtLeast(0L) else 0L
+    val safeIncomingStart = if (incomingPreview) incomingClipStartMs.coerceAtLeast(0L) else 0L
+    val songPosition = safePosition + safeOutgoingStart
+    val translated = when {
+        outgoingPreview && !incomingPreview -> songPosition
+        outgoingPreview && incomingPreview -> {
+            val relative = songPosition - safeIncomingStart
+            if (relative < 0L || (incomingDurationMs > 0L && relative >= incomingDurationMs)) 0L else relative
+        }
+        !outgoingPreview && incomingPreview -> {
+            val relative = songPosition - safeIncomingStart
+            if (relative < 0L || (incomingDurationMs > 0L && relative >= incomingDurationMs)) 0L else relative
+        }
+        else -> safePosition
+    }
+    return if (incomingDurationMs > 0L) translated.coerceAtMost(incomingDurationMs) else translated
+}
+
+/**
+ * Restores a lazily recovered NetEase vault before building a revision-scoped request,
+ * and retries once if recovery or a concurrent login advances the NetEase revision mid-flight.
+ */
+internal suspend fun <T> resolveWithNeteaseSessionRecovery(
+    isNetease: Boolean,
+    ensureLoaded: suspend () -> Unit,
+    resolve: suspend () -> T,
+): T {
+    if (isNetease) ensureLoaded()
+    return try {
+        resolve()
+    } catch (error: io.github.currencortex.music.core.network.ApiException) {
+        if (isNetease && error.kind == io.github.currencortex.music.core.network.ErrorKind.NeteaseSessionChanged) {
+            ensureLoaded()
+            resolve()
+        } else throw error
+    }
+}
+
 internal fun Player.clearForDolbyRetry() {
     // Removing the only prepared item can signal STATE_ENDED and advance the queue.
     stop()

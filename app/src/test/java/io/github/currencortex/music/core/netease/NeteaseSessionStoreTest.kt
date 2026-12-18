@@ -1,6 +1,9 @@
 package io.github.currencortex.music.core.netease
 
+import io.github.currencortex.music.core.media.resolveWithNeteaseSessionRecovery
+import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ApiJson
+import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.core.security.TokenStore
 import io.github.currencortex.music.data.binding.BoundProfile
 import kotlinx.coroutines.CoroutineScope
@@ -8,10 +11,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 class NeteaseSessionStoreTest {
     private class FlakyTokenStore(initial: String? = null) : TokenStore {
@@ -134,6 +142,125 @@ class NeteaseSessionStoreTest {
             assertFalse(vault.stored.orEmpty().contains("fresh-login-cookie"))
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun ensureLoadedRestoresVaultBeforeBuildingRevisionScopedPlaybackRequest() = runBlocking {
+        val vault = FlakyTokenStore(initial = encodedCredential("vip-cookie-recovered", uid = 54321L)).apply {
+            failRead = true
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("""{"code":200,"data":[{"id":1350101174,"url":"https://m801.music.126.net/full.flac","br":1731963,"size":46000000,"md5":"abc","code":200,"expi":1200,"type":"flac","encodeType":"flac","level":"jymaster","sr":48000,"time":215000,"freeTrialInfo":null}]}"""),
+        )
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = NeteaseSessionStore(vault, scope)
+            store.ready.await()
+            assertFalse(store.state.value.loggedIn)
+            assertEquals(0L, store.state.value.revision)
+
+            val gateway = NeteaseGateway(
+                NeteaseTransport(store, NeteaseEndpoints(web = base, desktop = base, clientLog = base)),
+            )
+
+            // Keystore becomes readable before the first playback request captures expectedRevision.
+            vault.failRead = false
+            val attempts = AtomicInteger(0)
+            val raw = resolveWithNeteaseSessionRecovery(
+                isNetease = true,
+                ensureLoaded = store::ensureLoaded,
+            ) {
+                attempts.incrementAndGet()
+                val capturedOwner = store.state.value
+                assertTrue(capturedOwner.loggedIn)
+                assertEquals(54321L, capturedOwner.profile?.uid)
+                gateway.request(
+                    method = "GET",
+                    path = "ncm/song/url",
+                    query = mapOf("id" to "1350101174", "level" to "auto"),
+                    body = null,
+                    expectedRevision = capturedOwner.revision,
+                ) as JsonObject
+            }
+
+            assertEquals(1, attempts.get())
+            assertEquals("jymaster", raw["level"]?.jsonPrimitive?.content)
+        } finally {
+            scope.cancel()
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun resolveWithNeteaseSessionRecoveryRetriesOnceWhenVaultRecoversMidFlight() = runBlocking {
+        val vault = FlakyTokenStore(initial = encodedCredential("vip-cookie-midflight", uid = 77777L)).apply {
+            failRead = true
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .addHeader("Content-Type", "application/json")
+                .setBody("""{"code":200,"data":[{"id":1350101174,"url":"https://m801.music.126.net/full.flac","br":1731963,"size":46000000,"md5":"abc","code":200,"expi":1200,"type":"flac","encodeType":"flac","level":"jymaster","sr":48000,"time":215000,"freeTrialInfo":null}]}"""),
+        )
+        server.start()
+        try {
+            val base = server.url("/").toString()
+            val store = NeteaseSessionStore(vault, scope)
+            store.ready.await()
+            val gateway = NeteaseGateway(
+                NeteaseTransport(store, NeteaseEndpoints(web = base, desktop = base, clientLog = base)),
+            )
+
+            // Keystore is still down during initial ensureLoaded(), then recovers right before gateway.request().
+            val attempts = AtomicInteger(0)
+            val raw = resolveWithNeteaseSessionRecovery(
+                isNetease = true,
+                ensureLoaded = store::ensureLoaded,
+            ) {
+                val attempt = attempts.incrementAndGet()
+                val capturedRevision = store.state.value.revision
+                if (attempt == 1) {
+                    assertEquals(0L, capturedRevision)
+                    vault.failRead = false
+                } else {
+                    assertTrue(store.state.value.loggedIn)
+                    assertEquals(77777L, store.state.value.profile?.uid)
+                    assertTrue(capturedRevision > 0L)
+                }
+                gateway.request(
+                    method = "GET",
+                    path = "ncm/song/url",
+                    query = mapOf("id" to "1350101174", "level" to "auto"),
+                    body = null,
+                    expectedRevision = capturedRevision,
+                ) as JsonObject
+            }
+
+            assertEquals(2, attempts.get())
+            assertEquals("jymaster", raw["level"]?.jsonPrimitive?.content)
+
+            // Non-NetEaseSessionChanged errors must propagate without retry.
+            val errorAttempts = AtomicInteger(0)
+            val failure = runCatching {
+                resolveWithNeteaseSessionRecovery(isNetease = true, ensureLoaded = store::ensureLoaded) {
+                    errorAttempts.incrementAndGet()
+                    throw ApiException(ErrorKind.Forbidden)
+                }
+            }.exceptionOrNull() as ApiException
+            assertEquals(ErrorKind.Forbidden, failure.kind)
+            assertEquals(1, errorAttempts.get())
+        } finally {
+            scope.cancel()
+            server.shutdown()
         }
     }
 }

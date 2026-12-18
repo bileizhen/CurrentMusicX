@@ -64,6 +64,10 @@ class NeteaseSessionStore(
     private fun publish(revision: Long) {
         state.value = NeteaseAccountState(current.profile, !current.cookies["MUSIC_U"].isNullOrBlank(), current.stale, revision)
     }
+    suspend fun ensureLoaded() {
+        ready.await()
+        if (!vaultLoaded) snapshot()
+    }
     internal suspend fun snapshot(): NeteaseSession {
         ready.await()
         if (!vaultLoaded) {

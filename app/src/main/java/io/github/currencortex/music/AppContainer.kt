@@ -429,6 +429,17 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private fun qishuiAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
+    suspend fun prepareAudioRequest(
+        song: io.github.currencortex.music.data.song.Song,
+        quality: AudioQuality,
+        supportsDolby: Boolean = false,
+        supportsVivid: Boolean = false,
+    ): AudioRequest {
+        if (song.musicSource == MusicSource.NETEASE || song.neteaseCloud) {
+            neteaseSessions.ensureLoaded()
+        }
+        return audioRequest(song, quality, supportsDolby = supportsDolby, supportsVivid = supportsVivid)
+    }
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
@@ -989,8 +1000,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         io.github.currencortex.music.data.netease.listen.NeteaseListenTogetherRepository(neteaseTransport,
             trace = { if (BuildConfig.DEBUG) android.util.Log.d("ListenTogetherSync", it) }),
         externalPlayer ?: playerController, playerScope, musicRepository::detail,
-        { song -> musicRepository.source(song, musicSettings.state.value
-            .qualityFor(song.musicSource, playbackNetworkStatus.value.kind), audioSession()).url },
+        { song ->
+            if (song.musicSource == MusicSource.NETEASE || song.neteaseCloud) neteaseSessions.ensureLoaded()
+            musicRepository.source(song, musicSettings.state.value
+                .qualityFor(song.musicSource, playbackNetworkStatus.value.kind), audioSession()).url
+        },
         details = musicRepository::details,
         trace = { if (BuildConfig.DEBUG) android.util.Log.d("ListenTogetherSync", it) })
     val ready = CompletableDeferred<Unit>()
@@ -1186,6 +1200,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         appScope.launch {
             sessionRestored.await()
             appForeground.filter { it }.collect {
+                if (nativeNetease != null) neteaseSessions.ensureLoaded()
                 if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
                 if (qishui.state.value.loggedIn) appResult { qishui.loginStatus() }
                 if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }

@@ -872,6 +872,7 @@ internal class AppAudioQualityProbeExecutor(
                     LxPlatform.NETEASE -> {
                         val gateway = container.nativeNetease
                             ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.FAILED)
+                        container.neteaseSessions.ensureLoaded()
                         val session = container.audioSession()
                         val raw = gateway.request(
                             method = "GET",
