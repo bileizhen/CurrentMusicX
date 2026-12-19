@@ -113,17 +113,24 @@ class MusicRepository(private val api: ApiClient,
                 val id = kugouId ?: throw ApiException(ErrorKind.NotFound)
                 validateServerAudioDto(serverAudioSources.resolveKugou(source, id, level, owner, refresh))
             } catch (error: ApiException) {
-                var candidateSong = song
+                if (shouldFallbackToServerYtmusic(error, source, song)) {
+                    tryServerYtmusicFallback(source, song, quality, owner, access, ytmusicFormat)?.let {
+                        return buildServerAudioSource(it, quality, access, defaultSource = "currentmusic-engine:ytmusic")
+                    }
+                }
                 var finalError = error
                 val canEnrich = !serverKugouHasHash(song) &&
                     (song.kugou?.albumAudioId ?: 0L) > 0L &&
                     kugou != null &&
                     error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
                 if (canEnrich) {
-                    val detailed = try { kugou?.detail(song) ?: song }
-                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                    catch (_: Exception) { song }
-                    candidateSong = detailed
+                    val detailed = try {
+                        withTimeoutOrNull(SERVER_KUGOU_DETAIL_TIMEOUT_MS) { kugou?.detail(song) } ?: song
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        song
+                    }
                     val enrichedId = serverKugouTrackId(detailed)
                     if (serverKugouHasHash(detailed) && enrichedId != null) {
                         val retried = try {
@@ -137,10 +144,14 @@ class MusicRepository(private val api: ApiClient,
                         }
                         if (retried != null) return buildServerAudioSource(retried, quality, access, defaultSource = "currentmusic-engine:kugou")
                     }
+                    if (song.name.isBlank() && detailed.name.isNotBlank() &&
+                        shouldFallbackToServerYtmusic(finalError, source, detailed)) {
+                        tryServerYtmusicFallback(source, detailed, quality, owner, access, ytmusicFormat)?.let {
+                            return buildServerAudioSource(it, quality, access, defaultSource = "currentmusic-engine:ytmusic")
+                        }
+                    }
                 }
-                if (shouldFallbackToServerYtmusic(finalError, source, candidateSong)) {
-                    tryServerYtmusicFallback(source, candidateSong, quality, owner, access, ytmusicFormat) ?: throw finalError
-                } else throw finalError
+                throw finalError
             }
         } else if (source.supportsYtmusic()) {
             if (song.name.isBlank()) {
@@ -468,6 +479,7 @@ class MusicRepository(private val api: ApiClient,
 private const val SEARCH_NAME_ENRICHMENT_TIMEOUT_MS = 1_000L
 private const val LYRICS_MATCH_SEARCH_TIMEOUT_MS = 3_500L
 private const val LYRICS_MATCH_LOAD_TIMEOUT_MS = 5_000L
+private const val SERVER_KUGOU_DETAIL_TIMEOUT_MS = 3_000L
 
 internal fun parseNeteaseFreeTrial(freeTrialInfo: JsonElement?): Pair<Boolean, Long> {
     if (freeTrialInfo == null || freeTrialInfo == JsonNull) return false to 0L

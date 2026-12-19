@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -975,7 +976,7 @@ internal class AppAudioQualityProbeExecutor(
                                 (song.kugou?.albumAudioId ?: 0L) > 0L &&
                                 error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
                             if (!canEnrich) throw error
-                            val detailed = container.kugou.detail(song)
+                            val detailed = withTimeoutOrNull(3_000L) { container.kugou.detail(song) } ?: throw error
                             val enrichedId = serverKugouTrackId(detailed)
                             if (!serverKugouHasHash(detailed) || enrichedId == null) throw error
                             container.serverAudioSources.resolveKugou(
