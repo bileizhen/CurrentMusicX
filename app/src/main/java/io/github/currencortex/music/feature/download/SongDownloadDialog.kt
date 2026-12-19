@@ -48,7 +48,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val settings by container.musicSettings.state.collectAsStateWithLifecycle()
     val audioProvider by container.audioSettings.state.collectAsStateWithLifecycle()
     val owner = remember(song.id, song.musicSource, project.account?.id, settings.server, qqAccount.revision,
-        kugouAccount.revision, qishuiAccount.revision, audioProvider.identity) {
+        kugouAccount.revision, qishuiAccount.revision, audioProvider.identity, audioProvider.serverSource) {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
             manager.ownerKey(song, 0L, "qishui://account", container.qishuiAudioIdentity(), qishuiAccount.revision.toString())
         } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {

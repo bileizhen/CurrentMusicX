@@ -1208,11 +1208,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             sessionRestored.await()
             accountRepository.sessionRevision.collect {
                 val track = playbackQueue.state.value.current
-                if (audioSettings.hasDetachedServerSource() &&
-                    track?.let {
-                        (it.musicSource == MusicSource.NETEASE && !it.neteaseCloud && !it.video) ||
-                            it.musicSource == MusicSource.KUGOU
-                    } == true) {
+                val detached = audioSettings.detachedServerSource()
+                val loadedInfo = playerController.state.value.audioInfo
+                val loadedBelongsToServer = loadedInfo == null || loadedInfo.provider == AudioProvider.SERVER
+                val trackUsesDetachedServer = detached != null && track != null && !track.video && (
+                    (track.musicSource == MusicSource.NETEASE && !track.neteaseCloud &&
+                        usesServerAudioSourceForNetease(detached)) ||
+                    (track.musicSource == MusicSource.KUGOU && usesServerAudioSourceForKugou(detached))
+                )
+                if (trackUsesDetachedServer && loadedBelongsToServer) {
                     appResult { playerController.discardLoadedLocalAudio() }
                 }
                 appResult { audioSettings.refreshServerSourceOwner() }

@@ -88,6 +88,8 @@ class AudioSourceSettings(private val store: DataStore<Preferences>, scope: Coro
 
     internal fun hasDetachedServerSource(): Boolean = serverSourceDetached(current)
 
+    internal fun detachedServerSource(): AudioSourceAccess? = current.takeIf(::serverSourceDetached)
+
     private fun serverSourceDetached(source: AudioSourceAccess): Boolean =
         source.provider == AudioProvider.SERVER && source.serverSourceOwner != serverSourceOwner()
 

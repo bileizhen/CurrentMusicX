@@ -107,20 +107,40 @@ class MusicRepository(private val api: ApiClient,
         if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
         val ytmusicFormat = if (forDownload) "m4a" else "auto"
         val dto = if (source.supportsKugou()) {
-            val resolvedSong = if (!serverKugouHasHash(song) && (song.kugou?.albumAudioId ?: 0L) > 0L && kugou != null) {
-                kugou.detail(song)
-            } else {
-                song
-            }
-            val kugouId = serverKugouTrackId(resolvedSong)
+            val kugouId = serverKugouTrackId(song)
             val level = serverKugouPlaybackLevel(quality)
             try {
                 val id = kugouId ?: throw ApiException(ErrorKind.NotFound)
                 validateServerAudioDto(serverAudioSources.resolveKugou(source, id, level, owner, refresh))
             } catch (error: ApiException) {
-                if (shouldFallbackToServerYtmusic(error, source, resolvedSong)) {
-                    tryServerYtmusicFallback(source, resolvedSong, quality, owner, access, ytmusicFormat) ?: throw error
-                } else throw error
+                var candidateSong = song
+                var finalError = error
+                val canEnrich = !serverKugouHasHash(song) &&
+                    (song.kugou?.albumAudioId ?: 0L) > 0L &&
+                    kugou != null &&
+                    error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
+                if (canEnrich) {
+                    val detailed = try { kugou?.detail(song) ?: song }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { song }
+                    candidateSong = detailed
+                    val enrichedId = serverKugouTrackId(detailed)
+                    if (serverKugouHasHash(detailed) && enrichedId != null) {
+                        val retried = try {
+                            validateServerAudioDto(serverAudioSources.resolveKugou(source, enrichedId, level, owner, refresh))
+                        } catch (retryError: ApiException) {
+                            if (retryError.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden, ErrorKind.AudioSourceChanged)) {
+                                throw retryError
+                            }
+                            finalError = retryError
+                            null
+                        }
+                        if (retried != null) return buildServerAudioSource(retried, quality, access, defaultSource = "currentmusic-engine:kugou")
+                    }
+                }
+                if (shouldFallbackToServerYtmusic(finalError, source, candidateSong)) {
+                    tryServerYtmusicFallback(source, candidateSong, quality, owner, access, ytmusicFormat) ?: throw finalError
+                } else throw finalError
             }
         } else if (source.supportsYtmusic()) {
             if (song.name.isBlank()) {

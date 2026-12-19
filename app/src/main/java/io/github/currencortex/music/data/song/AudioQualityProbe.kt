@@ -960,20 +960,32 @@ internal class AppAudioQualityProbeExecutor(
                         evaluateResolvedSource(QualityProbePlatform.NETEASE, tier, dto.url, dto.level, preview)
                     }
                     QualityProbePlatform.KUGOU -> {
-                        val resolvedSong = if (!serverKugouHasHash(song) && (song.kugou?.albumAudioId ?: 0L) > 0L) {
-                            container.kugou.detail(song)
-                        } else {
-                            song
-                        }
-                        val kugouId = serverKugouTrackId(resolvedSong)
+                        val kugouId = serverKugouTrackId(song)
                             ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NO_COPYRIGHT)
-                        val dto = container.serverAudioSources.resolveKugou(
-                            source = serverSource,
-                            kugouId = kugouId,
-                            level = level,
-                            session = session,
-                            refresh = true,
-                        )
+                        val dto = try {
+                            container.serverAudioSources.resolveKugou(
+                                source = serverSource,
+                                kugouId = kugouId,
+                                level = level,
+                                session = session,
+                                refresh = true,
+                            )
+                        } catch (error: ApiException) {
+                            val canEnrich = !serverKugouHasHash(song) &&
+                                (song.kugou?.albumAudioId ?: 0L) > 0L &&
+                                error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
+                            if (!canEnrich) throw error
+                            val detailed = container.kugou.detail(song)
+                            val enrichedId = serverKugouTrackId(detailed)
+                            if (!serverKugouHasHash(detailed) || enrichedId == null) throw error
+                            container.serverAudioSources.resolveKugou(
+                                source = serverSource,
+                                kugouId = enrichedId,
+                                level = level,
+                                session = session,
+                                refresh = true,
+                            )
+                        }
                         val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
                         evaluateResolvedSource(
                             QualityProbePlatform.KUGOU,
