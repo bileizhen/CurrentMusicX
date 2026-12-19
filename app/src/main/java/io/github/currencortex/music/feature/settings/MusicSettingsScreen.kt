@@ -51,7 +51,8 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 Modifier.testTag("server_audio_import"), enabled = !audioState.busy, onClick = vm::openServerAudioCatalog)
             if (serverSource != null) {
                 SettingsDivider()
-                SettingsPreference("移除已导入音源", serverSource.name, Modifier.testTag("server_audio_remove"),
+                SettingsPreference("移除已导入音源", "${serverSource.name} · ${serverSource.platformSummary()}",
+                    Modifier.testTag("server_audio_remove"),
                     enabled = !audioState.busy, onClick = { removeServerSource = true })
             }
             if (provider.provider != AudioProvider.LX) {

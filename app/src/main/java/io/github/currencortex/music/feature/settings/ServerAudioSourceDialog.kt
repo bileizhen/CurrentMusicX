@@ -25,7 +25,7 @@ internal fun ServerAudioSourceDialog(show: Boolean, state: ServerAudioCatalogSta
     OverlaySingleChoiceDialog(
         show = show,
         items = sources.map { source ->
-            ListDialogItem(text = source.name, summary = "支持网易云曲库")
+            ListDialogItem(text = source.name, summary = source.platformSummary())
         },
         selectedIndex = sources.indexOf(selection),
         onSelectedIndexChange = { index -> selection = sources.getOrNull(index) },
