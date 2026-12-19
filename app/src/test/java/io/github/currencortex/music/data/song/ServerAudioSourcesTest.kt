@@ -1,5 +1,6 @@
 package io.github.currencortex.music.data.song
 
+import io.github.currencortex.music.core.media.AudioCache
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiException
@@ -16,6 +17,8 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -266,5 +269,184 @@ class ServerAudioSourcesTest {
         assertEquals("hpSrLjc5SMs", requests[2].queryParameter("id"))
         assertEquals("opus", requests[2].queryParameter("format"))
         assertEquals("高品质", AudioSource(directDto.url!!, directDto.level, 0, 0).qualityLabel)
+    }
+
+    @Test
+    fun serverKugouCacheKeyIsNamespacedFromNetease() {
+        val neteaseKey = AudioCache.key(
+            server = serverUrl,
+            accountId = 42L,
+            songId = 12345L,
+            quality = AudioQuality.AUTO,
+            providerIdentity = "server-source:currentmusic-engine",
+        )
+        val kugouKey = AudioCache.key(
+            server = serverUrl,
+            accountId = 42L,
+            songId = 12345L,
+            quality = AudioQuality.AUTO,
+            providerIdentity = "kugou:server-source:currentmusic-engine",
+        )
+        assertNotEquals(neteaseKey, kugouKey)
+    }
+
+    @Test
+    fun downloadPathRequestsM4aFormatOnYtmusicFallback() = runBlocking {
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        val api = buildApi { url ->
+            requests += url
+            when (url.queryParameter("platform")) {
+                "kugou" -> 403 to """{"code":"playback_unavailable","error":"unavailable"}"""
+                "ytmusic" -> 200 to """
+                    {
+                      "url": "https://music.example.test/cm/ytmusic/media/dddddddddddddddddddddddddddddddd",
+                      "level": "matched",
+                      "quality": "high",
+                      "type": "${if (url.queryParameter("format") == "m4a") "m4a" else "webm"}",
+                      "br": 128000,
+                      "expi": 300,
+                      "provider": "ytmusic",
+                      "source": "currentmusic-engine:ytmusic",
+                      "matchSource": "ytmusic"
+                    }
+                """.trimIndent()
+                else -> 404 to """{"code":"not_found","error":"not found"}"""
+            }
+        }
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = multiPlatformSource,
+            serverSourceOwner = owner,
+        )
+        val repo = MusicRepository(api = api, audioAccess = { access }, kugou = null)
+        val song = Song(
+            id = 101L,
+            name = "Wonderwall",
+            artists = "Oasis",
+            durationMs = 258_000L,
+            musicSource = MusicSource.KUGOU,
+            kugou = KugouTrackRef(hash = "b".repeat(32)),
+        )
+
+        val playback = repo.source(song, AudioQuality.AUTO, session = session, forDownload = false)
+        assertEquals("webm", playback.format)
+        assertNull(requests[1].queryParameter("format"))
+
+        val download = repo.source(song, AudioQuality.AUTO, session = session, forDownload = true)
+        assertEquals("m4a", download.format)
+        assertEquals("m4a", requests[3].queryParameter("format"))
+    }
+
+    @Test
+    fun http200TrialAndEmptyUrlFallBackToYtmusic() = runBlocking {
+        val scenarios = listOf(
+            "netease_trial" to """{"url":"https://audio.example.test/trial.mp3","level":"standard","type":"mp3","freeTrialInfo":{"start":15,"end":45}}""",
+            "netease_empty_url" to """{"url":null,"level":"standard","type":"mp3"}""",
+            "netease_unusable_dolby" to """{"url":"https://audio.example.test/dolby.m4a","level":"dolby","type":"m4a"}""",
+            "kugou_empty_url" to """{"url":null,"level":"standard","type":"mp3","provider":"kugou"}""",
+            "kugou_trial" to """{"url":"https://audio.example.test/trial.mp3","level":"standard","type":"mp3","freeTrialInfo":{"start":0,"end":30}}""",
+        )
+        for ((name, primaryBody) in scenarios) {
+            val requests = mutableListOf<okhttp3.HttpUrl>()
+            val api = buildApi { url ->
+                requests += url
+                if (url.queryParameter("platform") == "ytmusic") {
+                    200 to """
+                        {
+                          "url": "https://music.example.test/cm/ytmusic/media/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                          "level": "matched",
+                          "quality": "high",
+                          "type": "webm",
+                          "br": 135000,
+                          "expi": 300,
+                          "provider": "ytmusic",
+                          "source": "currentmusic-engine:ytmusic",
+                          "matchSource": "ytmusic"
+                        }
+                    """.trimIndent()
+                } else {
+                    200 to primaryBody
+                }
+            }
+            val access = AudioSourceAccess(
+                provider = AudioProvider.SERVER,
+                serverSource = multiPlatformSource,
+                serverSourceOwner = owner,
+            )
+            val repo = MusicRepository(api = api, audioAccess = { access }, kugou = null)
+            val song = if (name.startsWith("kugou_")) {
+                Song(
+                    id = 200L,
+                    name = "晴天",
+                    artists = "周杰伦",
+                    durationMs = 269_000L,
+                    musicSource = MusicSource.KUGOU,
+                    kugou = KugouTrackRef(hash = "c".repeat(32)),
+                )
+            } else {
+                Song(
+                    id = 186016L,
+                    name = "晴天",
+                    artists = "周杰伦",
+                    durationMs = 269_000L,
+                    musicSource = MusicSource.NETEASE,
+                )
+            }
+            val result = repo.source(song, AudioQuality.AUTO, session = session, supportsDolby = false)
+            assertEquals("Scenario $name should fall back to ytmusic", "matched", result.level)
+            assertEquals("Scenario $name matchSource", "ytmusic", result.matchSource)
+            assertEquals("Scenario $name request count", 2, requests.size)
+            assertEquals("ytmusic", requests[1].queryParameter("platform"))
+        }
+    }
+
+    @Test
+    fun ytOnlyServerSourceDispatchesNeteaseAndKugouDirectlyToYtmusic() = runBlocking {
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        val api = buildApi { url ->
+            requests += url
+            200 to """
+                {
+                  "url": "https://music.example.test/cm/ytmusic/media/ffffffffffffffffffffffffffffffff",
+                  "level": "matched",
+                  "quality": "high",
+                  "type": "webm",
+                  "br": 135000,
+                  "expi": 300,
+                  "provider": "ytmusic",
+                  "source": "currentmusic-engine:ytmusic",
+                  "matchSource": "ytmusic"
+                }
+            """.trimIndent()
+        }
+        val ytOnlySource = ServerAudioSource("yt-only", "仅 YT", listOf("ytmusic"))
+        assertTrue(ytOnlySource.supported())
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = ytOnlySource,
+            serverSourceOwner = owner,
+        )
+        val repo = MusicRepository(api = api, audioAccess = { access }, kugou = null)
+
+        val neteaseSong = Song(123L, "Wonderwall", "Oasis", durationMs = 258_000L, musicSource = MusicSource.NETEASE)
+        val kugouSong = Song(456L, "Wonderwall", "Oasis", durationMs = 258_000L, musicSource = MusicSource.KUGOU,
+            kugou = KugouTrackRef(hash = "d".repeat(32)))
+
+        val neteaseAudio = repo.source(neteaseSong, AudioQuality.AUTO, session = session)
+        assertEquals("ytmusic", neteaseAudio.matchSource)
+        assertEquals("ytmusic", requests[0].queryParameter("platform"))
+        assertEquals("Wonderwall", requests[0].queryParameter("title"))
+
+        val kugouAudio = repo.source(kugouSong, AudioQuality.AUTO, session = session)
+        assertEquals("ytmusic", kugouAudio.matchSource)
+        assertEquals("ytmusic", requests[1].queryParameter("platform"))
+        assertEquals(2, requests.size)
+
+        try {
+            repo.source(123L, AudioQuality.AUTO, session = session)
+            fail("Expected AudioUnavailable without fallbackSong")
+        } catch (error: ApiException) {
+            assertEquals(ErrorKind.AudioUnavailable, error.kind)
+        }
     }
 }

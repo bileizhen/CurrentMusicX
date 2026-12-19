@@ -433,15 +433,21 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private fun qqAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
+    internal fun usesServerAudioSourceForNetease(access: AudioSourceAccess = audioSettings.access()): Boolean =
+        access.provider == AudioProvider.SERVER &&
+            access.serverSource?.let { it.supportsNetease() || it.supportsYtmusic() } == true
+
     internal fun usesServerAudioSourceForKugou(access: AudioSourceAccess = audioSettings.access()): Boolean =
-        access.provider == AudioProvider.SERVER && access.serverSource?.supportsKugou() == true
+        access.provider == AudioProvider.SERVER && access.serverSource?.let {
+            it.supportsKugou() || (!it.supportsNetease() && it.supportsYtmusic())
+        } == true
 
     internal fun kugouAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
         kugouAudioIdentity(kugou.audioIdentity, access)
 
     private fun kugouAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String = when {
         access.provider == AudioProvider.LX -> "$accountIdentity:${access.identity}"
-        usesServerAudioSourceForKugou(access) -> access.identity
+        usesServerAudioSourceForKugou(access) -> "kugou:${access.identity}"
         else -> accountIdentity
     }
 
@@ -473,7 +479,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             val access = audioSettings.access()
             if (usesServerAudioSourceForKugou(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
-                    projectSession(), access.identity, song)
+                    projectSession(), kugouAudioIdentity(kugou.audioIdentity, access), song)
             }
             return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(kugou.audioIdentity, access), song)
         }
@@ -498,10 +504,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 supportsVivid = supportsVivid && quality == AudioQuality.AUTO)
         }
         val access = audioSettings.access()
-        val directNetease = access.provider == AudioProvider.NETEASE
+        val directNetease = access.provider == AudioProvider.NETEASE ||
+            (access.provider == AudioProvider.SERVER && !usesServerAudioSourceForNetease(access))
         val preferDolby = supportsDolby && quality == AudioQuality.AUTO &&
             song.musicSource != io.github.currencortex.music.data.song.MusicSource.LOCAL &&
-            (directNetease || access.provider == AudioProvider.SERVER)
+            (directNetease || (access.provider == AudioProvider.SERVER && access.serverSource?.supportsNetease() == true))
         if (directNetease) {
             // Snapshot UID and revision together so a concurrent account switch cannot mix cache owners.
             val owner = neteaseSessions.state.value
@@ -527,7 +534,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             val access = audioSettings.access()
             if (usesServerAudioSourceForKugou(access)) {
                 songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
-                    accountRepository.server, access.identity)
+                    accountRepository.server, kugouAudioIdentity(access))
             } else {
                 songDownloads.ownerKey(song, 0L, "kugou://account",
                     kugouAudioIdentity(access), kugou.state.value.revision.toString())
@@ -593,12 +600,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             validateBilibiliAudioRequest(request, biliSession)
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU }?.let {
             if (!kugou.accepts(it)) false
-            else if (request.providerIdentity.startsWith(io.github.currencortex.music.data.song.SERVER_AUDIO_SOURCE_IDENTITY_PREFIX)) {
+            else if (request.providerIdentity.startsWith("kugou:${io.github.currencortex.music.data.song.SERVER_AUDIO_SOURCE_IDENTITY_PREFIX}")) {
                 if (request.session != projectSession() ||
                     request.accountId != (accountRepository.state.value.account?.id ?: 0L)) false
                 else {
                     val access = audioSettings.access()
-                    if (!usesServerAudioSourceForKugou(access) || request.providerIdentity != access.identity)
+                    val expected = kugouAudioIdentity(kugou.audioIdentity, access)
+                    if (!usesServerAudioSourceForKugou(access) || request.providerIdentity != expected)
                         throw ApiException(ErrorKind.AudioSourceChanged)
                     true
                 }
@@ -635,6 +643,14 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             owner.loggedIn && !owner.stale && request.accountId == owner.profile?.uid &&
                 request.session == RequestSession("https://music.163.com/", null, owner.revision) &&
                 request.providerIdentity == "netease-cloud"
+        } ?: run {
+            val access = audioSettings.access()
+            if (access.provider == AudioProvider.SERVER && !usesServerAudioSourceForNetease(access)) {
+                val owner = neteaseSessions.state.value
+                request.accountId == (owner.profile?.uid ?: 0L) &&
+                    request.session == directNeteaseSession() &&
+                    request.providerIdentity == AudioSourceAccess(AudioProvider.NETEASE).identity
+            } else null
         } },
         loadTrack = { request -> request.song?.let {
             musicRepository.source(it, request.quality, request.session, request.refresh, request.supportsDolby,

@@ -58,7 +58,7 @@ class MusicRepository(private val api: ApiClient,
         io.github.currencortex.music.feature.lyrics.model.LyricsDocument(metadata = io.github.currencortex.music.feature.lyrics.model.LyricsMetadata(source = "Emby"))
     } else if (song.musicSource == MusicSource.NAVIDROME) appResult { requireNotNull(navidrome).lyrics(song) } else lyricsDocument(song.id)
     suspend fun source(song: Song, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
-        supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioSource {
+        supportsDolby: Boolean = false, supportsVivid: Boolean = false, forDownload: Boolean = false): AudioSource {
         if (song.musicSource == MusicSource.QQ_MUSIC) {
             val access = audioAccess()
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
@@ -66,10 +66,12 @@ class MusicRepository(private val api: ApiClient,
         }
         if (song.musicSource == MusicSource.KUGOU) {
             val access = audioAccess()
+            val serverSource = access.serverSource
             return when {
                 access.provider == AudioProvider.LX -> lxSource(song, quality, access)
-                access.provider == AudioProvider.SERVER && access.serverSource?.supportsKugou() == true ->
-                    serverKugouSource(song, quality, session, access, refresh)
+                access.provider == AudioProvider.SERVER && serverSource != null &&
+                    (serverSource.supportsKugou() || (!serverSource.supportsNetease() && serverSource.supportsYtmusic())) ->
+                    serverKugouSource(song, quality, session, access, refresh, forDownload)
                 else -> requireNotNull(kugou).source(song, quality)
             }
         }
@@ -82,42 +84,77 @@ class MusicRepository(private val api: ApiClient,
         if (song.musicSource == MusicSource.NAVIDROME) return requireNotNull(navidrome).source(song, quality)
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
         if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,
-            nativeCloud = true, supportsVivid = supportsVivid)
+            nativeCloud = true, supportsVivid = supportsVivid, forDownload = forDownload)
         val access = audioAccess()
         return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
-        else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid, fallbackSong = song)
+        else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid,
+            fallbackSong = song, forDownload = forDownload)
+    }
+    private fun validateServerAudioDto(dto: SongUrlDto): SongUrlDto {
+        if (dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull) {
+            throw ApiException(ErrorKind.AudioUnavailable)
+        }
+        val url = dto.url?.toHttpUrlOrNull() ?: throw ApiException(ErrorKind.NotFound)
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) {
+            throw ApiException(ErrorKind.Parse)
+        }
+        return dto
     }
     private suspend fun serverKugouSource(song: Song, quality: AudioQuality, session: RequestSession?,
-        access: AudioSourceAccess, refresh: Boolean): AudioSource {
+        access: AudioSourceAccess, refresh: Boolean, forDownload: Boolean): AudioSource {
         val source = requireNotNull(access.serverSource)
         val owner = session ?: throw ApiException(ErrorKind.Unauthorized)
         if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
-        val kugouId = serverKugouTrackId(song)
-        val level = serverKugouPlaybackLevel(quality)
-        val dto = try {
-            val id = kugouId ?: throw ApiException(ErrorKind.NotFound)
-            serverAudioSources.resolveKugou(source, id, level, owner, refresh)
-        } catch (error: ApiException) {
-            if (shouldFallbackToServerYtmusic(error, source, song)) {
-                tryServerYtmusicFallback(source, song, quality, owner, access) ?: throw error
-            } else throw error
+        val ytmusicFormat = if (forDownload) "m4a" else "auto"
+        val dto = if (source.supportsKugou()) {
+            val kugouId = serverKugouTrackId(song)
+            val level = serverKugouPlaybackLevel(quality)
+            try {
+                val id = kugouId ?: throw ApiException(ErrorKind.NotFound)
+                validateServerAudioDto(serverAudioSources.resolveKugou(source, id, level, owner, refresh))
+            } catch (error: ApiException) {
+                if (shouldFallbackToServerYtmusic(error, source, song)) {
+                    tryServerYtmusicFallback(source, song, quality, owner, access, ytmusicFormat) ?: throw error
+                } else throw error
+            }
+        } else if (source.supportsYtmusic()) {
+            if (song.name.isBlank()) {
+                throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源需要歌曲信息才能匹配播放")
+            }
+            validateServerAudioDto(
+                serverAudioSources.resolveYtmusicMatch(
+                    source = source,
+                    title = song.name,
+                    artist = song.artists,
+                    durationMs = song.durationMs,
+                    level = serverYtmusicPlaybackLevel(quality),
+                    session = owner,
+                    format = ytmusicFormat,
+                )
+            )
+        } else {
+            throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源暂不支持此平台")
         }
-        return buildServerAudioSource(dto, quality, access, defaultSource = "currentmusic-engine:kugou")
+        val defaultSource = if (source.supportsKugou()) "currentmusic-engine:kugou" else "currentmusic-engine:ytmusic"
+        return buildServerAudioSource(dto, quality, access, defaultSource = defaultSource)
     }
     private fun shouldFallbackToServerYtmusic(error: ApiException, source: ServerAudioSource, song: Song?): Boolean =
         source.supportsYtmusic() &&
             song != null && song.name.isNotBlank() &&
             error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
     private suspend fun tryServerYtmusicFallback(source: ServerAudioSource, song: Song, quality: AudioQuality,
-        owner: RequestSession, access: AudioSourceAccess): SongUrlDto? {
+        owner: RequestSession, access: AudioSourceAccess, format: String = "auto"): SongUrlDto? {
         return try {
-            val dto = serverAudioSources.resolveYtmusicMatch(
-                source = source,
-                title = song.name,
-                artist = song.artists,
-                durationMs = song.durationMs,
-                level = serverYtmusicPlaybackLevel(quality),
-                session = owner,
+            val dto = validateServerAudioDto(
+                serverAudioSources.resolveYtmusicMatch(
+                    source = source,
+                    title = song.name,
+                    artist = song.artists,
+                    durationMs = song.durationMs,
+                    level = serverYtmusicPlaybackLevel(quality),
+                    session = owner,
+                    format = format,
+                )
             )
             if (audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
             dto
@@ -323,7 +360,7 @@ class MusicRepository(private val api: ApiClient,
     }
     suspend fun source(id: Long, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
         supportsDolby: Boolean = false, nativeCloud: Boolean = false, supportsVivid: Boolean = false,
-        fallbackSong: Song? = null): AudioSource {
+        fallbackSong: Song? = null, forDownload: Boolean = false): AudioSource {
         val access = audioAccess()
         if (!nativeCloud && access.provider == AudioProvider.LX) return lxSource(Song(id, ""), quality, access)
         val query = buildMap {
@@ -336,18 +373,43 @@ class MusicRepository(private val api: ApiClient,
         fun SongUrlDto.isUsableDolby() = url?.toHttpUrlOrNull() != null &&
             (freeTrialInfo == null || freeTrialInfo == JsonNull)
 
-        val imported = !nativeCloud && access.provider == AudioProvider.SERVER
+        val serverSource = access.serverSource
+        val imported = !nativeCloud && access.provider == AudioProvider.SERVER &&
+            serverSource != null && (serverSource.supportsNetease() || serverSource.supportsYtmusic())
+        val ytmusicFormat = if (forDownload) "m4a" else "auto"
         val dto = if (imported) {
-            val source = requireNotNull(access.serverSource)
+            val source = requireNotNull(serverSource)
             val owner = session ?: throw ApiException(ErrorKind.Unauthorized)
             if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
-            try {
-                serverAudioSources.resolve(source, id, quality, owner, refresh, supportsDolby)
-            } catch (error: ApiException) {
-                if (shouldFallbackToServerYtmusic(error, source, fallbackSong)) {
-                    tryServerYtmusicFallback(source, requireNotNull(fallbackSong), quality, owner, access)
-                        ?: throw error
-                } else throw error
+            if (source.supportsNetease()) {
+                try {
+                    val primary = serverAudioSources.resolve(source, id, quality, owner, refresh, supportsDolby)
+                    if (quality == AudioQuality.AUTO && primary.isDolby() && (!supportsDolby || !primary.isUsableDolby()))
+                        throw ApiException(ErrorKind.NeteaseAudioUnavailable)
+                    if (primary.freeTrialInfo != null && primary.freeTrialInfo != JsonNull)
+                        throw ApiException(ErrorKind.NeteaseAudioUnavailable)
+                    val primaryUrl = primary.url?.toHttpUrlOrNull() ?: throw ApiException(ErrorKind.NotFound)
+                    if (primaryUrl.username.isNotEmpty() || primaryUrl.password.isNotEmpty())
+                        throw ApiException(ErrorKind.Parse)
+                    primary
+                } catch (error: ApiException) {
+                    if (shouldFallbackToServerYtmusic(error, source, fallbackSong)) {
+                        tryServerYtmusicFallback(source, requireNotNull(fallbackSong), quality, owner, access, ytmusicFormat)
+                            ?: throw error
+                    } else throw error
+                }
+            } else {
+                val song = fallbackSong?.takeIf { it.name.isNotBlank() }
+                    ?: throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源需要歌曲信息才能匹配播放")
+                serverAudioSources.resolveYtmusicMatch(
+                    source = source,
+                    title = song.name,
+                    artist = song.artists,
+                    durationMs = song.durationMs,
+                    level = serverYtmusicPlaybackLevel(quality),
+                    session = owner,
+                    format = ytmusicFormat,
+                )
             }
         } else {
             val gateway = api.netease ?: throw ApiException(ErrorKind.NotFound)

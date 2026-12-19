@@ -163,7 +163,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
         return SongDownloadEngine(File(applicationContext.cacheDir, "song-downloads"),
             resolve = { track, quality -> verifySession(); if (emby) container.emby.source(track, download = true)
                 else if (nav) container.navidrome.source(track, quality, download = true)
-                else container.musicRepository.source(track, quality, if (qq || kugou || qishui) session else container.audioSession()) },
+                else container.musicRepository.source(track, quality, if (qq || kugou || qishui) session else container.audioSession(), forDownload = true) },
             detail = { track -> container.musicRepository.detail(track) },
             lyrics = { track -> container.lyricsRepository.load(track).document },
             store = SongDownloadStore(applicationContext),
