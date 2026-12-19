@@ -343,6 +343,7 @@ class ServerAudioSourcesTest {
             "netease_trial" to """{"url":"https://audio.example.test/trial.mp3","level":"standard","type":"mp3","freeTrialInfo":{"start":15,"end":45}}""",
             "netease_empty_url" to """{"url":null,"level":"standard","type":"mp3"}""",
             "netease_unusable_dolby" to """{"url":"https://audio.example.test/dolby.m4a","level":"dolby","type":"m4a"}""",
+            "netease_quality_only_dolby" to """{"url":"https://audio.example.test/dolby.m4a","level":"","quality":"dolby","type":"m4a"}""",
             "kugou_empty_url" to """{"url":null,"level":"standard","type":"mp3","provider":"kugou"}""",
             "kugou_trial" to """{"url":"https://audio.example.test/trial.mp3","level":"standard","type":"mp3","freeTrialInfo":{"start":0,"end":30}}""",
         )

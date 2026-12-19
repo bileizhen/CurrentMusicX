@@ -97,7 +97,9 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
     val gain: Float? = null, val peak: Float? = null,
     val quality: String = "", val format: String = "", val codec: String = "",
     val bitrate: Long = 0, val expiresIn: Long = 0, val provider: String = "",
-    val sourceId: String = "", val sourceTitle: String = "")
+    val sourceId: String = "", val sourceTitle: String = "") {
+    val effectiveLevel: String get() = level.ifBlank { quality }
+}
 @Serializable data class AudioSource(val url: String, val level: String, val sampleRate: Int, val channelCount: Int, val format: String = "", val md5: String = "",
                                     val validForSeconds: Long = 30, val source: String = "", val requestedLevel: String = "",
     val matchSource: String = "", val bitrate: Long = 0, val bits: Int = 0, val size: Long = 0,

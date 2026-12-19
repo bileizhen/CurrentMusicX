@@ -197,7 +197,7 @@ class MusicRepository(private val api: ApiClient,
         val url = dto.url?.toHttpUrlOrNull() ?: throw ApiException(ErrorKind.NotFound)
         if (url.username.isNotEmpty() || url.password.isNotEmpty()) throw ApiException(ErrorKind.Parse)
         if (audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
-        val resolvedLevel = dto.level.ifBlank { dto.quality }
+        val resolvedLevel = dto.effectiveLevel
         val resolvedType = dto.type.ifBlank { dto.format }
         val resolvedBitrate = dto.br.takeIf { it > 0 } ?: dto.bitrate
         val resolvedDurationMs = dto.durationMs.takeIf { it > 0 } ?: dto.time.takeIf { it > 0 } ?: 0L
@@ -394,7 +394,7 @@ class MusicRepository(private val api: ApiClient,
             if (quality == AudioQuality.AUTO && supportsVivid) put("supportsVivid", "1")
             if (quality == AudioQuality.VIVID && !supportsVivid) put("supportsVivid", "0")
         }
-        fun SongUrlDto.isDolby() = level == AudioQuality.DOLBY.value
+        fun SongUrlDto.isDolby() = effectiveLevel == AudioQuality.DOLBY.value
         fun SongUrlDto.isUsableDolby() = url?.toHttpUrlOrNull() != null &&
             (freeTrialInfo == null || freeTrialInfo == JsonNull)
 
@@ -454,9 +454,9 @@ class MusicRepository(private val api: ApiClient,
         val resolvedType = dto.type.ifBlank { dto.format }
         val resolvedBitrate = dto.br.takeIf { it > 0 } ?: dto.bitrate
         val resolvedExpi = dto.expi.takeIf { it > 0 } ?: dto.expiresIn.takeIf { it > 0 }
-            ?: if (dto.level == "matched" || dto.source == "netease-match") 120 else 300
+            ?: if (dto.effectiveLevel == "matched" || dto.source == "netease-match") 120 else 300
         // Both sources report expi. Bound reuse to five minutes when a server omits it.
-        return AudioSource(url.toString(), dto.level.ifBlank { dto.quality }, maxOf(dto.sr, dto.sampleRate), maxOf(dto.ch, dto.channelCount), resolvedType, dto.md5,
+        return AudioSource(url.toString(), dto.effectiveLevel, maxOf(dto.sr, dto.sampleRate), maxOf(dto.ch, dto.channelCount), resolvedType, dto.md5,
             validForSeconds = resolvedExpi,
             source = dto.source, requestedLevel = dto.requestedLevel.ifBlank { quality.value }, matchSource = dto.matchSource,
             bitrate = resolvedBitrate, bits = dto.bits, size = dto.size, durationMs = resolvedDurationMs, expectedDurationMs = dto.expectedDurationMs,

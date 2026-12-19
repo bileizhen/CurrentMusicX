@@ -957,7 +957,7 @@ internal class AppAudioQualityProbeExecutor(
                             supportsDolby = false,
                         )
                         val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
-                        evaluateResolvedSource(QualityProbePlatform.NETEASE, tier, dto.url, dto.level, preview)
+                        evaluateResolvedSource(QualityProbePlatform.NETEASE, tier, dto.url, dto.effectiveLevel, preview)
                     }
                     QualityProbePlatform.KUGOU -> {
                         val kugouId = serverKugouTrackId(song)
