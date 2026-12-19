@@ -260,7 +260,7 @@ class ApiClient(
             // Other routes and server failures retain their existing bounded error mapping.
             val postDetailNotFound = code == 404 && request.method == "GET" && postDetailPath.matches(path)
             val bannerError = path == "profile/banner" && (code in 400..499 || code == 503)
-            val errorPayload = if (postDetailNotFound || bannerError || code in 400..499 && (path.startsWith("qqmusic/") || path in setOf("auth/login", "auth/2fa/login", "auth/security-question/login",
+            val errorPayload = if (postDetailNotFound || bannerError || serverAudioSource || code in 400..499 && (path.startsWith("qqmusic/") || path in setOf("auth/login", "auth/2fa/login", "auth/security-question/login",
                     "auth/login/email", "auth/login/email/code", "auth/2fa/setup", "auth/2fa/enable", "auth/2fa/disable",
                     "auth/security-question", "auth/passkeys/login/options", "auth/passkeys/login/verify",
                     "auth/register", "auth/email/code", "auth/phone/code",
@@ -282,10 +282,17 @@ class ApiClient(
                 null, "", "404", "not_found" -> errorMessage == null || legacyMissingRoute.matches(errorMessage)
                 else -> false
             }
-            throw ApiException(when (code) {
-                401 -> if (errorText.contains("绑定")) ErrorKind.Forbidden else ErrorKind.Unauthorized
-                403 -> ErrorKind.Forbidden; 404 -> ErrorKind.NotFound; 429 -> ErrorKind.RateLimited
-                in 500..599 -> ErrorKind.Server; else -> ErrorKind.Unknown
+            val serverAudioUnavailable = serverAudioSource && errorCode?.lowercase() in setOf(
+                "playback_unavailable", "playback_format_unavailable", "playback_match_failed",
+            )
+            throw ApiException(when {
+                serverAudioUnavailable -> ErrorKind.AudioUnavailable
+                code == 401 -> if (errorText.contains("绑定")) ErrorKind.Forbidden else ErrorKind.Unauthorized
+                code == 403 -> ErrorKind.Forbidden
+                code == 404 -> ErrorKind.NotFound
+                code == 429 -> ErrorKind.RateLimited
+                code in 500..599 -> ErrorKind.Server
+                else -> ErrorKind.Unknown
             }, code, errorMessage, missingRoute)
         }
         return if (raw.isBlank()) JsonNull else ApiJson.parseToJsonElement(raw)

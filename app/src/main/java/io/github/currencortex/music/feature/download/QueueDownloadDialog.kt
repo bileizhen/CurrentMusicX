@@ -71,10 +71,16 @@ import io.github.suqi8.coui.kmp.basic.Text
                                 container.songDownloads.start(song, quality, 0L, "qishui://account", container.qishuiAudioIdentity(access),
                                     navidromeRevision = container.qishui.state.value.revision.toString(),
                                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
-                            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU)
-                                container.songDownloads.start(song, quality, 0L, "kugou://account", container.kugouAudioIdentity(access),
-                                    navidromeRevision = container.kugou.state.value.revision.toString(),
-                                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
+                                if (container.usesServerAudioSourceForKugou(access)) {
+                                    container.songDownloads.start(song, quality, account, server, container.kugouAudioIdentity(access),
+                                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                                } else {
+                                    container.songDownloads.start(song, quality, 0L, "kugou://account", container.kugouAudioIdentity(access),
+                                        navidromeRevision = container.kugou.state.value.revision.toString(),
+                                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                                }
+                            }
                             else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC)
                                 container.songDownloads.start(song, quality, account, server, container.qqAudioIdentity(access),
                                     navidromeRevision = qq.revision.toString(),

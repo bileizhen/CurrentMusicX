@@ -66,8 +66,12 @@ class MusicRepository(private val api: ApiClient,
         }
         if (song.musicSource == MusicSource.KUGOU) {
             val access = audioAccess()
-            return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
-                else requireNotNull(kugou).source(song, quality)
+            return when {
+                access.provider == AudioProvider.LX -> lxSource(song, quality, access)
+                access.provider == AudioProvider.SERVER && access.serverSource?.supportsKugou() == true ->
+                    serverKugouSource(song, quality, session, access, refresh)
+                else -> requireNotNull(kugou).source(song, quality)
+            }
         }
         if (song.musicSource == MusicSource.QISHUI) {
             val access = audioAccess()
@@ -81,7 +85,82 @@ class MusicRepository(private val api: ApiClient,
             nativeCloud = true, supportsVivid = supportsVivid)
         val access = audioAccess()
         return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
-        else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid)
+        else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid, fallbackSong = song)
+    }
+    private suspend fun serverKugouSource(song: Song, quality: AudioQuality, session: RequestSession?,
+        access: AudioSourceAccess, refresh: Boolean): AudioSource {
+        val source = requireNotNull(access.serverSource)
+        val owner = session ?: throw ApiException(ErrorKind.Unauthorized)
+        if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
+        val kugouId = serverKugouTrackId(song)
+        val level = serverKugouPlaybackLevel(quality)
+        val dto = try {
+            val id = kugouId ?: throw ApiException(ErrorKind.NotFound)
+            serverAudioSources.resolveKugou(source, id, level, owner, refresh)
+        } catch (error: ApiException) {
+            if (shouldFallbackToServerYtmusic(error, source, song)) {
+                tryServerYtmusicFallback(source, song, quality, owner, access) ?: throw error
+            } else throw error
+        }
+        return buildServerAudioSource(dto, quality, access, defaultSource = "currentmusic-engine:kugou")
+    }
+    private fun shouldFallbackToServerYtmusic(error: ApiException, source: ServerAudioSource, song: Song?): Boolean =
+        source.supportsYtmusic() &&
+            song != null && song.name.isNotBlank() &&
+            error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
+    private suspend fun tryServerYtmusicFallback(source: ServerAudioSource, song: Song, quality: AudioQuality,
+        owner: RequestSession, access: AudioSourceAccess): SongUrlDto? {
+        return try {
+            val dto = serverAudioSources.resolveYtmusicMatch(
+                source = source,
+                title = song.name,
+                artist = song.artists,
+                durationMs = song.durationMs,
+                level = serverYtmusicPlaybackLevel(quality),
+                session = owner,
+            )
+            if (audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
+            dto
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: ApiException) {
+            if (error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.AudioSourceChanged)) throw error
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+    private fun buildServerAudioSource(dto: SongUrlDto, quality: AudioQuality, access: AudioSourceAccess,
+        defaultSource: String): AudioSource {
+        val url = dto.url?.toHttpUrlOrNull() ?: throw ApiException(ErrorKind.NotFound)
+        if (url.username.isNotEmpty() || url.password.isNotEmpty()) throw ApiException(ErrorKind.Parse)
+        if (audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
+        val resolvedLevel = dto.level.ifBlank { dto.quality }
+        val resolvedType = dto.type.ifBlank { dto.format }
+        val resolvedBitrate = dto.br.takeIf { it > 0 } ?: dto.bitrate
+        val resolvedDurationMs = dto.durationMs.takeIf { it > 0 } ?: dto.time.takeIf { it > 0 } ?: 0L
+        val resolvedExpi = dto.expi.takeIf { it > 0 } ?: dto.expiresIn.takeIf { it > 0 }
+            ?: if (resolvedLevel == "matched") 120 else 300
+        return AudioSource(
+            url = url.toString(),
+            level = resolvedLevel,
+            sampleRate = maxOf(dto.sr, dto.sampleRate),
+            channelCount = maxOf(dto.ch, dto.channelCount),
+            format = resolvedType,
+            md5 = dto.md5,
+            validForSeconds = resolvedExpi,
+            source = dto.source.ifBlank { defaultSource },
+            requestedLevel = dto.requestedLevel.ifBlank { quality.value },
+            matchSource = dto.matchSource,
+            bitrate = resolvedBitrate,
+            bits = dto.bits,
+            size = dto.size,
+            durationMs = resolvedDurationMs,
+            expectedDurationMs = dto.expectedDurationMs,
+            gainDb = dto.gain,
+            peak = dto.peak,
+            provider = AudioProvider.SERVER,
+        )
     }
     private suspend fun lxSource(song: Song, quality: AudioQuality, access: AudioSourceAccess): AudioSource {
         val result = try { requireNotNull(lx) { "落雪音源尚未初始化" }.source(song, quality, access.lxSourceId, access.lxSmartSwitch) }
@@ -243,7 +322,8 @@ class MusicRepository(private val api: ApiClient,
         else read("ncm/lyric")
     }
     suspend fun source(id: Long, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
-        supportsDolby: Boolean = false, nativeCloud: Boolean = false, supportsVivid: Boolean = false): AudioSource {
+        supportsDolby: Boolean = false, nativeCloud: Boolean = false, supportsVivid: Boolean = false,
+        fallbackSong: Song? = null): AudioSource {
         val access = audioAccess()
         if (!nativeCloud && access.provider == AudioProvider.LX) return lxSource(Song(id, ""), quality, access)
         val query = buildMap {
@@ -261,7 +341,14 @@ class MusicRepository(private val api: ApiClient,
             val source = requireNotNull(access.serverSource)
             val owner = session ?: throw ApiException(ErrorKind.Unauthorized)
             if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
-            serverAudioSources.resolve(source, id, quality, owner, refresh, supportsDolby)
+            try {
+                serverAudioSources.resolve(source, id, quality, owner, refresh, supportsDolby)
+            } catch (error: ApiException) {
+                if (shouldFallbackToServerYtmusic(error, source, fallbackSong)) {
+                    tryServerYtmusicFallback(source, requireNotNull(fallbackSong), quality, owner, access)
+                        ?: throw error
+                } else throw error
+            }
         } else {
             val gateway = api.netease ?: throw ApiException(ErrorKind.NotFound)
             ApiJson.decodeFromJsonElement<SongUrlDto>(gateway.request("GET", "ncm/song/url", query, null,
@@ -277,11 +364,15 @@ class MusicRepository(private val api: ApiClient,
         if (!nativeCloud && audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
         val (preview, clipStartMs) = parseNeteaseFreeTrial(dto.freeTrialInfo)
         val resolvedDurationMs = dto.durationMs.takeIf { it > 0 } ?: dto.time.takeIf { it > 0 } ?: 0L
+        val resolvedType = dto.type.ifBlank { dto.format }
+        val resolvedBitrate = dto.br.takeIf { it > 0 } ?: dto.bitrate
+        val resolvedExpi = dto.expi.takeIf { it > 0 } ?: dto.expiresIn.takeIf { it > 0 }
+            ?: if (dto.level == "matched" || dto.source == "netease-match") 120 else 300
         // Both sources report expi. Bound reuse to five minutes when a server omits it.
-        return AudioSource(url.toString(), dto.level, maxOf(dto.sr, dto.sampleRate), maxOf(dto.ch, dto.channelCount), dto.type, dto.md5,
-            validForSeconds = dto.expi.takeIf { it > 0 } ?: if (dto.level == "matched" || dto.source == "netease-match") 120 else 300,
+        return AudioSource(url.toString(), dto.level.ifBlank { dto.quality }, maxOf(dto.sr, dto.sampleRate), maxOf(dto.ch, dto.channelCount), resolvedType, dto.md5,
+            validForSeconds = resolvedExpi,
             source = dto.source, requestedLevel = dto.requestedLevel.ifBlank { quality.value }, matchSource = dto.matchSource,
-            bitrate = dto.br, bits = dto.bits, size = dto.size, durationMs = resolvedDurationMs, expectedDurationMs = dto.expectedDurationMs,
+            bitrate = resolvedBitrate, bits = dto.bits, size = dto.size, durationMs = resolvedDurationMs, expectedDurationMs = dto.expectedDurationMs,
             gainDb = dto.gain, peak = dto.peak, preview = preview, clipStartMs = clipStartMs,
             provider = AudioProvider.SERVER.takeIf { imported })
     }

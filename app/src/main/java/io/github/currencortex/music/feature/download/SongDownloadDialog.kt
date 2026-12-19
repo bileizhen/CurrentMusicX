@@ -56,7 +56,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
                 container.qqAudioIdentity(), container.qqMusic.state.value.revision.toString())
         } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
-            manager.ownerKey(song, 0L, "kugou://account", container.kugouAudioIdentity(), kugouAccount.revision.toString())
+            if (container.usesServerAudioSourceForKugou()) {
+                manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
+                    container.kugouAudioIdentity())
+            } else {
+                manager.ownerKey(song, 0L, "kugou://account", container.kugouAudioIdentity(), kugouAccount.revision.toString())
+            }
         } else ""
     }
     val info by remember(manager, song.id, song.musicSource, owner) { manager.observe(song, owner) }.collectAsStateWithLifecycle(null)
@@ -82,9 +87,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     navidromeRevision = container.qishui.state.value.revision.toString(),
                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
             } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
-                manager.start(song, quality, 0L, "kugou://account", container.kugouAudioIdentity(),
-                    navidromeRevision = container.kugou.state.value.revision.toString(),
-                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                if (container.usesServerAudioSourceForKugou()) {
+                    manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
+                        container.accountRepository.server, container.kugouAudioIdentity(),
+                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                } else {
+                    manager.start(song, quality, 0L, "kugou://account", container.kugouAudioIdentity(),
+                        navidromeRevision = container.kugou.state.value.revision.toString(),
+                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                }
             } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
                 container.qqMusic.selectOwner()
                 val account = container.qqMusic.state.value

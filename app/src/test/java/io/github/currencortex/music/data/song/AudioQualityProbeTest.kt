@@ -108,6 +108,31 @@ class AudioQualityProbeTest {
         assertEquals(QualityProbeReason.UNCONFIRMED, missingLevel.reason)
 
         assertEquals(AudioProvider.NETEASE, decodeAudioProvider("LEIZ"))
+
+        assertEquals(
+            TierProbeOutcome.Available,
+            evaluateResolvedSource(QualityProbePlatform.YTMUSIC, QualityProbeTier.HIGH, "https://cdn.example.com/a.webm", "high"),
+        )
+        assertEquals(
+            TierProbeOutcome.Available,
+            evaluateResolvedSource(QualityProbePlatform.YTMUSIC, QualityProbeTier.STANDARD, "https://cdn.example.com/a.m4a", "standard"),
+        )
+        val ytDowngraded = evaluateResolvedSource(
+            QualityProbePlatform.YTMUSIC,
+            QualityProbeTier.HIGH,
+            "https://cdn.example.com/a.m4a",
+            "standard",
+        ) as TierProbeOutcome.Unavailable
+        assertEquals(QualityProbeReason.DOWNGRADED, ytDowngraded.reason)
+
+        assertEquals("standard", serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.STANDARD))
+        assertEquals("exhigh", serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.HIGH))
+        assertEquals("lossless", serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.LOSSLESS))
+        assertNull(serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.HIRES))
+        assertNull(serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.MASTER))
+        assertEquals("standard", serverProbeLevelFor(QualityProbePlatform.YTMUSIC, QualityProbeTier.STANDARD))
+        assertEquals("high", serverProbeLevelFor(QualityProbePlatform.YTMUSIC, QualityProbeTier.HIGH))
+        assertNull(serverProbeLevelFor(QualityProbePlatform.YTMUSIC, QualityProbeTier.LOSSLESS))
     }
 
     @Test
@@ -168,7 +193,7 @@ class AudioQualityProbeTest {
         var elapsed = 1_000L
         val inFlight = AtomicInteger(0)
         val maxInFlight = AtomicInteger(0)
-        val called = mutableListOf<Pair<LxPlatform, QualityProbeTier>>()
+        val called = mutableListOf<Pair<QualityProbePlatform, QualityProbeTier>>()
 
         val executor = object : QualityProbeExecutor {
             override suspend fun prepare(targetMode: QualityProbeTargetMode, currentSong: Song?): AudioQualityProbePlan {
@@ -181,7 +206,7 @@ class AudioQualityProbeTest {
                     perTierTimeoutMs = 500L,
                     platforms = listOf(
                         PlatformProbePlan(
-                            platform = LxPlatform.NETEASE,
+                            platform = QualityProbePlatform.NETEASE,
                             song = lxProbeSong(LxPlatform.NETEASE),
                             tiers = QualityProbeTier.entries.map { tier ->
                                 if (tier == QualityProbeTier.FLAC_24BIT) {
@@ -195,12 +220,12 @@ class AudioQualityProbeTest {
                             },
                         ),
                         PlatformProbePlan(
-                            platform = LxPlatform.QQ_MUSIC,
+                            platform = QualityProbePlatform.QQ_MUSIC,
                             song = lxProbeSong(LxPlatform.QQ_MUSIC),
                             tiers = QualityProbeTier.entries.map { TierProbePlan(it) },
                         ),
                         PlatformProbePlan(
-                            platform = LxPlatform.KUGOU,
+                            platform = QualityProbePlatform.KUGOU,
                             song = lxProbeSong(LxPlatform.KUGOU),
                             tiers = QualityProbeTier.entries.map { TierProbePlan(it) },
                         ),
@@ -209,7 +234,7 @@ class AudioQualityProbeTest {
             }
 
             override suspend fun probeTier(
-                platform: LxPlatform,
+                platform: QualityProbePlatform,
                 song: Song,
                 tier: QualityProbeTier,
                 firstForPlatform: Boolean,
@@ -221,11 +246,11 @@ class AudioQualityProbeTest {
                     delay(20)
                     elapsed += 35L
                     return when {
-                        platform == LxPlatform.QQ_MUSIC && tier == QualityProbeTier.HIGH ->
+                        platform == QualityProbePlatform.QQ_MUSIC && tier == QualityProbeTier.HIGH ->
                             TierProbeOutcome.Unavailable(QualityProbeReason.RATE_LIMITED)
-                        platform == LxPlatform.NETEASE && tier == QualityProbeTier.MASTER ->
+                        platform == QualityProbePlatform.NETEASE && tier == QualityProbeTier.MASTER ->
                             throw ApiException(ErrorKind.Forbidden)
-                        platform == LxPlatform.KUGOU && tier == QualityProbeTier.HIRES -> {
+                        platform == QualityProbePlatform.KUGOU && tier == QualityProbeTier.HIRES -> {
                             delay(1_000)
                             TierProbeOutcome.Available
                         }
@@ -254,10 +279,10 @@ class AudioQualityProbeTest {
         assertTrue("Expected maxConcurrency <= 2, got ${maxInFlight.get()}", maxInFlight.get() <= 2)
 
         // Pre-settled FLAC_24BIT on NetEase must never hit executor.
-        assertFalse((LxPlatform.NETEASE to QualityProbeTier.FLAC_24BIT) in called)
+        assertFalse((QualityProbePlatform.NETEASE to QualityProbeTier.FLAC_24BIT) in called)
 
         // NetEase: standard/high/lossless/hires available, flac24bit not declared, master unauthorized.
-        val netease = finalReport.platforms.first { it.platform == LxPlatform.NETEASE }
+        val netease = finalReport.platforms.first { it.platform == QualityProbePlatform.NETEASE }
         assertEquals(QualityProbeTier.HIRES, netease.highestAvailableTier)
         assertEquals(
             QualityProbeReason.NOT_DECLARED,
@@ -269,15 +294,15 @@ class AudioQualityProbeTest {
         )
 
         // QQ Music: HIGH hit RATE_LIMITED -> subsequent tiers must be short-circuited without executor calls.
-        val qq = finalReport.platforms.first { it.platform == LxPlatform.QQ_MUSIC }
+        val qq = finalReport.platforms.first { it.platform == QualityProbePlatform.QQ_MUSIC }
         assertEquals(QualityProbeStatus.AVAILABLE, qq.tiers.first { it.tier == QualityProbeTier.STANDARD }.status)
         assertEquals(QualityProbeReason.RATE_LIMITED, qq.tiers.first { it.tier == QualityProbeTier.HIGH }.reason)
         assertEquals(QualityProbeReason.RATE_LIMITED_SKIPPED, qq.tiers.first { it.tier == QualityProbeTier.LOSSLESS }.reason)
         assertEquals(QualityProbeReason.RATE_LIMITED_SKIPPED, qq.tiers.first { it.tier == QualityProbeTier.MASTER }.reason)
-        assertFalse((LxPlatform.QQ_MUSIC to QualityProbeTier.LOSSLESS) in called)
+        assertFalse((QualityProbePlatform.QQ_MUSIC to QualityProbeTier.LOSSLESS) in called)
 
         // KuGou: HIRES timed out -> TIMEOUT, while MASTER still ran and succeeded.
-        val kugou = finalReport.platforms.first { it.platform == LxPlatform.KUGOU }
+        val kugou = finalReport.platforms.first { it.platform == QualityProbePlatform.KUGOU }
         assertEquals(QualityProbeReason.TIMEOUT, kugou.tiers.first { it.tier == QualityProbeTier.HIRES }.reason)
         assertEquals(QualityProbeStatus.AVAILABLE, kugou.tiers.first { it.tier == QualityProbeTier.MASTER }.status)
 
@@ -298,7 +323,7 @@ class AudioQualityProbeTest {
                     tierSpacingMs = 0L,
                     platforms = listOf(
                         PlatformProbePlan(
-                            platform = LxPlatform.NETEASE,
+                            platform = QualityProbePlatform.NETEASE,
                             song = lxProbeSong(LxPlatform.NETEASE),
                             tiers = QualityProbeTier.entries.map { TierProbePlan(it) },
                         ),
@@ -306,7 +331,7 @@ class AudioQualityProbeTest {
                 )
 
             override suspend fun probeTier(
-                platform: LxPlatform,
+                platform: QualityProbePlatform,
                 song: Song,
                 tier: QualityProbeTier,
                 firstForPlatform: Boolean,

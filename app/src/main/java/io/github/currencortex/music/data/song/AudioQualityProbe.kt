@@ -83,8 +83,42 @@ data class QualityProbeTierResult(
         get() = detail?.takeIf(String::isNotBlank) ?: reason.label
 }
 
+internal enum class QualityProbePlatform(val key: String, val label: String) {
+    NETEASE("wy", "网易云"),
+    QQ_MUSIC("tx", "QQ 音乐"),
+    KUGOU("kg", "酷狗"),
+    QISHUI("qs", "汽水音乐"),
+    YTMUSIC("ytmusic", "YouTube Music");
+
+    internal fun toLxPlatform(): LxPlatform? = when (this) {
+        NETEASE -> LxPlatform.NETEASE
+        QQ_MUSIC -> LxPlatform.QQ_MUSIC
+        KUGOU -> LxPlatform.KUGOU
+        QISHUI -> LxPlatform.QISHUI
+        YTMUSIC -> null
+    }
+}
+
+internal fun LxPlatform.toProbePlatform(): QualityProbePlatform = when (this) {
+    LxPlatform.NETEASE -> QualityProbePlatform.NETEASE
+    LxPlatform.QQ_MUSIC -> QualityProbePlatform.QQ_MUSIC
+    LxPlatform.KUGOU -> QualityProbePlatform.KUGOU
+    LxPlatform.QISHUI -> QualityProbePlatform.QISHUI
+}
+
+internal const val YTMUSIC_FIXED_PROBE_VIDEO_ID = "hpSrLjc5SMs"
+
+internal val YTMUSIC_FIXED_PROBE_SONG = Song(
+    id = 0L,
+    name = "Wonderwall",
+    artists = "Oasis",
+    album = "",
+    durationMs = 258_000L,
+    musicSource = MusicSource.SERVICE,
+)
+
 internal data class QualityProbePlatformResult(
-    val platform: LxPlatform,
+    val platform: QualityProbePlatform,
     val trackTitle: String,
     val trackSubtitle: String,
     val tiers: List<QualityProbeTierResult>,
@@ -103,7 +137,7 @@ internal data class AudioQualityProbeReport(
     val startedAtMs: Long = 0L,
     val finishedAtMs: Long = 0L,
     val platforms: List<QualityProbePlatformResult> = emptyList(),
-    val undeclaredPlatforms: List<LxPlatform> = emptyList(),
+    val undeclaredPlatforms: List<QualityProbePlatform> = emptyList(),
     val notice: String? = null,
 )
 
@@ -188,7 +222,7 @@ internal data class TierProbePlan(
 )
 
 internal data class PlatformProbePlan(
-    val platform: LxPlatform,
+    val platform: QualityProbePlatform,
     val song: Song,
     val tiers: List<TierProbePlan>,
 )
@@ -204,7 +238,7 @@ internal data class AudioQualityProbePlan(
     val totalTimeoutMs: Long = 90_000L,
     val maxRequestsPerRun: Int = 24,
     val platforms: List<PlatformProbePlan> = emptyList(),
-    val undeclaredPlatforms: List<LxPlatform> = emptyList(),
+    val undeclaredPlatforms: List<QualityProbePlatform> = emptyList(),
     val emptyNotice: String? = null,
 )
 
@@ -218,7 +252,7 @@ internal sealed interface TierProbeOutcome {
 
 internal interface QualityProbeExecutor {
     suspend fun prepare(targetMode: QualityProbeTargetMode, currentSong: Song?): AudioQualityProbePlan
-    suspend fun probeTier(platform: LxPlatform, song: Song, tier: QualityProbeTier, firstForPlatform: Boolean): TierProbeOutcome
+    suspend fun probeTier(platform: QualityProbePlatform, song: Song, tier: QualityProbeTier, firstForPlatform: Boolean): TierProbeOutcome
 }
 
 internal class AudioQualityProbeRunner(
@@ -577,8 +611,8 @@ internal fun directAudioQualityFor(platform: LxPlatform, tier: QualityProbeTier)
     }
 }
 
-internal fun acceptedResolvedLevels(platform: LxPlatform, tier: QualityProbeTier): Set<String> = when (platform) {
-    LxPlatform.NETEASE -> when (tier) {
+internal fun acceptedResolvedLevels(platform: QualityProbePlatform, tier: QualityProbeTier): Set<String> = when (platform) {
+    QualityProbePlatform.NETEASE -> when (tier) {
         QualityProbeTier.STANDARD -> setOf("standard")
         QualityProbeTier.HIGH -> setOf("exhigh")
         QualityProbeTier.LOSSLESS -> setOf("lossless")
@@ -586,7 +620,7 @@ internal fun acceptedResolvedLevels(platform: LxPlatform, tier: QualityProbeTier
         QualityProbeTier.HIRES -> setOf("hires")
         QualityProbeTier.MASTER -> setOf("jymaster")
     }
-    LxPlatform.QQ_MUSIC -> when (tier) {
+    QualityProbePlatform.QQ_MUSIC -> when (tier) {
         QualityProbeTier.STANDARD -> setOf("standard")
         QualityProbeTier.HIGH -> setOf("exhigh", "higher")
         QualityProbeTier.LOSSLESS -> setOf("lossless", "qq_ogg_640")
@@ -594,7 +628,7 @@ internal fun acceptedResolvedLevels(platform: LxPlatform, tier: QualityProbeTier
         QualityProbeTier.HIRES -> setOf("hires")
         QualityProbeTier.MASTER -> setOf("qq_master")
     }
-    LxPlatform.KUGOU -> when (tier) {
+    QualityProbePlatform.KUGOU -> when (tier) {
         QualityProbeTier.STANDARD -> setOf("standard")
         QualityProbeTier.HIGH -> setOf("exhigh")
         QualityProbeTier.LOSSLESS -> setOf("lossless")
@@ -602,7 +636,7 @@ internal fun acceptedResolvedLevels(platform: LxPlatform, tier: QualityProbeTier
         QualityProbeTier.HIRES -> setOf("hires")
         QualityProbeTier.MASTER -> setOf("kugou_viper_master")
     }
-    LxPlatform.QISHUI -> when (tier) {
+    QualityProbePlatform.QISHUI -> when (tier) {
         QualityProbeTier.STANDARD -> setOf("standard")
         QualityProbeTier.HIGH -> setOf("exhigh", "higher")
         QualityProbeTier.LOSSLESS -> setOf("lossless")
@@ -610,10 +644,34 @@ internal fun acceptedResolvedLevels(platform: LxPlatform, tier: QualityProbeTier
         QualityProbeTier.HIRES -> setOf("hires")
         QualityProbeTier.MASTER -> setOf("jymaster", "master")
     }
+    QualityProbePlatform.YTMUSIC -> when (tier) {
+        QualityProbeTier.STANDARD -> setOf("standard")
+        QualityProbeTier.HIGH -> setOf("high")
+        else -> emptySet()
+    }
+}
+
+internal fun acceptedResolvedLevels(platform: LxPlatform, tier: QualityProbeTier): Set<String> =
+    acceptedResolvedLevels(platform.toProbePlatform(), tier)
+
+internal fun serverProbeLevelFor(platform: QualityProbePlatform, tier: QualityProbeTier): String? = when (platform) {
+    QualityProbePlatform.NETEASE -> directAudioQualityFor(LxPlatform.NETEASE, tier)?.value
+    QualityProbePlatform.KUGOU -> when (tier) {
+        QualityProbeTier.STANDARD -> "standard"
+        QualityProbeTier.HIGH -> "exhigh"
+        QualityProbeTier.LOSSLESS -> "lossless"
+        else -> null
+    }
+    QualityProbePlatform.YTMUSIC -> when (tier) {
+        QualityProbeTier.STANDARD -> "standard"
+        QualityProbeTier.HIGH -> "high"
+        else -> null
+    }
+    else -> null
 }
 
 internal fun evaluateResolvedSource(
-    platform: LxPlatform,
+    platform: QualityProbePlatform,
     tier: QualityProbeTier,
     url: String?,
     resolvedLevel: String,
@@ -631,6 +689,14 @@ internal fun evaluateResolvedSource(
     val detail = if (actualLabel != "未知音质") "已降档($actualLabel)" else QualityProbeReason.DOWNGRADED.label
     return TierProbeOutcome.Unavailable(QualityProbeReason.DOWNGRADED, detail)
 }
+
+internal fun evaluateResolvedSource(
+    platform: LxPlatform,
+    tier: QualityProbeTier,
+    url: String?,
+    resolvedLevel: String,
+    preview: Boolean = false,
+): TierProbeOutcome = evaluateResolvedSource(platform.toProbePlatform(), tier, url, resolvedLevel, preview)
 
 internal fun classifyApiException(error: ApiException): TierProbeOutcome.Unavailable = when (error.kind) {
     ErrorKind.Forbidden -> TierProbeOutcome.Unavailable(QualityProbeReason.UNAUTHORIZED)
@@ -706,7 +772,7 @@ internal class AppAudioQualityProbeExecutor(
         }
         val info = container.lxSources.inspectCapabilitiesForProbe(access.lxSourceId)
         val declaredPlatforms = LxPlatform.entries.filter { info.qualities(it).isNotEmpty() }
-        val undeclaredPlatforms = LxPlatform.entries - declaredPlatforms.toSet()
+        val undeclaredPlatforms = (LxPlatform.entries - declaredPlatforms.toSet()).map(LxPlatform::toProbePlatform)
         if (declaredPlatforms.isEmpty()) {
             return AudioQualityProbePlan(
                 sourceIdentity = access.identity,
@@ -735,7 +801,7 @@ internal class AppAudioQualityProbeExecutor(
                     )
                 }
             }
-            PlatformProbePlan(platform, song, tiers)
+            PlatformProbePlan(platform.toProbePlatform(), song, tiers)
         }
         val emptyNotice = if (platformPlans.isEmpty() && usableSong != null) {
             "当前落雪音源未声明「${LxPlatform.from(usableSong).label}」播放接口，可切换为固定测试歌曲"
@@ -768,11 +834,19 @@ internal class AppAudioQualityProbeExecutor(
                 emptyNotice = "请先从当前服务器导入音源",
             )
         val supportedPlatforms = buildList {
-            if ("netease" in serverSource.platforms) add(LxPlatform.NETEASE)
+            if (serverSource.supportsNetease()) add(QualityProbePlatform.NETEASE)
+            if (serverSource.supportsKugou()) add(QualityProbePlatform.KUGOU)
+            if (serverSource.supportsYtmusic()) add(QualityProbePlatform.YTMUSIC)
         }
         val platformPlans = supportedPlatforms.mapNotNull { platform ->
-            val song = if (usableSong != null) probeSongForPlatform(usableSong, platform) else lxProbeSong(platform)
-            song?.let { PlatformProbePlan(platform, it, directTierPlans(platform)) }
+            val song = when (platform) {
+                QualityProbePlatform.YTMUSIC -> usableSong ?: YTMUSIC_FIXED_PROBE_SONG
+                else -> {
+                    val lx = platform.toLxPlatform() ?: return@mapNotNull null
+                    if (usableSong != null) probeSongForPlatform(usableSong, lx) else lxProbeSong(lx)
+                }
+            }
+            song?.let { PlatformProbePlan(platform, it, serverTierPlans(platform)) }
         }
         return AudioQualityProbePlan(
             sourceIdentity = access.identity,
@@ -782,7 +856,7 @@ internal class AppAudioQualityProbeExecutor(
             maxConcurrency = 1,
             tierSpacingMs = 150L,
             platforms = platformPlans,
-            emptyNotice = if (platformPlans.isEmpty()) "当前服务器音源仅支持网易云曲库，可切换为固定测试歌曲" else null,
+            emptyNotice = if (platformPlans.isEmpty()) "当前服务器音源${serverSource.platformSummary()}，可切换为固定测试歌曲" else null,
         )
     }
 
@@ -794,7 +868,7 @@ internal class AppAudioQualityProbeExecutor(
     ): AudioQualityProbePlan {
         val platformPlans = LxPlatform.entries.mapNotNull { platform ->
             val song = if (usableSong != null) probeSongForPlatform(usableSong, platform) else lxProbeSong(platform)
-            song?.let { PlatformProbePlan(platform, it, directTierPlans(platform)) }
+            song?.let { PlatformProbePlan(platform.toProbePlatform(), it, directTierPlans(platform)) }
         }
         return AudioQualityProbePlan(
             sourceIdentity = access.identity,
@@ -806,6 +880,22 @@ internal class AppAudioQualityProbeExecutor(
             platforms = platformPlans,
         )
     }
+
+    private fun serverTierPlans(platform: QualityProbePlatform): List<TierProbePlan> =
+        QualityProbeTier.entries.map { tier ->
+            if (serverProbeLevelFor(platform, tier) != null) {
+                TierProbePlan(tier)
+            } else {
+                TierProbePlan(
+                    tier = tier,
+                    preSettled = QualityProbeTierResult(
+                        tier = tier,
+                        status = QualityProbeStatus.UNAVAILABLE,
+                        reason = QualityProbeReason.NOT_SUPPORTED,
+                    ),
+                )
+            }
+        }
 
     private fun directTierPlans(platform: LxPlatform): List<TierProbePlan> =
         QualityProbeTier.entries.map { tier ->
@@ -831,7 +921,7 @@ internal class AppAudioQualityProbeExecutor(
     }
 
     override suspend fun probeTier(
-        platform: LxPlatform,
+        platform: QualityProbePlatform,
         song: Song,
         tier: QualityProbeTier,
         firstForPlatform: Boolean,
@@ -846,7 +936,7 @@ internal class AppAudioQualityProbeExecutor(
                 }
             }
             AudioProvider.SERVER -> {
-                val quality = directAudioQualityFor(LxPlatform.NETEASE, tier)
+                val level = serverProbeLevelFor(platform, tier)
                     ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NOT_SUPPORTED)
                 val serverSource = access.serverSource
                     ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.FAILED)
@@ -854,21 +944,72 @@ internal class AppAudioQualityProbeExecutor(
                 if (session.token.isNullOrBlank()) {
                     return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.LOGIN_REQUIRED)
                 }
-                val dto = container.serverAudioSources.resolve(
-                    source = serverSource,
-                    id = song.id,
-                    quality = quality,
-                    session = session,
-                    refresh = true,
-                    supportsDolby = false,
-                )
-                val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
-                evaluateResolvedSource(LxPlatform.NETEASE, tier, dto.url, dto.level, preview)
+                when (platform) {
+                    QualityProbePlatform.NETEASE -> {
+                        val quality = directAudioQualityFor(LxPlatform.NETEASE, tier)
+                            ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NOT_SUPPORTED)
+                        val dto = container.serverAudioSources.resolve(
+                            source = serverSource,
+                            id = song.id,
+                            quality = quality,
+                            session = session,
+                            refresh = true,
+                            supportsDolby = false,
+                        )
+                        val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
+                        evaluateResolvedSource(QualityProbePlatform.NETEASE, tier, dto.url, dto.level, preview)
+                    }
+                    QualityProbePlatform.KUGOU -> {
+                        val kugouId = serverKugouTrackId(song)
+                            ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NO_COPYRIGHT)
+                        val dto = container.serverAudioSources.resolveKugou(
+                            source = serverSource,
+                            kugouId = kugouId,
+                            level = level,
+                            session = session,
+                            refresh = true,
+                        )
+                        evaluateResolvedSource(
+                            QualityProbePlatform.KUGOU,
+                            tier,
+                            dto.url,
+                            dto.level.ifBlank { dto.quality },
+                        )
+                    }
+                    QualityProbePlatform.YTMUSIC -> {
+                        val dto = if (song === YTMUSIC_FIXED_PROBE_SONG) {
+                            container.serverAudioSources.resolveYtmusic(
+                                source = serverSource,
+                                videoId = YTMUSIC_FIXED_PROBE_VIDEO_ID,
+                                level = level,
+                                session = session,
+                            )
+                        } else {
+                            container.serverAudioSources.resolveYtmusicMatch(
+                                source = serverSource,
+                                title = song.name,
+                                artist = song.artists,
+                                durationMs = song.durationMs,
+                                level = level,
+                                session = session,
+                            )
+                        }
+                        evaluateResolvedSource(
+                            QualityProbePlatform.YTMUSIC,
+                            tier,
+                            dto.url,
+                            dto.quality.ifBlank { dto.level },
+                        )
+                    }
+                    else -> TierProbeOutcome.Unavailable(QualityProbeReason.NOT_SUPPORTED)
+                }
             }
             AudioProvider.NETEASE -> {
-                val quality = directAudioQualityFor(platform, tier)
+                val lxPlatform = platform.toLxPlatform()
                     ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NOT_SUPPORTED)
-                when (platform) {
+                val quality = directAudioQualityFor(lxPlatform, tier)
+                    ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NOT_SUPPORTED)
+                when (lxPlatform) {
                     LxPlatform.NETEASE -> {
                         val gateway = container.nativeNetease
                             ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.FAILED)
@@ -883,19 +1024,19 @@ internal class AppAudioQualityProbeExecutor(
                         )
                         val dto = ApiJson.decodeFromJsonElement<SongUrlDto>(raw)
                         val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
-                        evaluateResolvedSource(LxPlatform.NETEASE, tier, dto.url, dto.level, preview)
+                        evaluateResolvedSource(QualityProbePlatform.NETEASE, tier, dto.url, dto.level, preview)
                     }
                     LxPlatform.QQ_MUSIC -> {
                         val audio = container.qqMusic.source(song, quality)
-                        evaluateResolvedSource(LxPlatform.QQ_MUSIC, tier, audio.url, audio.level, audio.preview)
+                        evaluateResolvedSource(QualityProbePlatform.QQ_MUSIC, tier, audio.url, audio.level, audio.preview)
                     }
                     LxPlatform.KUGOU -> {
                         val audio = container.kugou.source(song, quality)
-                        evaluateResolvedSource(LxPlatform.KUGOU, tier, audio.url, audio.level, audio.preview)
+                        evaluateResolvedSource(QualityProbePlatform.KUGOU, tier, audio.url, audio.level, audio.preview)
                     }
                     LxPlatform.QISHUI -> {
                         val audio = container.qishui.source(song, quality, refresh = firstForPlatform)
-                        evaluateResolvedSource(LxPlatform.QISHUI, tier, audio.url, audio.level, audio.preview)
+                        evaluateResolvedSource(QualityProbePlatform.QISHUI, tier, audio.url, audio.level, audio.preview)
                     }
                 }
             }

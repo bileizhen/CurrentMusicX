@@ -848,6 +848,7 @@ internal fun formatMatchPlatform(raw: String): String? {
         "qishui", "qs" -> "汽水音乐"
         "bilibili", "bili" -> "哔哩哔哩"
         "youtube", "ytdlp", "yt" -> "YouTube"
+        "ytmusic", "youtube_music", "youtube-music" -> "YouTube Music"
         "pyncmd" -> "PyNCM"
         else -> clean
     }

@@ -96,6 +96,16 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
                 return
             }
             if (kugou) {
+                val viaServer = container.usesServerAudioSourceForKugou()
+                if (viaServer) {
+                    check(container.kugou.accepts(song) &&
+                        inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
+                        inputData.getString("server") == container.accountRepository.server &&
+                        inputData.getString("provider") == container.kugouAudioIdentity()) {
+                        "酷狗音乐账号或音源已变化，请重新开始下载"
+                    }
+                    return
+                }
                 val account = container.kugou.state.value
                 check(container.kugou.accepts(song) &&
                     inputData.getString("provider") == container.kugouAudioIdentity() &&
@@ -143,7 +153,10 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
         if (!qq && !kugou && !qishui && !emby && !nav) container.neteaseSessions.ensureLoaded()
         verifySession()
         fun currentSession() = if (qishui) container.qishui.session()
-            else if (kugou) container.kugou.session() else if (qq) container.qqMusic.session()
+            else if (kugou) {
+                if (container.usesServerAudioSourceForKugou()) container.projectSession()
+                else container.kugou.session()
+            } else if (qq) container.qqMusic.session()
             else if (emby) container.emby.session()
             else if (nav) container.navidrome.session() else container.musicSession()
         val session = currentSession()
