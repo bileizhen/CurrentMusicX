@@ -70,7 +70,7 @@ class MusicRepository(private val api: ApiClient,
             return when {
                 access.provider == AudioProvider.LX -> lxSource(song, quality, access)
                 access.provider == AudioProvider.SERVER && serverSource != null &&
-                    (serverSource.supportsKugou() || (!serverSource.supportsNetease() && serverSource.supportsYtmusic())) ->
+                    (serverSource.supportsKugou() || serverSource.supportsYtmusic()) ->
                     serverKugouSource(song, quality, session, access, refresh, forDownload)
                 else -> requireNotNull(kugou).source(song, quality)
             }

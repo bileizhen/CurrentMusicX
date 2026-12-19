@@ -438,9 +438,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             access.serverSource?.let { it.supportsNetease() || it.supportsYtmusic() } == true
 
     internal fun usesServerAudioSourceForKugou(access: AudioSourceAccess = audioSettings.access()): Boolean =
-        access.provider == AudioProvider.SERVER && access.serverSource?.let {
-            it.supportsKugou() || (!it.supportsNetease() && it.supportsYtmusic())
-        } == true
+        access.provider == AudioProvider.SERVER &&
+            access.serverSource?.let { it.supportsKugou() || it.supportsYtmusic() } == true
 
     internal fun kugouAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
         kugouAudioIdentity(kugou.audioIdentity, access)
