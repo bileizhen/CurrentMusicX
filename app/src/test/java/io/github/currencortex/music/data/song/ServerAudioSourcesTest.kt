@@ -449,4 +449,82 @@ class ServerAudioSourcesTest {
             assertEquals(ErrorKind.AudioUnavailable, error.kind)
         }
     }
+
+    @Test
+    fun kugouAlbumAudioIdOnlyTrackResolvesViaServerSource() = runBlocking {
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        val api = buildApi { url ->
+            requests += url
+            200 to """
+                {
+                  "url": "https://music.example.test/cm/kugou/media/11111111111111111111111111111111",
+                  "level": "lossless",
+                  "quality": "lossless",
+                  "type": "flac",
+                  "br": 980000,
+                  "expi": 480,
+                  "provider": "kugou",
+                  "source": "currentmusic-engine:kugou"
+                }
+            """.trimIndent()
+        }
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = multiPlatformSource,
+            serverSourceOwner = owner,
+        )
+        val repo = MusicRepository(api = api, audioAccess = { access }, kugou = null)
+        val idOnlySong = Song(
+            id = 32100650L,
+            name = "起风了",
+            artists = "买辣椒也用券",
+            durationMs = 325_000L,
+            musicSource = MusicSource.KUGOU,
+            kugou = KugouTrackRef(hash = "", albumAudioId = 32100650L),
+        )
+
+        assertFalse(serverKugouHasHash(idOnlySong))
+        assertEquals("32100650", serverKugouTrackId(idOnlySong))
+
+        val audio = repo.source(idOnlySong, AudioQuality.AUTO, session = session)
+        assertEquals("lossless", audio.level)
+        assertEquals(1, requests.size)
+        assertEquals("kugou", requests[0].queryParameter("platform"))
+        assertEquals("32100650", requests[0].queryParameter("id"))
+    }
+
+    @Test
+    fun ytmusicFallbackForbiddenPropagatesOverPrimaryServerError() = runBlocking {
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        val api = buildApi { url ->
+            requests += url
+            if (url.queryParameter("platform") == "ytmusic") {
+                403 to """{"code":"account_access_restricted","error":"当前账号没有 YouTube Music 播放权限"}"""
+            } else {
+                502 to """{"code":"upstream_error","error":"上游暂不可用"}"""
+            }
+        }
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = multiPlatformSource,
+            serverSourceOwner = owner,
+        )
+        val repo = MusicRepository(api = api, audioAccess = { access }, kugou = null)
+        val song = Song(
+            id = 186001L,
+            name = "七里香",
+            artists = "周杰伦",
+            durationMs = 299_000L,
+            musicSource = MusicSource.NETEASE,
+        )
+
+        try {
+            repo.source(song, AudioQuality.AUTO, session = session)
+            fail("Expected Forbidden ApiException from YT Music fallback")
+        } catch (error: ApiException) {
+            assertEquals(ErrorKind.Forbidden, error.kind)
+        }
+        assertEquals(2, requests.size)
+        assertEquals("ytmusic", requests[1].queryParameter("platform"))
+    }
 }

@@ -960,7 +960,12 @@ internal class AppAudioQualityProbeExecutor(
                         evaluateResolvedSource(QualityProbePlatform.NETEASE, tier, dto.url, dto.level, preview)
                     }
                     QualityProbePlatform.KUGOU -> {
-                        val kugouId = serverKugouTrackId(song)
+                        val resolvedSong = if (!serverKugouHasHash(song) && (song.kugou?.albumAudioId ?: 0L) > 0L) {
+                            container.kugou.detail(song)
+                        } else {
+                            song
+                        }
+                        val kugouId = serverKugouTrackId(resolvedSong)
                             ?: return@withContext TierProbeOutcome.Unavailable(QualityProbeReason.NO_COPYRIGHT)
                         val dto = container.serverAudioSources.resolveKugou(
                             source = serverSource,
@@ -969,11 +974,13 @@ internal class AppAudioQualityProbeExecutor(
                             session = session,
                             refresh = true,
                         )
+                        val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
                         evaluateResolvedSource(
                             QualityProbePlatform.KUGOU,
                             tier,
                             dto.url,
                             dto.level.ifBlank { dto.quality },
+                            preview = preview,
                         )
                     }
                     QualityProbePlatform.YTMUSIC -> {
@@ -994,11 +1001,13 @@ internal class AppAudioQualityProbeExecutor(
                                 session = session,
                             )
                         }
+                        val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
                         evaluateResolvedSource(
                             QualityProbePlatform.YTMUSIC,
                             tier,
                             dto.url,
                             dto.quality.ifBlank { dto.level },
+                            preview = preview,
                         )
                     }
                     else -> TierProbeOutcome.Unavailable(QualityProbeReason.NOT_SUPPORTED)

@@ -125,6 +125,24 @@ class AudioQualityProbeTest {
         ) as TierProbeOutcome.Unavailable
         assertEquals(QualityProbeReason.DOWNGRADED, ytDowngraded.reason)
 
+        val kugouPreview = evaluateResolvedSource(
+            QualityProbePlatform.KUGOU,
+            QualityProbeTier.LOSSLESS,
+            "https://cdn.example.com/trial.flac",
+            "lossless",
+            preview = true,
+        ) as TierProbeOutcome.Unavailable
+        assertEquals(QualityProbeReason.PREVIEW_ONLY, kugouPreview.reason)
+
+        val ytPreview = evaluateResolvedSource(
+            QualityProbePlatform.YTMUSIC,
+            QualityProbeTier.HIGH,
+            "https://cdn.example.com/trial.webm",
+            "high",
+            preview = true,
+        ) as TierProbeOutcome.Unavailable
+        assertEquals(QualityProbeReason.PREVIEW_ONLY, ytPreview.reason)
+
         assertEquals("standard", serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.STANDARD))
         assertEquals("exhigh", serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.HIGH))
         assertEquals("lossless", serverProbeLevelFor(QualityProbePlatform.KUGOU, QualityProbeTier.LOSSLESS))

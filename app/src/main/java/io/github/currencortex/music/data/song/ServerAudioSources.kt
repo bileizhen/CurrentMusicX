@@ -17,6 +17,7 @@ internal val SERVER_KNOWN_PLATFORMS = listOf(SERVER_PLATFORM_NETEASE, SERVER_PLA
 private val audioSourceId = Regex("[a-z][a-z0-9-]{0,63}")
 private val kugouHashPattern = Regex("[a-fA-F0-9]{32}")
 private val kugouRecordPattern = Regex("[a-fA-F0-9]{32}-[1-9][0-9]{0,14}")
+private val kugouAlbumAudioIdPattern = Regex("[1-9][0-9]{0,14}")
 private val ytmusicVideoIdPattern = Regex("[A-Za-z0-9_-]{11}")
 
 @Serializable
@@ -61,6 +62,13 @@ data class ServerAudioSourceOwner(val server: String, val accountId: Long)
 @Serializable
 internal data class ImportedServerAudioSource(val owner: ServerAudioSourceOwner, val source: ServerAudioSource)
 
+internal fun serverKugouHasHash(song: Song): Boolean {
+    val hash = song.kugou?.hash?.trim()
+    if (hash != null && kugouHashPattern.matches(hash)) return true
+    val external = song.externalIds.kugouId?.trim() ?: return false
+    return kugouRecordPattern.matches(external) || kugouHashPattern.matches(external)
+}
+
 internal fun serverKugouTrackId(song: Song): String? {
     val ref = song.kugou
     val hash = ref?.hash?.trim()?.takeIf(kugouHashPattern::matches)?.lowercase(Locale.ROOT)
@@ -69,9 +77,9 @@ internal fun serverKugouTrackId(song: Song): String? {
     if (hash != null) return hash
     val external = song.externalIds.kugouId?.trim()
     return when {
-        external == null -> null
-        kugouRecordPattern.matches(external) -> external.lowercase(Locale.ROOT)
-        kugouHashPattern.matches(external) -> external.lowercase(Locale.ROOT)
+        external != null && kugouRecordPattern.matches(external) -> external.lowercase(Locale.ROOT)
+        external != null && kugouHashPattern.matches(external) -> external.lowercase(Locale.ROOT)
+        albumAudioId != null -> albumAudioId.toString()
         else -> null
     }
 }
@@ -114,7 +122,11 @@ class ServerAudioSources(private val api: ApiClient) {
         refresh: Boolean = false): SongUrlDto {
         require(source.supported() && source.supportsKugou())
         val normalizedId = kugouId.trim().lowercase(Locale.ROOT)
-        require(kugouRecordPattern.matches(normalizedId) || kugouHashPattern.matches(normalizedId))
+        require(
+            kugouRecordPattern.matches(normalizedId) ||
+                kugouHashPattern.matches(normalizedId) ||
+                kugouAlbumAudioIdPattern.matches(normalizedId),
+        )
         val query = buildMap {
             put("platform", SERVER_PLATFORM_KUGOU)
             put("id", normalizedId)

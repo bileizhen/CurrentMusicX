@@ -107,14 +107,19 @@ class MusicRepository(private val api: ApiClient,
         if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
         val ytmusicFormat = if (forDownload) "m4a" else "auto"
         val dto = if (source.supportsKugou()) {
-            val kugouId = serverKugouTrackId(song)
+            val resolvedSong = if (!serverKugouHasHash(song) && (song.kugou?.albumAudioId ?: 0L) > 0L && kugou != null) {
+                kugou.detail(song)
+            } else {
+                song
+            }
+            val kugouId = serverKugouTrackId(resolvedSong)
             val level = serverKugouPlaybackLevel(quality)
             try {
                 val id = kugouId ?: throw ApiException(ErrorKind.NotFound)
                 validateServerAudioDto(serverAudioSources.resolveKugou(source, id, level, owner, refresh))
             } catch (error: ApiException) {
-                if (shouldFallbackToServerYtmusic(error, source, song)) {
-                    tryServerYtmusicFallback(source, song, quality, owner, access, ytmusicFormat) ?: throw error
+                if (shouldFallbackToServerYtmusic(error, source, resolvedSong)) {
+                    tryServerYtmusicFallback(source, resolvedSong, quality, owner, access, ytmusicFormat) ?: throw error
                 } else throw error
             }
         } else if (source.supportsYtmusic()) {
@@ -161,7 +166,7 @@ class MusicRepository(private val api: ApiClient,
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: ApiException) {
-            if (error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.AudioSourceChanged)) throw error
+            if (error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden, ErrorKind.AudioSourceChanged)) throw error
             null
         } catch (_: Exception) {
             null
