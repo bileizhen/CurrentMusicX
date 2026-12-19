@@ -164,7 +164,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
             resolve = { track, quality -> verifySession(); if (emby) container.emby.source(track, download = true)
                 else if (nav) container.navidrome.source(track, quality, download = true)
                 else container.musicRepository.source(track, quality, if (qq || kugou || qishui) session else container.audioSession(), forDownload = true) },
-            detail = { track -> container.musicRepository.detail(track) },
+            detail = { track -> if (kugou && container.usesServerAudioSourceForKugou()) track else container.musicRepository.detail(track) },
             lyrics = { track -> container.lyricsRepository.load(track).document },
             store = SongDownloadStore(applicationContext),
             guard = { verifySession(); check(session == currentSession()) { "账号已变化，请重新开始下载" } },
