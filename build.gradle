@@ -37,11 +37,5 @@ tasks.register('fixtureJar', Jar) {
  from sourceSets.test.output
 }
 
-kotlin.sourceSets.main.kotlin.srcDir('../shared/src/main/kotlin')
-sourceSets.main.resources.srcDir('../shared/src/main/resources')
-tasks.named('processResources') {
-    from('../../app/src/main/res/font') {
-        include 'lxgw_wenkai_medium.ttf', 'lxgw_wenkai_regular.ttf', 'oppo_sans_regular.ttf'
-        into 'fonts'
-    }
-}
+kotlin.sourceSets.main.kotlin.srcDir('shared/src/main/kotlin')
+sourceSets.main.resources.srcDir('shared/src/main/resources')

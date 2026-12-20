@@ -12,6 +12,6 @@
 
 ### 中文路径启动器
 
-在 desktop/windows 目录运行 python3 -m venv toolsenv 和 toolsenv/bin/python -m pip install ziglang==0.13.0。进入 installer 后执行 bash Build.sh。hostbuild.sh 从上级目录读取 launcher.c 和 launcher.res，生成携带 UTF-8 清单的 CurrentMusicHost.exe，并替换安装包内的启动入口和诊断脚本。请使用原始便携版作为输入。Windows 10 1903 以前的系统不保证支持此清单。
+在仓库根目录运行 python3 -m venv toolsenv 和 toolsenv/bin/python -m pip install ziglang==0.13.0。进入 installer 后执行 bash Build.sh。hostbuild.sh 从上级目录读取 launcher.c 和 launcher.res，生成携带 UTF-8 清单的 CurrentMusicHost.exe，并替换安装包内的启动入口和诊断脚本。请使用原始便携版作为输入。Windows 10 1903 以前的系统不保证支持此清单。
 
 安装后可在安装目录运行 Check-Windows.cmd 做诊断。启动器以安装目录为工作目录，直接调用内置运行时的 JLI_Launch。
