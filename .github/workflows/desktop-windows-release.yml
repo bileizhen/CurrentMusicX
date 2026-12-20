@@ -1,0 +1,241 @@
+name: Release Windows Desktop
+
+on:
+  push:
+    tags:
+      - 'windows-v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 要构建的分支、标签或提交（默认 desktop/windows）
+        required: false
+        default: desktop/windows
+        type: string
+      tag:
+        description: 发布标签（windows-vX.Y.Z，留空自动按源码版本号推导）
+        required: false
+        default: ''
+        type: string
+      summary:
+        description: 中文更新摘要（可选，写入 Release 草稿正文）
+        required: false
+        default: ''
+        type: string
+      create_release:
+        description: 创建带安装包的 GitHub Draft Release 草稿（取消勾选仅执行构建试运行）
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.identity.outputs.tag }}
+      version: ${{ steps.identity.outputs.version }}
+      sha: ${{ steps.identity.outputs.sha }}
+    steps:
+      - name: Checkout Windows source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.ref || 'desktop/windows') || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - name: Validate Windows source tree and release version
+        id: identity
+        uses: actions/github-script@v9
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { execFileSync } = require('node:child_process');
+            if (!fs.existsSync('pack.py') || !fs.existsSync('installer/Setup.cs') || !fs.existsSync('WindowsSmoke.java')) {
+              throw new Error('目标 ref 不是有效的 desktop/windows 分支代码树');
+            }
+            const dr = require('./.github/scripts/desktop-release.cjs');
+            const id = dr.resolveReleaseIdentity({
+              platform: 'windows',
+              eventName: context.eventName,
+              refName: process.env.GITHUB_REF_NAME || '',
+              inputTag: process.env.INPUT_TAG || '',
+              rootDir: '.',
+            });
+            const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            core.setOutput('tag', id.tag);
+            core.setOutput('version', id.version);
+            core.setOutput('sha', sha);
+            core.info(`Resolved Windows release ${id.tag} (v${id.version}) at ${sha}`);
+
+      - name: Install native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install ziglang==0.13.0 pillow==11.3.0 pefile
+
+      - name: Fetch verified runtime and native dependencies
+        env:
+          SKIP_MAC_DEPS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python deps.py
+          python fetch.py
+
+      - name: Build Windows portable ZIP and Setup installer
+        env:
+          APP_VERSION: ${{ steps.identity.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)" bash exe.sh
+          ./gradlew.bat --no-daemon clean dist
+          javac -cp "build/dist/*" -d build WindowsSmoke.java
+          python verify_pe.py
+          rm -rf outputs release-dist
+          O="outputs" python pack.py
+          (cd installer && PYTHON="$(command -v python)" O="../outputs" bash Build.sh)
+          out_dir="outputs/Windows-${APP_VERSION}"
+          zip_name="CurrentMusic-${APP_VERSION}-Windows-x64.zip"
+          exe_name="CurrentMusic-${APP_VERSION}-Windows-x64-Setup.exe"
+          test -f "$out_dir/$zip_name"
+          test -f "$out_dir/$exe_name"
+          test -f "$out_dir/SHA256SUMS"
+          mkdir -p release-dist
+          cp "$out_dir/$exe_name" "release-dist/$exe_name"
+          cp "$out_dir/$zip_name" "release-dist/$zip_name"
+          cp "$out_dir/SHA256SUMS" "release-dist/SHA256SUMS.txt"
+          cat release-dist/SHA256SUMS.txt
+
+      - name: Run WindowsSmoke and installer PE verification
+        env:
+          APP_VERSION: ${{ steps.identity.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = $env:APP_VERSION
+          $portable = Join-Path $PWD "outputs\Windows-$ver\CurrentMusic"
+          $setupExe = Join-Path $PWD "release-dist\CurrentMusic-$ver-Windows-x64-Setup.exe"
+          python -c "import pefile, sys; pe=pefile.PE(sys.argv[1]); assert pe.FILE_HEADER.Machine==0x8664; assert pe.OPTIONAL_HEADER.Subsystem==2; print('Setup.exe x64 GUI PE OK')" "$setupExe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $portable
+          try {
+            & ".\runtime\bin\java.exe" -cp "checks;app\*" WindowsSmoke
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Prepare release notes and metadata
+        uses: actions/github-script@v9
+        env:
+          RELEASE_TAG: ${{ steps.identity.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.identity.outputs.version }}
+          RELEASE_SHA: ${{ steps.identity.outputs.sha }}
+          RELEASE_SUMMARY: ${{ inputs.summary }}
+          CREATE_RELEASE: ${{ github.event_name == 'push' || inputs.create_release }}
+        with:
+          script: |
+            const fs = require('node:fs');
+            const dr = require('./.github/scripts/desktop-release.cjs');
+            const version = process.env.RELEASE_VERSION;
+            const tag = process.env.RELEASE_TAG;
+            const sha = process.env.RELEASE_SHA;
+            const exeName = `CurrentMusic-${version}-Windows-x64-Setup.exe`;
+            const zipName = `CurrentMusic-${version}-Windows-x64.zip`;
+            const assets = dr.collectAssets('release-dist', [exeName, zipName, 'SHA256SUMS.txt']);
+            const runUrl = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const { previousTag, body } = await dr.buildReleaseNotes({
+              github,
+              context,
+              platform: 'windows',
+              tag,
+              version,
+              sha,
+              summary: process.env.RELEASE_SUMMARY || '',
+              assets,
+              runUrl,
+              allowExistingTag: process.env.CREATE_RELEASE !== 'true',
+              verificationLines: [
+                '构建环境：GitHub Actions `windows-2022`（Windows x64），JDK 21 + Visual Studio Roslyn (.NET Framework 4.8)',
+                '已通过：`exe.sh`、`gradlew.bat dist`、`verify_pe.py`、`pack.py`、`installer/Build.sh` 及 `WindowsSmoke`（DPAPI / FFmpeg / Skia / CurrentDialogs.dll / MainKt）',
+                '签名说明：当前安装包未使用代码签名证书；真机实体声卡输出与多平台扫码登录请按需抽测',
+              ],
+            });
+            fs.writeFileSync('release-dist/release-notes.md', body, 'utf8');
+            fs.writeFileSync(
+              'release-dist/metadata.json',
+              JSON.stringify({ platform: 'windows', tag, version, sha, previousTag, assets }, null, 2) + '\n',
+              'utf8',
+            );
+
+      - name: Upload Windows release bundle artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-windows-dist
+          path: release-dist/
+          if-no-files-found: error
+          retention-days: 14
+
+  draft-release:
+    needs: build
+    if: github.event_name == 'push' || inputs.create_release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout trusted release script
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Download Windows release bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: desktop-windows-dist
+          path: release-dist
+
+      - name: Create Windows Draft Release and upload assets
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const dr = require('./.github/scripts/desktop-release.cjs');
+            await dr.createDraftRelease({
+              github,
+              context,
+              core,
+              metadataPath: 'release-dist/metadata.json',
+              notesPath: 'release-dist/release-notes.md',
+              distDir: 'release-dist',
+            });
