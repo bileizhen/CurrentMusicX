@@ -1,0 +1,88 @@
+name: macOS Desktop CI
+
+on:
+  push:
+    branches: [desktop/macos]
+  pull_request:
+    branches: [desktop/macos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-macos-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Verify release scripts and version consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check .github/scripts/desktop-release.cjs
+          node --test .github/scripts/desktop-release.test.cjs
+          node -e "
+            const dr = require('./.github/scripts/desktop-release.cjs');
+            const v = dr.readSourceVersion('.');
+            dr.verifyPlatformVersions('macos', v, '.');
+            console.log('macOS version consistency OK:', v);
+          "
+
+      - name: Build native audio bridge
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash native.sh
+          file libCurrentAudio.dylib
+          lipo -info libCurrentAudio.dylib | grep -q "arm64"
+
+      - name: Build Gradle releaseDist and testClasses
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash gradlew --no-daemon releaseDist testClasses
+
+      - name: Verify packaged JAR contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('build/libs/CurrentMusicMac.jar') as z:
+              names = set(z.namelist())
+          required = [
+              'MainKt.class',
+              'fonts/lxgw_wenkai_medium.ttf',
+              'fonts/lxgw_wenkai_regular.ttf',
+              'fonts/oppo_sans_regular.ttf',
+              'legal/GPL-3.0.txt',
+              'legal/LXGW-WenKai-OFL.txt',
+              'legal/OPPO-Sans-License.txt',
+              'lx/host.js',
+              'liquid_glass.agsl',
+              'icon.png',
+          ]
+          missing = [item for item in required if item not in names]
+          assert not missing, f'Missing entries in CurrentMusicMac.jar: {missing}'
+          print(f'CurrentMusicMac.jar OK ({len(names)} entries)')
+          PY

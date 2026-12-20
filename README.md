@@ -23,6 +23,14 @@ O="$PWD/outputs" bash dmg.sh
 
 产物位于 `outputs/Mac-1.6.31`。本地构建使用临时签名，未公证。再次打包请使用空输出目录。
 
+## 自动发版（GitHub Actions）
+
+- **CI 校验**：推送或向 `desktop/macos` 提交 PR 时，自动触发 `macOS Desktop CI`（`macos-15` Apple Silicon），校验版本号一致性、编译 `libCurrentAudio.dylib` 与 Gradle `releaseDist` / `testClasses`。
+- **正式版草稿发布**：
+  - 方式一：在 GitHub Actions 页面手动运行 **Release macOS Desktop**（`workflow_dispatch`），可留空 `tag` 自动按源码版本号推导 `macos-vX.Y.Z`；也可取消勾选 `create_release` 做纯构建试运行。
+  - 方式二：在 `desktop/macos` 分支打并推送 `macos-vX.Y.Z` 标签，自动在 `macos-15` 上构建 `CurrentMusic-X.Y.Z-arm64.dmg` 与 `SHA256SUMS.txt` 并创建 **Draft Release**。
+- **防冲突提醒**：桌面端正式版采用独立标签 `macos-vX.Y.Z` 并固定设置 `make_latest=false`。在 GitHub 页面人工核对草稿并点击 **Publish release** 时，请确认**取消勾选 "Set as the latest release"**，以免覆盖 Android 正式版的 `Latest` 更新通道；桌面端应用内更新会自动识别已发布的非草稿正式版。
+
 ## 验证范围与许可
 
 建议分别检查切换平台、刷新二维码、登录恢复、搜索点播、暂停和切歌。QQ 音乐登录后的播放与各平台真人扫码授权仍需实机测试。
