@@ -36,7 +36,7 @@ internal fun lxAudioContainer(file:File):String{
  fun supports(song:CloudSong)=song.musicSource in setOf(MusicSource.NETEASE,MusicSource.QQ_MUSIC,MusicSource.KUGOU,MusicSource.QISHUI)&&
   lxPlatformCapabilities(capabilities,LxPlatform.from(song)).isNotEmpty()
 
- suspend fun audio(song:CloudSong,dir:File,quality:AudioQuality,http:LxHttpClient=LxHttpClient()):CloudAudio{
+ suspend fun audio(song:CloudSong,dir:File,quality:AudioQuality,http:LxHttpClient=LxHttpClient(),early:((CloudAudio,Long)->Unit)?=null):CloudAudio{
 
   val (request,url)=LxRuntime(http).use{runtime->
    val meta=info
@@ -46,7 +46,11 @@ internal fun lxAudioContainer(file:File):String{
   val media=http.client.newBuilder().followRedirects(true).followSslRedirects(false)
    .addNetworkInterceptor{chain->http.url(chain.request().url.toString());chain.proceed(chain.request())}
    .callTimeout(90,java.util.concurrent.TimeUnit.SECONDS).build()
-  MediaDownloadTransfer(media).fetch(url,target,192L*1024*1024){_,_->}
+  val level=lxQualityLevel(LxPlatform.from(song),request.quality)
+  MediaDownloadTransfer(media).fetch(url,target,192L*1024*1024,emptyMap(),{size->
+   if(early!=null && target.extension in setOf("mp3","flac") && lxAudioContainer(target)==target.extension)
+    early(CloudAudio(target,false,0L,level),size)
+  }){_,_->}
   val ext=lxAudioContainer(target)
   val audio=if(ext==target.extension)target else {
    val typed=File(dir,target.nameWithoutExtension+"."+ext)
@@ -87,8 +91,8 @@ internal fun lxAudioContainer(file:File):String{
    try{
     val source=withContext(Dispatchers.IO){DesktopLx.install(read())}
     d.lx=source;d.clearPreload()
-    d.s.opt.flags["停用落雪音源"]=false;d.s.store()
-    status="已启用，下次选曲时生效"
+    d.s.store()
+    status="已导入，下次选曲时生效"
    }catch(e:CancellationException){throw e}
    catch(_:Exception){status="导入失败，请检查链接、脚本格式或网络"}
    finally{importing=false}
@@ -96,13 +100,7 @@ internal fun lxAudioContainer(file:File):String{
  }
  Group("第三方音源 · 落雪 LX")
  d.lx?.let{source->
-  val enabled=!d.s.opt.on("停用落雪音源")
-  Group(source.capabilities.joinToString(" · "){lxPlatforms[it.platform]?:it.platform})
-  Entry(source.info.name.take(36),if(enabled)"已启用 · 点击停用" else "点击启用"){
-   if(!importing&&d.loading==null){
-    d.s.opt.flags["停用落雪音源"]=enabled;d.clearPreload();d.s.store();status=""
-   }
-  }
+  Group(source.info.name.take(36)+" · "+source.capabilities.joinToString(" · "){lxPlatforms[it.platform]?:it.platform})
   Entry("移除第三方音源"){
    if(!importing&&d.loading==null)runCatching{DesktopLx.remove();d.lx=null;d.clearPreload();status=""}.onFailure{status="移除失败"}
   }

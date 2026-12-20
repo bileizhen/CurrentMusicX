@@ -653,6 +653,7 @@ class BilibiliRepository(context: java.io.File, private val session: BiliSession
         val audioIdentity = session.audioIdentity
         val cookie = session.cookieHeader()
         val cid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
+            ?: lyricsCache.knownCid(bvid)
             ?: BiliPlayback.playbackCid(bvid, cookie).also { lyricsCache.rememberDefault(bvid, it) }
         val resolved = BiliPlayback.resolve(bvid, cid, cookie, quality, supportsDolby)
         rememberCapabilities(bvid, cid, audioIdentity, resolved.capabilities)

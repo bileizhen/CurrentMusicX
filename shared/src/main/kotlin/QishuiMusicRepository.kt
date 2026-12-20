@@ -1837,6 +1837,7 @@ class QishuiMusicRepository(
                 ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水音乐人歌曲缺失")
             tracks.forEach { rememberPlayerInfo(it, expectedRevision) }
             val normalized = QishuiParsing.tracks(tracks)
+            if (tracks.isEmpty()) { hasMore = false; break }
             val skip = (start - consumed).coerceAtLeast(0)
             normalized.asSequence().drop(skip).take(requested - collected.size)
                 .filter { seenSongs.add(it.id) }.forEach { collected += it }

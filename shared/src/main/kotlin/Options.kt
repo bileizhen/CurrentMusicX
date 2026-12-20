@@ -22,6 +22,7 @@ fun parseLyrics(f:File)=runCatching{
 }.getOrDefault(emptyList())
 
 class Options{
+ var provider by mutableStateOf<AudioProvider?>(null)
  val serverSources=mutableStateMapOf<String,ServerAudioSource>()
  var platform by mutableStateOf(MusicPlatform.NETEASE)
  var quality by mutableStateOf(onlineLevels.first())
@@ -37,6 +38,7 @@ class Options{
  fun num(k:String)=scores[k]?:when(k){"歌词字重"->500f;"界面字重"->400f;"字号"->30f;"行间距"->.65f;"行高"->1.2f;else->1f}
  fun display()=LyricsDisplayOptions(on("居中"),on("模糊"),on("错落滚动"),AppleMusicLyricsOptions(num("行间距"),num("行高"),num("动画速度"),num("高光强度"),num("模糊强度")).normalized(),scores["特效"]?.toInt()?:0,fontWeight=num("歌词字重").toInt(),glow=on("歌词辉光"),wordLift=on("逐字上提"))
  fun save(p:Properties){
+  provider?.let{p["audioProvider"]=it.name}
   serverSources.forEach{(k,v)->p["serverSource.$k"]=Json.encodeToString(ServerAudioSource.serializer(),v)}
   p["musicPlatform"]=platform.name
   p["equalizer.enabled"]=eq.enabled.toString()
@@ -48,6 +50,7 @@ class Options{
   scores.forEach{(k,v)->p["num.$k"]=v.toString()}
  }
  fun load(p:Properties){
+  provider=AudioProvider.entries.find{it.name==p.getProperty("audioProvider")}
   platform=MusicPlatform.from(p.getProperty("musicPlatform"))
   val preset=EqualizerPreset.entries.firstOrNull{it.name==p["equalizer.preset"]}?:EqualizerPreset.FLAT
   eq=EqualizerSettings(p.getProperty("equalizer.enabled").toBoolean(),preset,
