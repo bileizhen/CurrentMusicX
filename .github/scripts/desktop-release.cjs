@@ -167,14 +167,31 @@ function formatSizeMb(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
+async function verifyTagTarget({ github, repo, tag, sha }) {
+  try {
+    const existing = (await github.rest.repos.getCommit({ ...repo, ref: `tags/${tag}` })).data;
+    if (existing?.sha !== sha) {
+      throw new Error(`标签 ${tag} 已存在且指向提交 ${existing?.sha || '(未知)'}，与本次构建提交 ${sha} 不一致`);
+    }
+  } catch (error) {
+    if (error && (error.status === 404 || error.status === 422)) {
+      return;
+    }
+    throw error;
+  }
+}
+
 async function buildReleaseNotes({ github, context, platform, tag, version, sha, summary, assets, runUrl, verificationLines, allowExistingTag = false }) {
   const repo = context.repo;
   const fullName = `${repo.owner}/${repo.repo}`;
   const title = PLATFORM_TITLES[platform];
 
   const releases = await github.paginate(github.rest.repos.listReleases, { ...repo, per_page: 100 });
-  if (!allowExistingTag && releases.some((r) => r.tag_name === tag)) {
-    throw new Error(`标签 ${tag} 已存在对应 Release，拒绝覆盖现有说明与附件`);
+  if (!allowExistingTag) {
+    if (releases.some((r) => r.tag_name === tag)) {
+      throw new Error(`标签 ${tag} 已存在对应 Release，拒绝覆盖现有说明与附件`);
+    }
+    await verifyTagTarget({ github, repo, tag, sha });
   }
   const previous = findPreviousDesktopRelease(releases, platform, tag);
 
@@ -262,6 +279,7 @@ async function createDraftRelease({ github, context, core, metadataPath, notesPa
   if (releases.some((r) => r.tag_name === tag)) {
     throw new Error(`标签 ${tag} 已有对应 Release，已中止以避免覆盖`);
   }
+  await verifyTagTarget({ github, repo, tag, sha: metadata.sha });
 
   // Re-verify all local files before touching GitHub Releases.
   const filesToUpload = [];
@@ -355,6 +373,7 @@ module.exports = {
   sha256File,
   findPreviousDesktopRelease,
   collectAssets,
+  verifyTagTarget,
   buildReleaseNotes,
   createDraftRelease,
 };
