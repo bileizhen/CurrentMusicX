@@ -378,7 +378,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
   }
    Spacer(Modifier.height(8.dp))
    val state=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-   Crossfade(d.page,Modifier.fillMaxSize(),tween(240)){p->
+   PageTransition(d,Modifier.fillMaxSize()){p->
     val full=p.kind in listOf("首页","发现")||p.kind in widePages
     val scroll=full||p.kind in listOf("歌单","搜索","音乐云盘","歌手","曲风")
     CompositionLocalProvider(LocalRailInset provides if(full)inset+20.dp else 0.dp){

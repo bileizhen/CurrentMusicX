@@ -1,4 +1,3 @@
-import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -85,14 +84,15 @@ val bold=FontWeight.SemiBold
  val compactMode=rememberPlayerCoverMotion(display,true)
  BoxWithConstraints(Modifier.fillMaxSize()){
   val compact=maxHeight<580.dp
-  val controlsReserve=if(compact)290.dp else 328.dp
+  val controlsReserve=if(compact)258.dp else 296.dp
   val coverSize=minOf(maxWidth*.82f,(maxHeight-controlsReserve).coerceAtLeast(132.dp),312.dp)
   Column(Modifier.fillMaxSize().padding(top=if(compact)8.dp else 14.dp,bottom=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if(compact)10.dp else 14.dp,Alignment.CenterVertically)){
    val flight=LocalFlight.current
    CompositionLocalProvider(movieLibrary provides s,LocalTracks provides s.items){
     PlayerSongCover(display?.cover.orEmpty(),Modifier.size(coverSize).onGloballyPositioned{if(flight.progress>=.999f||flight.big.isEmpty)flight.big=it.boundsInRoot()}.graphicsLayer{alpha=if(flight.moving)0f else 1f},Modifier.playerCoverShadow(true).clip(RoundedCornerShape(5)),compactMode,cornerRadius=15.dp)
    }
-   Column(Modifier.widthIn(max=420.dp).fillMaxWidth().padding(horizontal=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+   Row(Modifier.widthIn(max=420.dp).fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
+    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
     Label(opening?.name?:t?.song?.name?:"还没有选择歌曲",if(compact)20 else 23,white,FontWeight.Bold)
     var menu by remember(t){mutableStateOf(false)}
     val ids=(opening?:t?.song)?.takeUnless{it.alternate}?.artistIds.orEmpty()
@@ -105,6 +105,8 @@ val bold=FontWeight.SemiBold
       }
      }
     }
+    }
+    PlayerVolume(s)
    }
    if(opening!=null){
     Column(Modifier.widthIn(max=420.dp).fillMaxWidth().height(162.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
@@ -116,7 +118,6 @@ val bold=FontWeight.SemiBold
    }
    Column(Modifier.widthIn(max=420.dp).fillMaxWidth().padding(horizontal=8.dp)){
     PlayerProgress(s,t)
-    PlayerVolume(s,Modifier.fillMaxWidth().height(32.dp))
     Row(Modifier.fillMaxWidth().padding(top=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically){
      Tool(when(s.mode){PlaybackMode.ONE->"repeat_one";PlaybackMode.SHUFFLE->"shuffle";else->"repeat"},s.mode.label){s.cycle()}
      PlayerTransportButton("上一首",{s.step(false)},Modifier.weight(1f),t!=null,direction=-1,compact=compact)
@@ -246,7 +247,7 @@ val bold=FontWeight.SemiBold
    if(s.desk.visible)DeskBackground(s) else PlayerBackground(s)
    if(!s.desk.visible&&s.mv)PlayerMvBackdrop(s)
    }
-   Crossfade(s.desk.visible,Modifier.fillMaxSize().padding(top=if(caption==null)0.dp else 36.dp),tween(300)){show->
+   PlayerTransition(s.desk.visible,Modifier.fillMaxSize().padding(top=if(caption==null)0.dp else 36.dp)){show->
    if(show)Tablet(s,frame) else Box(Modifier.fillMaxSize()){
    Crossfade(s.immersion,Modifier.fillMaxSize(),tween(360)){immersive->
    if(immersive){
@@ -262,7 +263,7 @@ val bold=FontWeight.SemiBold
       Spacer(Modifier.width(20.dp))
       Box(Modifier.weight(1f)){Seek(if(s.dur>0)(s.pos/s.dur).toFloat() else 0f){s.seek(it*s.dur)}}
       Spacer(Modifier.width(20.dp));Pill("下一首"){s.step(true)}
-      PlayerVolume(s,Modifier.width(195.dp))
+      PlayerVolume(s)
      }
     }
    }else Column(Modifier.fillMaxSize().padding(horizontal=32.dp,vertical=14.dp)){
@@ -399,25 +400,8 @@ fun main(args:Array<String>)=application {
    fun maximize(){state.placement=if(state.placement==WindowPlacement.Maximized)WindowPlacement.Floating else WindowPlacement.Maximized}
    Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
     if(!s.desk.visible&&!s.mini)Tool("keyboard_arrow_down","收起播放器"){s.collapse()}
-    WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()){
-     Box(Modifier.fillMaxSize().pointerInput(Unit){
-      // Observe presses without consuming the drag area's initial down.
-      awaitPointerEventScope{
-       var last=0L
-       var origin=Offset.Zero
-       while(true){
-        val event=awaitPointerEvent(PointerEventPass.Initial)
-        if(event.type==PointerEventType.Press&&event.buttons.isPrimaryPressed){
-         val click=event.changes.first()
-         if(click.uptimeMillis-last in 40..400&&(click.position-origin).getDistance()<8.dp.toPx()){
-          maximize();last=0L
-         }else{last=click.uptimeMillis;origin=click.position}
-        }
-       }
-      }
-     },contentAlignment=Alignment.CenterStart){
-      if(s.desk.visible)Label("流声音乐",12,secondary,m=Modifier.padding(start=12.dp))
-     }
+    WindowCaption(f,Modifier.weight(1f).fillMaxHeight(),state.placement==WindowPlacement.Floating,::maximize){
+     if(s.desk.visible)Label("流声音乐",12,secondary,m=Modifier.padding(start=12.dp))
     }
     @Composable fun windowButton(text:String,name:String,click:()->Unit){
      Box(Modifier.size(42.dp,30.dp).clip(CircleShape).tap(name,click),contentAlignment=Alignment.Center){Label(text,16)}
