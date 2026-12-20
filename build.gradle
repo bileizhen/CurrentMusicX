@@ -1,0 +1,50 @@
+plugins {
+ id 'org.jetbrains.kotlin.jvm' version '2.4.21'
+ id "org.jetbrains.kotlin.plugin.serialization" version "2.4.21"
+ id 'org.jetbrains.kotlin.plugin.compose' version '2.4.21'
+}
+repositories { mavenCentral(); google(); maven {url 'https://maven.aliyun.com/repository/google'} }
+dependencies {
+ implementation "org.json:json:20260814"
+ implementation "org.eclipse.paho:org.eclipse.paho.mqttv5.client:1.2.5"
+ implementation "com.squareup.okhttp3:okhttp:4.12.0"
+ implementation "com.squareup.okhttp3:okhttp-sse:4.12.0"
+ ["squircle","preference","icons","blur","shader"].each { name -> implementation("io.github.suqi8.coui.kmp:coui-${name}-desktop:2.1.0") { transitive = false } }
+ implementation "com.materialkolor:material-color-utilities:4.1.1"
+ implementation "org.jetbrains.compose.material:material-icons-core-desktop:1.7.3"
+ implementation "com.google.zxing:core:3.5.4"
+ implementation("io.github.suqi8.coui.kmp:coui-ui-desktop:2.1.0") { transitive = false }
+ implementation("io.github.suqi8.coui.kmp:coui-core-desktop:2.1.0") { transitive = false }
+ implementation "org.jetbrains.compose.desktop:desktop-jvm-macos-arm64:1.10.3"
+ implementation "org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0"
+ implementation "org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0"
+}
+tasks.register('dist', Sync) {
+ dependsOn jar
+ from configurations.runtimeClasspath
+ from jar
+ into layout.buildDirectory.dir('dist')
+}
+
+tasks.register('fixtureJar', Jar) {
+ dependsOn testClasses
+ archiveClassifier = 'checks'
+ from sourceSets.test.output
+}
+tasks.named('dist') { from tasks.named('fixtureJar') }
+tasks.register('releaseDist', Sync) {
+ dependsOn jar
+ from configurations.runtimeClasspath
+ from jar
+ from('libCurrentAudio.dylib','icon.png','LICENSE','THIRD_PARTY_NOTICES.md')
+ into layout.buildDirectory.dir('releaseDist')
+}
+
+kotlin.sourceSets.main.kotlin.srcDir('../shared/src/main/kotlin')
+sourceSets.main.resources.srcDir('../shared/src/main/resources')
+tasks.named('processResources') {
+    from('../../app/src/main/res/font') {
+        include 'lxgw_wenkai_medium.ttf', 'lxgw_wenkai_regular.ttf', 'oppo_sans_regular.ttf'
+        into 'fonts'
+    }
+}
