@@ -61,11 +61,11 @@ jobs:
           node-version: '22'
           package-manager-cache: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Validate Windows source tree and release version
         id: identity
@@ -140,10 +140,12 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $ver = $env:APP_VERSION
           $portable = Join-Path $PWD "outputs\Windows-$ver\CurrentMusic"
           $setupExe = Join-Path $PWD "release-dist\CurrentMusic-$ver-Windows-x64-Setup.exe"
           python -c "import pefile, sys; pe=pefile.PE(sys.argv[1]); assert pe.FILE_HEADER.Machine==0x8664; assert pe.OPTIONAL_HEADER.Subsystem==2; print('Setup.exe x64 GUI PE OK')" "$setupExe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Push-Location $portable
           try {
             & ".\runtime\bin\java.exe" -cp "checks;app\*" WindowsSmoke

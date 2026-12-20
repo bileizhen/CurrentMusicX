@@ -11,6 +11,7 @@ const {
   findPreviousDesktopRelease,
   resolveReleaseIdentity,
   collectAssets,
+  verifyTagTarget,
   createDraftRelease,
 } = require('./desktop-release.cjs');
 
@@ -142,6 +143,11 @@ test('createDraftRelease always enforces draft=true, prerelease=false, make_late
       rest: {
         repos: {
           listReleases: () => {},
+          getCommit: async () => {
+            const err = new Error('Not Found');
+            err.status = 404;
+            throw err;
+          },
           createRelease: async (args) => {
             createPayload = args;
             return { data: { id: 99, html_url: 'https://github.com/o/r/releases/tag/macos-v1.6.31', upload_url: 'https://uploads/99' } };
@@ -183,6 +189,7 @@ test('createDraftRelease always enforces draft=true, prerelease=false, make_late
       rest: {
         repos: {
           listReleases: () => {},
+          getCommit: async () => ({ data: { sha: 'a'.repeat(40) } }),
           createRelease: async () => ({ data: { id: 100, html_url: 'https://github.com/o/r/releases/100', upload_url: 'https://uploads/100' } }),
           uploadReleaseAsset: async ({ data }) => ({ data: { size: data.length, digest: 'sha256:' + '0'.repeat(64) } }),
           deleteRelease: async ({ release_id }) => { deletedId = release_id; },
@@ -198,7 +205,49 @@ test('createDraftRelease always enforces draft=true, prerelease=false, make_late
       distDir: tmp,
     }));
     assert.equal(deletedId, 100);
+
+    // Reject if existing Git tag points to a different commit.
+    const mismatchedTagGithub = {
+      paginate: async () => [],
+      rest: {
+        repos: {
+          listReleases: () => {},
+          getCommit: async () => ({ data: { sha: 'b'.repeat(40) } }),
+          createRelease: async () => { throw new Error('Should not create release on tag mismatch'); },
+        },
+      },
+    };
+    await assert.rejects(() => createDraftRelease({
+      github: mismatchedTagGithub,
+      context: { repo: { owner: 'o', repo: 'r' } },
+      core,
+      metadataPath,
+      notesPath,
+      distDir: tmp,
+    }), /不一致/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('verifyTagTarget accepts absent or matching tag and rejects mismatched commit', async () => {
+  const sha = 'a'.repeat(40);
+  await verifyTagTarget({
+    github: { rest: { repos: { getCommit: async () => { const e = new Error('404'); e.status = 404; throw e; } } } },
+    repo: { owner: 'o', repo: 'r' },
+    tag: 'macos-v1.6.31',
+    sha,
+  });
+  await verifyTagTarget({
+    github: { rest: { repos: { getCommit: async () => ({ data: { sha } }) } } },
+    repo: { owner: 'o', repo: 'r' },
+    tag: 'macos-v1.6.31',
+    sha,
+  });
+  await assert.rejects(() => verifyTagTarget({
+    github: { rest: { repos: { getCommit: async () => ({ data: { sha: 'c'.repeat(40) } }) } } },
+    repo: { owner: 'o', repo: 'r' },
+    tag: 'macos-v1.6.31',
+    sha,
+  }), /不一致/);
 });
