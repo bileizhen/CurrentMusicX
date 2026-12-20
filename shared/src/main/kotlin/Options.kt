@@ -1,3 +1,4 @@
+import io.github.currencortex.music.data.song.ServerAudioSource
 import kotlinx.coroutines.isActive
 import androidx.compose.runtime.*
 import io.github.currencortex.music.feature.lyrics.parser.*
@@ -12,6 +13,7 @@ fun parseLyrics(f:File)=runCatching{
  require(f.isFile&&f.length() in 1..2097152)
  val text=f.readText().removePrefix("\uFEFF")
  when(f.extension.lowercase()){
+  "lyrics"->Json.decodeFromString(io.github.currencortex.music.feature.lyrics.model.LyricsDocument.serializer(),text)
   "json"->LyricsParser.parse(Json.parseToJsonElement(text))
   "yrc"->LyricsParser.parse(buildJsonObject{put("yrc",text)})
   "ttml"->TtmlParser.parse(text)
@@ -20,6 +22,7 @@ fun parseLyrics(f:File)=runCatching{
 }.getOrDefault(emptyList())
 
 class Options{
+ val serverSources=mutableStateMapOf<String,ServerAudioSource>()
  var platform by mutableStateOf(MusicPlatform.NETEASE)
  var quality by mutableStateOf(onlineLevels.first())
  var eq by mutableStateOf(EqualizerSettings())
@@ -31,9 +34,10 @@ class Options{
  val movies=mutableStateMapOf<String,String>()
  val links=mutableStateMapOf<String,Long>()
  fun on(k:String)=flags[k]?: (k in setOf(autoLabel,"翻译","逐字动画","歌词辉光","逐字上提","模糊","错落滚动","加粗"))
- fun num(k:String)=scores[k]?:when(k){"字号"->30f;"行间距"->.65f;"行高"->1.2f;else->1f}
- fun display()=LyricsDisplayOptions(on("居中"),on("模糊"),on("错落滚动"),AppleMusicLyricsOptions(num("行间距"),num("行高"),num("动画速度"),num("高光强度"),num("模糊强度")).normalized(),scores["特效"]?.toInt()?:0,glow=on("歌词辉光"),wordLift=on("逐字上提"))
+ fun num(k:String)=scores[k]?:when(k){"歌词字重"->500f;"界面字重"->400f;"字号"->30f;"行间距"->.65f;"行高"->1.2f;else->1f}
+ fun display()=LyricsDisplayOptions(on("居中"),on("模糊"),on("错落滚动"),AppleMusicLyricsOptions(num("行间距"),num("行高"),num("动画速度"),num("高光强度"),num("模糊强度")).normalized(),scores["特效"]?.toInt()?:0,fontWeight=num("歌词字重").toInt(),glow=on("歌词辉光"),wordLift=on("逐字上提"))
  fun save(p:Properties){
+  serverSources.forEach{(k,v)->p["serverSource.$k"]=Json.encodeToString(ServerAudioSource.serializer(),v)}
   p["musicPlatform"]=platform.name
   p["equalizer.enabled"]=eq.enabled.toString()
   p["equalizer.preset"]=eq.preset.name
@@ -52,6 +56,7 @@ class Options{
   appFont=p.getProperty("appFont","系统默认");songFont=p.getProperty("songFont","跟随软件字体")
   if(songFont=="系统默认"&&p["explicitSongFont"]==null)songFont="跟随软件字体"
   for(k in p.stringPropertyNames()){
+   if(k.startsWith("serverSource."))runCatching{Json.decodeFromString(ServerAudioSource.serializer(),p.getProperty(k))}.getOrNull()?.takeIf{it.supported()}?.let{serverSources[k.removePrefix("serverSource.")]=it}
    if(k.startsWith("flag."))flags[k.drop(5)]=p.getProperty(k).toBoolean()
    if(k.startsWith("num."))p.getProperty(k).toFloatOrNull()?.takeIf{it.isFinite()}?.let{scores[k.drop(4)]=it}
   }

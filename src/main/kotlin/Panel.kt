@@ -64,6 +64,25 @@ import kotlin.math.*
  }
 }
 @Composable fun ColumnScope.SourcePage(s:Library,comments:Boolean){
+ val native=s.current?.song?.takeIf{it.alternate}?.let{it.copy(id= -it.id)}
+ if(comments&&native!=null){
+  key(native.musicSource,native.id,s.desk.api){DesktopComments(s,native.id,native)}
+  return
+ }
+ var provider by remember(s.key){mutableStateOf(if(comments)MusicPlatform.NETEASE else native?.platform()?:MusicPlatform.NETEASE)}
+ if(!comments){
+  MusicPlatform.entries.chunked(3).forEach{group->
+   Row(Modifier.padding(bottom=6.dp),horizontalArrangement=Arrangement.spacedBy(5.dp)){
+    group.forEach{v->Pill(v.label,provider==v){provider=v}}
+   }
+  }
+ }
+ key(provider,s.key){
+ MatchResults(s,comments,provider)
+ }
+}
+@Composable private fun ColumnScope.MatchResults(s:Library,comments:Boolean,provider:MusicPlatform){
+ var choices by remember{mutableStateOf(emptyMap<Long,CloudSong>())}
  val id=s.opt.links[s.key]
  val scope=rememberCoroutineScope()
  var q by remember{mutableStateOf("")}
@@ -83,12 +102,16 @@ import kotlin.math.*
   fun find(){
    val term=q.trim()
    if(term.isNotBlank())run{
-    hits=withContext(Dispatchers.IO){Ncm.search(term)}
+    if(provider==MusicPlatform.NETEASE)hits=withContext(Dispatchers.IO){Ncm.search(term)}
+    else{
+     choices=withContext(Dispatchers.IO){s.desk.platforms.findSongs(provider,term)}.associateBy{it.id}
+     hits=choices.values.map{Hit(it.id,it.name,it.artists,it.album,it.durationMs.toDouble())}
+    }
     status=if(hits.isEmpty())"没有匹配结果" else ""
    }
   }
   Row(verticalAlignment=Alignment.CenterVertically){
-   BasicTextField(q,{q=it.take(120)},Modifier.weight(1f).clip(CircleShape).background(white.copy(.09f)).padding(10.dp).onPreviewKeyEvent{if(it.key==Key.Enter&&it.type==KeyEventType.KeyDown){find();true}else false},singleLine=true,textStyle=TextStyle(fontFamily=LocalAppFont.current,color=white,fontSize=14.sp),cursorBrush=SolidColor(white),decorationBox={f->Box{if(q.isEmpty())Label("搜索网易云歌曲、歌手",13,secondary);f()}})
+   BasicTextField(q,{q=it.take(120)},Modifier.weight(1f).clip(CircleShape).background(white.copy(.09f)).padding(10.dp).onPreviewKeyEvent{if(it.key==Key.Enter&&it.type==KeyEventType.KeyDown){find();true}else false},singleLine=true,textStyle=TextStyle(fontFamily=LocalAppFont.current,color=white,fontSize=14.sp),cursorBrush=SolidColor(white),decorationBox={f->Box{if(q.isEmpty())Label("搜索${provider.label}歌曲、歌手",13,secondary);f()}})
    Spacer(Modifier.width(6.dp));Pill("搜索"){find()}
   }
   if(s.current!=null)Entry("填入本曲歌名","＋"){q=s.current!!.song.name}
@@ -100,18 +123,18 @@ import kotlin.math.*
     Label(h.artist+" · "+h.album,12,secondary,m=Modifier.padding(vertical=6.dp))
     Row(Modifier.padding(bottom=12.dp),horizontalArrangement=Arrangement.spacedBy(6.dp)){
      if(s.current!=null){
-      Pill("匹配歌词",id==h.id){
+      Pill("匹配歌词",provider==MusicPlatform.NETEASE&&id==h.id){
        val target=s.key
        run{
-        val file=withContext(Dispatchers.IO){Ncm.lyrics(h.id)}
+        val file=withContext(Dispatchers.IO){choices[h.id]?.let{s.desk.platforms.lyricFile(it)}?:Ncm.lyrics(h.id)}
         if(s.key==target){
-         s.auto.cancel(target);s.overrides[target]=file.absolutePath;s.opt.links[target]=h.id;s.opt.offsets.remove(target);s.loadLyrics();s.store();s.tab=2;s.panel="";s.info("已匹配"+s.timingLabel())
+         s.auto.cancel(target);s.overrides[target]=file.absolutePath;if(provider==MusicPlatform.NETEASE&&s.current?.song?.alternate!=true)s.opt.links[target]=h.id;s.opt.offsets.remove(target);s.loadLyrics();s.store();s.tab=2;s.panel="";s.info("已匹配"+s.timingLabel())
         }
        }
       }
-      Pill("关联评论"){s.opt.links[s.key]=h.id;s.store();s.panel="歌曲评论"}
+      if(provider==MusicPlatform.NETEASE&&s.current?.song?.alternate!=true)Pill("关联评论"){s.opt.links[s.key]=h.id;s.store();s.panel="歌曲评论"}
      }
-     Pill("官网"){ProcessBuilder("/usr/bin/open",Ncm.link(h.id)).start()}
+     if(provider==MusicPlatform.NETEASE)Pill("官网"){ProcessBuilder("/usr/bin/open",Ncm.link(h.id)).start()}
     }
     Divider(color=white.copy(.08f))
    }
@@ -221,18 +244,7 @@ import kotlin.math.*
          listOf(5,10,15,30,45,60,90).forEach{v->Entry("$v 分钟"){s.timer(v)}}
          Entry("取消定时",""){s.timer(0)}
         }
-        "歌词显示"->{
-         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
-          listOf("逐字","星尘","流烟").forEachIndexed{i,k->Pill(k,opt.display().effect==i){opt.scores["特效"]=i.toFloat();opt.flags["逐字动画"]=true;s.store()}}
-         }
-         val stage=opt.display().effect in 1..2
-         if(stage)Group("固定居中 · 罗马音优先于翻译")
-         (if(stage)listOf("翻译","罗马音","逐字动画","加粗") else listOf("翻译","罗马音","逐字动画","歌词辉光","逐字上提","居中","加粗","模糊","错落滚动")).forEach{Flag(s,it)}
-         if(stage)Adjust(s,"字号",22f,40f) else{
-         Adjust(s,"字号",16f,48f);Adjust(s,"行间距",.25f,1.5f);Adjust(s,"行高",1.1f,1.6f);Adjust(s,"动画速度",.5f,2f);Adjust(s,"高光强度",0f,2f);Adjust(s,"模糊强度",0f,2f)
-         }
-         Entry("恢复默认显示",""){opt.flags.keys.toList().filter{it !in setOf(autoLabel,"静态背景","播完当前歌曲","停用动态封面","系统媒体控制","关闭液态玻璃","桌面悬浮歌词")}.forEach{opt.flags.remove(it)};opt.scores.keys.toList().filter{it!="倍速"&&it!="悬浮字号"}.forEach{opt.scores.remove(it)};s.store()}
-        }
+        "歌词显示"->LyricControls(s)
         "歌词管理"->{
          val ms=opt.offsets[s.key]?:0
          Group("时间调整   %+.1f 秒".format(ms/1000.0))
@@ -240,7 +252,7 @@ import kotlin.math.*
           listOf("推迟" to -100,"重置" to 0,"提前" to 100).forEach{(k,v)->Pill(k){opt.offsets[s.key]=if(v==0)0 else (ms+v).coerceIn(-60000,60000);s.store()}}
          }
          Flag(s,autoLabel)
-         Label("缺歌词时，使用歌名和艺人搜索网易云",12,secondary)
+         Label("在线歌曲按原平台匹配，本地歌曲可手动选择平台",12,secondary)
          Group(s.auto.state[s.key]?:s.timingLabel())
          if(s.lyrics.isEmpty()&&opt.on(autoLabel))Entry("重新自动匹配"){s.current?.let{s.auto.request(it,true)}}
          Entry("导入同步歌词"){s.choose(frame,true)}
@@ -257,7 +269,7 @@ import kotlin.math.*
  }
 }
 @Composable fun ColumnScope.FontPanel(s:Library,frame:Frame){
- var song by remember{mutableStateOf(false)}
+ var song by remember{mutableStateOf(s.desk.visible&&s.desk.stack.dropLast(1).lastOrNull()?.kind=="歌词显示")}
  var filter by remember{mutableStateOf("")}
  var imports by remember{mutableStateOf(directory.listFiles().orEmpty().filter{it.isFile}.map{"file:"+it.name})}
  val active=if(song)s.opt.songFont else s.opt.appFont
