@@ -10,7 +10,7 @@ bash native.sh
 bash gradlew releaseDist
 mkdir -p build/package
 dest=$(mktemp -d "$PWD/build/package/pack.XXXXXX")
-jpackage --type app-image --dest "$dest" --input build/releaseDist --main-jar CurrentMusicMac.jar --main-class MainKt --name CurrentMusic --app-version 1.6.19 --vendor "CurrentMusicX Community" --mac-package-identifier io.github.currencortex.music.mac.preview --icon Current.icns --java-options '-Dcmx.home=$APPDIR' --java-options '-Dapple.awt.application.appearance=NSAppearanceNameDarkAqua' --java-options '-Xmx768m' --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=zip-9 --exclude-files=glob:**/lib/fonts/**' --add-modules java.desktop,java.logging,jdk.unsupported,jdk.crypto.ec,java.management,java.prefs,jdk.charsets
+jpackage --type app-image --dest "$dest" --input build/releaseDist --main-jar CurrentMusicMac.jar --main-class MainKt --name CurrentMusic --app-version 1.6.21 --vendor "CurrentMusicX Community" --mac-package-identifier io.github.currencortex.music.mac.preview --icon Current.icns --java-options '-Dcmx.home=$APPDIR' --java-options '-Dapple.awt.application.appearance=NSAppearanceNameDarkAqua' --java-options '-Xmx768m' --jlink-options '--strip-native-commands --strip-debug --no-man-pages --no-header-files --compress=zip-9 --exclude-files=glob:**/lib/fonts/**' --add-modules java.desktop,java.logging,jdk.unsupported,jdk.crypto.ec,java.management,java.prefs,jdk.charsets
 plist="$dest/CurrentMusic.app/Contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string 13.0 "$plist"
 plutil -replace LSApplicationCategoryType -string public.app-category.music "$plist"

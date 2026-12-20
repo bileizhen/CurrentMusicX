@@ -303,15 +303,22 @@ fun qrPixels(url: String, size: Int = 512): IntArray {
     }
 }
 
-@Composable fun PlatformAccount(d:TabletModel) {
-    val platform=d.s.opt.platform
+@Composable fun PlatformAccount(d:TabletModel,platform:MusicPlatform) {
     val clients=d.platforms
     val revision by d.community.accounts.sessionRevision.collectAsState()
     key(platform,revision) {
-        if(platform==MusicPlatform.QQ_MUSIC) remember(revision){ clients.qq.selectOwner() }
         var generation by remember { mutableIntStateOf(0) }
         var channel by remember { mutableIntStateOf(0) }
-        var account by remember { mutableStateOf(clients.accountName(platform)) }
+        val account=accountLabel(d,platform)
+        val signedIn=account!=null
+        var previous by remember { mutableStateOf(signedIn) }
+        LaunchedEffect(signedIn) {
+            if (previous!=signedIn) {
+                previous=signedIn
+                d.platformLikes.keys.filter { it.first.name==platform.name }.forEach { d.platformLikes.remove(it) }
+                if (platform==d.s.opt.platform) d.refresh++
+            }
+        }
         val scope=rememberCoroutineScope()
         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
             if(account!=null) {
@@ -326,9 +333,6 @@ fun qrPixels(url: String, size: Int = 512): IntArray {
                             else -> Unit
                         }
                     }
-                    account=null
-                    d.platformLikes.clear()
-                    d.refresh++
                 }}
             } else {
                 val options by produceState<List<String>?>(null,platform,generation){
@@ -354,11 +358,7 @@ fun qrPixels(url: String, size: Int = 512): IntArray {
                 val selected=channel.coerceIn(ids.indices)
                 if(ids.size>1) SettingsSegmentedControl(labels,selected,{channel=it},Modifier.widthIn(max=340.dp))
                 val scanner=labels[selected]
-                val qr=PlatformQr(clients,platform,ids[selected],generation){
-                    account=clients.accountName(platform)
-                    d.platformLikes.clear()
-                    d.refresh++
-                }
+                val qr=PlatformQr(clients,platform,ids[selected],generation) {}
                 AccountQrLogin(scanner,qr,"account_image","account_status","account_refresh",{generation++})
             }
         }
