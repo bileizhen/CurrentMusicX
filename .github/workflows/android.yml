@@ -146,8 +146,205 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.native-ccache.outputs.cache-primary-key }}
 
+  build-macos:
+    needs: scope
+    if: needs.scope.outputs.required == 'true'
+    runs-on: macos-15
+    timeout-minutes: 45
+    concurrency:
+      group: desktop-macos-ci-build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout macOS branch
+        uses: actions/checkout@v7
+        with:
+          ref: desktop/macos
+          persist-credentials: false
+      - name: Checkout trusted release scripts
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .release-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - name: Validate macOS source and version
+        id: meta
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { execFileSync } = require('node:child_process');
+            if (!fs.existsSync('Audio.m') || !fs.existsSync('package.sh') || !fs.existsSync('dmg.sh')) {
+              throw new Error('desktop/macos 分支结构不完整');
+            }
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = dr.readSourceVersion('.');
+            dr.verifyPlatformVersions('macos', version, '.');
+            const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            core.setOutput('version', version);
+            core.setOutput('sha', sha);
+      - name: Build macOS DMG
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          MACOS_SHA: ${{ steps.meta.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash native.sh
+          lipo -info libCurrentAudio.dylib | grep -q "arm64"
+          bash gradlew --no-daemon clean releaseDist testClasses
+          bash package.sh
+          rm -rf outputs ci-macos
+          mkdir -p outputs ci-macos
+          O="$PWD/outputs" bash dmg.sh
+          dmg_name="CurrentMusic-${APP_VERSION}-arm64.dmg"
+          cp "outputs/Mac-${APP_VERSION}/${dmg_name}" "ci-macos/${dmg_name}"
+          node -e "
+            const fs = require('node:fs');
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = process.env.APP_VERSION;
+            const sha = process.env.MACOS_SHA;
+            const assets = dr.collectAssets('ci-macos', dr.expectedDesktopFilenames('macos', version));
+            fs.writeFileSync('ci-macos/macos-metadata.json', JSON.stringify({ platform: 'macos', version, sha, assets }, null, 2) + '\n');
+          "
+      - name: Upload macOS CI bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-macos
+          path: ci-macos/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    needs: scope
+    if: needs.scope.outputs.required == 'true'
+    runs-on: windows-2022
+    timeout-minutes: 45
+    concurrency:
+      group: desktop-windows-ci-build-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout Windows branch
+        uses: actions/checkout@v7
+        with:
+          ref: desktop/windows
+          persist-credentials: false
+      - name: Checkout trusted release scripts
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .release-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - name: Validate Windows source and version
+        id: meta
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { execFileSync } = require('node:child_process');
+            if (!fs.existsSync('pack.py') || !fs.existsSync('installer/Setup.cs') || !fs.existsSync('WindowsSmoke.java')) {
+              throw new Error('desktop/windows 分支结构不完整');
+            }
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = dr.readSourceVersion('.');
+            dr.verifyPlatformVersions('windows', version, '.');
+            const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            core.setOutput('version', version);
+            core.setOutput('sha', sha);
+      - name: Install native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install ziglang==0.13.0 pillow==11.3.0 pefile
+      - name: Fetch verified runtime and native dependencies
+        env:
+          SKIP_MAC_DEPS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python deps.py
+          python fetch.py
+      - name: Build Windows portable ZIP and Setup installer
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          WINDOWS_SHA: ${{ steps.meta.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)" bash exe.sh
+          ./gradlew.bat --no-daemon clean dist
+          javac -cp "build/dist/*" -d build WindowsSmoke.java
+          python verify_pe.py
+          rm -rf outputs ci-windows
+          O="outputs" python pack.py
+          (cd installer && PYTHON="$(command -v python)" O="../outputs" bash Build.sh)
+          out_dir="outputs/Windows-${APP_VERSION}"
+          exe_name="CurrentMusic-${APP_VERSION}-Windows-x64-Setup.exe"
+          zip_name="CurrentMusic-${APP_VERSION}-Windows-x64.zip"
+          mkdir -p ci-windows
+          cp "$out_dir/$exe_name" "ci-windows/$exe_name"
+          cp "$out_dir/$zip_name" "ci-windows/$zip_name"
+          node -e "
+            const fs = require('node:fs');
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = process.env.APP_VERSION;
+            const sha = process.env.WINDOWS_SHA;
+            const assets = dr.collectAssets('ci-windows', dr.expectedDesktopFilenames('windows', version));
+            fs.writeFileSync('ci-windows/windows-metadata.json', JSON.stringify({ platform: 'windows', version, sha, assets }, null, 2) + '\n');
+          "
+      - name: Run WindowsSmoke and installer PE verification
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = $env:APP_VERSION
+          $portable = Join-Path $PWD "outputs\Windows-$ver\CurrentMusic"
+          $setupExe = Join-Path $PWD "ci-windows\CurrentMusic-$ver-Windows-x64-Setup.exe"
+          python -c "import pefile, sys; pe=pefile.PE(sys.argv[1]); assert pe.FILE_HEADER.Machine==0x8664; assert pe.OPTIONAL_HEADER.Subsystem==2; print('Setup.exe x64 GUI PE OK')" "$setupExe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $portable
+          try {
+            & ".\runtime\bin\java.exe" -cp "checks;app\*" WindowsSmoke
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+      - name: Upload Windows CI bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-windows
+          path: ci-windows/
+          if-no-files-found: error
+          retention-days: 7
+
   request-publication:
-    needs: build
+    needs: [build, build-macos, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

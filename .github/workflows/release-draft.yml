@@ -1,33 +1,50 @@
 name: Prepare release draft
+
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 已验证并推送的本次 tag（vX.Y.Z）
+        description: 已验证并推送的本次正式版 tag（vX.Y.Z）
         required: true
         type: string
       previous_tag:
-        description: 上次已发布正式版本 tag
-        required: true
+        description: 上次已发布正式版本 tag（留空则自动识别最新正式版）
+        required: false
+        default: ''
         type: string
       summary:
         description: 中文更新摘要（不得把未验证的内容写成已验证）
         required: true
         type: string
+      macos_ref:
+        description: 要一同打包的 macOS 分支或提交（默认 desktop/macos）
+        required: false
+        default: desktop/macos
+        type: string
+      windows_ref:
+        description: 要一同打包的 Windows 分支或提交（默认 desktop/windows）
+        required: false
+        default: desktop/windows
+        type: string
+
 permissions:
   contents: read
+
 concurrency:
   group: release-draft-${{ inputs.tag }}
   cancel-in-progress: false
+
 jobs:
   notes:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
-      contents: write
+      contents: read
       actions: read
     outputs:
       target: ${{ steps.notes.outputs.target }}
+      previous_tag: ${{ steps.notes.outputs.previous_tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,19 +63,308 @@ jobs:
           name: release-notes
           path: release-draft.txt
           if-no-files-found: error
-  draft:
+          retention-days: 7
+
+  build-android:
     needs: notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.notes.outputs.target }}
+          persist-credentials: false
+      - name: Checkout trusted release scripts
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .release-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Ensure required Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          [[ -d "$ANDROID_HOME/platforms/android-37.0" ]] || missing+=("platforms;android-37.0")
+          [[ -d "$ANDROID_HOME/build-tools/35.0.0" ]] || missing+=("build-tools;35.0.0")
+          [[ -d "$ANDROID_HOME/ndk/30.0.16248370" ]] || missing+=("ndk;30.0.16248370")
+          [[ -d "$ANDROID_HOME/cmake/4.1.2" ]] || missing+=("cmake;4.1.2")
+          if (( ${#missing[@]} )); then
+            sdkmanager "${missing[@]}"
+          else
+            echo "Required Android SDK packages are already installed."
+          fi
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - name: Build unsigned stable Release APK
+        shell: bash
+        run: ./gradlew :app:assembleRelease -Plei.officialRepositoriesFirst=true --build-cache --no-daemon --stacktrace
+      - name: Prepare Android release artifact
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: bash
+        run: node .release-scripts/.github/scripts/release-draft.cjs prepare-apk
+      - name: Upload unsigned stable Android APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-android-unsigned
+          path: release-android-unsigned/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-macos:
+    needs: notes
+    runs-on: macos-15
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout macOS source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.macos_ref || 'desktop/macos' }}
+          persist-credentials: false
+      - name: Checkout trusted release scripts
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .release-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - name: Validate macOS source and version
+        id: meta
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { execFileSync } = require('node:child_process');
+            if (!fs.existsSync('Audio.m') || !fs.existsSync('package.sh') || !fs.existsSync('dmg.sh')) {
+              throw new Error('目标 macos_ref 不是有效的 desktop/macos 分支');
+            }
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = dr.readSourceVersion('.');
+            dr.verifyPlatformVersions('macos', version, '.');
+            const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            core.setOutput('version', version);
+            core.setOutput('sha', sha);
+      - name: Build macOS DMG
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          MACOS_SHA: ${{ steps.meta.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash native.sh
+          lipo -info libCurrentAudio.dylib | grep -q "arm64"
+          bash gradlew --no-daemon clean releaseDist testClasses
+          bash package.sh
+          rm -rf outputs release-macos
+          mkdir -p outputs release-macos
+          O="$PWD/outputs" bash dmg.sh
+          dmg_name="CurrentMusic-${APP_VERSION}-arm64.dmg"
+          cp "outputs/Mac-${APP_VERSION}/${dmg_name}" "release-macos/${dmg_name}"
+          node -e "
+            const fs = require('node:fs');
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = process.env.APP_VERSION;
+            const sha = process.env.MACOS_SHA;
+            const assets = dr.collectAssets('release-macos', dr.expectedDesktopFilenames('macos', version));
+            fs.writeFileSync('release-macos/macos-metadata.json', JSON.stringify({ platform: 'macos', version, sha, assets }, null, 2) + '\n');
+          "
+      - name: Upload macOS release bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-macos
+          path: release-macos/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-windows:
+    needs: notes
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Windows source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.windows_ref || 'desktop/windows' }}
+          persist-credentials: false
+      - name: Checkout trusted release scripts
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          path: .release-scripts
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+      - name: Validate Windows source and version
+        id: meta
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('node:fs');
+            const { execFileSync } = require('node:child_process');
+            if (!fs.existsSync('pack.py') || !fs.existsSync('installer/Setup.cs') || !fs.existsSync('WindowsSmoke.java')) {
+              throw new Error('目标 windows_ref 不是有效的 desktop/windows 分支');
+            }
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = dr.readSourceVersion('.');
+            dr.verifyPlatformVersions('windows', version, '.');
+            const sha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            core.setOutput('version', version);
+            core.setOutput('sha', sha);
+      - name: Install native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install ziglang==0.13.0 pillow==11.3.0 pefile
+      - name: Fetch verified runtime and native dependencies
+        env:
+          SKIP_MAC_DEPS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python deps.py
+          python fetch.py
+      - name: Build Windows portable ZIP and Setup installer
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          WINDOWS_SHA: ${{ steps.meta.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)" bash exe.sh
+          ./gradlew.bat --no-daemon clean dist
+          javac -cp "build/dist/*" -d build WindowsSmoke.java
+          python verify_pe.py
+          rm -rf outputs release-windows
+          O="outputs" python pack.py
+          (cd installer && PYTHON="$(command -v python)" O="../outputs" bash Build.sh)
+          out_dir="outputs/Windows-${APP_VERSION}"
+          exe_name="CurrentMusic-${APP_VERSION}-Windows-x64-Setup.exe"
+          zip_name="CurrentMusic-${APP_VERSION}-Windows-x64.zip"
+          mkdir -p release-windows
+          cp "$out_dir/$exe_name" "release-windows/$exe_name"
+          cp "$out_dir/$zip_name" "release-windows/$zip_name"
+          node -e "
+            const fs = require('node:fs');
+            const dr = require('./.release-scripts/.github/scripts/desktop-release.cjs');
+            const version = process.env.APP_VERSION;
+            const sha = process.env.WINDOWS_SHA;
+            const assets = dr.collectAssets('release-windows', dr.expectedDesktopFilenames('windows', version));
+            fs.writeFileSync('release-windows/windows-metadata.json', JSON.stringify({ platform: 'windows', version, sha, assets }, null, 2) + '\n');
+          "
+      - name: Run WindowsSmoke and installer PE verification
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $ver = $env:APP_VERSION
+          $portable = Join-Path $PWD "outputs\Windows-$ver\CurrentMusic"
+          $setupExe = Join-Path $PWD "release-windows\CurrentMusic-$ver-Windows-x64-Setup.exe"
+          python -c "import pefile, sys; pe=pefile.PE(sys.argv[1]); assert pe.FILE_HEADER.Machine==0x8664; assert pe.OPTIONAL_HEADER.Subsystem==2; print('Setup.exe x64 GUI PE OK')" "$setupExe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $portable
+          try {
+            & ".\runtime\bin\java.exe" -cp "checks;app\*" WindowsSmoke
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
+      - name: Upload Windows release bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-windows
+          path: release-windows/
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: [notes, build-android, build-macos, build-windows]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: ci-signing
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
+          sparse-checkout: .github/scripts
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           name: release-notes
-      - uses: actions/github-script@v9
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-android-unsigned
+          path: release-android-unsigned
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-macos
+          path: release-macos
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-windows
+          path: release-windows
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          cmdline-tools-version: '12266719'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - run: sdkmanager "build-tools;35.0.0"
+      - name: Sign stable Release APK
+        env:
+          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${SIGNING_KEYSTORE_BASE64:?Missing release signing keystore}"
+          keyfile="$RUNNER_TEMP/release-signing.jks"
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
+          chmod 600 "$keyfile"
+          apk=(release-android-unsigned/*.apk)
+          test "${#apk[@]}" -eq 1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$keyfile" --ks-key-alias "$SIGNING_KEY_ALIAS" --ks-pass env:SIGNING_STORE_PASSWORD --key-pass env:SIGNING_KEY_PASSWORD "${apk[0]}"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --min-sdk-version 26 "${apk[0]}"
+      - name: Create unified 3-platform Draft Release
+        uses: actions/github-script@v9
         env:
           RELEASE_TAG: ${{ inputs.tag }}
           RELEASE_TARGET: ${{ needs.notes.outputs.target }}

@@ -4,42 +4,19 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const TAG_PATTERNS = {
-  macos: /^macos-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
-  windows: /^windows-v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/,
-};
-
-const PLATFORM_TITLES = {
-  macos: 'macOS',
-  windows: 'Windows',
-};
+const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const SHA_PATTERN = /^[a-f0-9]{40}$/;
+const DESKTOP_COMMITS_MARKER = /<!--\s*desktop-commits:\s*macos=([a-f0-9]{40})\s+windows=([a-f0-9]{40})\s*-->/;
 
 const ASSET_CONTENT_TYPES = {
+  '.apk': 'application/vnd.android.package-archive',
   '.dmg': 'application/x-apple-diskimage',
   '.exe': 'application/vnd.microsoft.portable-executable',
   '.zip': 'application/zip',
   '.txt': 'text/plain; charset=utf-8',
 };
 
-function compareSemver(a, b) {
-  const pa = a.split('.').map(Number);
-  const pb = b.split('.').map(Number);
-  for (let i = 0; i < 3; i += 1) {
-    if (pa[i] !== pb[i]) return pa[i] - pb[i];
-  }
-  return 0;
-}
-
-function parseTag(tag, platform) {
-  if (!TAG_PATTERNS[platform]) {
-    throw new Error(`Unsupported desktop platform: ${platform}`);
-  }
-  if (typeof tag !== 'string' || !TAG_PATTERNS[platform].test(tag)) {
-    throw new Error(`发布标签必须符合 ${platform}-vX.Y.Z 格式，当前为: ${tag || '(空)'}`);
-  }
-  const version = tag.slice(`${platform}-v`.length);
-  return { platform, tag, version };
-}
+const MAX_DESKTOP_ASSET_BYTES = 600 * 1024 * 1024;
 
 function readSourceVersion(rootDir = '.') {
   const file = path.join(rootDir, 'shared/src/main/kotlin/DesktopUpdates.kt');
@@ -55,8 +32,11 @@ function readSourceVersion(rootDir = '.') {
 }
 
 function verifyPlatformVersions(platform, version, rootDir = '.') {
-  if (!TAG_PATTERNS[platform]) {
+  if (platform !== 'macos' && platform !== 'windows') {
     throw new Error(`Unsupported desktop platform: ${platform}`);
+  }
+  if (!SEMVER_PATTERN.test(version || '')) {
+    throw new Error(`非法版本号: ${version || '(空)'}`);
   }
   const sourceVersion = readSourceVersion(rootDir);
   if (sourceVersion !== version) {
@@ -106,38 +86,12 @@ function verifyPlatformVersions(platform, version, rootDir = '.') {
   return { platform, version };
 }
 
-function resolveReleaseIdentity({ platform, eventName, refName, inputTag, rootDir = '.' }) {
-  const sourceVersion = readSourceVersion(rootDir);
-  const rawTag = eventName === 'push'
-    ? (refName || '').trim()
-    : ((inputTag || '').trim() || `${platform}-v${sourceVersion}`);
-  const parsed = parseTag(rawTag, platform);
-  verifyPlatformVersions(platform, parsed.version, rootDir);
-  return parsed;
+function sha256Buffer(buffer) {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
 }
 
 function sha256File(filePath) {
-  const hash = crypto.createHash('sha256');
-  hash.update(fs.readFileSync(filePath));
-  return hash.digest('hex');
-}
-
-function findPreviousDesktopRelease(releases, platform, currentTag) {
-  const { version: currentVersion } = parseTag(currentTag, platform);
-  const pattern = TAG_PATTERNS[platform];
-  const candidates = [];
-  for (const release of releases || []) {
-    if (!release || release.draft || release.prerelease || typeof release.tag_name !== 'string') {
-      continue;
-    }
-    if (!pattern.test(release.tag_name)) continue;
-    const version = release.tag_name.slice(`${platform}-v`.length);
-    if (compareSemver(version, currentVersion) < 0) {
-      candidates.push({ release, version });
-    }
-  }
-  candidates.sort((a, b) => compareSemver(b.version, a.version));
-  return candidates[0]?.release || null;
+  return sha256Buffer(fs.readFileSync(filePath));
 }
 
 function collectAssets(distDir, fileNames) {
@@ -163,217 +117,118 @@ function collectAssets(distDir, fileNames) {
   return assets;
 }
 
+function expectedDesktopFilenames(platform, version) {
+  if (!SEMVER_PATTERN.test(version || '')) {
+    throw new Error(`非法桌面版本号: ${version || '(空)'}`);
+  }
+  if (platform === 'macos') {
+    return [`CurrentMusic-${version}-arm64.dmg`];
+  }
+  if (platform === 'windows') {
+    return [
+      `CurrentMusic-${version}-Windows-x64-Setup.exe`,
+      `CurrentMusic-${version}-Windows-x64.zip`,
+    ];
+  }
+  throw new Error(`Unsupported desktop platform: ${platform}`);
+}
+
+function validateDesktopBundle(bundleDir, platform) {
+  if (platform !== 'macos' && platform !== 'windows') {
+    throw new Error(`Unsupported desktop platform: ${platform}`);
+  }
+  const metaPath = path.join(bundleDir, `${platform}-metadata.json`);
+  if (!fs.existsSync(metaPath)) {
+    throw new Error(`缺少 ${platform} 构建元数据: ${metaPath}`);
+  }
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+  if (meta.platform !== platform || !SEMVER_PATTERN.test(meta.version || '') || !SHA_PATTERN.test(meta.sha || '')) {
+    throw new Error(`${platform} 构建元数据字段非法`);
+  }
+  const expectedNames = expectedDesktopFilenames(platform, meta.version);
+  const declared = Array.isArray(meta.assets) ? meta.assets : [];
+  if (declared.length !== expectedNames.length || expectedNames.some((n, i) => declared[i]?.name !== n)) {
+    throw new Error(`${platform} 产物清单与预期文件不匹配`);
+  }
+  const files = [];
+  for (const item of declared) {
+    if (path.basename(item.name) !== item.name) {
+      throw new Error(`非法文件名: ${item.name}`);
+    }
+    const fullPath = path.join(bundleDir, item.name);
+    if (!fs.existsSync(fullPath)) {
+      throw new Error(`缺少 ${platform} 产物文件: ${item.name}`);
+    }
+    const data = fs.readFileSync(fullPath);
+    const sha256 = sha256Buffer(data);
+    if (data.length <= 0 || data.length > MAX_DESKTOP_ASSET_BYTES || data.length !== item.size || sha256 !== item.sha256) {
+      throw new Error(`${platform} 产物校验失败: ${item.name}`);
+    }
+    const ext = path.extname(item.name).toLowerCase();
+    files.push({
+      platformLabel: platform === 'macos' ? 'macOS (Apple Silicon)' : 'Windows (x64)',
+      name: item.name,
+      data,
+      size: data.length,
+      sha256,
+      contentType: ASSET_CONTENT_TYPES[ext] || 'application/octet-stream',
+    });
+  }
+  return { platform, version: meta.version, sha: meta.sha, files };
+}
+
+function parseDesktopCommitMarkers(body) {
+  if (typeof body !== 'string') return null;
+  const match = DESKTOP_COMMITS_MARKER.exec(body);
+  if (!match) return null;
+  return { macos: match[1], windows: match[2] };
+}
+
+function formatDesktopCommitMarkers({ macosSha, windowsSha }) {
+  if (!SHA_PATTERN.test(macosSha || '') || !SHA_PATTERN.test(windowsSha || '')) {
+    throw new Error('Invalid desktop commit SHAs for marker');
+  }
+  return `<!-- desktop-commits: macos=${macosSha} windows=${windowsSha} -->`;
+}
+
+function hasCompleteDesktopAssets(assets) {
+  const names = (assets || []).map((a) => a?.name || '');
+  const hasMac = names.some((n) => /^CurrentMusic-\d+\.\d+\.\d+-arm64\.dmg$/.test(n));
+  const hasWinSetup = names.some((n) => /^CurrentMusic-\d+\.\d+\.\d+-Windows-x64-Setup\.exe$/.test(n));
+  const hasWinZip = names.some((n) => /^CurrentMusic-\d+\.\d+\.\d+-Windows-x64\.zip$/.test(n));
+  return hasMac && hasWinSetup && hasWinZip;
+}
+
 function formatSizeMb(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
-async function verifyTagTarget({ github, repo, tag, sha }) {
-  try {
-    const existing = (await github.rest.repos.getCommit({ ...repo, ref: `tags/${tag}` })).data;
-    if (existing?.sha !== sha) {
-      throw new Error(`标签 ${tag} 已存在且指向提交 ${existing?.sha || '(未知)'}，与本次构建提交 ${sha} 不一致`);
-    }
-  } catch (error) {
-    if (error && (error.status === 404 || error.status === 422)) {
-      return;
-    }
-    throw error;
-  }
+function formatUnifiedSha256Sums(entries) {
+  return entries.map((e) => `${e.sha256}  ${e.name}\n`).join('');
 }
 
-async function buildReleaseNotes({ github, context, platform, tag, version, sha, summary, assets, runUrl, verificationLines, allowExistingTag = false }) {
-  const repo = context.repo;
-  const fullName = `${repo.owner}/${repo.repo}`;
-  const title = PLATFORM_TITLES[platform];
-
-  const releases = await github.paginate(github.rest.repos.listReleases, { ...repo, per_page: 100 });
-  if (!allowExistingTag) {
-    if (releases.some((r) => r.tag_name === tag)) {
-      throw new Error(`标签 ${tag} 已存在对应 Release，拒绝覆盖现有说明与附件`);
-    }
-    await verifyTagTarget({ github, repo, tag, sha });
-  }
-  const previous = findPreviousDesktopRelease(releases, platform, tag);
-
-  let changelogSection = '';
-  if (previous) {
-    try {
-      const comparison = (await github.rest.repos.compareCommitsWithBasehead({
-        ...repo,
-        basehead: `${previous.tag_name}...${sha}`,
-        per_page: 100,
-        page: 1,
-      })).data;
-      const lines = (comparison.commits || []).map((commit) => {
-        const firstLine = (commit.commit.message || '').split(/\r?\n/, 1)[0].replace(/[\[\]<>]/g, '').slice(0, 200);
-        const author = commit.author?.login ? ` by @${commit.author.login}` : '';
-        return `- ${firstLine}${author} ([${commit.sha.slice(0, 7)}](https://github.com/${fullName}/commit/${commit.sha}))`;
-      });
-      changelogSection = [
-        `## 变更记录（自 ${previous.tag_name}）`,
-        '',
-        lines.length ? lines.join('\n') : '- 无新增提交。',
-        '',
-        `**完整对比**：https://github.com/${fullName}/compare/${previous.tag_name}...${tag}`,
-      ].join('\n');
-    } catch {
-      changelogSection = `## 变更记录\n\n目标分支提交：[\`${sha.slice(0, 9)}\`](https://github.com/${fullName}/commit/${sha})`;
-    }
-  } else {
-    changelogSection = [
-      '## 变更记录',
-      '',
-      `首个独立发布的 CurrentMusic ${title} 桌面版（基于独立分支 \`desktop/${platform}\` 提交 [\`${sha.slice(0, 9)}\`](https://github.com/${fullName}/commit/${sha})）。`,
-    ].join('\n');
-  }
-
-  const assetRows = assets.map((a) => `| \`${a.name}\` | ${formatSizeMb(a.size)} | \`${a.sha256}\` |`).join('\n');
-  const cleanSummary = (summary || '').trim();
-  const sections = [
-    '<!-- 发布提醒：点击 Publish release 前请务必取消勾选 "Set as the latest release"，避免覆盖 Android 正式版的 Latest 标记 -->',
-    `## CurrentMusic ${title} v${version}`,
-    '',
-  ];
-  if (cleanSummary) {
-    sections.push(cleanSummary, '');
-  }
-  sections.push(
-    changelogSection,
-    '',
-    '## 安装包与校验',
-    '',
-    '| 文件 | 大小 | SHA-256 |',
-    '| --- | ---: | --- |',
-    assetRows,
-    '',
-    '## 构建与验证说明',
-    '',
-    `- 来源分支：\`desktop/${platform}\`（提交 \`${sha}\`）`,
-    `- 构建流水线：[GitHub Actions Run](${runUrl})`,
-    ...verificationLines.map((line) => `- ${line}`),
-    '- 本版本采用独立标签与非 Latest 发布策略，不影响 Android 正式版更新通道；桌面端应用内更新会自动识别本版本的安装包与 GitHub SHA-256 摘要。',
-    '',
-  );
-  return {
-    previousTag: previous?.tag_name || null,
-    body: sections.join('\n'),
-  };
-}
-
-async function createDraftRelease({ github, context, core, metadataPath, notesPath, distDir }) {
-  const repo = context.repo;
-  const metadata = JSON.parse(fs.readFileSync(metadataPath, 'utf8'));
-  const { platform, tag, version } = parseTag(metadata.tag, metadata.platform);
-  if (metadata.version !== version) {
-    throw new Error(`元数据版本不一致: ${metadata.version} !== ${version}`);
-  }
-  if (!/^[a-f0-9]{40}$/.test(metadata.sha || '')) {
-    throw new Error(`非法目标提交 SHA: ${metadata.sha}`);
-  }
-  const notes = fs.readFileSync(notesPath, 'utf8');
-  if (!notes.trim()) {
-    throw new Error('Release 说明为空');
-  }
-
-  const releases = await github.paginate(github.rest.repos.listReleases, { ...repo, per_page: 100 });
-  if (releases.some((r) => r.tag_name === tag)) {
-    throw new Error(`标签 ${tag} 已有对应 Release，已中止以避免覆盖`);
-  }
-  await verifyTagTarget({ github, repo, tag, sha: metadata.sha });
-
-  // Re-verify all local files before touching GitHub Releases.
-  const filesToUpload = [];
-  for (const item of metadata.assets || []) {
-    const filePath = path.join(distDir, item.name);
-    if (!fs.existsSync(filePath)) {
-      throw new Error(`待上传产物缺失: ${item.name}`);
-    }
-    const buf = fs.readFileSync(filePath);
-    const actualSha = crypto.createHash('sha256').update(buf).digest('hex');
-    if (buf.length !== item.size || actualSha !== item.sha256) {
-      throw new Error(`待上传产物校验失败: ${item.name}`);
-    }
-    const ext = path.extname(item.name).toLowerCase();
-    filesToUpload.push({
-      name: item.name,
-      data: buf,
-      sha256: actualSha,
-      contentType: ASSET_CONTENT_TYPES[ext] || 'application/octet-stream',
-      verifyDigest: ext !== '.txt',
-    });
-  }
-  if (filesToUpload.length === 0) {
-    throw new Error('缺少待上传的构建产物');
-  }
-
-  const title = `CurrentMusic ${PLATFORM_TITLES[platform]} v${version}`;
-  const release = (await github.rest.repos.createRelease({
-    ...repo,
-    tag_name: tag,
-    target_commitish: metadata.sha,
-    name: title,
-    body: notes,
-    draft: true,
-    prerelease: false,
-    make_latest: 'false',
-  })).data;
-
-  try {
-    for (const file of filesToUpload) {
-      const uploaded = (await github.rest.repos.uploadReleaseAsset({
-        url: release.upload_url,
-        name: file.name,
-        data: file.data,
-        headers: {
-          'content-type': file.contentType,
-          'content-length': file.data.length,
-        },
-      })).data;
-      if (uploaded.size !== file.data.length) {
-        throw new Error(`上传大小校验失败: ${file.name} (${uploaded.size} !== ${file.data.length})`);
-      }
-      if (file.verifyDigest && uploaded.digest && uploaded.digest !== `sha256:${file.sha256}`) {
-        throw new Error(`GitHub 摘要校验失败: ${file.name} (${uploaded.digest} !== sha256:${file.sha256})`);
-      }
-      core.info(`Uploaded ${file.name} (${file.data.length} bytes, sha256:${file.sha256})`);
-    }
-  } catch (error) {
-    // Clean up partial draft on upload failure so a retry with the same tag succeeds cleanly.
-    try {
-      await github.rest.repos.deleteRelease({ ...repo, release_id: release.id });
-    } catch {
-      // Ignore secondary cleanup error and surface original failure.
-    }
-    throw error;
-  }
-
-  await core.summary
-    .addHeading(`已创建 ${title} 草稿 Release`)
-    .addRaw([
-      `- 草稿地址：${release.html_url}`,
-      `- 标签：\`${tag}\`（指向提交 \`${metadata.sha}\`）`,
-      `- 上传文件：${filesToUpload.map((f) => `\`${f.name}\``).join('、')}`,
-      '',
-      '> [!IMPORTANT]',
-      '> 在 GitHub 页面核对并点击 **Publish release** 时，请务必确认**取消勾选 "Set as the latest release"**，避免覆盖 Android 正式版的 `Latest` 更新通道。',
-    ].join('\n'))
-    .write();
-
-  core.info(`Created draft release: ${release.html_url}`);
-  return release;
+function formatAssetTable(entries) {
+  const rows = entries.map((e) => `| ${e.platformLabel} | \`${e.name}\` | ${formatSizeMb(e.size)} | \`${e.sha256}\` |`);
+  return [
+    '| 平台 | 文件 | 大小 | SHA-256 |',
+    '| --- | --- | ---: | --- |',
+    ...rows,
+  ].join('\n');
 }
 
 module.exports = {
-  TAG_PATTERNS,
-  compareSemver,
-  parseTag,
+  ASSET_CONTENT_TYPES,
   readSourceVersion,
   verifyPlatformVersions,
-  resolveReleaseIdentity,
+  sha256Buffer,
   sha256File,
-  findPreviousDesktopRelease,
   collectAssets,
-  verifyTagTarget,
-  buildReleaseNotes,
-  createDraftRelease,
+  expectedDesktopFilenames,
+  validateDesktopBundle,
+  parseDesktopCommitMarkers,
+  formatDesktopCommitMarkers,
+  hasCompleteDesktopAssets,
+  formatSizeMb,
+  formatUnifiedSha256Sums,
+  formatAssetTable,
 };

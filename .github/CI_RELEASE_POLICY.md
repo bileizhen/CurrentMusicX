@@ -2,7 +2,13 @@
 
 ## 目标
 
-**GitHub Releases 中始终只保留最新一个完整发布的 CurrentMusic CI 版本**。正式版（如 `v1.3.0`、`v1.3.1`、`v1.3.2`）必须永久排除在自动清理范围之外。
+**GitHub Releases 中始终只保留最新一个完整发布的全平台 CurrentMusic CI 版本**（同一个 Release 内同时附带 Android APK、macOS Apple Silicon DMG、Windows x64 安装器与便携版 ZIP 以及统一 `SHA256SUMS.txt`）。正式版（如 `v1.3.0`、`v1.3.8`、`v1.3.9`）同样在同一个 Release 下打包三端安装包，并永久排除在自动清理范围之外。
+
+## 三端合一打包策略
+
+- `main`（Android）、`desktop/macos`（macOS Apple Silicon）与 `desktop/windows`（Windows x64）三个分支继续保持代码独立维护，但**不单独发布桌面端 Release**。
+- **CI 预发布版**（`vX.Y.Z-ci.N`）：当 `main`、`desktop/macos` 或 `desktop/windows` 有非文档/非 CI 改动（且 `main` 无阻塞型开放 PR）时，`Android CI` 并行编译 Android、macOS 与 Windows 三端产物，由 `Publish CI build` 签名 Android APK 并将三端安装包与统一 `SHA256SUMS.txt` 一并发布至同一个 `CurrentMusic CI #N` 预发布版。
+- **正式版草稿**（`vX.Y.Z`）：手动运行 `Prepare release draft` 时自动并行编译正式版 Android APK（含 `lintVitalRelease`）、macOS DMG 与 Windows 安装器/便携版，并在 `ci-signing` 环境签名 Android APK，统一上传至同一个 `CurrentMusic vX.Y.Z` 草稿 Release，人工核对后一键发布。
 
 ## CI 版发布时机
 
