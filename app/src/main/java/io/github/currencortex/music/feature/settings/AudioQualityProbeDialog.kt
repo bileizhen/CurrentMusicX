@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.lx.LxPlatform
+import io.github.currencortex.music.data.song.QualityProbePlatform
 import io.github.currencortex.music.data.song.QualityProbePlatformResult
 import io.github.currencortex.music.data.song.QualityProbeReason
 import io.github.currencortex.music.data.song.QualityProbeStatus
@@ -249,7 +250,7 @@ private fun PlatformProbeCard(
 
 @Composable
 private fun TierProbeRow(
-    platform: LxPlatform,
+    platform: QualityProbePlatform,
     result: QualityProbeTierResult,
 ) {
     val dark = COUITheme.colorScheme.labelPrimary.luminance() > 0.5f

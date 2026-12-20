@@ -456,7 +456,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 val settings = container.musicSettings.state.value
                 if (container.audioCache.clearing.value) return@withTimeoutOrNull
                 val quality = settings.qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
-                val audio = container.audioSources.resolve(container.audioRequest(song, quality))
+                val audio = container.audioSources.resolve(container.prepareAudioRequest(song, quality))
                 container.audioCache.preload(audio.key, audio.source)
             }
         } catch (e: CancellationException) { throw e }

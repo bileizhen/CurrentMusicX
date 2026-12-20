@@ -38,8 +38,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val colors = COUITheme.colorScheme
     var expanded by rememberSaveable { mutableStateOf(false) }
     var recommendationOffset by rememberSaveable { mutableIntStateOf(0) }
-    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Column {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val isExpanded = maxWidth >= 780.dp
+    val initialHistoryCount = if (isExpanded) 8 else 3
+    val unique = remember(recommendations) { recommendations.distinctBy { it.name } }
+    val historySection: @Composable (Modifier) -> Unit = { mod ->
+        Column(mod) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("搜索历史", Modifier.weight(1f))
                 if (history.isNotEmpty()) Box(Modifier.size(36.dp).clickable(role = Role.Button, onClick = onClearHistory)
@@ -51,7 +55,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 color = colors.labelPrimary.copy(alpha = .4f))
             else FlowRow(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                (if (expanded) history else history.take(3)).forEach { h ->
+                (if (expanded) history else history.take(initialHistoryCount)).forEach { h ->
                     Box(Modifier.widthIn(max = 180.dp).clip(RoundedCornerShape(18.dp))
                         .background(colors.cardBackground).combinedClickable(role = Role.Button,
                             onClick = { onSearch(h.keyword) }, onLongClick = { onDeleteHistory(h.keyword) }, onLongClickLabel = "删除这条搜索记录")
@@ -59,14 +63,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         Text(h.keyword, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (history.size > 3) Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(colors.cardBackground)
+                if (history.size > initialHistoryCount) Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(colors.cardBackground)
                     .clickable(role = Role.Button) { expanded = !expanded }.testTag("search_history_expand"), contentAlignment = Alignment.Center) {
                     SearchChevron(if (expanded) "收起搜索历史" else "展开搜索历史", Modifier.size(18.dp).graphicsLayer { rotationZ = if (expanded) -90f else 90f })
                 }
             }
         }
-        val unique = remember(recommendations) { recommendations.distinctBy { it.name } }
-        if (!roomSearch && unique.isNotEmpty()) Column {
+    }
+    val forYouSection: @Composable (Modifier) -> Unit = { mod ->
+        Column(mod) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 SectionTitle("猜你喜欢", Modifier.weight(1f))
                 Box(Modifier.size(36.dp).clickable(role = Role.Button) { recommendationOffset = (recommendationOffset + 6) % unique.size },
@@ -83,8 +88,20 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             } }
         }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+        if (isExpanded && !roomSearch && unique.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+                historySection(Modifier.weight(1f))
+                forYouSection(Modifier.weight(1f))
+            }
+        } else {
+            historySection(Modifier.fillMaxWidth())
+            if (!roomSearch && unique.isNotEmpty()) forYouSection(Modifier.fillMaxWidth())
+        }
         if (!roomSearch) BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val cardWidth = (maxWidth * .82f).coerceAtMost(340.dp)
+            val cardWidth = if (maxWidth >= 780.dp) ((maxWidth - 24.dp) / 3f).coerceIn(280.dp, 340.dp)
+                else (maxWidth * .82f).coerceAtMost(340.dp)
             val carousel = rememberLazyListState()
             LazyRow(Modifier.fillMaxWidth().testTag("search_rankings"), state = carousel,
                 flingBehavior = rememberSnapFlingBehavior(carousel), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -125,6 +142,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }
             }
         }
+    }
     }
 }
 

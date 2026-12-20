@@ -1,6 +1,9 @@
 package io.github.currencortex.music.feature.player
 
 import io.github.currencortex.music.feature.mv.mvRendition
+import io.github.currencortex.music.data.settings.PlayerCoverStyle
+import io.github.currencortex.music.data.song.DynamicCoverMedia
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
@@ -11,6 +14,8 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -273,10 +278,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var lyricsCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var previewCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var controlsCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var wideRightPaneCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val windowLayout = LocalMusicWindowLayout.current
+    val spaciousWideHint = (windowLayout.width > windowLayout.height || windowLayout.width >= 760.dp) && windowLayout.height >= 500.dp
     val sheetProgress = LocalPlayerSheetProgress.current
     val expanded by remember(sheetProgress) { derivedStateOf { sheetProgress() >= .995f } }
+    val puzzleCover = roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD"
+    val concept = !puzzleCover && appearance.playerCoverStyle == PlayerCoverStyle.CONCEPT
     val backgroundSpeed = rememberPlayerFluidSpeed(vm.container.dockAudioLevel, state.playing,
-        expanded && !sidePage.active && backgroundImage == null && appearance.playerDynamicBackground,
+        !concept && expanded && !sidePage.active && backgroundImage == null && appearance.playerDynamicBackground,
         queue.current, state.playbackSpeed)
     val sheetSettled by remember(sheetProgress) { derivedStateOf { sheetProgress() >= 1f } }
     val sheetDrag = LocalPlayerSheetDrag.current
@@ -318,20 +328,35 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     BoxWithConstraints(Modifier.fillMaxSize().testTag("player_screen")
         .onSizeChanged { queueHeight = it.height.toFloat().coerceAtLeast(1f) }
         .then(if (overlay == PlayerOverlay.NONE) Modifier.playerSheetDrag(fromMini = false,
-            upDrag = if (expanded) upDrag else null,
-            controlsDownDrag = if (expanded && pager.settledPage == PlayerContent.LYRICS.ordinal && !pager.isScrollInProgress)
+            upDrag = if (expanded && !spaciousWideHint) upDrag else null,
+            controlsDownDrag = if (expanded && !spaciousWideHint && pager.settledPage == PlayerContent.LYRICS.ordinal && !pager.isScrollInProgress)
                 controlsDownDrag else null, enabled = !queueGesture && !sidePage.active) {
-                listOfNotNull(lyricsCoordinates, previewCoordinates)
+                listOfNotNull(lyricsCoordinates, previewCoordinates, wideRightPaneCoordinates)
             } else Modifier)) {
-        val widePlayer = maxWidth > maxHeight
-        val puzzleCover = roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD"
-        val immersiveCover = appearance.playerCoverStyle == io.github.currencortex.music.data.settings.PlayerCoverStyle.IMMERSIVE &&
-            !puzzleCover
+        val widePlayer = maxWidth > maxHeight || maxWidth >= 760.dp
+        val spaciousWidePlayer = widePlayer && maxHeight >= 500.dp
+        DisposableEffect(spaciousWidePlayer) {
+            onDispose { wideRightPaneCoordinates = null }
+        }
+        var wideRightTab by rememberSaveable { mutableIntStateOf(0) }
+        val currentSong = queue.current
+        val allowMotion = appearance.playerDynamicCover && !puzzleCover
+        var appleFailed by remember(currentSong, concept, allowMotion) { mutableStateOf(false) }
+        val media by key(currentSong, concept, allowMotion, appleFailed) {
+            produceState<DynamicCoverMedia?>(null) {
+                val song = currentSong ?: return@produceState
+                if (!allowMotion) return@produceState
+                val covers = vm.container.dynamicCovers
+                value = if (appleFailed) covers.resolveCompactCover(song) else covers.resolve(song, concept)
+            }
+        }
+        val fullMotion = concept && media?.isAppleMotion == true
+        val immersiveCover = fullMotion || (!puzzleCover && appearance.playerCoverStyle == PlayerCoverStyle.IMMERSIVE)
         val coverMotion = rememberPlayerCoverMotion(queue.current, enabled = expanded && !immersiveCover &&
             !puzzleCover &&
             (widePlayer || pager.currentPage == 0) && !pager.isScrollInProgress &&
             queueMotion.progress == 0f && overlay == PlayerOverlay.NONE && !sidePage.active)
-        val squareCover = appearance.playerCoverStyle == io.github.currencortex.music.data.settings.PlayerCoverStyle.SQUARE
+        val squareCover = (concept && !fullMotion) || appearance.playerCoverStyle == PlayerCoverStyle.SQUARE
         val artworkTransition = LocalPlayerArtworkTransition.current
         SideEffect {
             pagerArtwork.square = squareCover
@@ -340,15 +365,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             pagerArtwork.updateBounds()
         }
         val pageActive = LocalMusicPageActive.current
-        val currentSong = queue.current
-        val dynamicCoverState by produceState<Pair<io.github.currencortex.music.data.song.Song?, io.github.currencortex.music.data.song.DynamicCoverMedia?>>(
-            null to null, currentSong, appearance.playerDynamicCover, puzzleCover) {
-            val song = currentSong
-            value = song to if (appearance.playerDynamicCover && song != null && !puzzleCover) {
-                vm.container.dynamicCovers.resolve(song)
-            } else null
+        val dynamicCoverUrl = media?.urlFor(immersiveCover)
+        val onMotionFailure: (String) -> Unit = { failedUrl ->
+            if (failedUrl == dynamicCoverUrl) {
+                vm.container.dynamicCovers.invalidate(currentSong)
+                if (fullMotion) appleFailed = true
+            }
         }
-        val dynamicCoverUrl = dynamicCoverState.takeIf { it.first == currentSong }?.second?.urlFor(immersiveCover)
+        val conceptVideoAlpha = remember(dynamicCoverUrl) { mutableFloatStateOf(0f) }
         val dynamicCoverMotionAtRest by remember(widePlayer, pager, queueMotion, sidePage, sheetProgress, sheetDrag, artworkTransition) {
             derivedStateOf {
                 sheetProgress() >= .995f && artworkTransition?.moving != true &&
@@ -467,37 +491,72 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 overlay = PlayerOverlay.COMMENTS
             }, openQueue,
                 { overlay = PlayerOverlay.SLEEP }, onLike, onEffects = onEqualizer,
-                onOptions = if (widePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }),
+                onOptions = if (widePlayer && !spaciousWidePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }),
                 onBiliLogin = { onAiNavigate("bili/account") })
         }
         val header: @Composable () -> Unit = {
-            val headerAlpha = headerVisibility().coerceIn(0f, 1f)
+            val headerAlpha = if (widePlayer) 1f else headerVisibility().coerceIn(0f, 1f)
             val headerEnabled = headerAlpha > .5f
-            Row(Modifier.fillMaxWidth().height(if (widePlayer) 48.dp else 52.dp)
+            Box(Modifier.fillMaxWidth().height(if (widePlayer) 50.dp else 52.dp)
                 .then(if (headerEnabled) Modifier else Modifier.clearAndSetSemantics {})
-                .graphicsLayer { alpha = headerAlpha },
-                verticalAlignment = Alignment.CenterVertically) {
-                PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack, Modifier.testTag("navigate_back"),
-                    enabled = headerEnabled)
-                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    if (roaming.active) Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
-                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
-                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
-                        "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
-                        Modifier.testTag("open_roaming_modes")
-                            .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
-                            .padding(horizontal = 8.dp, vertical = 14.dp), color = Color.White.copy(alpha = .65f),
-                        fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                .graphicsLayer { alpha = headerAlpha }) {
+                Row(
+                    Modifier.align(Alignment.CenterStart),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack, Modifier.testTag("navigate_back"),
+                        enabled = headerEnabled)
+                    if (spaciousWidePlayer && roaming.active) {
+                        Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
+                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
+                            "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
+                            Modifier.testTag("open_roaming_modes")
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = .08f))
+                                .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            color = Color.White.copy(alpha = .72f),
+                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                if (mvSongKey != null && !widePlayer) {
-                    PlayerIconButton(PlayerIcon.VIDEO,
-                        if (mvBackground) "关闭 MV 背景" else "把 MV 当背景播放",
-                        { mvBackground = !mvBackground },
-                        Modifier.testTag("player_mv_background"),
-                        selected = mvBackground, enabled = headerEnabled && !mvLoading)
+                Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
+                    if (spaciousWidePlayer) {
+                        WidePlayerRightTabBar(
+                            selected = wideRightTab,
+                            queueCount = queue.songs.size,
+                            onSelect = { wideRightTab = it },
+                        )
+                    } else if (roaming.active) {
+                        Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
+                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
+                            "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
+                            Modifier.testTag("open_roaming_modes")
+                                .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
+                                .padding(horizontal = 8.dp, vertical = 14.dp), color = Color.White.copy(alpha = .65f),
+                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
-                PlayerIconButton(PlayerIcon.SHARE, "分享歌曲", { overlay = PlayerOverlay.SHARE }, Modifier.testTag("player_share"),
-                    enabled = headerEnabled && queue.current != null)
+                Row(
+                    Modifier.align(Alignment.CenterEnd),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (mvSongKey != null && !widePlayer) {
+                        PlayerIconButton(PlayerIcon.VIDEO,
+                            if (mvBackground) "关闭 MV 背景" else "把 MV 当背景播放",
+                            { mvBackground = !mvBackground },
+                            Modifier.testTag("player_mv_background"),
+                            selected = mvBackground, enabled = headerEnabled && !mvLoading)
+                    }
+                    PlayerIconButton(PlayerIcon.SHARE, "分享歌曲", { overlay = PlayerOverlay.SHARE }, Modifier.testTag("player_share"),
+                        enabled = headerEnabled && queue.current != null)
+                    if (widePlayer && !spaciousWidePlayer) {
+                        PlayerIconButton(PlayerIcon.MORE, "播放与歌词设置", { overlay = PlayerOverlay.OPTIONS },
+                            Modifier.testTag("lyrics_options"), enabled = headerEnabled)
+                    }
+                }
             }
         }
         PlayerSidePageLayout(sidePage,
@@ -536,7 +595,12 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     )
                 }
             }) {
-        PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
+        if (concept && backgroundImage == null && appearance.playerDynamicBackground) {
+            ConceptBackdrop(currentSong?.cover.orEmpty(), vm.container.dockAudioLevel,
+                state.playing && !(fullMotion && dynamicCoverActive) && pageActive && expanded && !sidePage.active && !queueGesture &&
+                    overlay == PlayerOverlay.NONE && !mvBackground,
+                Modifier.matchParentSize())
+        } else PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.matchParentSize(), backgroundImage, appearance.playerBackgroundBlur,
             active = expanded && !sidePage.active, dynamicBackground = appearance.playerDynamicBackground,
             motionSpeed = { backgroundSpeed.value })
         val mvFrame = mvSource
@@ -556,12 +620,18 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         CompositionLocalProvider(LocalIndication provides indication) {
         CompositionLocalProvider(LocalPlayerPagerArtwork provides pagerArtwork, LocalPlayerCoverMotion provides coverMotion) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { pagerArtwork.root = it; pagerArtwork.updateBounds() }) {
-        if (immersiveCover && !widePlayer) PlayerPagerArtwork(pagerArtwork, queue.current, drawText = false)
+        if (immersiveCover && !widePlayer) PlayerPagerArtwork(pagerArtwork, queue.current, drawText = false,
+            concept = concept, videoAlpha = { conceptVideoAlpha.floatValue })
         if (immersiveCover && !widePlayer && dynamicCoverUrl != null) {
             val rootWidthPx = with(density) { this@BoxWithConstraints.maxWidth.toPx() }
             val rootHeightPx = with(density) { this@BoxWithConstraints.maxHeight.toPx() }
-            val imageHeightPx = minOf(rootHeightPx, rootWidthPx * 1.55f)
             val boundary = pagerArtwork.coverFadeEndFraction(with(density) { 12.dp.toPx() }) ?: .52f
+            val imageHeightPx = if (concept) conceptHeight(rootWidthPx, rootHeightPx, boundary,
+                dynamicCoverUrl == media?.tallUrl) else minOf(rootHeightPx, rootWidthPx * 1.55f)
+            if (concept && backgroundImage == null && !mvBackground) {
+                MotionBase(media?.previewColor, rootHeightPx * boundary,
+                    { conceptVideoAlpha.floatValue * playerSheetContentAlpha(sheetProgress()) }, Modifier.matchParentSize())
+            }
             ImmersiveDynamicCoverLayer(
                 videoUrl = dynamicCoverUrl,
                 active = dynamicCoverActive,
@@ -570,7 +640,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 alpha = { playerSheetContentAlpha(sheetProgress()) },
                 fadeEndPx = minOf(imageHeightPx, rootHeightPx * boundary),
                 wideViewport = false,
-                onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                conceptAlpha = conceptVideoAlpha.takeIf { concept },
+                bright = media?.previewColor?.let { Color(it).luminance() > .55f } == true,
+                playing = !concept || state.playing,
+                onPlaybackError = onMotionFailure,
                 modifier = Modifier.fillMaxWidth().height(with(density) { imageHeightPx.toDp() }),
             )
         }
@@ -579,11 +652,17 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         if (widePlayer && immersiveCover) {
             PlayerImmersiveCover(queue.current?.cover.orEmpty(),
                 Modifier.fillMaxSize().testTag("player_wide_immersive_cover"), bounds = { null }, radius = { 0f },
-                immersion = { 1f }, alpha = { playerSheetContentAlpha(sheetProgress()) }, wideViewport = true)
+                immersion = { 1f }, concept = concept,
+                alpha = { playerSheetContentAlpha(sheetProgress()) * (if (concept) 1f - conceptVideoAlpha.floatValue else 1f) },
+                wideViewport = true)
             if (dynamicCoverUrl != null) {
                 val rootWidthPx = with(density) { this@BoxWithConstraints.maxWidth.toPx() }
                 val rootHeightPx = with(density) { this@BoxWithConstraints.maxHeight.toPx() }
-                val imageWidthPx = minOf(rootWidthPx * .7f, rootHeightPx * 1.4f)
+                val imageWidthPx = if (concept) rootWidthPx else minOf(rootWidthPx * .7f, rootHeightPx * 1.4f)
+                if (concept && backgroundImage == null) {
+                    MotionBase(media?.previewColor, 0f,
+                        { conceptVideoAlpha.floatValue * playerSheetContentAlpha(sheetProgress()) }, Modifier.matchParentSize())
+                }
                 ImmersiveDynamicCoverLayer(
                     videoUrl = dynamicCoverUrl,
                     active = dynamicCoverActive,
@@ -592,7 +671,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     alpha = { playerSheetContentAlpha(sheetProgress()) },
                     fadeEndPx = minOf(imageWidthPx, rootWidthPx * .5f),
                     wideViewport = true,
-                    onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                    conceptAlpha = conceptVideoAlpha.takeIf { concept },
+                    bright = media?.previewColor?.let { Color(it).luminance() > .55f } == true,
+                    playing = !concept || state.playing,
+                    onPlaybackError = onMotionFailure,
                     modifier = Modifier.width(with(density) { imageWidthPx.toDp() }).fillMaxHeight(),
                 )
             }
@@ -606,14 +688,72 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
             .padding(horizontal = 24.dp).testTag("player_safe_content")
             .graphicsLayer { alpha = playerSheetContentAlpha(sheetProgress()) * (1 - queueMotion.progress / .35f).coerceIn(0f, 1f) }) {
-            if (!widePlayer) header()
+            header()
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                if (widePlayer) {
-                    val stageHeight = (maxHeight - 24.dp).coerceAtLeast(0.dp)
-                    val stageWidth = minOf(maxWidth, stageHeight * 2.7f, 1000.dp)
-                    Box(Modifier.fillMaxSize().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                if (spaciousWidePlayer) {
+                    val stageHeight = (maxHeight - 16.dp).coerceAtLeast(0.dp)
+                    val stageWidth = minOf(maxWidth, 1380.dp)
+                    Box(Modifier.fillMaxSize().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                         Row(Modifier.size(stageWidth, stageHeight).testTag("player_wide_stage"),
-                            horizontalArrangement = Arrangement.spacedBy(40.dp), verticalAlignment = Alignment.CenterVertically) {
+                            horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
+                            WideSimultaneousControlPane(
+                                vm = vm,
+                                modifier = Modifier.weight(0.45f).fillMaxHeight(),
+                                immersive = immersiveCover,
+                                squareCover = squareCover,
+                                dynamicCoverUrl = dynamicCoverUrl,
+                                dynamicCoverActive = dynamicCoverActive,
+                                dynamicCoverAtRest = dynamicCoverAtRest,
+                                onToggle = onToggle,
+                                functions = functions,
+                                artistLink = artistLink,
+                                albumLink = albumLink,
+                                displayedQuality = displayedQuality,
+                                canSelectQuality = state.mode == PlayerMode.LOCAL && state.song?.privateLibrary != true,
+                                onOpenQuality = { overlay = PlayerOverlay.QUALITY },
+                                onOpenQueue = { wideRightTab = 1 },
+                                sourceSummary = playbackSource,
+                            )
+                            Box(Modifier.weight(0.55f).fillMaxHeight()
+                                .onGloballyPositioned { wideRightPaneCoordinates = it }
+                                .testTag("player_wide_right_pane")) {
+                                when (wideRightTab) {
+                                    1 -> WidePlayerInlineQueue(
+                                        vm = vm,
+                                        onOpenMode = { overlay = PlayerOverlay.MODE },
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                    2 -> PlayerDetailsPage(
+                                        vm = vm,
+                                        song = queue.current,
+                                        displayedQuality = displayedQuality,
+                                        navigation = songNavigation,
+                                        aiEnabled = io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(queue.current) != null,
+                                        onAi = {
+                                            vm.openAi()
+                                            vm.ai.draft("请解读这首歌的创作背景和歌词含义。")
+                                            overlay = PlayerOverlay.AI
+                                        },
+                                        onOpenQuality = { overlay = PlayerOverlay.QUALITY },
+                                        onOpenLyricsManagement = queue.current?.takeUnless { it.video }?.let {
+                                            { overlay = PlayerOverlay.LYRICS_MANAGEMENT }
+                                        },
+                                        embedded = true,
+                                    )
+                                    else -> LyricsPanel(vm, Modifier.fillMaxSize()
+                                        .onGloballyPositioned { lyricsCoordinates = it },
+                                        active = sheetSettled, minimal = false,
+                                        prepare = appleLyrics && lyricsPrepared, onShareLyrics = shareLyrics)
+                                }
+                            }
+                        }
+                    }
+                } else if (widePlayer) {
+                    val stageHeight = (maxHeight - 16.dp).coerceAtLeast(0.dp)
+                    val stageWidth = minOf(maxWidth, stageHeight * 2.7f, 1000.dp)
+                    Box(Modifier.fillMaxSize().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                        Row(Modifier.size(stageWidth, stageHeight).testTag("player_wide_stage"),
+                            horizontalArrangement = Arrangement.spacedBy(32.dp), verticalAlignment = Alignment.CenterVertically) {
                             WideCoverContent(
                                 vm = vm,
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
@@ -642,8 +782,6 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             }
                         }
                     }
-                    PlayerIconButton(PlayerIcon.MORE, "播放与歌词设置", { overlay = PlayerOverlay.OPTIONS },
-                        Modifier.align(Alignment.TopEnd).testTag("lyrics_options"))
                 } else Column(Modifier.fillMaxSize().pointerInput(coverAutoHide || lyricsAutoHide || controlsHidden) {
                     if (coverAutoHide || lyricsAutoHide || controlsHidden) {
                         try {
@@ -768,7 +906,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         visible = dynamicCoverActive && tossSettled,
                         instantHide = !dynamicCoverAtRest,
                         httpClient = vm.container.dynamicCovers.mediaHttpClient,
-                        onPlaybackError = { vm.container.dynamicCovers.invalidate(currentSong) },
+                        onPlaybackError = onMotionFailure,
                         modifier = Modifier
                             .offset { IntOffset(settledBounds.left.roundToInt(), settledBounds.top.roundToInt()) }
                             .size(
@@ -851,6 +989,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     ({ vm.container.playerController.refreshSource() }) else null, container = vm.container,
                 onEffects = if (onEqualizer != null) ({ dismiss(); onEqualizer() }) else null,
                 onAccount = when (queue.current?.musicSource) {
+                    io.github.currencortex.music.data.song.MusicSource.NETEASE -> ({ dismiss(); onAiNavigate("user/binding") })
                     io.github.currencortex.music.data.song.MusicSource.QISHUI -> ({ dismiss(); onAiNavigate("qishui/account") })
                     io.github.currencortex.music.data.song.MusicSource.BILIBILI -> ({ dismiss(); onAiNavigate("bili/account") })
                     else -> null
@@ -1067,6 +1206,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     alpha: () -> Float,
     fadeEndPx: Float,
     wideViewport: Boolean,
+    conceptAlpha: MutableFloatState?,
+    bright: Boolean,
+    playing: Boolean,
     onPlaybackError: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1074,6 +1216,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         videoUrl = videoUrl,
         active = active,
         instantHide = instantHide,
+        playing = playing,
+        frameAlpha = conceptAlpha,
         httpClient = httpClient,
         onPlaybackError = onPlaybackError,
         modifier = modifier
@@ -1083,6 +1227,26 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             }
             .drawWithContent {
                 drawContent()
+                if (conceptAlpha != null && !wideViewport) {
+                    val maskHeight = portraitVideoMaskHeight(size.height, fadeEndPx)
+                    if (maskHeight <= 0f) {
+                        drawRect(Color.Transparent, blendMode = BlendMode.Clear)
+                        return@drawWithContent
+                    }
+                    drawRect(Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = if (bright) .4f else .32f), Color.Transparent),
+                        endY = 90.dp.toPx(),
+                    ))
+                    drawRect(Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        (56.dp.toPx() / maskHeight).coerceAtMost(.44f) to Color.White,
+                        .45f to Color.White,
+                        .70f to Color.White.copy(alpha = .30f),
+                        PortraitVideoClearStop to Color.Transparent,
+                        endY = maskHeight,
+                    ), blendMode = BlendMode.DstIn)
+                    return@drawWithContent
+                }
                 drawRect(
                     brush = Brush.verticalGradient(
                         listOf(Color.Black.copy(alpha = .18f), Color.Transparent),
@@ -1092,7 +1256,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     size = size,
                 )
                 if (fadeEndPx > 0f) {
-                    val brush = if (wideViewport) {
+                    val brush = if (conceptAlpha != null) {
+                        val extent = if (wideViewport) size.width else size.height
+                        conceptMask(wideViewport, 0f, extent, fadeEndPx / extent.coerceAtLeast(1f), 1f)
+                    } else if (wideViewport) {
                         Brush.horizontalGradient(
                             *ImmersiveCoverFadeStops,
                             startX = fadeEndPx * .4f,
@@ -1126,6 +1293,234 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             }
             PlayerTransport(vm, onToggle, compact = compact, sourceSummary = sourceSummary)
             functions()
+        }
+    }
+}
+
+/**
+ * Simultaneous left-pane cover + track info + transport + song actions for tablets and iPhone Duo
+ * landscape, so users never have to swipe lyrics away just to pause, seek, or like a song.
+ */
+@Composable private fun WideSimultaneousControlPane(
+    vm: PlayerViewModel,
+    modifier: Modifier,
+    immersive: Boolean,
+    squareCover: Boolean,
+    dynamicCoverUrl: String?,
+    dynamicCoverActive: Boolean,
+    dynamicCoverAtRest: Boolean,
+    onToggle: () -> Unit,
+    functions: @Composable () -> Unit,
+    artistLink: Modifier,
+    albumLink: Modifier,
+    displayedQuality: String,
+    canSelectQuality: Boolean,
+    onOpenQuality: () -> Unit,
+    onOpenQueue: () -> Unit,
+    sourceSummary: String?,
+) {
+    val queue by vm.queue.collectAsStateWithLifecycle()
+    val roaming by vm.container.activePersonalRoaming.state.collectAsStateWithLifecycle()
+    BoxWithConstraints(modifier.fillMaxWidth().testTag("player_wide_cover_content")) {
+        val compact = maxHeight < 580.dp
+        val controlsReserve = if (compact) 258.dp else 296.dp
+        val coverSize = minOf(maxWidth * .82f, (maxHeight - controlsReserve).coerceAtLeast(132.dp), 312.dp)
+        // Avoid verticalScroll here: scroll containers clip vertically and slice the circular artwork's
+        // upward ambient drop shadow. Keeping controlsReserve + top breathing room fits cleanly unclipped.
+        Column(
+            Modifier.fillMaxSize().padding(top = if (compact) 8.dp else 14.dp, bottom = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp, Alignment.CenterVertically),
+        ) {
+            val puzzle = roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD"
+            if (puzzle) Box(Modifier.size(coverSize)) {
+                PlayerArtwork(queue.current?.cover.orEmpty(), Modifier.fillMaxSize().testTag("player_cover")
+                    .graphicsLayer { alpha = 0f })
+                io.github.currencortex.music.feature.roaming.RoamingCoverPuzzle(queue.current?.cover.orEmpty(), queue.current?.id, showCaption = false)
+            } else if (!immersive) Box(Modifier.size(coverSize)) {
+                PlayerArtwork(queue.current?.cover.orEmpty(), Modifier.matchParentSize().testTag("player_cover"))
+                if (dynamicCoverUrl != null) {
+                    DynamicCoverVideo(
+                        videoUrl = dynamicCoverUrl,
+                        active = dynamicCoverActive,
+                        visible = dynamicCoverActive,
+                        instantHide = !dynamicCoverAtRest,
+                        httpClient = vm.container.dynamicCovers.mediaHttpClient,
+                        onPlaybackError = { vm.container.dynamicCovers.invalidate(queue.current) },
+                        modifier = Modifier
+                            .matchParentSize()
+                            .clip(if (squareCover) RoundedCornerShape(5) else CircleShape),
+                    )
+                }
+            }
+            Column(Modifier.fillMaxWidth().widthIn(max = 420.dp).padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PlayerMarqueeText(queue.current?.name ?: "还没有选择歌曲", albumLink,
+                    color = Color.White, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.Bold)
+                Text(queue.current?.artists.orEmpty(), Modifier.then(artistLink),
+                    color = Color.White.copy(alpha = .58f), fontSize = if (compact) 13.sp else 15.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Column(Modifier.fillMaxWidth().widthIn(max = 420.dp).testTag("player_wide_controls"),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                PlayerTransport(
+                    vm = vm,
+                    onToggle = onToggle,
+                    compact = compact,
+                    quality = {
+                        Text(displayedQuality,
+                            Modifier.testTag("open_quality_sheet")
+                                .clickable(enabled = canSelectQuality, role = Role.Button, onClick = onOpenQuality)
+                                .padding(horizontal = 8.dp),
+                            color = Color.White.copy(alpha = .65f),
+                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    },
+                    leadingAction = { PlayerPlaybackModeButton(vm) },
+                    trailingAction = { PlayerQueueButton(vm, onOpenQueue) },
+                    sourceSummary = sourceSummary,
+                )
+                functions()
+            }
+        }
+    }
+}
+
+@Composable private fun WidePlayerRightTabBar(
+    selected: Int,
+    queueCount: Int,
+    onSelect: (Int) -> Unit,
+) {
+    val tabs = listOf("歌词", if (queueCount > 0) "队列 · $queueCount" else "队列", "详情")
+    val pillShape = remember { RoundedCornerShape(20.dp) }
+    Row(
+        Modifier.clip(pillShape)
+            .background(Color.White.copy(alpha = .08f))
+            .border(1.dp, Color.White.copy(alpha = .09f), pillShape)
+            .padding(3.dp)
+            .testTag("player_wide_right_tabs"),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        tabs.forEachIndexed { index, title ->
+            val active = selected == index
+            val chipBg by animateColorAsState(
+                if (active) Color.White.copy(alpha = .20f) else Color.Transparent,
+                tween(180),
+                label = "wide player tab bg",
+            )
+            val textColor by animateColorAsState(
+                Color.White.copy(alpha = if (active) .96f else .58f),
+                tween(180),
+                label = "wide player tab text",
+            )
+            Box(
+                Modifier.clip(RoundedCornerShape(17.dp))
+                    .background(chipBg)
+                    .clickable(role = Role.Tab) { onSelect(index) }
+                    .testTag("player_wide_tab_$index")
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    title,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = textColor,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable private fun WidePlayerInlineQueue(
+    vm: PlayerViewModel,
+    onOpenMode: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val queue by vm.queue.collectAsStateWithLifecycle()
+    val player by vm.state.collectAsStateWithLifecycle()
+    val together by vm.together.state.collectAsStateWithLifecycle()
+    val sharedQueue by vm.together.queue.collectAsStateWithLifecycle()
+    val shared = together.active
+    val displayed = if (shared) sharedQueue else queue
+    val editable = if (shared) !together.busy else player.mode == PlayerMode.LOCAL
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState((displayed.index - 2).coerceAtLeast(0))
+    LaunchedEffect(displayed.current?.id) {
+        if (displayed.index >= 0) listState.animateScrollToItem((displayed.index - 2).coerceAtLeast(0))
+    }
+    Column(modifier.clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = .06f))
+        .padding(horizontal = 14.dp, vertical = 12.dp).testTag("player_wide_inline_queue")) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "${if (shared) "一起听歌单" else "播放队列"} · ${if (displayed.index >= 0) displayed.index + 1 else 0} / ${displayed.songs.size}",
+                Modifier.weight(1f),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = .68f),
+            )
+            Box(
+                Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .10f))
+                    .clickable(enabled = editable, role = Role.Button, onClick = onOpenMode)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            ) {
+                Text(displayed.mode.label, fontSize = 12.sp, color = Color.White.copy(alpha = if (editable) .82f else .35f))
+            }
+        }
+        if (displayed.songs.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("播放队列为空", color = Color.White.copy(alpha = .5f), fontSize = 15.sp)
+            }
+        } else {
+            androidx.compose.foundation.lazy.LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                itemsIndexed(displayed.songs, key = { index, song -> "${song.id}-$index" }) { index, song ->
+                    val current = index == displayed.index
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                            .background(if (current) Color.White.copy(alpha = .14f) else Color.Transparent)
+                            .clickable(enabled = editable) {
+                                if (index != displayed.index) {
+                                    if (shared) vm.together.selectSong(song.id) else vm.player.select(index)
+                                }
+                            }.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        MusicCover(song.cover, Modifier.size(40.dp), 120, cornerRadius = 8.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                song.name,
+                                color = Color.White.copy(alpha = if (current) 1f else .88f),
+                                fontSize = 14.sp,
+                                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                listOf(song.artists, song.album).filter { it.isNotBlank() }.joinToString(" · "),
+                                color = Color.White.copy(alpha = .48f),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (editable) {
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).clickable(role = Role.Button) {
+                                    if (shared) vm.together.removeSong(song.id) else vm.player.remove(index)
+                                },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text("−", color = Color.White.copy(alpha = .5f), fontSize = 19.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

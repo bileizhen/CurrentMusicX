@@ -29,6 +29,7 @@ class NeteaseTransport(val sessions: NeteaseSessionStore, private val endpoints:
         .connectTimeout(8, TimeUnit.SECONDS).readTimeout(18, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(false).retryOnConnectionFailure(false).build()) {
     private val http = client.newBuilder().followRedirects(false).retryOnConnectionFailure(false).build()
+    internal fun logMessage(message: String) = log(message)
     private class BufferedResponse(val code: Int, val headers: Headers, val bytes: ByteArray)
     internal suspend fun request(path: String, data: JsonObject = buildJsonObject {},
         encoding: NeteaseEncoding = NeteaseEncoding.DESKTOP, session: NeteaseSession? = null,

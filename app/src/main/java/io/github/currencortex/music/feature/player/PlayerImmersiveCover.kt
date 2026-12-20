@@ -27,7 +27,7 @@ internal val ImmersiveCoverFadeStops = CubicBezierEasing(.42f, 0f, .58f, 1f).let
 /** Crops at draw time, so the tall cover can morph into a square without stretching its pixels. */
 @Composable internal fun PlayerImmersiveCover(url: String, modifier: Modifier,
     bounds: () -> Rect?, radius: () -> Float, immersion: () -> Float,
-    alpha: () -> Float = { 1f }, wideViewport: Boolean = false,
+    alpha: () -> Float = { 1f }, wideViewport: Boolean = false, concept: Boolean = false,
     contentBoundary: () -> Float? = { null }) {
     val context = LocalContext.current
     val painter = rememberAsyncImagePainter(remember(context, url) {
@@ -58,10 +58,13 @@ internal val ImmersiveCoverFadeStops = CubicBezierEasing(.42f, 0f, .58f, 1f).let
             }
             try {
                 drawRect(base, rect.topLeft, rect.size)
-                val imageHeight = rect.height * (1 - amount) + min(rect.height, rect.width * 1.55f) * amount
+                val expandedHeight = if (concept && !wideViewport)
+                    conceptHeight(rect.width, rect.height, contentBoundary() ?: .52f, false)
+                else min(rect.height, rect.width * 1.55f)
+                val imageHeight = rect.height * (1 - amount) + expandedHeight * amount
                 // Keep landscape artwork on the left instead of cropping a square cover
                 // against the entire screen width. Its right edge is already transparent.
-                val imageWidth = if (wideViewport)
+                val imageWidth = if (wideViewport && !concept)
                     rect.width * (1 - amount) + min(rect.width * .7f, rect.height * 1.4f) * amount
                     else rect.width
                 val intrinsic = painter.intrinsicSize
@@ -87,7 +90,10 @@ internal val ImmersiveCoverFadeStops = CubicBezierEasing(.42f, 0f, .58f, 1f).let
                         else contentBoundary()?.takeIf { it.isFinite() }?.let { boundary ->
                             min(imageHeight, rect.height * (1 - amount + boundary.coerceIn(0f, 1f) * amount))
                         } ?: imageHeight
-                    val brush = if (wideViewport) Brush.horizontalGradient(*ImmersiveCoverFadeStops,
+                    val brush = if (concept) {
+                        val extent = if (wideViewport) imageWidth else imageHeight
+                        conceptMask(wideViewport, if (wideViewport) rect.left else rect.top, extent, fadeEnd / extent, amount)
+                    } else if (wideViewport) Brush.horizontalGradient(*ImmersiveCoverFadeStops,
                         startX = rect.left + fadeEnd * (1 - .6f * amount), endX = rect.left + fadeEnd)
                     else Brush.verticalGradient(*ImmersiveCoverFadeStops,
                         startY = rect.top + fadeEnd * (1 - .52f * amount), endY = rect.top + fadeEnd)

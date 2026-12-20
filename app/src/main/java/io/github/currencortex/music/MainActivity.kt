@@ -107,6 +107,7 @@ class MainActivity : ComponentActivity() {
     private val webLinkRequest = androidx.compose.runtime.mutableStateOf<WebLinkRequest?>(null)
     private fun handleWebLink(request: android.content.Intent) {
         if (request.action != android.content.Intent.ACTION_VIEW) return
+        if ((request.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         request.dataString?.let { webLinkRequest.value = WebLinkRequest(UUID.randomUUID().toString(), it) }
     }
     override fun onSaveInstanceState(outState: Bundle) {

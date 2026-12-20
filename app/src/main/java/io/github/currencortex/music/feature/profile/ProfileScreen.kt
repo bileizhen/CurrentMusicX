@@ -123,57 +123,100 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             .collect { if (!it) avatarFlight?.profileLanding = null }
     }
     ProfilePageLayout(navigate, onSettings) { topInset ->
-    SpringLazyColumn(Modifier.fillMaxSize().testTag("profile_screen"), state = listState,
-        contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 32.dp + bottomInset),
-        verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        rootMotionItems {
-        account.profile?.let { native -> item("identity") { Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-            val avatarSize = 72.dp
-            val ringSize = avatarSize + 7.dp
-            val overlap = 70.dp
-            ProfileHeroHeader(
-                overlap = overlap,
-                banner = {
-                    ProfileBannerHero(
-                        model = bannerModel,
-                        onClick = if (bannerModel != null) ({ bannerPreview = true }) else null,
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val isDualPane = maxWidth >= 820.dp
+        val leftWidth = (maxWidth * 0.36f).coerceIn(320.dp, 400.dp)
+        val identityCard: @Composable () -> Unit = {
+            if (account.profile != null) {
+                val native = account.profile!!
+                Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    val avatarSize = 72.dp
+                    val ringSize = avatarSize + 7.dp
+                    val overlap = 70.dp
+                    ProfileHeroHeader(
+                        overlap = overlap,
+                        banner = {
+                            ProfileBannerHero(
+                                model = bannerModel,
+                                onClick = if (bannerModel != null) ({ bannerPreview = true }) else null,
+                            )
+                        },
+                        overlay = {
+                            ProfileCenteredAvatar(
+                                user = ProfileUser(id = native.uid, nickname = native.nickname, avatar = native.avatar),
+                                container = container,
+                                avatarSize = avatarSize,
+                                ringSize = ringSize,
+                                listState = listState,
+                                avatarFlight = avatarFlight,
+                                onClick = { avatarPreview = true },
+                            )
+                        },
                     )
-                },
-                overlay = {
-                    ProfileCenteredAvatar(
-                        user = ProfileUser(id = native.uid, nickname = native.nickname, avatar = native.avatar),
-                        container = container,
-                        avatarSize = avatarSize,
-                        ringSize = ringSize,
-                        listState = listState,
-                        avatarFlight = avatarFlight,
-                        onClick = { avatarPreview = true },
-                    )
-                },
-            )
-            Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(native.nickname, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
-                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (account.stale) "网易云登录已过期" else "网易云音乐", fontSize = 13.sp,
-                    textAlign = TextAlign.Center, color = COUITheme.colorScheme.labelSecondaryVariant)
-            }
-        } } }
-        if (account.profile == null) item("identity") { Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-            CardListGroup {
-                item {
-                    ProfileDestination("登录 CurrentMusic", "登录后同步资料与音乐收藏", COUIIcons.Contacts,
-                        "open_currentmusic_login", iconColor = COUITheme.colorScheme.blue) { navigate("user/login") }
+                    Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(native.nickname, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
+                            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(if (account.stale) "网易云登录已过期" else "网易云音乐", fontSize = 13.sp,
+                            textAlign = TextAlign.Center, color = COUITheme.colorScheme.labelSecondaryVariant)
+                    }
+                }
+            } else {
+                Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        item {
+                            ProfileDestination("登录 CurrentMusic", "登录后同步资料与音乐收藏", COUIIcons.Contacts,
+                                "open_currentmusic_login", iconColor = COUITheme.colorScheme.blue) { navigate("user/login") }
+                        }
+                    }
                 }
             }
-        } }
-        item("library") { ProfileLibrarySection(navigate) }
-        item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
-            navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
-            service = musicAccounts(container).first { it.platform == MusicPlatform.NETEASE }) }
-        if (account.profile != null) item("account") { ProfileAccountSection(navigate, native = true) }
-    }
+        }
+        if (isDualPane) {
+            Row(
+                Modifier.fillMaxSize().padding(start = 20.dp, end = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                SpringLazyColumn(Modifier.width(leftWidth).fillMaxHeight(),
+                    contentPadding = PaddingValues(top = topInset + 8.dp, bottom = 24.dp + bottomInset),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    item("identity") { identityCard() }
+                    item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
+                        navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
+                        service = musicAccounts(container).first { it.platform == MusicPlatform.NETEASE }) }
+                }
+                SpringLazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("profile_screen"), state = listState,
+                    contentPadding = PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottomInset),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                    rootMotionItems {
+                        item("library") { ProfileLibrarySection(navigate) }
+                        if (account.profile != null) item("account") { ProfileAccountSection(navigate, native = true) }
+                    }
+                }
+            }
+        } else {
+            SpringLazyColumn(Modifier.fillMaxSize().testTag("profile_screen"), state = listState,
+                contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 32.dp + bottomInset),
+                verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                rootMotionItems {
+                account.profile?.let { item("identity") { identityCard() } }
+                if (account.profile == null) item("identity") { Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    CardListGroup {
+                        item {
+                            ProfileDestination("登录 CurrentMusic", "登录后同步资料与音乐收藏", COUIIcons.Contacts,
+                                "open_currentmusic_login", iconColor = COUITheme.colorScheme.blue) { navigate("user/login") }
+                        }
+                    }
+                } }
+                item("library") { ProfileLibrarySection(navigate) }
+                item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
+                    navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
+                    service = musicAccounts(container).first { it.platform == MusicPlatform.NETEASE }) }
+                if (account.profile != null) item("account") { ProfileAccountSection(navigate, native = true) }
+            }
+            }
+        }
     }
     }
     if (avatarPreview) account.profile?.let { native ->
@@ -247,17 +290,16 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
     }
     ProfilePageLayout(navigate, onSettings, public = onBack != null, loading = state.loading, reload = vm::reload, onBack = onBack) { topInset ->
     MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize(), enabled = onBack != null) {
-    SpringLazyColumn(Modifier.fillMaxSize().testTag("profile_screen"), state = listState, contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 32.dp + bottomInset),
-        verticalArrangement = Arrangement.spacedBy(0.dp)) {
-        rootMotionItems {
-        if ((state.loading || account.loading) && user == null) item { LoadingProfileCard(Modifier.padding(bottom = 16.dp)) }
-
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val isDualPane = maxWidth >= 820.dp && user != null
+    val leftWidth = (maxWidth * 0.35f).coerceIn(320.dp, 384.dp)
+    val identityCard: @Composable () -> Unit = {
         if (user != null) {
-            item("identity") { Card(Modifier.testTag("profile_identity").fillMaxWidth().padding(bottom = 16.dp)) {
+            Card(Modifier.testTag("profile_identity").fillMaxWidth().padding(bottom = 16.dp)) {
                 val colors = COUITheme.colorScheme
                 val pageActive = io.github.currencortex.music.ui.component.LocalMusicPageActive.current
                 val containerSettled = io.github.currencortex.music.ui.component.LocalPageContainerSettled.current
-                val videoActive = pageActive && containerSettled && listState.firstVisibleItemIndex <= 1
+                val videoActive = pageActive && containerSettled && (isDualPane || listState.firstVisibleItemIndex <= 1)
                 val avatarSize = 72.dp
                 val ringSize = avatarSize + 7.dp
                 val overlap = 70.dp
@@ -340,7 +382,11 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                         }) }) else null,
                         onListening = if (privateOwnProfile) ({ navigate("user/listening") }) else null)
                 }
-            } }
+            }
+        }
+    }
+    val secondaryItems: LazyListScope.() -> Unit = {
+        if (user != null) {
             if (user.id > 0) item("posts") {
                 ProfileCardGroup("社区") {
                     CardListGroup {
@@ -364,13 +410,15 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                 item("account") { ProfileAccountSection(navigate) }
             }
             if (platform == MusicPlatform.NETEASE || !privateOwnProfile) {
-                state.profile?.current?.let { song -> item("current_song") {
+                state.profile?.activeListening?.let { activeListening -> item("current_song") {
                     ProfileCardGroup("当前在听") {
-                        Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            SongRow(SongRowUi(song.toDomain()), { play(listOf(song.toDomain()), 0) },
-                                { vm.container.playerController.add(song.toDomain(), true) },
-                                { vm.container.playerController.add(song.toDomain()) })
-                        }
+                        ProfileListeningStatusContent(
+                            listening = activeListening,
+                            playableSong = state.profile.playableCurrentSong,
+                            onPlay = { song -> play(listOf(song), 0) },
+                            onNext = { song -> vm.container.playerController.add(song, true) },
+                            onQueue = { song -> vm.container.playerController.add(song) },
+                        )
                     }
                 } }
                 val recent = state.profile?.recent.orEmpty().map { it.toDomain() }
@@ -417,6 +465,36 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
             }
         }
         state.sectionErrors.forEach { item { SettingsHint(it, error = true) } }
+    }
+    if (isDualPane) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            SpringLazyColumn(
+                Modifier.width(leftWidth).fillMaxHeight(),
+                contentPadding = PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottomInset),
+            ) {
+                item("identity_pane") { identityCard() }
+            }
+            SpringLazyColumn(
+                Modifier.weight(1f).fillMaxHeight().testTag("profile_screen"),
+                state = listState,
+                contentPadding = PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottomInset),
+                verticalArrangement = Arrangement.spacedBy(0.dp),
+            ) {
+                rootMotionItems { secondaryItems() }
+            }
+        }
+    } else {
+        SpringLazyColumn(Modifier.fillMaxSize().testTag("profile_screen"), state = listState, contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 32.dp + bottomInset),
+            verticalArrangement = Arrangement.spacedBy(0.dp)) {
+            rootMotionItems {
+                if ((state.loading || account.loading) && user == null) item { LoadingProfileCard(Modifier.padding(bottom = 16.dp)) }
+                if (user != null) item("identity") { identityCard() }
+                secondaryItems()
+            }
+        }
     }
     }
     }

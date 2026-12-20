@@ -91,12 +91,19 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             listOf(song.name, song.artists, song.album).any { it.contains(filter.trim(), ignoreCase = true) }
         }
     }
+    val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
     val browser: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { topInset ->
     BoxWithConstraints(Modifier.fillMaxSize().padding(top = topInset), contentAlignment = Alignment.TopCenter) {
-        val columns = if (maxWidth >= 760.dp) 4 else if (maxWidth >= 600.dp) 3 else 2
+        val columns = when {
+            maxWidth >= 1120.dp -> 6
+            maxWidth >= 920.dp -> 5
+            maxWidth >= 760.dp -> 4
+            maxWidth >= 600.dp -> 3
+            else -> 2
+        }
         val compact = maxWidth > maxHeight && maxHeight < 500.dp
         val showSearch = !settings && (!songDetail || filterOpen)
-        Column(Modifier.widthIn(max = if(settings)760.dp else 840.dp).fillMaxSize()) {
+        Column(Modifier.widthIn(max = if (settings) 840.dp else windowLayout.contentMaxWidth).fillMaxSize()) {
             if (root) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (configuration || vm.nested) NavIcon(Icons.AutoMirrored.Filled.ArrowBack, "返回曲库", ::back, "navidrome_back")
                 Column((if (compact && showSearch) Modifier.widthIn(max = 200.dp) else Modifier.weight(1f)).padding(horizontal = 8.dp)) {

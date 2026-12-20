@@ -32,10 +32,20 @@ class ProfileRepository(private val api: ApiClient, private val avatarCache: Ava
         api.request("GET", "auth/me", authenticated = true, expectedSession = expected))
     suspend fun me() = own(session())
     suspend fun profile(id: Long) = api.get<ProfileDto>("users/$id/profile")
-    suspend fun square(query: String, sort: String, offset: Int, listening: Boolean, limit: Int = 30): SquareDto {
+    suspend fun square(query: String, sort: String, offset: Int, listening: Boolean, limit: Int = 30,
+        platform: String? = null): SquareDto {
         require(sort in setOf("composite", "active", "level", "reg", "reg_asc", "name", "days", "listen", "likes"))
         require(limit > 0)
-        return api.get("users/square", mapOf("query" to query, "sort" to sort, "offset" to "$offset", "limit" to "$limit", "listening" to if (listening) "1" else "0"))
+        val canonicalPlatform = platform?.let(ListeningPlatform::canonicalize)?.takeIf { it.isNotEmpty() }
+        val params = buildMap {
+            put("query", query)
+            put("sort", sort)
+            put("offset", "$offset")
+            put("limit", "$limit")
+            put("listening", if (listening || canonicalPlatform != null) "1" else "0")
+            if (canonicalPlatform != null) put("platform", canonicalPlatform)
+        }
+        return api.get("users/square", params)
     }
     suspend fun loadScales() { scales.value = api.get<DecorationScales>("decorations/scales").scales }
     suspend fun decorations(expected: RequestSession = session()): DecorationsDto = api.decode<DecorationsDto>(

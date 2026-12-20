@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only.
 package io.github.currencortex.music.ui
 
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.map as flowMap
 import kotlinx.coroutines.flow.emitAll
 
 import android.os.Build
@@ -60,6 +60,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -112,8 +119,11 @@ import io.github.suqi8.coui.kmp.utils.scrollEndHaptic
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.filled.Person
@@ -178,6 +188,8 @@ private const val HOME_TAB = 0
 private const val DISCOVER_TAB = 1
 private const val ME_TAB = 2
 private const val SETTINGS_TAB = 3
+private val SIDE_TAB_ORDER = listOf(ME_TAB, HOME_TAB, DISCOVER_TAB, SETTINGS_TAB)
+private val SIDE_TAB_TAGS = SIDE_TAB_ORDER.map { "tab_$it" }
 private fun LegalDocument.route() = 3 + ordinal
 private data class MusicPageKey(val route: String, val position: Int) : NavKey
 private val NavigationStackSaver = androidx.compose.runtime.saveable.listSaver<List<String>, String>(
@@ -268,6 +280,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     val profileVm: ProfileViewModel = viewModel(key = "my-profile", factory = viewModelFactory { ProfileViewModel(container) })
     val myProfile by profileVm.state.collectAsStateWithLifecycle()
     val settingsAvatarVersions by container.profileRepository.avatarVersions.collectAsStateWithLifecycle()
+    val settingsAvatarScales by container.profileRepository.scales.collectAsStateWithLifecycle()
+    val nativeNeteaseAccount by container.neteaseSessions.state.collectAsStateWithLifecycle()
     val discoverVm: DiscoverViewModel = viewModel(factory = viewModelFactory { DiscoverViewModel(container) })
     val profileDialog by profileVm.dialog.collectAsStateWithLifecycle()
     val profileMessage by profileVm.message.collectAsStateWithLifecycle()
@@ -282,6 +296,16 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     val settingsAvatarUrl = remember(lyricsFontSettings.server, settingsAvatar, settingsAvatarVersions) {
         container.profileRepository.avatarUrl(lyricsFontSettings.server, settingsAvatar, settingsAvatarVersions)
     }
+    val sideAvatarRaw = settingsAvatar.ifBlank { nativeNeteaseAccount.profile?.avatar.orEmpty() }
+    val sideAvatarUrl = remember(lyricsFontSettings.server, sideAvatarRaw, settingsAvatarVersions) {
+        container.profileRepository.avatarUrl(lyricsFontSettings.server, sideAvatarRaw, settingsAvatarVersions)
+    }
+    val sideDecoration = settingsProfileUser?.decoration.orEmpty()
+    val sideDecorationUrl = remember(lyricsFontSettings.server, sideDecoration) {
+        container.profileRepository.decorationUrl(lyricsFontSettings.server, sideDecoration)
+    }
+    val sideDecorationScale = settingsAvatarScales[sideDecoration] ?: 1.0
+    val sideAvatarReady = !account.loading || container.nativeNetease != null
     LaunchedEffect(sessionRevision) { profileVm.dialog.value = null; profileVm.avatar.value = null; profileVm.message.value = null }
     val libraryMessage by libraryVm.message.collectAsStateWithLifecycle()
     val libraryDialogSong by libraryVm.selectedSong.collectAsStateWithLifecycle()
@@ -399,6 +423,12 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             directRoamingJob?.cancel()
             directRoamingJob = null
             container.cancelPendingRoamingStarts()
+        }
+        fun resetToRoot() {
+            cancelPendingRoamingStart()
+            playerSheetMotion = PlayerSheetMotion.NONE
+            if ("lib/video" in backStack) container.playerController.closeVideo()
+            backStack = listOf(ROOT.toString())
         }
         val accountBackOverride = remember { mutableStateOf<(() -> Unit)?>(null) }
         fun navigateBack() {
@@ -571,9 +601,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 val target = webLinkResolver.resolve(request)
                 when (target) {
                     MusicWebLink.Home -> {
-                        cancelPendingRoamingStart()
-                        playerSheetMotion = PlayerSheetMotion.NONE
-                        backStack = listOf(ROOT.toString())
+                        resetToRoot()
                         selected = HOME_TAB
                     }
                     is MusicWebLink.Page -> navigateLibrary(target.route)
@@ -694,6 +722,16 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             }
             selected = index
         }
+        fun switchRootTab(index: Int) {
+            if (miniQueueOpen) miniQueueOpen = false
+            if (backStack.size > 1) {
+                searchFocus = false
+                searchFocusManager.clearFocus()
+                searchKeyboard?.hide()
+                resetToRoot()
+            }
+            selectTab(index)
+        }
         androidx.activity.compose.BackHandler(enabled = backStack.size == 1 && (selected == SETTINGS_TAB || (selected == ME_TAB && account.account != null)) && !announcementVisible) {
             selectTab(HOME_TAB)
         }
@@ -717,9 +755,99 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             LocalCurrentSongLocateRequests provides currentSongLocateRequests,
             LocalRecordFlightTarget provides { miniArtworkOrigin?.invoke()?.bounds }) {
         BoxWithConstraints(Modifier.fillMaxSize().musicDialogBackdropSource().testTag("music_window")
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when {
+                    event.isCtrlPressed && event.key == Key.F -> {
+                        if (!playerPresented && !searchOpen && !miniQueueOpen) {
+                            navigateTo(SEARCH)
+                            true
+                        } else false
+                    }
+                    event.isCtrlPressed && event.key in setOf(Key.One, Key.Two, Key.Three, Key.Four) -> {
+                        val targetTab = when (event.key) {
+                            Key.One -> HOME_TAB
+                            Key.Two -> DISCOVER_TAB
+                            Key.Three -> ME_TAB
+                            else -> SETTINGS_TAB
+                        }
+                        switchRootTab(targetTab)
+                        true
+                    }
+                    event.isCtrlPressed && event.key == Key.DirectionLeft -> {
+                        val playback = container.playerController.state.value
+                        if (playback.canControlPlayback && currentSong != null) {
+                            container.playerController.previous(playback.showPause)
+                            true
+                        } else false
+                    }
+                    event.isCtrlPressed && event.key == Key.DirectionRight -> {
+                        val playback = container.playerController.state.value
+                        if (playback.canControlPlayback && currentSong != null) {
+                            container.playerController.next(playback.showPause)
+                            true
+                        } else false
+                    }
+                    event.isCtrlPressed && event.key == Key.P -> {
+                        if (playerOpen) {
+                            navigateBack()
+                            true
+                        } else if (miniRetainedAvailable) {
+                            if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER)
+                            true
+                        } else false
+                    }
+                    event.isCtrlPressed && event.key == Key.Q -> {
+                        if (!playerPresented && miniRetainedAvailable) {
+                            miniQueueOpen = !miniQueueOpen
+                            true
+                        } else false
+                    }
+                    event.isAltPressed && event.key == Key.DirectionLeft -> {
+                        when {
+                            miniQueueOpen -> { miniQueueOpen = false; true }
+                            backStack.size > 1 -> { navigateBack(); true }
+                            else -> false
+                        }
+                    }
+                    else -> false
+                }
+            }
             .onGloballyPositioned { navigationBounds = it.boundsInRoot() }) {
-        val wideLayout = maxWidth >= 700.dp
+        val windowLayout = remember(maxWidth, maxHeight) { MusicWindowLayout(maxWidth, maxHeight) }
+        val wideLayout = windowLayout.isWide
         val rootWide = rootPage && wideLayout
+        val wideFullScreenRoute = sceneStack.last() in setOf("lib/video", "appearance-font") ||
+            ((settings.playlistRecordShelf || settings.playlistDepthRibbon) && supportsPlaylistOverlay(sceneStack.last()))
+        val sideRailAvatarDocked = wideLayout && !wideFullScreenRoute
+        val railPadding = 12.dp
+        // The IME hides the dock separately. Keep its placement stable during keyboard animations.
+        val railInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        val railHeight = if (wideLayout && !wideFullScreenRoute) with(density) {
+            (constraints.maxHeight - railInsets.getTop(this) - railInsets.getBottom(this) -
+                2 * railPadding.roundToPx()).toDp()
+        } else 0.dp
+        val sideRailPlatformDocked = railHeight >= 460.dp
+        val miniDockedInSideRail = railHeight >= 380.dp
+        val openPlayerFromHeader: () -> Unit = {
+            if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER)
+        }
+        CompositionLocalProvider(
+            LocalMusicWindowLayout provides windowLayout,
+            LocalSideRailAvatarDocked provides sideRailAvatarDocked,
+            LocalSideRailPlatformDocked provides sideRailPlatformDocked,
+            LocalWideHeaderLyrics provides if (sideRailAvatarDocked) {
+                {
+                    WideHeaderLyricsPill(
+                        vm = playerVm,
+                        onOpen = openPlayerFromHeader,
+                        active = !playerPresented && !miniQueueOpen,
+                    )
+                }
+            } else null,
+        ) {
+        val showSideRail = wideLayout && !playerPresented && !keyboardOpen && !wideFullScreenRoute
+        val renderSideRail = wideLayout && !keyboardOpen && !wideFullScreenRoute && (!playerPresented || playerExpansion.value < 0.995f)
         val showRootNavigation = rootPage && !playerPresented && (!hideDockForChat || wideLayout)
         val embyDock = embyNavigation.takeIf { backStack.lastOrNull { it != PLAYER.toString() } == "emby" }
         val hasEmbyDock = embyDock != null
@@ -727,22 +855,24 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val dockLabels = if (hasEmbyDock) io.github.currencortex.music.feature.emby.EmbyNavigation.labels else labels
         val dockIcons = if (hasEmbyDock) io.github.currencortex.music.feature.emby.EmbyNavigation.icons else icons
         val dockSelect: (Int) -> Unit = embyDock?.onSelect ?: ::selectTab
+        val sideRailSelect: (Int) -> Unit = embyDock?.onSelect ?: ::switchRootTab
         val dockPage = if (hasEmbyDock) 100 + dockSelected else selected * 4 + if (selected == DISCOVER_TAB) discoverPager.targetPage else 0
         val dockScroll = rememberRootDockScrollBehavior(dockPage, miniRetainedAvailable,
             enabled = (rootPage || hasEmbyDock) && !hideDockForChat && !playerPresented && !miniQueueOpen && miniAvailable && !wideLayout)
         val dockCollapsed = miniRetainedAvailable && !wideLayout && dockScroll.collapsed
         // Reserve page space once. Animate only the overlay's GPU translation, never the page height.
         val miniRoot = backStack.lastOrNull { it != PLAYER.toString() } == ROOT.toString()
-        val navigationSpace = if ((miniRoot && !wideLayout || hasEmbyDock) && !keyboardOpen && !dockCollapsed) 92.dp else 0.dp
+        val navigationSpace = if ((miniRoot || hasEmbyDock) && !wideLayout && !keyboardOpen && !dockCollapsed) 92.dp else 0.dp
         val miniLift = animateDpAsState(navigationSpace, tween(if (settings.floatingBar) 180 else 320), label = "mini player lift")
         // The dock is one surface: 64dp mini row, 58dp of tabs and its own 12dp bottom padding.
         // Otherwise the tabs keep 92dp and the mini player stacks on top of them. Measured
         // heights, not a fixed 92dp, so a snackbar never covers the playback controls.
         val dockExpanded = (miniRoot || hasEmbyDock) && !keyboardOpen && !dockCollapsed
-        val tabsShown = !keyboardOpen && !dockCollapsed &&
-            (showRootNavigation && !rootWide || hasEmbyDock && !playerPresented)
+        val tabsShown = !keyboardOpen && !dockCollapsed && !wideLayout &&
+            (showRootNavigation || hasEmbyDock && !playerPresented)
         val snackbarSpace = if (settings.floatingBar && !wideLayout)
             (if (miniRetainedAvailable) 64.dp else 0.dp) + (if (dockExpanded) 58.dp else 0.dp) + 12.dp
+        else if (miniDockedInSideRail) 12.dp
         else (if (miniAvailable) miniHeight else 0.dp) + (if (tabsShown) 92.dp else 0.dp)
         SideEffect { snackbarClearance = snackbarSpace }
         // A scene's insets must not depend on which route is currently on top. Predictive back
@@ -799,9 +929,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     Box(Modifier.fillMaxSize()
                         .then(if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
                         .padding(end = if (wideLayout) SideNavigationSpace else 0.dp,
-                        bottom = if (rootFloating) 0.dp else rootTabSpace + if (miniAvailable) miniHeight else 0.dp)) {
+                        bottom = if (rootFloating) 0.dp else rootTabSpace + if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp)) {
                         val scrollBottom = if (rootFloating)
-                            (if (wideLayout) 0.dp else 92.dp) + if (miniAvailable) miniHeight else 0.dp else 0.dp
+                            (if (wideLayout) 0.dp else 92.dp) + if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp else 0.dp
                         val composerBottom = (scrollBottom - if (rootFloating && miniAvailable && settings.floatingBar && !wideLayout)
                             UnifiedMiniScrollClearance else 0.dp).coerceAtLeast(0.dp)
                         CompositionLocalProvider(LocalMusicBottomInset provides scrollBottom,
@@ -927,7 +1057,107 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                         platform = io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC)
                                 else MeScreen(profileVm, authVm, ::navigateLibrary, { selectTab(SETTINGS_TAB) },
                                     play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } })
-                                SETTINGS_TAB -> SettingsScreen(
+                                SETTINGS_TAB -> if (windowLayout.isExpanded) {
+                                    var activeSettingsPane by rememberSaveable { mutableStateOf("appearance") }
+                                    val resolvedPane = if (activeSettingsPane == "developer_options" && !settings.developerMode) "appearance" else activeSettingsPane
+                                    androidx.compose.foundation.layout.Row(Modifier.fillMaxSize().testTag("settings_split_view")) {
+                                        Box(Modifier.width(windowLayout.masterPaneWidth).fillMaxHeight()) {
+                                            SettingsScreen(
+                                                onAppearance = { activeSettingsPane = "appearance" },
+                                                onNetwork = { activeSettingsPane = "network" },
+                                                onLogs = { showLogs = true },
+                                                onAbout = { activeSettingsPane = "about" },
+                                                onUpdates = openUpdates,
+                                                onDesktopLyrics = { activeSettingsPane = "desktop_lyrics" },
+                                                onAudioOutput = { activeSettingsPane = "audio_output" },
+                                                onPlayback = { activeSettingsPane = "playback" },
+                                                onEffects = { activeSettingsPane = "effects" },
+                                                updateTransfer = updateTransferState,
+                                                onSupport = { activeSettingsPane = "support" },
+                                                onFeedback = { activeSettingsPane = "feedback" },
+                                                accountName = settingsAccountName,
+                                                accountAvatarUrl = settingsAvatarUrl,
+                                                onAccount = { activeSettingsPane = "account" },
+                                                onCommentBlocks = { activeSettingsPane = "comment_blocks" },
+                                                developerMode = settings.developerMode,
+                                                onDeveloperOptions = { activeSettingsPane = "developer_options" },
+                                                selectedKey = resolvedPane,
+                                            )
+                                        }
+                                        Box(Modifier.width(0.5.dp).fillMaxHeight().background(COUITheme.colorScheme.divider.copy(alpha = 0.55f)))
+                                        Box(Modifier.weight(1f).fillMaxHeight().testTag("settings_detail_pane")) {
+                                            CompositionLocalProvider(LocalInSplitDetailPane provides true) {
+                                                androidx.compose.animation.Crossfade(
+                                                    targetState = resolvedPane,
+                                                    animationSpec = tween(180),
+                                                    label = "settings split detail",
+                                                ) { pane ->
+                                                    when (pane) {
+                                                        "appearance" -> AppearanceScreen(
+                                                            settingsVm,
+                                                            onBack = {},
+                                                            onOpenScale = { showScale = true },
+                                                            onOpenFont = { navigateLibrary("appearance-font") },
+                                                            onPreviewLaunch = {
+                                                                if (settings.launchStyle != io.github.currencortex.music.data.settings.LaunchStyle.NONE)
+                                                                    launchPreview = settings.launchStyle
+                                                            },
+                                                        )
+                                                        "desktop_lyrics" -> io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsSettingsScreen(container)
+                                                        "playback" -> io.github.currencortex.music.feature.settings.PlaybackSettingsScreen(musicSettingsVm)
+                                                        "network" -> MusicSettingsScreen(
+                                                            musicSettingsVm,
+                                                            onNavidrome = { navigateLibrary("navidrome") },
+                                                            onEmby = { navigateLibrary("emby") },
+                                                            onLogin = { authVm.begin(); navigateLibrary("user/login") },
+                                                        )
+                                                        "effects" -> {
+                                                            val effectsVm: io.github.currencortex.music.feature.settings.SoundEffectsViewModel = viewModel(
+                                                                key = "split-effects",
+                                                                factory = viewModelFactory { io.github.currencortex.music.feature.settings.SoundEffectsViewModel(container) },
+                                                            )
+                                                            io.github.currencortex.music.feature.settings.SoundEffectsScreen(effectsVm, {}, { navigateLibrary("sound-equalizer") })
+                                                        }
+                                                        "audio_output" -> io.github.currencortex.music.feature.settings.AudioOutputScreen(container)
+                                                        "comment_blocks" -> io.github.currencortex.music.feature.settings.CommentBlocksScreen(container)
+                                                        "feedback" -> {
+                                                            val owner = remember(account.account?.id, sessionRevision) { feedbackVm.owner() }
+                                                            FeedbackScreen(feedbackVm, owner, container.logger, {},
+                                                                onLogin = { authVm.begin(); navigateLibrary("user/login") })
+                                                        }
+                                                        "support" -> SupportScreen(onBack = {}, onOfficialDonation = { navigateLibrary(SupportConfig.donationRoute) })
+                                                        "about" -> {
+                                                            val storageVm: StorageViewModel = viewModel(
+                                                                key = "split-about-storage",
+                                                                factory = viewModelFactory { StorageViewModel(container) },
+                                                            )
+                                                            AboutScreen(
+                                                                onBack = {}, enableBlur = settings.blur,
+                                                                storageVm = storageVm, onStorage = { navigateTo(STORAGE) },
+                                                                onOpenDocument = { navigateTo(it.route()) },
+                                                                onOpenMember = { member, group -> memberFocus = MemberFocus(member, group) },
+                                                                onSupport = { activeSettingsPane = "support" },
+                                                                updateState = updateState, onCheckUpdates = { origin -> openUpdates(origin) },
+                                                                accountName = account.account?.username?.trim()?.takeIf { it.isNotBlank() },
+                                                                developerMode = settings.developerMode,
+                                                                onDeveloperModeUnlocked = { settingsVm.edit { it.copy(developerMode = true) } },
+                                                            )
+                                                        }
+                                                        "account" -> io.github.currencortex.music.feature.profile.AccountHubScreen(
+                                                            container,
+                                                            { target ->
+                                                                if (target == "user/login") authVm.begin()
+                                                                navigateLibrary(target)
+                                                            },
+                                                            onBack = {},
+                                                        )
+                                                        "developer_options" -> io.github.currencortex.music.feature.settings.DeveloperOptionsScreen(settingsVm, {})
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else SettingsScreen(
                                     onAppearance = { navigateTo(APPEARANCE) }, onNetwork = { navigateTo(NETWORK) },
                                     onLogs = { showLogs = true }, onAbout = { navigateTo(ABOUT) }, onUpdates = openUpdates,
                                     onDesktopLyrics = { navigateLibrary("desktop-lyrics") }, onAudioOutput = { navigateLibrary("audio-output") },
@@ -952,7 +1182,11 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         backEnabled = backStack.last() == SEARCH.toString() && !playerPresented && songMenu == null && !miniQueueOpen && libraryDialogSong == null,
                         onBack = ::navigateBack) {
                         val searchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        CompositionLocalProvider(LocalMusicBottomInset provides (if (miniAvailable) miniHeight else 0.dp) + searchNavBottom) {
+                        CompositionLocalProvider(LocalMusicBottomInset provides (if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp) + searchNavBottom) {
+                            Box(Modifier.fillMaxSize().then(
+                                if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                                    .padding(end = SideNavigationSpace) else Modifier
+                            )) {
                             SearchScreen(searchVm, container.playerController,
                                 quickActions = { song, showLike, playNext ->
                                     io.github.currencortex.music.feature.search.SearchResultLibraryActions(libraryVm, song, showLike, playNext)
@@ -971,6 +1205,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 qishuiMusic = qishuiSelected,
                                 bilibiliMusic = bilibiliSelected,
                                 onPlay = { song -> playWithPermission { container.playerController.playSong(song) } })
+                            }
                         }
                     }
                     }
@@ -1111,7 +1346,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             kotlinx.coroutines.flow.flow {
                                 container.sessionRestored.await()
                                 emitAll(kotlinx.coroutines.flow.combine(container.accountRepository.sessionRevision,
-                                    container.musicSettings.state.map { it.server }) { _, _ -> container.projectSession() })
+                                    container.musicSettings.state.flowMap { it.server }) { _, _ -> container.projectSession() })
                             })
                     })
                     io.github.currencortex.music.feature.support.OfficialDonationScreen(vm, ::navigateBack,
@@ -1146,7 +1381,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     val vm: io.github.currencortex.music.feature.announcement.AnnouncementArchiveViewModel =
                                         viewModel(key = route, factory = viewModelFactory {
                                             io.github.currencortex.music.feature.announcement.AnnouncementArchiveViewModel(
-                                                container.announcements, container.musicSettings.state.map { it.server })
+                                                container.announcements, container.musicSettings.state.flowMap { it.server })
                                         })
                                     io.github.currencortex.music.feature.announcement.AnnouncementArchiveScreen(vm, ::navigateBack)
                                 }
@@ -1163,7 +1398,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     val vm: LevelsViewModel = viewModel(key = route, factory = viewModelFactory {
                                         LevelsViewModel(io.github.currencortex.music.data.profile.LevelsRepository(container.apiClient),
                                             kotlinx.coroutines.flow.combine(container.accountRepository.sessionRevision,
-                                                container.musicSettings.state.map { it.server }) { _, _ ->
+                                                container.musicSettings.state.flowMap { it.server }) { _, _ ->
                                                 io.github.currencortex.music.core.network.RequestSession(container.accountRepository.server,
                                                     container.accountRepository.token)
                                             }) { owner, progress ->
@@ -1465,7 +1700,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 val lastContent = remember(page) { mutableStateOf(content) }
                 SideEffect { if (content != null) lastContent.value = content }
                 val ribbonScene = ribbonEnabled.value && supportsPlaylistOverlay(page.route)
-                val miniSpace = if (availableMini.value && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font")) miniHeight else 0.dp
+                val miniSpace = if (availableMini.value && !miniDockedInSideRail && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font")) miniHeight else 0.dp
+                val pageEndInset = if (wideLayout && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font") && !ribbonScene) SideNavigationSpace else 0.dp
                 MusicNavigationPage(
                     route = page.route,
                     background = if (ribbonScene) androidx.compose.ui.graphics.Color(0xFF0A0A0A) else COUITheme.colorScheme.background,
@@ -1474,6 +1710,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     moving = pageTransitionRunning,
                     covered = page.position < currentPagePosition,
                     entering = pageTransitionRunning && page.route == (pageStack.lastOrNull() as? MusicPageKey)?.route,
+                    endInset = pageEndInset,
                 ) { (content ?: lastContent.value)?.invoke() }
             }
         }
@@ -1490,34 +1727,54 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val miniOverlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
         KeyboardDockOverlay(keyboardOpen) {
         val unifiedDock = settings.floatingBar && !wideLayout
-        val standardNavigation = !unifiedDock && !keyboardOpen && (showRootNavigation && !rootWide || hasEmbyDock && !playerPresented)
+        val standardNavigation = !unifiedDock && !keyboardOpen && !wideLayout && (showRootNavigation || hasEmbyDock && !playerPresented)
         // When the tabs are absent or collapsed, the mini is the bottommost visible surface.
         val glowOnStandardBar = standardNavigation && !dockCollapsed
         val glow: (@Composable (Modifier) -> Unit)? = if (settings.navigationGlow && currentSong != null) {
             { modifier -> NavigationGlow(currentSong?.cover.orEmpty(), playerVm.state, container.dockAudioLevel, modifier,
                 active = dockVisible && !keyboardOpen && !playerPresented && !miniQueueOpen) }
         } else null
+        val toggleMiniQueue: () -> Unit = {
+            if (playerState.mode == PlayerMode.ROOM && !container.listenTogether.state.value.active) {
+                navigateLibrary("room/list")
+            } else if (miniQueueOpen) {
+                miniQueueOpen = false
+            } else {
+                if (wideLayout) {
+                    miniQueueTransition.clear()
+                } else {
+                    miniQueueTransition.capture(currentSong, miniArtworkOrigin?.invoke(), artworkTransition.text)
+                }
+                miniQueueOpen = true
+            }
+        }
+        val openPlayerFromMini: () -> Unit = {
+            if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER)
+        }
+        val togglePlaybackFromMini: () -> Unit = { playWithPermission { container.playerController.toggle() } }
+        val nextTrackFromMini: () -> Unit = { container.playerController.next(container.playerController.state.value.showPause) }
+        val prevTrackFromMini: () -> Unit = { container.playerController.previous(container.playerController.state.value.showPause) }
         val miniBody: @Composable () -> Unit = {
-        MiniPlayer(playerVm, { if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER) },
-            { playWithPermission { container.playerController.toggle() } },
+        MiniPlayer(playerVm, openPlayerFromMini,
+            togglePlaybackFromMini,
             if (unifiedDock) Modifier.onSizeChanged { miniHeight = with(density) { it.height.toDp() } + UnifiedMiniScrollClearance }
+            else if (wideLayout) Modifier.navigationBarsPadding()
+                .widthIn(min = 400.dp, max = 600.dp)
+                .onSizeChanged { miniHeight = with(density) { it.height.toDp() } + 16.dp }
+                .padding(horizontal = 16.dp, vertical = 10.dp)
             else Modifier.navigationBarsPadding().graphicsLayer {
                     translationY = -miniLift.value.toPx()
                 }
-                .then(if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
-                .padding(end = if (miniRoot && wideLayout) SideNavigationSpace else 0.dp)
                 .onSizeChanged { miniHeight = with(density) { it.height.toDp() } }.padding(horizontal = 12.dp, vertical = 8.dp),
-            onNext = { container.playerController.next(container.playerController.state.value.showPause) },
-            onPrevious = { container.playerController.previous(container.playerController.state.value.showPause) },
-            onQueue = { if (playerState.mode == PlayerMode.ROOM && !container.listenTogether.state.value.active) navigateLibrary("room/list") else {
-                miniQueueTransition.capture(currentSong, miniArtworkOrigin?.invoke(), artworkTransition.text)
-                miniQueueOpen = true
-            } },
+            onNext = nextTrackFromMini,
+            onPrevious = prevTrackFromMini,
+            onQueue = toggleMiniQueue,
             onSurfaceBounds = { miniBounds = it }, active = showMini, onSurfaceCoordinates = { miniCoordinates = it },
             onArtworkOrigin = { miniArtworkOrigin = it }, artworkVisible = { !artworkTransition.moving && !miniQueueTransition.coverMoving },
             onOpenBounds = { miniOpenBounds = it }, glow = if (!unifiedDock && !glowOnStandardBar) glow else null,
             onLocateCurrentSong = { currentSongLocateRequests.tryEmit(Unit) },
-            onQueueBounds = { miniQueueBounds = it })
+            onQueueBounds = { miniQueueBounds = it },
+            expandedControls = wideLayout)
         }
         if (unifiedDock) {
             val glassNavigation = LocalMusicDockNavigation.current
@@ -1532,18 +1789,106 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 glow = {
                     glow?.invoke(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(88.dp))
                 })
-        } else if (miniRetainedAvailable) RetainedOverlay(dockVisible, Modifier.align(Alignment.BottomCenter)
+        } else if (miniRetainedAvailable && !miniDockedInSideRail) RetainedOverlay(dockVisible && !(wideLayout && miniQueueOpen), Modifier.align(Alignment.BottomCenter)
+            .then(if (wideLayout) Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .padding(end = if (showSideRail) SideNavigationSpace else 0.dp) else Modifier)
             .then(if (playerPresented || miniQueueOpen) Modifier.clearAndSetSemantics {} else Modifier)
             .graphicsLayer { alpha = 1f - playerSheetSurfaceAlpha(playerExpansion.value) }) {
-            miniBody()
+            if (wideLayout) {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) { miniBody() }
+            } else {
+                miniBody()
+            }
         }
         if (standardNavigation) ScrollCollapsingNavigation(
             expanded = !dockCollapsed, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = 480.dp)) {
             StandardNavigationBar(dockSelected, dockLabels, dockIcons, dockSelect)
             if (glowOnStandardBar) glow?.invoke(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(48.dp))
         }
-        if (rootWide && showRootNavigation && !keyboardOpen) FloatingSideBar(selected, labels, icons, ::selectTab,
-            Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.safeDrawing).padding(end = 12.dp, bottom = 12.dp))
+        if (renderSideRail) {
+            val showSideMini = miniRetainedAvailable && miniDockedInSideRail
+            val homeInlineSearchVisible = rootPage && selected == HOME_TAB && !hasEmbyDock && !searchOpen
+            val railActions = buildList {
+                if (backStack.size > 1) add(DuoSideAction("back", "返回", MusicIcons.Back, onClick = ::navigateBack))
+                if (!searchOpen && !homeInlineSearchVisible) add(DuoSideAction("search", "搜索", MusicIcons.Search, onClick = { navigateTo(SEARCH) }))
+            }
+            // Wide side rail order: 我的 (avatar only) -> 首页 -> 发现 -> 设置, keeping Emby's own dock intact.
+            val railSelected = if (hasEmbyDock) dockSelected else SIDE_TAB_ORDER.indexOf(selected).coerceAtLeast(0)
+            val railLabels = if (hasEmbyDock) dockLabels else remember(labels) { SIDE_TAB_ORDER.map { labels[it] } }
+            val railIcons = if (hasEmbyDock) dockIcons else remember(icons) { SIDE_TAB_ORDER.map { icons[it] } }
+            val railTabTags = if (hasEmbyDock) null else SIDE_TAB_TAGS
+            val railOnSelect: (Int) -> Unit = if (hasEmbyDock) sideRailSelect else { pos -> sideRailSelect(SIDE_TAB_ORDER[pos]) }
+            val avatarSize = if (windowLayout.compactSideRail) 34.dp else 36.dp
+            DuoSideRail(
+                selected = railSelected,
+                labels = railLabels,
+                icons = railIcons,
+                onSelect = railOnSelect,
+                actions = if (showSideMini) emptyList() else railActions,
+                compact = windowLayout.compactSideRail,
+                tabTags = railTabTags,
+                avatarTabIndex = if (hasEmbyDock) null else 0,
+                avatarContent = if (hasEmbyDock) null else {
+                    { mirror ->
+                        if (mirror) {
+                            SideRailMirrorAvatar(
+                                url = sideAvatarUrl,
+                                avatarSize = avatarSize,
+                                decorationUrl = sideDecorationUrl,
+                                decorationScale = sideDecorationScale,
+                            )
+                        } else {
+                            HomeProfileAvatar(
+                                url = sideAvatarUrl,
+                                ready = sideAvatarReady,
+                                onOpen = { _, _ -> sideRailSelect(ME_TAB) },
+                                decorationUrl = sideDecorationUrl,
+                                decorationScale = sideDecorationScale,
+                                avatarSize = avatarSize,
+                                interactive = false,
+                            )
+                        }
+                    }
+                },
+                middleContent = if (sideRailPlatformDocked && !hasEmbyDock) {
+                    {
+                        SidePlatformSwitcher(
+                            platform = lyricsFontSettings.musicPlatform,
+                            onSelect = { platform ->
+                                scope.launch { container.musicSettings.setMusicPlatform(platform) }
+                            },
+                        )
+                    }
+                } else null,
+                bottomContent = if (showSideMini) {
+                    { compactMini ->
+                        SideMiniPlayer(
+                            vm = playerVm,
+                            onOpen = openPlayerFromMini,
+                            onToggle = togglePlaybackFromMini,
+                            onNext = nextTrackFromMini,
+                            onPrevious = prevTrackFromMini,
+                            onQueue = toggleMiniQueue,
+                            modifier = Modifier.graphicsLayer { alpha = if (wideLayout && miniQueueOpen) 0f else 1f },
+                            onSurfaceBounds = { miniBounds = it },
+                            active = showMini && !(wideLayout && miniQueueOpen),
+                            onSurfaceCoordinates = { miniCoordinates = it },
+                            onArtworkOrigin = { miniArtworkOrigin = it },
+                            artworkVisible = { !artworkTransition.moving },
+                            onOpenBounds = { miniOpenBounds = it },
+                            glow = glow,
+                            onLocateCurrentSong = { currentSongLocateRequests.tryEmit(Unit) },
+                            onQueueBounds = { miniQueueBounds = it },
+                            compact = compactMini,
+                        )
+                    }
+                } else null,
+                modifier = Modifier.align(Alignment.CenterEnd).windowInsetsPadding(railInsets)
+                    .padding(end = railPadding, top = railPadding, bottom = railPadding)
+                    .then(if (playerPresented || miniQueueOpen) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer { alpha = 1f - playerSheetSurfaceAlpha(playerExpansion.value) },
+            )
+        }
         }
         }
         if (Build.VERSION.SDK_INT >= 33 && LocalView.current.isHardwareAccelerated) {
@@ -1590,8 +1935,18 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     factory = viewModelFactory { io.github.currencortex.music.feature.settings.EqualizerViewModel(container) })
                 io.github.currencortex.music.feature.settings.EqualizerScreen(vm, onBack = back)
             })
-        if (miniQueueOpen) io.github.currencortex.music.feature.player.PlaybackQueueSheet(playerVm,
-            onDismiss = { miniQueueOpen = false }, actions = { song -> LibrarySongActions(libraryVm, song, ::navigateLibrary) })
+        if (miniQueueOpen) io.github.currencortex.music.feature.player.PlaybackQueueSheet(
+            vm = playerVm,
+            onDismiss = { miniQueueOpen = false },
+            actions = { song -> LibrarySongActions(libraryVm, song, ::navigateLibrary) },
+            originBounds = { miniCoordinates?.takeIf { it.isAttached }?.boundsInRoot() ?: miniBounds },
+            onOpenPlayer = {
+                miniQueueOpen = false
+                if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER)
+            },
+            onTogglePlayback = { playWithPermission { container.playerController.toggle() } },
+        )
+        }
         }
         }
         songMenu?.let { menu ->

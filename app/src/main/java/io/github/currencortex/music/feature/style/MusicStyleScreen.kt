@@ -84,38 +84,46 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     routeFor: (MusicStyle) -> String = { "lib/style/${it.tagId}" },
     title: String = "曲风分类", emptyText: String = "暂无曲风分类") {
     var expanded by rememberSaveable { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().testTag("style_categories"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (listHeader) io.github.currencortex.music.ui.component.nativeui.SettingsListHeader(title) {
-            if (state.styles.size > 6) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
-                { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
+    BoxWithConstraints(Modifier.fillMaxWidth().testTag("style_categories")) {
+        val columns = when {
+            maxWidth >= 1020.dp -> 4
+            maxWidth >= 660.dp -> 3
+            else -> 2
         }
-        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            if (state.styles.size > 6) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
-                { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
-        }
-        if (state.loading && state.styles.isEmpty()) repeat(2) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                repeat(2) { MusicPlaceholder(Modifier.weight(1f).height(112.dp)) }
+        val previewLimit = columns * 3
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (listHeader) io.github.currencortex.music.ui.component.nativeui.SettingsListHeader(title) {
+                if (state.styles.size > previewLimit) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
+                    { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
             }
-        }
-        (if (expanded) state.styles else state.styles.take(6)).chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                pair.forEachIndexed { index, style -> key(style.tagId) {
-                    val cover = state.covers[style.tagId]
-                    LaunchedEffect(style.tagId, cover == null, state.loading) {
-                        if (cover == null && !state.loading) loadCover(style.tagId)
-                    }
-                    StyleCard(style, cover, Modifier.weight(1f).elasticRootComponent(index)) { navigate(routeFor(style)) }
-                } }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                if (state.styles.size > previewLimit) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
+                    { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
             }
+            if (state.loading && state.styles.isEmpty()) repeat(2) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    repeat(columns) { MusicPlaceholder(Modifier.weight(1f).height(112.dp)) }
+                }
+            }
+            (if (expanded) state.styles else state.styles.take(previewLimit)).chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    row.forEachIndexed { index, style -> key(style.tagId) {
+                        val cover = state.covers[style.tagId]
+                        LaunchedEffect(style.tagId, cover == null, state.loading) {
+                            if (cover == null && !state.loading) loadCover(style.tagId)
+                        }
+                        StyleCard(style, cover, Modifier.weight(1f).elasticRootComponent(index)) { navigate(routeFor(style)) }
+                    } }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            state.error?.let {
+                Text(it, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+                StyleAction("重试曲风分类", retry, Modifier.testTag("style_catalog_retry"), enabled = !state.loading)
+            }
+            if (!state.loading && state.styles.isEmpty() && state.error == null) Text(emptyText)
         }
-        state.error?.let {
-            Text(it, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
-            StyleAction("重试曲风分类", retry, Modifier.testTag("style_catalog_retry"), enabled = !state.loading)
-        }
-        if (!state.loading && state.styles.isEmpty() && state.error == null) Text(emptyText)
     }
 }
 

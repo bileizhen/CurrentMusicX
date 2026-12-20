@@ -128,8 +128,8 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
             val remembered = cache.rememberedSourceKey(candidateKey)
             fun complete(k: String) = cache.completeSource(k)?.takeIf(request::accepts)
                 ?.let { ResolvedAudio(it, k) }
-            remembered?.let(::complete)
-                ?: complete(candidateKey)?.takeUnless { it.source.matched }
+            remembered?.let(::complete)?.takeUnless { it.source.preview && !qishuiRequest }
+                ?: complete(candidateKey)?.takeUnless { it.source.matched || (it.source.preview && !qishuiRequest) }
                 ?: if (qishuiRequest) cache.completePreviewKey(candidateKey)?.let(::complete) else null
         }
         if (exact != null) return exact

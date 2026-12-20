@@ -153,7 +153,7 @@ class PlayerController(private val context: Context, override val queue: Playbac
     }
     private val skips: (Song) -> Boolean = { autoSkip?.skips(it) == true }
     fun load(play: Boolean = true, position: Long = queue.state.value.positionMs, refreshSource: Boolean = false,
-             direction: Int = SKIP_EXPLICIT) = scope.launch(Dispatchers.Main.immediate) {
+             direction: Int = SKIP_EXPLICIT, translatePreviewPosition: Boolean = false) = scope.launch(Dispatchers.Main.immediate) {
         val epoch = generation
         if (queue.state.value.current == null) return@launch
         val action = ++transportGeneration
@@ -166,6 +166,7 @@ class PlayerController(private val context: Context, override val queue: Playbac
             connected.sendCustomCommand(SessionCommand(MusicService.LOAD, Bundle.EMPTY), Bundle().apply {
                 putBoolean("play", play); putLong("position", position); putBoolean("refreshSource", refreshSource)
                 putInt("direction", direction)
+                if (translatePreviewPosition) putBoolean("translatePreviewPosition", true)
             }).await()
         } catch (e: CancellationException) { throw e } catch (_: Exception) {
             if (action == transportGeneration) state.value = state.value.copy(playRequested = false, loading = false, resolving = false, error = "无法连接播放器")
@@ -313,10 +314,20 @@ class PlayerController(private val context: Context, override val queue: Playbac
         if (!localOnly()) return
         queue.startHeart(songs, playlistId, state.value.positionMs)
     }
-    fun qualityChanged() { if (localOnly()) load(state.value.showPause,
-        if (state.value.song?.id == queue.state.value.current?.id) state.value.positionMs else queue.state.value.positionMs,
-        refreshSource = queue.state.value.current?.musicSource == MusicSource.QISHUI) }
-    fun refreshSource() { if (localOnly() && !state.value.resolving) load(state.value.showPause, state.value.positionMs, refreshSource = true) }
+    private fun currentPlaybackPosition(): Long {
+        val current = state.value
+        val matchesQueue = current.song?.id == queue.state.value.current?.id
+        if (!matchesQueue) return queue.state.value.positionMs
+        val live = controller?.takeIf {
+            !current.resolving && it.currentMediaItem?.mediaId == current.song?.id?.toString()
+        }?.currentPosition?.coerceAtLeast(0)
+        return live ?: current.positionMs
+    }
+    fun qualityChanged() { if (localOnly()) load(state.value.showPause, currentPlaybackPosition(),
+        refreshSource = queue.state.value.current?.musicSource == MusicSource.QISHUI,
+        translatePreviewPosition = true) }
+    fun refreshSource() { if (localOnly() && !state.value.resolving) load(state.value.showPause, currentPlaybackPosition(),
+        refreshSource = true, translatePreviewPosition = true) }
     fun dismissError() { state.value = state.value.copy(error = null) }
     fun disconnect() { ++transportGeneration; commandIntent = null; controller?.release(); controller = null; connecting?.cancel(); connecting = null }
 }

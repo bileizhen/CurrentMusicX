@@ -263,6 +263,26 @@ class NeteaseGateway(val transport: NeteaseTransport) {
                 }
             }
             "song/url", "song/url/v1" -> {
+                val hasLocalAuth = !expected.credential.cookies["MUSIC_U"].isNullOrBlank() && !expected.credential.stale
+                fun isUnplayableVivid(track: JsonObject): Boolean {
+                    val enc = track.text("encodeType").lowercase()
+                    val fmt = track.text("type").lowercase()
+                    return enc == "av3a" || fmt == "av3a" ||
+                        (track.text("level") == "vivid" && (enc in setOf("mp4", "m4a", "vivid") || fmt in setOf("mp4", "m4a")))
+                }
+                fun annotate(track: JsonObject, requestedLevel: String): JsonObject =
+                    if (track.text("requestedLevel").isNotBlank()) track
+                    else JsonObject(track + ("requestedLevel" to JsonPrimitive(requestedLevel)))
+                fun logResolved(requestedLevel: String, track: JsonObject, fallbackFrom: String? = null) {
+                    val isTrial = track["freeTrialInfo"] != null && track["freeTrialInfo"] != JsonNull
+                    val fallbackNote = fallbackFrom?.let { " fallbackFrom=$it" }.orEmpty()
+                    transport.logMessage(
+                        "NetEase playback req=$requestedLevel res=${track.text("level")} " +
+                            "type=${track.text("type")} enc=${track.text("encodeType")} " +
+                            "br=${track.long("br")} sr=${track.long("sr")} time=${track.long("time")} " +
+                            "code=${track.long("code")} trial=$isTrial localAuth=$hasLocalAuth$fallbackNote"
+                    )
+                }
                 suspend fun trackAt(level: String): JsonObject? {
                     val vivid = level == "vivid"
                     val raw = official("/api/song/enhance/player/url/v1", buildJsonObject {
@@ -286,14 +306,36 @@ class NeteaseGateway(val transport: NeteaseTransport) {
                             null
                         } catch (_: IOException) { null }
                         if (track != null && track.text("level") == spatialLevel &&
+                            !(spatialLevel == "vivid" && isUnplayableVivid(track)) &&
                             track.text("url").toHttpUrlOrNull()?.let { it.username.isEmpty() && it.password.isEmpty() } == true &&
                             (track["code"] == null || track.long("code") == 200L) &&
-                            (track["freeTrialInfo"] == null || track["freeTrialInfo"] == JsonNull)) return track
+                            (track["freeTrialInfo"] == null || track["freeTrialInfo"] == JsonNull)) {
+                            logResolved(level, track)
+                            return annotate(track, level)
+                        }
                     }
                 }
-                val track = trackAt(if (level == "auto") "jymaster" else level) ?: throw ApiException(ErrorKind.Parse)
+                val unsupportedExplicitVivid = level == "vivid" && arg("supportsVivid") == "0"
+                val initialLevel = when {
+                    level == "auto" -> "jymaster"
+                    unsupportedExplicitVivid -> "jymaster"
+                    else -> level
+                }
+                var track = trackAt(initialLevel) ?: throw ApiException(ErrorKind.Parse)
+                var fallbackFrom = if (unsupportedExplicitVivid) "vivid" else null
+                val needsSpatialFallback = !unsupportedExplicitVivid &&
+                    level in setOf("vivid", "dolby", "sky") &&
+                    (track.text("url").isBlank() || (level == "vivid" && isUnplayableVivid(track)))
+                if (needsSpatialFallback) {
+                    val fallback = trackAt("jymaster")
+                    if (fallback != null && fallback.text("url").isNotBlank()) {
+                        track = fallback
+                        fallbackFrom = level
+                    }
+                }
+                logResolved(level, track, fallbackFrom)
                 if (track.text("url").isBlank()) throw ApiException(ErrorKind.NeteaseAudioUnavailable)
-                return track
+                return annotate(track, level)
             }
             "lyric", "lyric/new" -> return official(if (path.endsWith("/new")) "/api/song/lyric/v1" else "/api/song/lyric",
                 buildJsonObject {

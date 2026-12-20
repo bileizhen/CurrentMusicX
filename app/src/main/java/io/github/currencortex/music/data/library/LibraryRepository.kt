@@ -1,6 +1,9 @@
 package io.github.currencortex.music.data.library
 
 import io.github.currencortex.music.core.network.*
+import io.github.currencortex.music.data.profile.ListeningStatusPayload
+import io.github.currencortex.music.data.profile.ListeningStatusStateDto
+import io.github.currencortex.music.data.profile.ListeningStatusUpdateDto
 import io.github.currencortex.music.data.song.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -120,18 +123,26 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
     }
     suspend fun recordPlay(song: Song, expected: RequestSession = session()) {
         // CurrentMusic statistics must also be updated when the music library uses native Netease.
-        if (accountId() != 0L && !song.video && !song.privateLibrary &&
-            song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI)) {
+        if (accountId() != 0L && !song.video && song.musicSource == MusicSource.NETEASE) {
             val body = JsonObject(metadata(song) + ("platform" to JsonPrimitive("x")))
             api.request("POST", "plays/${song.id}", body = body, authenticated = true, expectedSession = expected)
             revision.update { it + 1 }
         }
     }
     suspend fun listen(song: Song, milliseconds: Long, expected: RequestSession = session()) {
-        if (accountId() != 0L && !song.video && !song.privateLibrary &&
-            song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI) && milliseconds > 0) api.request("POST", "plays/${song.id}",
+        if (accountId() != 0L && !song.video && song.musicSource == MusicSource.NETEASE && milliseconds > 0) api.request("POST", "plays/${song.id}",
             body = buildJsonObject { put("ms", milliseconds); put("platform", "x") },
             authenticated = true, expectedSession = expected)
+    }
+    suspend fun listeningStatus(expected: RequestSession = session()): ListeningStatusStateDto =
+        api.decode(api.request("GET", "plays/listening", authenticated = true, expectedSession = expected, projectOnly = true))
+    suspend fun updateListeningStatus(payload: ListeningStatusPayload,
+        expected: RequestSession = session()): ListeningStatusUpdateDto =
+        api.decode(api.request("PUT", "plays/listening", body = payload.toJson(), authenticated = true,
+            expectedSession = expected, retryConnection = false, projectOnly = true))
+    suspend fun clearListeningStatus(expected: RequestSession = session()) {
+        api.request("DELETE", "plays/listening", authenticated = true, expectedSession = expected,
+            retryConnection = false, projectOnly = true)
     }
     suspend fun artist(id: Long, offset: Int = 0): Artist {
         val d = api.get<ArtistDto>("ncm/artist", mapOf("id" to "$id", "offset" to "$offset", "limit" to "100"))

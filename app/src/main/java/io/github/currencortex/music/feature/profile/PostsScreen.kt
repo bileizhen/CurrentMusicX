@@ -87,7 +87,40 @@ internal fun PostsScreen(vm: PostsViewModel, navigate: (String) -> Unit, content
         GlassMenu(menuOpen, { menuOpen = it }, menuItems, menuAnchor, backdrop,
             GlassMenuTags("post_menu_panel", "post_menu_dismiss", "post_menu_action"), bottomInset = bottom,
             content = {
-                Box(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+                BoxWithConstraints(Modifier.fillMaxSize().then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)) {
+                    val columns = if (maxWidth >= 820.dp) 2 else 1
+                    val postRows = remember(state.posts, columns) { state.posts.chunked(columns) }
+                    val renderPostCard: @Composable (CommunityPost, Modifier) -> Unit = { post, mod ->
+                        SettingsGroup(mod.testTag("post_" + post.id)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    PostAuthor(post, vm.container, navigate, Modifier.weight(1f))
+                                    var bounds by remember(post.id) { mutableStateOf<Rect?>(null) }
+                                    GlassIconButton({ options = post; menuAnchor = bounds; menuOpen = true }, "帖子操作",
+                                        Modifier.testTag("post_more_" + post.id), onBoundsChanged = { bounds = it },
+                                        opensMenu = true, surface = false) {
+                                        Icon(MusicIcons.More, null, Modifier.size(20.dp))
+                                    }
+                                }
+                                Column(Modifier.fillMaxWidth().clickable(onClickLabel = "查看帖子") { vm.detail(post.id) }
+                                    .testTag("post_open_" + post.id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (post.title.isNotBlank()) Text(post.title, fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    val excerpt = remember(post.content) { postExcerpt(post.content) }
+                                    Text(excerpt.ifEmpty { "查看正文" }, fontSize = 14.sp, maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelSecondaryVariant)
+                                }
+                                PostMusic(post, vm.container, navigate)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    PostLikeButton(post, state.busy) {
+                                        if (account.account == null) navigate("user/login") else vm.like(post)
+                                    }
+                                    PostAction(MusicIcons.Comment, "评论 " + post.commentCount, { vm.detail(post.id, focusComments = true) },
+                                        Modifier.testTag("post_comments_" + post.id), count = post.commentCount)
+                                }
+                            }
+                        }
+                    }
                     MusicPullToRefresh(state.loading, { vm.reload() }, Modifier.fillMaxSize()) {
                         SpringLazyColumn(Modifier.fillMaxSize().testTag("discover_posts"),
                             contentPadding = PaddingValues(16.dp, contentTopInset + 8.dp, 16.dp, 20.dp + bottom),
@@ -129,35 +162,19 @@ internal fun PostsScreen(vm: PostsViewModel, navigate: (String) -> Unit, content
                                         }
                                     }
                                 }
-                                items(state.posts, key = { it.id }) { post ->
-                                    SettingsGroup(Modifier.testTag("post_" + post.id)) {
-                                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                PostAuthor(post, vm.container, navigate, Modifier.weight(1f))
-                                                var bounds by remember(post.id) { mutableStateOf<Rect?>(null) }
-                                                GlassIconButton({ options = post; menuAnchor = bounds; menuOpen = true }, "帖子操作",
-                                                    Modifier.testTag("post_more_" + post.id), onBoundsChanged = { bounds = it },
-                                                    opensMenu = true, surface = false) {
-                                                    Icon(MusicIcons.More, null, Modifier.size(20.dp))
-                                                }
+                                if (columns > 1) {
+                                    items(postRows, key = { row -> "post-row-${row.first().id}" }) { row ->
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            verticalAlignment = Alignment.Top) {
+                                            row.forEach { post ->
+                                                renderPostCard(post, Modifier.weight(1f))
                                             }
-                                            Column(Modifier.fillMaxWidth().clickable(onClickLabel = "查看帖子") { vm.detail(post.id) }
-                                                .testTag("post_open_" + post.id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                                if (post.title.isNotBlank()) Text(post.title, fontSize = 18.sp,
-                                                    fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                val excerpt = remember(post.content) { postExcerpt(post.content) }
-                                                Text(excerpt.ifEmpty { "查看正文" }, fontSize = 14.sp, maxLines = 3,
-                                                    overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelSecondaryVariant)
-                                            }
-                                            PostMusic(post, vm.container, navigate)
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                PostLikeButton(post, state.busy) {
-                                                    if (account.account == null) navigate("user/login") else vm.like(post)
-                                                }
-                                                PostAction(MusicIcons.Comment, "评论 " + post.commentCount, { vm.detail(post.id, focusComments = true) },
-                                                    Modifier.testTag("post_comments_" + post.id), count = post.commentCount)
-                                            }
+                                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                                         }
+                                    }
+                                } else {
+                                    items(state.posts, key = { it.id }) { post ->
+                                        renderPostCard(post, Modifier.fillMaxWidth())
                                     }
                                 }
                                 if (state.posts.isNotEmpty() && !state.done && state.error == null) item {

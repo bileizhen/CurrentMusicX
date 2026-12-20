@@ -3,6 +3,7 @@ package io.github.currencortex.music.core.links
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -181,5 +182,72 @@ class CopiedSongLinkTest {
         assertEquals(MusicWebLink.QqSong("002TlJS53pvjNF"), resolver.resolve(base + "official"))
         assertNull(resolver.resolve(base + "unrecognized"))
         assertEquals(listOf("c6.y.qq.com", "c6.y.qq.com"), requests)
+    }
+
+    @Test
+    fun parsesCustomSchemePublicContentRoutes() {
+        val mid = "002TlJS53pvjNF"
+        val qishuiId = "7377770647384786976"
+        val hash = "ABCDEF1234567890ABCDEF1234567890"
+        assertEquals(MusicWebLink.Song(2111993053), MusicWebLink.parse("currentmusicx://song/2111993053"))
+        assertEquals(
+            MusicWebLink.Song(2111993053),
+            MusicWebLink.parse("CURRENTMUSICX://SONG/2111993053/?from=web#top"),
+        )
+        assertEquals(MusicWebLink.Home, MusicWebLink.parse("currentmusicx://home"))
+        assertEquals(MusicWebLink.Home, MusicWebLink.parse("currentmusicx://home/"))
+        assertEquals(MusicWebLink.Page("lib/album/12"), MusicWebLink.parse("currentmusicx://album/12"))
+        assertEquals(MusicWebLink.Page("lib/artist/34"), MusicWebLink.parse("currentmusicx://artist/34"))
+        assertEquals(MusicWebLink.Page("lib/mv/56"), MusicWebLink.parse("currentmusicx://mv/56"))
+        assertEquals(MusicWebLink.Page("lib/ncmplaylist/78"), MusicWebLink.parse("currentmusicx://ncmpl/78"))
+        assertEquals(MusicWebLink.Page("lib/playlist/90"), MusicWebLink.parse("currentmusicx://pl/90"))
+        assertEquals(
+            MusicWebLink.Post(99, "https://music.20110208.xyz/app/#/post/99".toHttpUrl()),
+            MusicWebLink.parse("currentmusicx://post/99"),
+        )
+        assertEquals(MusicWebLink.QqSong(mid), MusicWebLink.parse("currentmusicx://qq/song/$mid"))
+        assertEquals(MusicWebLink.QishuiSong(qishuiId), MusicWebLink.parse("currentmusicx://qishui/song/$qishuiId"))
+        assertEquals(MusicWebLink.KugouSong(10935836), MusicWebLink.parse("currentmusicx://kugou/song/10935836"))
+        assertEquals(MusicWebLink.KugouHashSong(hash), MusicWebLink.parse("currentmusicx://kugou/hash/$hash"))
+    }
+
+    @Test
+    fun rejectsMalformedOrUnsupportedCustomSchemeRoutes() {
+        listOf(
+            "currentmusicx://song/0",
+            "currentmusicx://song/-1",
+            "currentmusicx://song/abc",
+            "currentmusicx://song/2111993053/extra",
+            "currentmusicx://song//2111993053",
+            "currentmusicx://song/",
+            "currentmusicx://user@song/2111993053",
+            "currentmusicx://song:8080/2111993053",
+            "currentmusicx://song\\2111993053",
+            "currentmusicx://song/2111993053\nfoo",
+            "currentmusicx://song/2111993053 evil",
+            "currentmusicx://home/extra",
+            "currentmusicx://settings",
+            "currentmusicx://server/evil.example",
+            "currentmusicx://qq/album/001",
+            "currentmusicx://qishui/song/abc",
+            "currentmusicx://kugou/hash/short",
+        ).forEach { assertNull(it, MusicWebLink.parse(it)) }
+        assertNull(MusicWebLink.findCopiedSong("currentmusicx://song/2111993053"))
+    }
+
+    @Test
+    fun resolvesCustomSchemeWithoutNetworkRequests() = runBlocking {
+        var requests = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(500).message("Unexpected").body("".toResponseBody()).build()
+        }.build()
+        val resolver = MusicWebLinkResolver(client)
+        assertEquals(
+            MusicWebLink.Song(2111993053),
+            resolver.resolve(WebLinkRequest("1", "currentmusicx://song/2111993053")),
+        )
+        assertEquals(0, requests)
     }
 }

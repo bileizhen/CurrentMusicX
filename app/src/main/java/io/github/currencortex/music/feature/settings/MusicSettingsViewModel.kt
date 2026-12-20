@@ -138,8 +138,18 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
                 is AppResult.Success -> {
                     catalogOwner = owner
                     catalogRevision = revision
+                    val existing = container.audioSettings.state.value.serverSource
+                    if (existing != null) {
+                        result.value.firstOrNull { it.id == existing.id }?.let { updated ->
+                            appResult {
+                                container.audioSettings.updateImportedServerSource(owner, updated) {
+                                    isCurrentCatalogOwner(owner, revision)
+                                }
+                            }
+                        }
+                    }
                     initial.copy(sources = result.value,
-                        message = "当前服务器没有可导入的网易云音源".takeIf { result.value.isEmpty() })
+                        message = "当前服务器没有可导入的音源".takeIf { result.value.isEmpty() })
                 }
                 is AppResult.Failure -> initial.copy(
                     message = if (result.status == 404) "当前服务器暂不支持音源导入" else result.message,

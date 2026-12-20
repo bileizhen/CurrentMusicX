@@ -36,16 +36,26 @@ internal val SettingsToolbarHeight=72.dp
 
 /** CommonScaffold's unpushed pageTitle bar: 24/30sp, 600 weight, 72dp tall. */
 @Composable internal fun SettingsRootTopBar(title:String,modifier:Modifier=Modifier,
-    titleContent:(@Composable ()->Unit)?=null,actions:@Composable RowScope.()->Unit={}) {
+    titleContent:(@Composable ()->Unit)?=null,
+    centerContent:(@Composable RowScope.()->Unit)?=null,
+    actions:@Composable RowScope.()->Unit={}) {
     Box(modifier.fillMaxWidth().statusBarsPadding()) {
         RootMotionItem {
         Row(Modifier.fillMaxWidth().height(SettingsToolbarHeight).padding(horizontal=16.dp)
             .then(LocalRootTabSwipe.current),verticalAlignment=Alignment.CenterVertically,
-            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(titleContent!=null)Box(Modifier.weight(1f)){titleContent()}
-            else Text(title,Modifier.weight(1f).semantics {heading()},fontSize=24.sp,lineHeight=30.sp,
-                fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,
-                color=COUITheme.colorScheme.labelPrimary)
+            horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(centerContent!=null) {
+                if(titleContent!=null)Box{titleContent()}
+                else Text(title,Modifier.semantics {heading()},fontSize=24.sp,lineHeight=30.sp,
+                    fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,
+                    color=COUITheme.colorScheme.labelPrimary)
+                centerContent()
+            } else {
+                if(titleContent!=null)Box(Modifier.weight(1f)){titleContent()}
+                else Text(title,Modifier.weight(1f).semantics {heading()},fontSize=24.sp,lineHeight=30.sp,
+                    fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,
+                    color=COUITheme.colorScheme.labelPrimary)
+            }
             actions()
         }
         }

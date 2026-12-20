@@ -88,6 +88,8 @@ class AudioSourceSettings(private val store: DataStore<Preferences>, scope: Coro
 
     internal fun hasDetachedServerSource(): Boolean = serverSourceDetached(current)
 
+    internal fun detachedServerSource(): AudioSourceAccess? = current.takeIf(::serverSourceDetached)
+
     private fun serverSourceDetached(source: AudioSourceAccess): Boolean =
         source.provider == AudioProvider.SERVER && source.serverSourceOwner != serverSourceOwner()
 
@@ -126,6 +128,29 @@ class AudioSourceSettings(private val store: DataStore<Preferences>, scope: Coro
             serverSources = updated
             selectedServerOwner = owner
             publish(AudioProvider.SERVER)
+        }
+    }
+
+    /** Silently refresh metadata (e.g. newly enabled platforms) for an already-imported source of the same owner and ID. */
+    internal suspend fun updateImportedServerSource(
+        owner: ServerAudioSourceOwner,
+        source: ServerAudioSource,
+        isCurrentSession: () -> Boolean,
+    ): Boolean {
+        if (!source.supported()) return false
+        ready.await()
+        return lock.withLock {
+            val existing = serverSources[owner] ?: return@withLock false
+            if (existing.id != source.id || existing == source) return@withLock false
+            if (owner != serverSourceOwner() || !isCurrentSession()) return@withLock false
+            val updated = serverSources + (owner to source)
+            store.edit { preferences ->
+                if (owner != serverSourceOwner() || !isCurrentSession()) throw ApiException(ErrorKind.Unauthorized)
+                preferences[serverSourcesPreference] = encodeServerSources(updated)
+            }
+            serverSources = updated
+            publish(current.provider)
+            true
         }
     }
 

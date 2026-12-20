@@ -40,8 +40,13 @@ import io.github.currencortex.music.data.qqmusic.QqListeningRankPage
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.home.DailyRecommendationHero
 import io.github.currencortex.music.feature.home.HomeLibraryShortcuts
+import io.github.currencortex.music.feature.home.HomeMultiColumnSongGrid
 import io.github.currencortex.music.feature.home.HomePersonalRoamingEntry
+import io.github.currencortex.music.feature.home.HomeRootTopBar
 import io.github.currencortex.music.feature.home.HomeSectionHeader
+import io.github.currencortex.music.feature.home.HomeWideHeroBento
+import io.github.currencortex.music.feature.home.defaultHomeShortcuts
+import io.github.currencortex.music.ui.component.LocalMusicWindowLayout
 import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.feature.library.PlaylistArtworkPreview
@@ -245,18 +250,38 @@ fun QqMusicHomeScreen(
     PreloadMusicCovers(state.recommendedPlaylists.take(4).map(Playlist::cover), 320)
     PreloadMusicCovers(state.playlists.take(4).map(Playlist::cover), 320)
 
+    val windowLayout = LocalMusicWindowLayout.current
     SettingsUiScope {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val artworkCardWidth = (maxWidth.coerceAtMost(840.dp) - 64.dp) / 2.5f
+            val contentWidth = maxWidth.coerceAtMost(windowLayout.contentMaxWidth)
+            val isWide = contentWidth >= 660.dp
+            val isExpanded = contentWidth >= 780.dp
+            val songGridColumns = if (contentWidth >= 1120.dp) 3 else if (isExpanded) 2 else 1
+            val horizontalPad = if (isExpanded) 20.dp else 16.dp
+            val artworkCardWidth = windowLayout.artworkCardWidth(contentWidth)
+            val shelfLimit = if (isExpanded) 16 else 8
+            val searchBar: @Composable () -> Unit = {
+                MusicSearchBar(
+                    searchQuery,
+                    onSearchSubmit,
+                    Modifier.testTag("open_qq_home_search")
+                        .onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
+                        .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
+                    onActivate = onSearch,
+                    placeholder = "搜索 QQ 音乐歌曲、歌手、专辑、歌单",
+                    inputTag = "home_search_field",
+                    leadingContent = {
+                        MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
+                            scope.launch { container.musicSettings.setMusicPlatform(platform) }
+                        }, enabled = !hideSearch)
+                    },
+                )
+            }
             SettingsScrollLayout(
-                Modifier.widthIn(max = 840.dp).fillMaxSize().align(Alignment.TopCenter),
+                Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter),
                 glassOverContent = false,
                 topBar = {
-                    SettingsRootTopBar(
-                        "Current Music",
-                        Modifier.testTag("home_root_toolbar"),
-                        titleContent = { HomeBrandTitle() },
-                    ) {
+                    HomeRootTopBar("home_root_toolbar", inlineSearch = isWide, searchBar = searchBar) {
                         HomeProfileAvatar(
                             avatarUrl,
                             state.loaded,
@@ -275,27 +300,11 @@ fun QqMusicHomeScreen(
                 ) {
                 SpringLazyColumn(
                     Modifier.fillMaxSize().testTag("qq_music_home"),
-                    contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 24.dp + bottom),
+                    contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 24.dp + bottom),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     rootMotionItems(skipKeys = setOf("for-you", "recommended-playlists", "playlists")) {
-                        item(key = "search") {
-                            MusicSearchBar(
-                                searchQuery,
-                                onSearchSubmit,
-                                Modifier.testTag("open_qq_home_search")
-                                    .onGloballyPositioned { onSearchBounds(it.boundsInRoot()) }
-                                    .graphicsLayer { alpha = if (hideSearch) 0f else 1f },
-                                onActivate = onSearch,
-                                placeholder = "搜索 QQ 音乐歌曲、歌手、专辑、歌单",
-                                inputTag = "home_search_field",
-                                leadingContent = {
-                                    MusicPlatformSwitcher(preferences.musicPlatform, { platform ->
-                                        scope.launch { container.musicSettings.setMusicPlatform(platform) }
-                                    }, enabled = !hideSearch)
-                                },
-                            )
-                        }
+                        if (!isWide) item(key = "search") { searchBar() }
                         // Entering the home refetches in the background; a partial failure must
                         // not put a retry banner over content that is already on screen.
                         val nothingLoaded = state.daily.isEmpty() && state.forYou.isEmpty() &&
@@ -304,7 +313,7 @@ fun QqMusicHomeScreen(
                         if (state.errors.isNotEmpty() && !state.loading && nothingLoaded) item(key = "retry") {
                             MusicTextAction("部分内容加载失败，重新加载", ::triggerRefresh, enabled = !state.loading)
                         }
-                        item(key = "daily") {
+                        val dailyHero: @Composable (Boolean) -> Unit = { compactCard ->
                             DailyRecommendationHero(
                                 songs = state.daily,
                                 loading = state.loading && state.daily.isEmpty(),
@@ -318,25 +327,50 @@ fun QqMusicHomeScreen(
                                 dateLabel = "${LocalDate.now().monthValue}月${LocalDate.now().dayOfMonth}日",
                                 discoveryProvider = "QQ 音乐",
                                 connectTag = "home_connect_qq",
+                                compactCard = compactCard,
                             )
                         }
-                        item(key = "personal-roaming") {
-                            HomePersonalRoamingEntry({ navigate("qq/roaming") }, guessYouLike = true)
-                        }
-                        item(key = "shortcuts") {
-                            HomeLibraryShortcuts(
-                                navigate = navigate,
-                                inRoom = false,
-                                likesRoute = "qq/likes",
-                                playlistsRoute = "qq/playlists",
-                                fourthTitle = "排行榜",
-                                fourthIcon = MusicIcons.Play,
-                                fourthTag = "open_qq_charts",
-                                fourthRoute = "qq/charts",
-                            )
-                        }
-                        if (!qqAccount.loggedIn) item(key = "qq-login") {
-                            MusicTextAction("登录 QQ 音乐，获取个人推荐与完整播放权限 ›", { navigate("qq/account") })
+                        if (isExpanded) {
+                            item(key = "hero-bento") {
+                                HomeWideHeroBento(
+                                    hero = { dailyHero(true) },
+                                    roaming = { HomePersonalRoamingEntry({ navigate("qq/roaming") }, guessYouLike = true) },
+                                    shortcuts = defaultHomeShortcuts(
+                                        navigate = navigate,
+                                        inRoom = false,
+                                        likesRoute = "qq/likes",
+                                        playlistsRoute = "qq/playlists",
+                                        fourthTitle = "排行榜",
+                                        fourthSubtitle = "热门流行榜单",
+                                        fourthIcon = MusicIcons.Play,
+                                        fourthTag = "open_qq_charts",
+                                        fourthRoute = "qq/charts",
+                                    ),
+                                    footer = if (!qqAccount.loggedIn) {
+                                        { MusicTextAction("登录 QQ 音乐，获取个人推荐与完整播放权限 ›", { navigate("qq/account") }) }
+                                    } else null,
+                                )
+                            }
+                        } else {
+                            item(key = "daily") { dailyHero(false) }
+                            item(key = "personal-roaming") {
+                                HomePersonalRoamingEntry({ navigate("qq/roaming") }, guessYouLike = true)
+                            }
+                            item(key = "shortcuts") {
+                                HomeLibraryShortcuts(
+                                    navigate = navigate,
+                                    inRoom = false,
+                                    likesRoute = "qq/likes",
+                                    playlistsRoute = "qq/playlists",
+                                    fourthTitle = "排行榜",
+                                    fourthIcon = MusicIcons.Play,
+                                    fourthTag = "open_qq_charts",
+                                    fourthRoute = "qq/charts",
+                                )
+                            }
+                            if (!qqAccount.loggedIn) item(key = "qq-login") {
+                                MusicTextAction("登录 QQ 音乐，获取个人推荐与完整播放权限 ›", { navigate("qq/account") })
+                            }
                         }
                         item(key = "for-you-header") {
                             HomeSectionHeader("猜你喜欢", "更多") { navigate("qq/foryou") }
@@ -345,8 +379,8 @@ fun QqMusicHomeScreen(
                             LoadingArtworkCards(artworkCardWidth)
                         }
                         if (state.forYou.isNotEmpty()) item(key = "for-you") {
-                            ElasticLazyRow(edgeToEdgeInset = 16.dp) {
-                                itemsIndexed(state.forYou.take(8), key = { _, song -> song.id }) { index, song ->
+                            ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                                itemsIndexed(state.forYou.take(shelfLimit), key = { _, song -> song.id }) { index, song ->
                                     MusicArtworkCard(
                                         song.cover,
                                         song.name,
@@ -370,7 +404,7 @@ fun QqMusicHomeScreen(
                             item(key = "recommended-playlists-loading") { LoadingArtworkCards(artworkCardWidth) }
                         }
                         if (state.recommendedPlaylists.isNotEmpty()) item(key = "recommended-playlists") {
-                            ElasticLazyRow(edgeToEdgeInset = 16.dp) {
+                            ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                 items(state.recommendedPlaylists, key = { it.remoteId.ifBlank { it.id.toString() } }) { playlist ->
                                     MusicArtworkCard(
                                         playlist.cover,
@@ -402,8 +436,8 @@ fun QqMusicHomeScreen(
                             HomeSectionHeader("我的歌单", "管理") { navigate("qq/playlists") }
                         }
                         if (state.playlists.isNotEmpty()) item(key = "playlists") {
-                            ElasticLazyRow(edgeToEdgeInset = 16.dp) {
-                                items(state.playlists.take(8), key = { it.remoteId.ifBlank { it.id.toString() } }) { playlist ->
+                            ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                                items(state.playlists.take(shelfLimit), key = { it.remoteId.ifBlank { it.id.toString() } }) { playlist ->
                                     MusicArtworkCard(
                                         playlist.cover,
                                         playlist.name,
@@ -434,10 +468,21 @@ fun QqMusicHomeScreen(
                             item(key = "recently-played-header") {
                                 HomeSectionHeader("最近播放", "全部") { navigate("qq/recently-played") }
                             }
-                            itemsIndexed(recentlyPlayed.take(3), key = { _, song -> "recently-played-${song.id}" }) { index, song ->
-                                SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
-                                    { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
-                                    LibrarySongActions(libraryVm, song, navigate)
+                            if (songGridColumns > 1) {
+                                item(key = "recently-played-grid") {
+                                    HomeMultiColumnSongGrid(recentlyPlayed.take(songGridColumns * 2), songGridColumns) { index, song ->
+                                        SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
+                                            { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
+                                            LibrarySongActions(libraryVm, song, navigate)
+                                        }
+                                    }
+                                }
+                            } else {
+                                itemsIndexed(recentlyPlayed.take(3), key = { _, song -> "recently-played-${song.id}" }) { index, song ->
+                                    SongRow(SongRowUi(song), { play(recentlyPlayed, index) },
+                                        { container.playerController.add(song, true) }, { container.playerController.add(song) }) {
+                                        LibrarySongActions(libraryVm, song, navigate)
+                                    }
                                 }
                             }
                         }
@@ -447,14 +492,29 @@ fun QqMusicHomeScreen(
                         if (state.loading && state.recent.isEmpty() && qqAccount.loggedIn) {
                             item(key = "recent-loading") { LoadingSongList(2) }
                         }
-                        itemsIndexed(state.recent.take(3), key = { _, song -> "qq-recent-${song.id}" }) { index, song ->
-                            SongRow(
-                                SongRowUi(song, subtitle = qqHomeSongSubtitle(song, state.recentCounts[song.id])),
-                                { play(state.recent, index) },
-                                { container.playerController.add(song, true) },
-                                { container.playerController.add(song) },
-                            ) {
-                                LibrarySongActions(libraryVm, song, navigate)
+                        if (songGridColumns > 1 && state.recent.isNotEmpty()) {
+                            item(key = "qq-recent-grid") {
+                                HomeMultiColumnSongGrid(state.recent.take(songGridColumns * 2), songGridColumns) { index, song ->
+                                    SongRow(
+                                        SongRowUi(song, subtitle = qqHomeSongSubtitle(song, state.recentCounts[song.id])),
+                                        { play(state.recent, index) },
+                                        { container.playerController.add(song, true) },
+                                        { container.playerController.add(song) },
+                                    ) {
+                                        LibrarySongActions(libraryVm, song, navigate)
+                                    }
+                                }
+                            }
+                        } else {
+                            itemsIndexed(state.recent.take(3), key = { _, song -> "qq-recent-${song.id}" }) { index, song ->
+                                SongRow(
+                                    SongRowUi(song, subtitle = qqHomeSongSubtitle(song, state.recentCounts[song.id])),
+                                    { play(state.recent, index) },
+                                    { container.playerController.add(song, true) },
+                                    { container.playerController.add(song) },
+                                ) {
+                                    LibrarySongActions(libraryVm, song, navigate)
+                                }
                             }
                         }
                         if (!state.loading && state.recent.isEmpty() && state.errors["本周常听"] == null) {
