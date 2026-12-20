@@ -196,6 +196,9 @@ jobs:
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
           MACOS_SHA: ${{ steps.meta.outputs.sha }}
+          DESKTOP_BUILD_CHANNEL: ci
+          DESKTOP_CI_BUILD_NUMBER: ${{ github.run_number }}
+          DESKTOP_COMMIT_SHA: ${{ steps.meta.outputs.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -292,6 +295,9 @@ jobs:
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
           WINDOWS_SHA: ${{ steps.meta.outputs.sha }}
+          DESKTOP_BUILD_CHANNEL: ci
+          DESKTOP_CI_BUILD_NUMBER: ${{ github.run_number }}
+          DESKTOP_COMMIT_SHA: ${{ steps.meta.outputs.sha }}
         shell: bash
         run: |
           set -euo pipefail
