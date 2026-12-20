@@ -376,7 +376,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
      placeholder="搜索歌曲、歌手",focusRequester=focus,onSubmit={search()},onCancel={if(d.page.kind=="搜索")d.back()})
     }
     LaunchedEffect(s.requestFocus){if(s.requestFocus>0){focus.requestFocus();s.requestFocus=0}}
-   }){} else if(d.page.kind!="歌手"&&d.page.kind !in widePages&&d.page.kind!="歌单")SettingsRootTopBar(d.page.name,actions={RoundIconButton({d.route(Page("搜索","搜索"));s.requestFocus++}){Icon(MusicIcons.Search,"搜索",Modifier.size(22.dp),tint=COUITheme.colorScheme.labelPrimary)}})
+   }){} else if(d.page.kind !in setOf("流声账号","我的")&&d.page.kind!="歌手"&&d.page.kind !in widePages&&d.page.kind!="歌单")SettingsRootTopBar(d.page.name,actions={RoundIconButton({d.route(Page("搜索","搜索"));s.requestFocus++}){Icon(MusicIcons.Search,"搜索",Modifier.size(22.dp),tint=COUITheme.colorScheme.labelPrimary)}})
   }
    Spacer(Modifier.height(8.dp))
    val state=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -407,7 +407,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
  HomeWideHeroBento(hero={
   DailyRecommendationHero(songs,songs.isEmpty()&&songsError==null,if(songs.isEmpty())songsError else null,if(other)!connected else d.profile==null,d.s,
    {i->if(d.s.current?.song?.musicSource==songs[i].musicSource&&d.s.current?.song?.id== -songs[i].id)d.s.toggle() else d.play(songs,i)},
-   {d.go("每日推荐")},{d.refresh++},{d.go(if(other)"音源与网络" else "网易云登录")},
+   {d.go("每日推荐")},{d.refresh++},{d.go(if(other)THIRD_PARTY else "网易云登录")},
    dateLabel=java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("MM 月 dd 日")),compactCard=true,discoveryProvider=if(other)d.s.opt.platform.label else if(d.community.accounts.state.collectAsState().value.account==null)"流声音乐" else "网易云")
  },roaming={HomePersonalRoamingEntry({d.go(if(other||d.profile!=null)"私人漫游" else "网易云登录")})},
  recommendations={
@@ -520,7 +520,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
    qr=null;phase="读取账号资料";msg="手机已确认，正在读取账号资料"
    val user=readApprovedAccount(client::account)
    ensureActive()
-   if(d.page.kind!="网易云登录")return@LaunchedEffect
+   if(d.page.kind !in setOf("网易云登录",THIRD_PARTY))return@LaunchedEffect
    d.acceptMusic(user,client,projectOwner)
   }catch(e:CancellationException){throw e}
   catch(e:Exception){
@@ -536,7 +536,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
  }
  Column(Modifier.fillMaxWidth().padding(top=40.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
   qr?.let{Image(it,null,Modifier.size(220.dp).clip(RoundedCornerShape(12.dp)))}
-  Label(msg,18,white,bold);Label("登录仅在本次运行期间有效",13,secondary)
+  Label(msg,18,white,bold);Label("请使用网易云音乐 App 扫码",13,secondary)
   if(retryProfile)TabletButton("重新读取账号",true){resume++}
   Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
    TabletButton("刷新二维码"){retry++}
@@ -558,6 +558,10 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
  val favorites=d.favorites
  if(d.s.opt.platform!=MusicPlatform.NETEASE && p.kind in setOf("首页","搜索","发现","我喜欢","歌单","最近播放","每日推荐","猜你喜欢","平台详情","私人漫游","场景电台","排行榜","收藏的合集","推荐歌单")){
   key(d.s.opt.platform){PlatformPage(d,p,frame)}
+  return
+ }
+ if(p.kind==THIRD_PARTY){
+  if(d.page==p)ThirdPartyAccounts(d){Login(d)}
   return
  }
  if(p.kind=="网易云登录"){
@@ -670,8 +674,6 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
    }}
    "音源与网络"->item{SettingsGroup{
     PlatformSettings(d)
-    if(s.opt.platform!=MusicPlatform.NETEASE)PlatformAccount(d)
-    else if(d.community.accounts.state.collectAsState().value.account!=null)SettingsPreference("网易云音乐",account?.name?:"扫码登录",onClick={d.go(if(account==null)"网易云登录" else "我的")})
     QualitySetting(s)
     Flag(s,"关闭下一首预载")
     Flag(s,autoLabel)

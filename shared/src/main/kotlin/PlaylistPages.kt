@@ -96,7 +96,7 @@ private fun formatTrackDuration(durationMs: Long): String {
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
    RoundIconButton({d.back()}){Icon(MusicIcons.Back,"返回")}
    Label("我的歌单",21,white,bold,Modifier.weight(1f))
-   if(onRemote!=null)MusicTextAction(d.s.opt.platform.label,{d.go("音源与网络")})
+   if(onRemote!=null)MusicTextAction(d.s.opt.platform.label,{d.go(THIRD_PARTY)})
    else if(d.profile!=null)RoundIconButton({d.edit=CloudEdit("创建歌单",d.page)}){Icon(Icons.Default.Add,"新建歌单")}
    else MusicTextAction(if(d.community.accounts.state.collectAsState().value.account==null)"登录流声音乐" else "登录网易云音乐",{d.go("网易云登录")})
   }
@@ -293,7 +293,7 @@ data class WideState(val title:String,val songs:List<Song>,val loading:Boolean)
     MusicTextAction("导入文件夹",{d.s.choose(frame,folder=true)})
     MusicTextAction("导入歌曲",{d.s.choose(frame)})
    }
-   if(p.kind=="我喜欢")MusicTextAction("音源与网络",{d.go("音源与网络")})
+   if(p.kind=="我喜欢")MusicTextAction("账号登录",{d.go(THIRD_PARTY)})
    if(p.kind=="网易云喜欢"||p.kind=="我喜欢")MusicTextAction("刷新",{retry()})
    if(p.kind=="私人漫游")MusicTextAction("换一批",retry)
    if(p.kind=="歌单详情"&&d.profile!=null&&!error&&!state.loading)PlaylistOptions(d,p,playlists)
