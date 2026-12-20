@@ -1,0 +1,56 @@
+import androidx.compose.runtime.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import io.github.currencortex.music.ui.theme.LocalSongFont
+
+val preferencePages=setOf("歌词显示","外观","音效","音源与网络","字体设置")
+val LocalLabelWeight=compositionLocalOf{400}
+@Composable fun WeightControl(s:Library,title:String){
+ Group(title)
+ Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+  listOf(400,500,600,700,800,900).forEach{v->
+   Pill("$v",(if(title=="歌词字重"&&!s.opt.on("加粗"))400 else s.opt.num(title).toInt())==v){
+    s.opt.scores[title]=v.toFloat()
+    if(title=="歌词字重")s.opt.flags["加粗"]=v>400
+    s.store()
+   }
+  }
+ }
+}
+@Composable fun LyricPreview(s:Library){
+ val opt=s.opt
+ val weight=if(opt.on("加粗"))opt.num("歌词字重").toInt().coerceIn(400,900) else 400
+ Text(s.lyrics.getOrNull(s.lyrics.indexOfLast{it.startTimeMs<=s.pos*1000+s.lyricOffset})?.text?:"听见每一刻的旋律",
+  Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(white.copy(.06f)).padding(20.dp),
+  color=white,fontSize=opt.num("字号").sp,fontFamily=LocalSongFont.current,fontWeight=FontWeight(weight),
+  textAlign=if(opt.on("居中"))TextAlign.Center else TextAlign.Start,maxLines=2,overflow=TextOverflow.Ellipsis)
+}
+@Composable fun LyricControls(s:Library,preview:Boolean=true){
+ val opt=s.opt
+ if(preview)LyricPreview(s)
+ WeightControl(s,"歌词字重")
+ Spacer(Modifier.height(12.dp))
+
+         Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
+          listOf("逐字","星尘","流烟").forEachIndexed{i,k->Pill(k,opt.display().effect==i){opt.scores["特效"]=i.toFloat();opt.flags["逐字动画"]=true;s.store()}}
+         }
+         val stage=opt.display().effect in 1..2
+         if(stage)Group("固定居中 · 罗马音优先于翻译")
+         (if(stage)listOf("翻译","罗马音","逐字动画") else listOf("翻译","罗马音","逐字动画","歌词辉光","逐字上提","居中","模糊","错落滚动")).forEach{Flag(s,it)}
+         if(stage)Adjust(s,"字号",22f,40f) else{
+         Adjust(s,"字号",16f,48f);Adjust(s,"行间距",.25f,1.5f);Adjust(s,"行高",1.1f,1.6f);Adjust(s,"动画速度",.5f,2f);Adjust(s,"高光强度",0f,2f);Adjust(s,"模糊强度",0f,2f)
+         }
+
+ Entry("恢复默认显示",""){
+  listOf("加粗","翻译","罗马音","逐字动画","歌词辉光","逐字上提","居中","模糊","错落滚动").forEach{opt.flags.remove(it)}
+  listOf("歌词字重","字号","行间距","行高","动画速度","高光强度","模糊强度","特效").forEach{opt.scores.remove(it)}
+  s.store()
+ }
+}

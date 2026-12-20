@@ -216,7 +216,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
    if(match==null){auto.request(t);return@launch}
    lyrics=match.second
    if(match.first==online&&manual==null)info("已自动匹配"+timingLabel())
-   lyricSource=when(match.first){manual->"手动选择 · "+manual.name;online->"自动匹配 · 网易云音乐";else->"本地 · "+match.first.name}
+   lyricSource=when(match.first){manual->"手动选择 · "+manual.name;online->"自动匹配 · "+t.song.platform().label;else->"本地 · "+match.first.name}
   }
  }
  fun loadLyrics(){
@@ -230,7 +230,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   lyricSource=when(val f=pair?.first){
    null->"未匹配"
    manual->"手动选择 · "+f.name
-   online->"自动匹配 · 网易云音乐"
+   online->"自动匹配 · "+t.song.platform().label
    else->"本地 · "+f.name
   }
  }
