@@ -266,8 +266,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
       Label(opening?.artists?:t?.song?.artists.orEmpty(),12,secondary)
      }
     }
-    val on=if(opening!=null)d.api.library.liked(opening.id)else t?.let{s.isLiked(it)}==true
-    Tool(if(on)"favorite_fill1" else "favorite",if(on)"取消喜欢" else "喜欢",on){if(opening!=null)d.like(opening.id)else if(t!=null)s.heart(t)}
+    HeartControl(s,t,opening)
    }
    Column(Modifier.width(centerWidth),horizontalAlignment=Alignment.CenterHorizontally){
     Row(verticalAlignment=Alignment.CenterVertically){
@@ -456,7 +455,8 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
     RoundedMenuItem({close();d.openMusician(artist)}){Label((if(artist.platform==MusicPlatform.BILIBILI)"查看 UP 主" else "查看音乐人")+" · "+artist.name)}
    }
    RoundedMenuItem({close();d.downloads.start(song)}){Label(d.downloads.label(song))}
-   RoundedMenuItem({close();d.togglePlatform(song)}){Label(if(d.platformLikes[song.musicSource to song.id]==true)"取消喜欢" else "喜欢")}
+   val liked=d.observeLike(song)
+   RoundedMenuItem({close();d.togglePlatform(song,liked)}){Label(likeLabel(liked))}
    RoundedMenuItem({close();d.addToPlaylist(song)}){Label("加入歌单")}
    return
   }

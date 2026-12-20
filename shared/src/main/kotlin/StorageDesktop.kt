@@ -72,7 +72,7 @@ private fun File.diskBytes():Long{
 private fun TabletModel.protectedPaths()=(s.autoFiles.values+s.overrides.values+s.opt.movies.values+s.items.map{it.file.path}).map{File(it).absolutePath}.toSet()
 internal fun TabletModel.idleAudio()=s.items.filter{t->
  t.online && t.file!=s.current?.file && !transferring(t.file) &&
- t.file.parentFile?.name?.startsWith("CurrentMusic-")==true && t.file.name.startsWith("song-") &&
+ t.file.parentFile?.name?.startsWith("CurrentMusic-")==true && listOf("song-","stream-","lx-").any(t.file.name::startsWith) &&
  !Files.isSymbolicLink(t.file.parentFile.toPath()) && t.file.regular() &&
  s.items.none{!it.online && it.file.absoluteFile==t.file.absoluteFile}
 }
