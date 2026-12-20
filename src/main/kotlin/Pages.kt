@@ -135,7 +135,7 @@ private data class SettingsDestination(
   SettingsDestination("info","空间管理","存储明细、清理缓存与已导入资源",COUIIcons.File){d.go("空间管理")},
   SettingsDestination("info","导出日志","保存脱敏诊断摘要",COUIIcons.File){d.exportLog()},
   SettingsDestination("info","意见反馈","GitHub Issues",COUIIcons.Messages){d.openExternal("https://github.com/bileizhen/CurrentMusicX/issues")},
-  SettingsDestination("info","关于","版本、上游更新和开源许可",COUIIcons.Info){d.go("关于")},
+  SettingsDestination("info","关于",d.updates.available?.let{"发现新版本 · ${it.displayVersion}"}?:"版本、更新通道与开源许可",COUIIcons.Info){d.go("关于")},
   SettingsDestination("info","开发者选项","本机运行状态与诊断",COUIIcons.Tune){d.go("开发者选项")}
  )
  Field("搜索设置",query){query=it}

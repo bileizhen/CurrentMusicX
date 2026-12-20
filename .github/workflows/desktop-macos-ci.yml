@@ -60,7 +60,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          bash gradlew --no-daemon releaseDist testClasses
+          bash gradlew --no-daemon releaseDist testClasses fixtureJar
+
+      - name: Run desktop updater unit checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          java -cp "build/releaseDist/*:build/libs/CurrentMusicMac-checks.jar" DesktopUpdatesCheckKt
 
       - name: Verify packaged JAR contents
         shell: bash
@@ -72,6 +78,7 @@ jobs:
               names = set(z.namelist())
           required = [
               'MainKt.class',
+              'desktop-build.properties',
               'fonts/lxgw_wenkai_medium.ttf',
               'fonts/lxgw_wenkai_regular.ttf',
               'fonts/oppo_sans_regular.ttf',

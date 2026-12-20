@@ -367,7 +367,7 @@ fun main(args:Array<String>)=application {
   }else false
  },onKeyEvent={e->if(e.type==KeyEventType.KeyDown&&e.key==Key.Spacebar&&!e.isMetaPressed){s.toggle();true}else false}){
   val f=window
-  SideEffect{frame=f}
+  SideEffect{frame=f;s.desk.requestQuit=::quit}
   LaunchedEffect(Unit){
    f.minimumSize=Dimension(880,685)
    f.rootPane.putClientProperty("apple.awt.transparentTitleBar",true)
@@ -385,6 +385,7 @@ fun main(args:Array<String>)=application {
    if("--login" in args){s.desk.go("我的");s.desk.go("网易云登录")}
    s.start()
    launch{s.desk.observeAccounts()}
+   launch{delay(2500);s.desk.updates.checkOnLaunch()}
    launch{runCatching{s.desk.community.profiles.loadScales()}}
    launch{s.systemControls()}
    launch{while(isActive){delay(3500);if(f.isActive)try{s.refreshCurrent()}catch(e:java.io.IOException){}}}
