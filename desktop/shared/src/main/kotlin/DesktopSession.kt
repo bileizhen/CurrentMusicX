@@ -13,10 +13,14 @@ import java.awt.desktop.AppReopenedListener
 import javax.imageio.ImageIO
 import javax.swing.SwingUtilities
 
-@Composable internal fun PlayerVolume(s:Library,modifier:Modifier){
+@Composable internal fun PlayerVolume(s:Library){
+ var expanded by remember{mutableStateOf(false)}
  var previous by remember{mutableFloatStateOf(.65f)}
  fun change(value:Float){s.volume=value.coerceIn(0f,1f);Audio.cmd(4,s.volume.toDouble())}
- Row(modifier,verticalAlignment=Alignment.CenterVertically){
+ Box{
+  Tool(if(s.volume==0f)"volume_off" else "volume_up","调节音量",expanded){expanded=!expanded}
+  androidx.compose.material.DropdownMenu(expanded,{expanded=false}){
+   Row(Modifier.width(248.dp).padding(end=8.dp),verticalAlignment=Alignment.CenterVertically){
   Tool(if(s.volume==0f)"volume_off" else "volume_up",if(s.volume==0f)"取消静音" else "静音"){
    if(s.volume==0f)change(previous) else {previous=s.volume;change(0f)}
    s.store()
@@ -25,6 +29,8 @@ import javax.swing.SwingUtilities
    PlayerSeekBar(s.volume,true,::change,{change(it);s.store()},{s.store()},Modifier,tint=secondary,isVolume=true)
   }
   Label("${(s.volume*100).toInt()}%",12,secondary,m=Modifier.width(44.dp).padding(start=6.dp))
+   }
+  }
  }
 }
 
