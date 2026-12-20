@@ -5,6 +5,8 @@ plugins {
 }
 repositories { mavenCentral(); google(); maven {url 'https://maven.aliyun.com/repository/google'} }
 dependencies {
+ implementation "org.graalvm.polyglot:polyglot:24.2.2"
+ runtimeOnly "org.graalvm.polyglot:js-community:24.2.2"
  implementation "org.json:json:20260814"
  implementation "org.eclipse.paho:org.eclipse.paho.mqttv5.client:1.2.5"
  implementation "com.squareup.okhttp3:okhttp:4.12.0"
