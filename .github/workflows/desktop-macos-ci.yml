@@ -86,3 +86,21 @@ jobs:
           assert not missing, f'Missing entries in CurrentMusicMac.jar: {missing}'
           print(f'CurrentMusicMac.jar OK ({len(names)} entries)')
           PY
+
+  wake-unified-ci:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/desktop/macos' && github.repository == 'bileizhen/CurrentMusicX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Wake unified CI release check on main
+        uses: actions/github-script@v9
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo,
+              workflow_id: 'ci-batch-wakeup.yml',
+              ref: 'main',
+            });

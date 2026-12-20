@@ -23,13 +23,11 @@ O="$PWD/outputs" bash dmg.sh
 
 产物位于 `outputs/Mac-1.6.31`。本地构建使用临时签名，未公证。再次打包请使用空输出目录。
 
-## 自动发版（GitHub Actions）
+## 自动构建与三端合一发版（GitHub Actions）
 
 - **CI 校验**：推送或向 `desktop/macos` 提交 PR 时，自动触发 `macOS Desktop CI`（`macos-15` Apple Silicon），校验版本号一致性、编译 `libCurrentAudio.dylib` 与 Gradle `releaseDist` / `testClasses`。
-- **正式版草稿发布**：
-  - 方式一：在 GitHub Actions 页面手动运行 **Release macOS Desktop**（`workflow_dispatch`），可留空 `tag` 自动按源码版本号推导 `macos-vX.Y.Z`；也可取消勾选 `create_release` 做纯构建试运行。
-  - 方式二：在 `desktop/macos` 分支打并推送 `macos-vX.Y.Z` 标签，自动在 `macos-15` 上构建 `CurrentMusic-X.Y.Z-arm64.dmg` 与 `SHA256SUMS.txt` 并创建 **Draft Release**。
-- **防冲突提醒**：桌面端正式版采用独立标签 `macos-vX.Y.Z` 并固定设置 `make_latest=false`。在 GitHub 页面人工核对草稿并点击 **Publish release** 时，请确认**取消勾选 "Set as the latest release"**，以免覆盖 Android 正式版的 `Latest` 更新通道；桌面端应用内更新会自动识别已发布的非草稿正式版。
+- **统一 CI 预发布版**：合入或推送至 `desktop/macos` 通过 CI 后，会自动唤醒 `main` 的统一 CI 流水线，与 Android 和 Windows 共同打包到同一个最新 `CurrentMusic CI #N` 预发布版中（不单独发布桌面 Release，且始终只保留最新一个 CI Release）。
+- **统一正式版**：在 `main` 分支手动运行 **Prepare release draft**（`vX.Y.Z`）时，会自动从 `desktop/macos` 一并打包 `CurrentMusic-X.Y.Z-arm64.dmg`，与 Android 正式签名 APK、Windows 安装包和统一 `SHA256SUMS.txt` 一起上传至同一个 `CurrentMusic vX.Y.Z` 草稿 Release。
 
 ## 验证范围与许可
 
