@@ -78,7 +78,8 @@ jobs:
         run: |
           set -euo pipefail
           PYTHON="$(command -v python)" bash exe.sh
-          ./gradlew.bat --no-daemon dist
+          ./gradlew.bat --no-daemon dist fixtureJar
+          java -cp "build/dist/*;build/libs/CurrentMusicWindows-checks.jar" DesktopUpdatesCheckKt
           javac -cp "build/dist/*" -d build WindowsSmoke.java
           python verify_pe.py
           rm -rf outputs

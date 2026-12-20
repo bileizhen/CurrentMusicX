@@ -39,3 +39,29 @@ tasks.register('fixtureJar', Jar) {
 
 kotlin.sourceSets.main.kotlin.srcDir('shared/src/main/kotlin')
 sourceSets.main.resources.srcDir('shared/src/main/resources')
+
+def desktopBuildInfoDir = layout.buildDirectory.dir('generated/desktopBuildInfo')
+tasks.register('generateDesktopBuildInfo') {
+ def channel = providers.gradleProperty('desktopBuildChannel').orElse(providers.environmentVariable('DESKTOP_BUILD_CHANNEL')).orElse('stable')
+ def ciBuild = providers.gradleProperty('desktopCiBuildNumber').orElse(providers.environmentVariable('DESKTOP_CI_BUILD_NUMBER')).orElse('0')
+ def commitSha = providers.gradleProperty('desktopCommitSha').orElse(providers.environmentVariable('DESKTOP_COMMIT_SHA')).orElse('')
+ inputs.property('channel', channel)
+ inputs.property('ciBuild', ciBuild)
+ inputs.property('commitSha', commitSha)
+ outputs.dir(desktopBuildInfoDir)
+ doLast {
+  def dir = desktopBuildInfoDir.get().asFile
+  dir.mkdirs()
+  def props = new Properties()
+  props.setProperty('channel', channel.get())
+  props.setProperty('ciBuild', ciBuild.get())
+  props.setProperty('commit', commitSha.get())
+  new File(dir, 'desktop-build.properties').withOutputStream { out ->
+   props.store(out, 'Generated desktop build identity')
+  }
+ }
+}
+tasks.named('processResources') {
+ dependsOn 'generateDesktopBuildInfo'
+ from(desktopBuildInfoDir)
+}

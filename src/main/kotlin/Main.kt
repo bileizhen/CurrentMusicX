@@ -370,7 +370,7 @@ fun main(args:Array<String>)=application {
   }else false
  },onKeyEvent={e->if(e.type==KeyEventType.KeyDown&&e.key==Key.Spacebar&&!e.isCtrlPressed){s.toggle();true}else false}){
   val f=window
-  SideEffect{frame=f}
+  SideEffect{frame=f;s.desk.requestQuit=::quit}
   LaunchedEffect(Unit){
    host=f
    if(windows)launch{
@@ -392,6 +392,7 @@ fun main(args:Array<String>)=application {
    launch(Dispatchers.IO){runCatching{Audio.prepare()}.onFailure{withContext(Dispatchers.Main){s.info("无法加载音频组件，请完整解压应用")}}}
    s.start()
    launch{s.desk.observeAccounts()}
+   launch{delay(2500);s.desk.updates.checkOnLaunch()}
    launch{runCatching{s.desk.community.profiles.loadScales()}}
    launch{s.systemControls()}
    launch{while(isActive){delay(3500);if(f.isActive)try{s.refreshCurrent()}catch(e:java.io.IOException){}}}

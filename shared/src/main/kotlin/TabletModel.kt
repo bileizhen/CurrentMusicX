@@ -11,6 +11,8 @@ val roots=listOf("我的","首页","发现","设置")
 val Track.online get()=song.musicSource!=MusicSource.LOCAL
 val CloudSong.alternate get()=musicSource!=MusicSource.NETEASE && musicSource!=MusicSource.LOCAL
 class TabletModel(val s:Library){
+ var requestQuit:(()->Unit)?=null
+ internal val updates=DesktopUpdater(s)
  internal var lx by mutableStateOf(DesktopLx.load())
  internal fun plugin(song:CloudSong)=lx?.takeIf{provider()==io.github.currencortex.music.data.settings.AudioProvider.LX&&it.supports(song)}
  val community=Community(s.scope)

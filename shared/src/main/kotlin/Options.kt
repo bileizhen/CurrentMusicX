@@ -29,6 +29,11 @@ class Options{
  var eq by mutableStateOf(EqualizerSettings())
  var appFont by mutableStateOf("系统默认")
  var songFont by mutableStateOf("跟随软件字体")
+ var updateChannel by mutableStateOf(DesktopBuildInfo.current.defaultChannel)
+ var updateChannelExplicit = false
+ var updateSource by mutableStateOf(DesktopUpdateSource.GITHUB)
+ var autoCheckUpdates by mutableStateOf(true)
+ val ignoredUpdates = mutableStateMapOf<DesktopUpdateChannel, String>()
  val flags=mutableStateMapOf<String,Boolean>()
  val scores=mutableStateMapOf<String,Float>()
  val offsets=mutableStateMapOf<String,Int>()
@@ -46,6 +51,10 @@ class Options{
   eq.gains.forEachIndexed{i,g->p["equalizer.$i"]=g.toString()}
   p["quality"]=quality.value
   p["appFont"]=appFont;p["songFont"]=songFont;p["explicitSongFont"]="1"
+  if(updateChannelExplicit)p["update.channel"]=updateChannel.name
+  p["update.source"]=updateSource.name
+  p["update.autoCheck"]=autoCheckUpdates.toString()
+  ignoredUpdates.forEach{(k,v)->if(v.isNotBlank())p["update.ignored.${k.name}"]=v}
   flags.forEach{(k,v)->p["flag.$k"]=v.toString()}
   scores.forEach{(k,v)->p["num.$k"]=v.toString()}
  }
@@ -58,7 +67,18 @@ class Options{
   quality=onlineLevels.find{it.value==p.getProperty("quality")}?:onlineLevels.first()
   appFont=p.getProperty("appFont","系统默认");songFont=p.getProperty("songFont","跟随软件字体")
   if(songFont=="系统默认"&&p["explicitSongFont"]==null)songFont="跟随软件字体"
+  val savedChannel=DesktopUpdateChannel.entries.find{it.name==p.getProperty("update.channel")}
+  if(savedChannel!=null){updateChannel=savedChannel;updateChannelExplicit=true}
+  else{updateChannel=DesktopBuildInfo.current.defaultChannel;updateChannelExplicit=false}
+  updateSource=DesktopUpdateSource.entries.find{it.name==p.getProperty("update.source")}?:DesktopUpdateSource.GITHUB
+  autoCheckUpdates=p.getProperty("update.autoCheck")?.toBooleanStrictOrNull()?:true
+  ignoredUpdates.clear()
   for(k in p.stringPropertyNames()){
+   if(k.startsWith("update.ignored.")){
+    val ch=DesktopUpdateChannel.entries.find{it.name==k.removePrefix("update.ignored.")}
+    val v=p.getProperty(k).orEmpty()
+    if(ch!=null&&v.isNotBlank())ignoredUpdates[ch]=v
+   }
    if(k.startsWith("serverSource."))runCatching{Json.decodeFromString(ServerAudioSource.serializer(),p.getProperty(k))}.getOrNull()?.takeIf{it.supported()}?.let{serverSources[k.removePrefix("serverSource.")]=it}
    if(k.startsWith("flag."))flags[k.drop(5)]=p.getProperty(k).toBoolean()
    if(k.startsWith("num."))p.getProperty(k).toFloatOrNull()?.takeIf{it.isFinite()}?.let{scores[k.drop(4)]=it}

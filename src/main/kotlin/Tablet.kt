@@ -376,6 +376,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
    }) else null,actions={RoundIconButton({d.route(Page("搜索","搜索"));s.requestFocus++}){Icon(MusicIcons.Search,"搜索",Modifier.size(22.dp),tint=COUITheme.colorScheme.labelPrimary)}})
   }
    Spacer(Modifier.height(8.dp))
+   DesktopUpdateBanner(d,Modifier.padding(start=inset+20.dp,end=20.dp,bottom=6.dp))
    val state=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
    PageTransition(d,Modifier.fillMaxSize()){p->
     val full=p.kind in listOf("首页","发现")||p.kind in widePages

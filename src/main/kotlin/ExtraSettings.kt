@@ -16,7 +16,7 @@ private const val repo="https://github.com/bileizhen/CurrentMusicX"
 fun TabletModel.openExternal(target:String){
  try{if(target.startsWith("https://")||target.startsWith("http://"))java.awt.Desktop.getDesktop().browse(java.net.URI(target)) else java.awt.Desktop.getDesktop().open(File(target))}catch(_:Exception){s.info("打开失败")}
 }
-fun TabletModel.diagnostic()=listOf("CurrentMusic Windows 1.6.31","Windows "+System.getProperty("os.version"),"JVM "+System.getProperty("java.version"),
+fun TabletModel.diagnostic()=listOf("CurrentMusic Windows 1.6.31","build="+DesktopBuildInfo.current.displayLabel(),"Windows "+System.getProperty("os.version"),"JVM "+System.getProperty("java.version"),
  "playing="+s.playing,"queue="+s.items.size,"lyrics="+s.lyrics.size,"mv="+s.mv,"quality="+s.opt.quality.value,"EQ="+s.opt.eq.enabled,
  "preload="+!s.opt.on("关闭下一首预载")).joinToString("\n")
 fun TabletModel.exportLog(){
