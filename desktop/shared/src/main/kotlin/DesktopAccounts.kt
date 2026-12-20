@@ -38,7 +38,7 @@ private val ice = Color(0xff9ccaff)
     }
 }
 
-@Composable internal fun AccountBanner(d:TabletModel,user:ProfileUser?,accountPage:Boolean) {
+@Composable internal fun AccountBanner(d:TabletModel,user:ProfileUser?,accountPage:Boolean,visitor:Boolean=false) {
     val c=d.community
     var preview by remember(user?.id){mutableStateOf(false)}
     Box(Modifier.fillMaxWidth().height(if(user==null)156.dp else 208.dp).clip(RoundedCornerShape(22.dp))) {
@@ -51,7 +51,7 @@ private val ice = Color(0xff9ccaff)
         if(accountPage) RoundIconButton({d.back()},Modifier.align(Alignment.TopStart).padding(10.dp)){
             Icon(MusicIcons.Back,"返回",Modifier.size(21.dp),tint=Color.White)
         }
-        if(user!=null && accountPage) Box(Modifier.align(Alignment.TopEnd).padding(16.dp)
+        if(user!=null && accountPage && !visitor) Box(Modifier.align(Alignment.TopEnd).padding(16.dp)
             .clip(CircleShape).background(Color.Black.copy(.38f)).tap("更换横幅"){d.go("更换横幅")}.padding(horizontal=14.dp,vertical=8.dp)){
             Label("更换横幅",13,Color.White)
         }
@@ -77,8 +77,8 @@ private val ice = Color(0xff9ccaff)
                 }else Label(if(accountPage)"管理个人资料、帖子和社区消息" else "登录流声账号，查看个人资料与社区动态",14,Color.White.copy(.8f))
             }
             if(user!=null || !accountPage) {
-                val action=if(user==null)"登录流声" else if(accountPage)"编辑资料" else "账号管理"
-                Box(Modifier.clip(CircleShape).background(Color.White).tap(action){d.go(if(user!=null&&accountPage)"编辑资料" else "流声账号")}
+                val action=if(visitor)"查看帖子" else if(user==null)"登录流声" else if(accountPage)"编辑资料" else "账号管理"
+                Box(Modifier.clip(CircleShape).background(Color.White).tap(action){if(visitor&&user!=null)d.route(Page("用户帖子","作者帖子",user.id)) else d.go(if(user!=null&&accountPage)"编辑资料" else "流声账号")}
                     .padding(horizontal=21.dp,vertical=11.dp)){Label(action,14,Color(0xff142032),FontWeight.SemiBold)}
             }
         }

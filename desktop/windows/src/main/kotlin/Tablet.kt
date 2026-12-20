@@ -278,14 +278,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
      PlayerTransportButton("下一首",{s.step(true)},Modifier,t!=null,direction=1,compact=true)
      Tool("queue_music","播放队列"){if(t?.online==true)d.go("播放队列") else d.player(0)}
     }
-    if(opening!=null)Box(Modifier.height(24.dp),contentAlignment=Alignment.Center){LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp),color=secondary)}else Row(Modifier.height(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-     var drag by remember(t){mutableStateOf<Float?>(null)}
-     Label(time(drag?.let{it*s.dur}?:s.pos),11,secondary)
-     Box(Modifier.weight(1f)){
-      PlayerSeekBar(drag?:if(s.dur>0)(s.pos/s.dur).toFloat()else 0f,s.dur>0,{drag=it},{s.seek(it*s.dur);drag=null},{drag=null},durationMs=(s.dur*1000).toLong(),tint=white)
-     }
-     Label(time(s.dur),11,secondary)
-    }
+    TransportProgress(s,t,opening)
    }
    Row(Modifier.weight(1f),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically){
     if(opening!=null)Label("正在缓冲…",12,secondary)else if(t?.online==true)RoundIconButton({d.addToPlaylist(t.song.copy(id= -t.song.id,cover=""))}){Icon(Icons.Default.Add,"加入歌单",Modifier.size(21.dp),tint=secondary)}
@@ -367,7 +360,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
  CompositionLocalProvider(tileWidth provides (available-12.dp*(count-1))/count,
  LocalWideHeaderLyrics provides {WideHeaderLyrics(s){d.player()}}){
  // Record the page first. Both floating controls read this same layer, never each other.
- Column(Modifier.fillMaxSize().then(if(enabled)Modifier.layerBackdrop(optical) else Modifier).deskSurface(s)){
+ Column(Modifier.fillMaxSize().then(if(enabled)Modifier.layerBackdrop(optical) else Modifier).then(if(d.page.kind in widePages)Modifier else Modifier.deskSurface(s))){
   Box(Modifier.fillMaxWidth().padding(start=inset)){
    if(d.page.kind=="首页"||d.page.kind=="搜索")HomeRootTopBar("home_root_toolbar",true,searchBar={
     Row(verticalAlignment=Alignment.CenterVertically){
@@ -376,7 +369,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
      placeholder="搜索歌曲、歌手",focusRequester=focus,onSubmit={search()},onCancel={if(d.page.kind=="搜索")d.back()})
     }
     LaunchedEffect(s.requestFocus){if(s.requestFocus>0){focus.requestFocus();s.requestFocus=0}}
-   }){} else if(d.page.kind !in setOf("流声账号","我的")&&d.page.kind!="歌手"&&d.page.kind !in widePages&&d.page.kind!="歌单")SettingsRootTopBar(d.page.name,titleContent=if(d.page.kind in preferencePages)({
+   }){} else if(d.page.kind !in setOf("流声账号","我的","用户主页")&&d.page.kind!="歌手"&&d.page.kind !in widePages&&d.page.kind!="歌单")SettingsRootTopBar(d.page.name,titleContent=if(d.page.kind in preferencePages)({
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
      RoundIconButton({d.back()}){Icon(MusicIcons.Back,"返回",Modifier.size(20.dp),tint=white)}
      Label(d.page.name,24,white,bold)
@@ -395,7 +388,9 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
     }
    }
  }
- CompositionLocalProvider(LocalGlassBackdrop provides optical){
+ val parentBackdrop=LocalGlassBackdrop.current
+ val glass=if(d.page.kind in widePages&&parentBackdrop!=null)rememberCombinedBackdrop(parentBackdrop,optical) else optical
+ CompositionLocalProvider(LocalGlassBackdrop provides glass){
   Rail(d,compactNav,inset)
   Box(Modifier.align(Alignment.BottomCenter)){DesktopTransport(s,frame,inset)}
  }
@@ -549,7 +544,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
   }
  }
 }
-private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机收藏","本地音乐","最近播放","云端最近播放","歌单详情","专辑","私人漫游","猜你喜欢","每日推荐","播放队列")
+internal val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机收藏","本地音乐","最近播放","云端最近播放","歌单详情","专辑","私人漫游","猜你喜欢","每日推荐","播放队列")
 @Composable private fun Browse(d:TabletModel,p:Page,frame:Frame,songsError:String?,cardsError:String?){
  val s=d.s
  val api=d.api
@@ -570,8 +565,8 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)){
     LyricPreview(s,Modifier.fillMaxWidth().weight(1f))
     Entry("歌词字体",s.opt.songFont.fontTitle()){d.go("字体设置")}
-    Flag(s,autoLabel)
-    if(s.current!=null)Entry("导入同步歌词"){s.choose(frame,true)}
+    if(s.biliVideo)Entry("哔哩哔哩 AI 字幕","重新加载"){s.current?.let{s.auto.request(it,true)}} else Flag(s,autoLabel)
+    if(s.current!=null&&!s.biliVideo)Entry("导入同步歌词"){s.choose(frame,true)}
    }
    EdgeColumn(Modifier.weight(1.08f).fillMaxHeight()){
     item{SettingsGroup{Column(Modifier.padding(16.dp)){LyricControls(s,false)}}}
@@ -715,4 +710,16 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
  SongRow(t.song.name,t.song.artists,false,{s.select(s.items.indexOf(t))},{Cover(t,Modifier.size(52.dp),8)}){close->
   RoundedMenuItem({close();s.heart(t)}){Label(if(t.file.stable() in s.liked)"取消本机收藏" else "收藏到本机")}
  }
+}
+
+
+@Composable private fun TransportProgress(s:Library,t:Track?,opening:CloudSong?){
+    if(opening!=null)Box(Modifier.height(24.dp),contentAlignment=Alignment.Center){LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp),color=secondary)}else Row(Modifier.height(24.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+     var drag by remember(t){mutableStateOf<Float?>(null)}
+     Label(time(drag?.let{it*s.dur}?:s.pos),11,secondary)
+     Box(Modifier.weight(1f)){
+      PlayerSeekBar(drag?:if(s.dur>0)(s.pos/s.dur).toFloat()else 0f,s.dur>0,{drag=it},{s.seek(it*s.dur);drag=null},{drag=null},durationMs=(s.dur*1000).toLong(),tint=white)
+     }
+     Label(time(s.dur),11,secondary)
+    }
 }

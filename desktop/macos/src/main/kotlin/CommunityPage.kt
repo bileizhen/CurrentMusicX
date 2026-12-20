@@ -67,7 +67,7 @@ internal fun postTime(seconds: Long, now: Long = System.currentTimeMillis() / 10
  val state by c.accounts.state.collectAsState()
  val me=state.account
  val scope=rememberCoroutineScope()
- val isAccount=kind=="流声账号"
+ val isAccount=kind=="流声账号"||kind=="用户主页"
  Column(Modifier.fillMaxSize().padding(horizontal=if(isAccount)0.dp else 18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
   if(!isAccount)Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
    TabletButton("返回"){d.back()}

@@ -20,7 +20,7 @@ import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 
 internal val LyricsPerspectiveAngle=SemanticsPropertyKey<Float>("LyricsPerspectiveAngle")
 internal fun lyricsFontWeight(mode:LyricsWeight,current:Boolean,strength:Int)=
- if(mode==LyricsWeight.ALL||mode==LyricsWeight.CURRENT&&current)FontWeight(strength.coerceIn(400,900)) else FontWeight.Normal
+ if(mode==LyricsWeight.ALL||mode==LyricsWeight.CURRENT&&current)FontWeight(strength.coerceIn(100,900)) else FontWeight.Normal
 internal fun Modifier.lyricLineActions(canSeek:Boolean,seek:()->Unit,openActions:()->Unit)=
  combinedClickable(role=Role.Button,onLongClick=openActions,onClick=if(canSeek)seek else openActions)
 

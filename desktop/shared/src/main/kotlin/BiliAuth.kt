@@ -57,6 +57,8 @@ internal fun parseBiliTracks(body: String): List<BiliSubtitleTrack> {
 }
 
 internal fun selectBiliTrack(tracks: List<BiliSubtitleTrack>, code: String, preferCjk: Boolean): BiliSubtitleTrack? {
+    if (code == "desktop-ai") return tracks.filter { it.code.startsWith("ai-") }
+        .maxByOrNull { if (it.code.removePrefix("ai-").substringBefore('-').substringBefore('_') == "zh") 1 else 0 }
     if (code.isNotEmpty()) return tracks.firstOrNull { it.code == code }
     return tracks.maxByOrNull {
         val preferred = it.code.removePrefix("ai-").substringBefore('-') == if (preferCjk) "zh" else "en"

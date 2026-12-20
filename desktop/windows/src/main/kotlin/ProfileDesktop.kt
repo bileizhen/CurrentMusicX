@@ -380,9 +380,16 @@ internal fun Community.identity():ProfileUser?{
   var profile by remember(id){mutableStateOf<ProfileDto?>(null)}
   LaunchedEffect(id){try{profile=c.profiles.profile(id)}catch(_:Exception){note="无法查看该用户的公开资料"}}
   val data=profile
-  if(data==null)Label(note.ifBlank{"加载中…"})else EdgeColumn(Modifier.widthIn(max=640.dp).fillMaxHeight()){
-   item{ProfileIdentity(d,data.user.copy(stat=data.stat),false)}
-   item{Entry("查看帖子"){d.route(Page("用户帖子","作者帖子",id))}}
+  if(data==null)Column{
+   TabletButton("返回"){d.back()}
+   Label(note.ifBlank{"加载中…"})
+  }else EdgeColumn(Modifier.fillMaxSize()){
+   item{AccountBanner(d,data.user.copy(stat=data.stat),true,visitor=true)}
+   item{Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)){
+    UserRoleBadge(data.user.role)
+    UserIdentityDetails(data.user.title,data.user.ipRegion,centered=false)
+   }}
+   item{ProfileStatsBlock(data.stat)}
    data.playableCurrentSong?.let{song->item{Label("正在听");CloudRow(d,listOf(song),0)}}
    if(data.recent.isNotEmpty()){
     val tracks=data.recent.map{it.toDomain()}

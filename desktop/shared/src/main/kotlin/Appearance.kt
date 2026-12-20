@@ -15,17 +15,22 @@ import io.github.currencortex.music.ui.theme.LocalSongFont
 
 val preferencePages=setOf("歌词显示","外观","音效","音源与网络","字体设置")
 val LocalLabelWeight=compositionLocalOf{400}
+fun Options.weightValue(title:String)=if(title=="歌词字重"&&!on("加粗"))400 else num(title).toInt().coerceIn(100,900)
+
 @Composable fun WeightControl(s:Library,title:String){
- Group(title)
+ val weight=s.opt.weightValue(title)
+ fun apply(value:Int){
+  s.opt.scores[title]=value.toFloat()
+  if(title=="歌词字重")s.opt.flags["加粗"]=value!=400
+ }
+ Group("$title   $weight")
  Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
   listOf(400,500,600,700,800,900).forEach{v->
-   Pill("$v",(if(title=="歌词字重"&&!s.opt.on("加粗"))400 else s.opt.num(title).toInt())==v){
-    s.opt.scores[title]=v.toFloat()
-    if(title=="歌词字重")s.opt.flags["加粗"]=v>400
-    s.store()
-   }
+   Pill("$v",weight==v){apply(v);s.store()}
   }
  }
+ io.github.currencortex.music.ui.component.nativeui.GlassSlider(weight.toFloat(),{apply(it.toInt().coerceIn(100,900))},
+  Modifier.fillMaxWidth().padding(vertical=6.dp),valueRange=100f..900f,onValueChangeFinished={s.store()},onValueChangeCancelled={s.store()})
 }
 @Composable fun LyricPreview(s:Library,modifier:Modifier){
  CompositionLocalProvider(LocalDesktopLight provides false){
@@ -65,5 +70,13 @@ val LocalLabelWeight=compositionLocalOf{400}
  return background(Brush.verticalGradient(colors))
 }
 @Composable fun DeskBackground(s:Library){
- Box(Modifier.fillMaxSize().deskSurface(s))
+ val d=s.desk
+ if(d.page.kind in widePages){
+  val track=s.current
+  val cover=d.playlistArt?.takeIf{it.first==d.page}?.second.orEmpty()
+  androidx.compose.animation.Crossfade(track?.takeIf{it.pic!=null} to cover,
+   animationSpec=androidx.compose.animation.core.tween(420),label="playlist artwork"){(active,url)->
+    PlaylistArtworkBackground(url,active)
+  }
+ }else Box(Modifier.fillMaxSize().deskSurface(s))
 }

@@ -892,7 +892,7 @@ internal data class DuoSideAction(
  val song=s.current?.song
  val lyric by remember{derivedStateOf{s.lyrics.lastOrNull{it.startTimeMs<=s.pos*1000+s.lyricOffset&&!it.isBackground}?.text.orEmpty()}}
  val opening=s.desk.opening
- val status=if(opening!=null){if(s.opt.on(autoLabel))"正在匹配歌词…" else "正在缓冲音频…"}else s.auto.state[s.key]
+ val status=if(opening!=null){if(opening.isBiliVideo)"正在加载 AI 字幕…" else if(s.opt.on(autoLabel))"正在匹配歌词…" else "正在缓冲音频…"}else s.auto.state[s.key]
  val primaryLine=status?:lyric.ifBlank{song?.name?:"暂无播放"}
     val secondaryLine = if(status!=null)(opening?:song)?.name.orEmpty() else if (lyric.isNotBlank()) {
         listOfNotNull(song?.name?.takeIf(String::isNotBlank), song?.artists?.takeIf(String::isNotBlank)).joinToString(" · ")

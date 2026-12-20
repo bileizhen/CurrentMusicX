@@ -64,6 +64,10 @@ import kotlin.math.*
  }
 }
 @Composable fun ColumnScope.SourcePage(s:Library,comments:Boolean){
+ if(!comments&&s.biliVideo){
+  Entry("重新加载 AI 字幕"){s.current?.let{s.auto.request(it,true)}}
+  return
+ }
  val native=s.current?.song?.takeIf{it.alternate}?.let{it.copy(id= -it.id)}
  if(comments&&native!=null){
   key(native.musicSource,native.id,s.desk.api){DesktopComments(s,native.id,native)}
@@ -205,7 +209,7 @@ import kotlin.math.*
          Entry("歌词管理"){s.tab=2;s.panel="歌词管理"}
          Entry("歌词海报"){s.panel="歌词海报"}
          Divider(color=white.copy(.1f))
-         Entry("在线匹配","网易云音乐"){s.panel="在线匹配"}
+         if(!s.biliVideo)Entry("在线匹配","多平台"){s.panel="在线匹配"}
          Entry("音质",s.current?.audioLabel()?:"›"){s.panel="音质"}
          Entry("歌曲评论",if(id==null)"先关联歌曲" else "›"){s.panel="歌曲评论"}
          Entry("分享",if(id==null)"复制歌名与艺人" else "复制歌曲链接"){
@@ -249,6 +253,10 @@ import kotlin.math.*
          Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){
           listOf("推迟" to -100,"重置" to 0,"提前" to 100).forEach{(k,v)->Pill(k){opt.offsets[s.key]=if(v==0)0 else (ms+v).coerceIn(-60000,60000);s.store()}}
          }
+         if(s.biliVideo){
+          Group(s.auto.state[s.key]?:s.lyricSource)
+          Entry("重新加载 AI 字幕"){s.current?.let{s.auto.request(it,true)}}
+         }else{
          Flag(s,autoLabel)
          Label("在线歌曲按原平台匹配，本地歌曲可手动选择平台",12,secondary)
          Group(s.auto.state[s.key]?:s.timingLabel())
@@ -256,6 +264,7 @@ import kotlin.math.*
          Entry("导入同步歌词"){s.choose(frame,true)}
          Entry("在线匹配"){s.panel="在线匹配"}
          Entry("恢复同名文件"){s.auto.cancel(s.key);s.autoFiles.remove(s.key);s.overrides.remove(s.key);opt.offsets.remove(s.key);s.loadLyrics();s.store()}
+         }
          if(s.lyrics.isNotEmpty())Entry("复制全部歌词"){copyText(s.lyrics.joinToString("\n"){it.text});s.info("已复制")}
         }
        }
@@ -288,7 +297,9 @@ import kotlin.math.*
    }
   }
  }
- Text("流声音乐  風が吹く夜  Music",Modifier.padding(vertical=15.dp),fontFamily=if(song)LocalSongFont.current else LocalAppFont.current,fontSize=21.sp,color=white)
+ val weightKey=if(song)"歌词字重" else "界面字重"
+ WeightControl(s,weightKey)
+ Text("流声音乐  風が吹く夜  Music",Modifier.padding(vertical=6.dp),fontWeight=FontWeight(s.opt.weightValue(weightKey)),fontFamily=if(song)LocalSongFont.current else LocalAppFont.current,fontSize=21.sp,color=white)
  val resolved=if(song)LocalSongFont.current else LocalAppFont.current
  val shown=if(active=="跟随软件字体")s.opt.appFont else active
  val missing=shown!="系统默认"&&resolved==FontFamily.Default
