@@ -17,6 +17,14 @@ public class WindowsSmoke {
    System.out.println("Skia OK "+image.getWidth());
   }
   try(var lib=com.sun.jna.NativeLibrary.getInstance(Path.of("app","CurrentDialogs.dll").toAbsolutePath().toString())){
+   var output=lib.getFunction("output_open").invokePointer(new Object[]{});
+   if(output!=null){
+    try{
+     if(lib.getFunction("output_capacity").invokeInt(new Object[]{output})<=0)throw new Exception("WASAPI buffer");
+     if(lib.getFunction("output_write").invokeInt(new Object[]{output,new byte[4],1})<0)throw new Exception("WASAPI PCM");
+     System.out.println("WASAPI shared buffer OK");
+    }finally{lib.getFunction("output_close").invokeVoid(new Object[]{output});}
+   }else System.out.println("WASAPI unavailable, using fallback");
    if(lib.getFunction("choose_paths").invokeInt(new Object[]{null,-1,null,null,null,null,null,null,0})!=0x80070057)
     throw new Exception("Unexpected file picker ABI");
   }

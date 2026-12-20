@@ -123,7 +123,7 @@ private data class SettingsDestination(
   SettingsDestination("account",account.account?.nickname?:"流声账号","登录与社区资料",COUIIcons.Contacts,colors.blue){d.go("流声账号")},
   SettingsDestination("account",THIRD_PARTY,MusicPlatform.entries.joinToString("、"){it.label},MusicIcons.Headphones,colors.red){d.go(THIRD_PARTY)},
   SettingsDestination("style","外观","字体、背景和液态玻璃",COUIIcons.Theme,colors.orange){d.go("外观")},
-  SettingsDestination("style","桌面悬浮歌词","置顶窗口、字号与翻译",COUIIcons.Messages){d.go("桌面悬浮歌词")},
+  SettingsDestination("style","桌面悬浮歌词","透明歌词、穿透、字号与翻译",COUIIcons.Messages){d.go("桌面悬浮歌词")},
   SettingsDestination("player","播放","播放模式、倍速、系统媒体控制与 MV 背景",COUIIcons.Play,colors.green){panel("播放设置")},
   SettingsDestination("player","歌词显示","逐字动画、辉光、模糊与行距",COUIIcons.Messages){d.go("歌词显示")},
   SettingsDestination("player","音源与网络","音质、预加载与自动匹配歌词",COUIIcons.CloudFill,colors.blue){d.go("音源与网络")},

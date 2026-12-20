@@ -16,7 +16,10 @@ val home=File(System.getProperty("cmx.home",".")).absoluteFile
 val windows=System.getProperty("os.name").startsWith("Windows")
 val support=File(if(windows)System.getenv("LOCALAPPDATA")?:System.getProperty("user.home") else System.getProperty("user.home"),"CurrentMusic")
 val stateFile=File(support,"library.properties")
-fun time(sec:Double)= "%d:%02d".format(sec.toInt()/60,sec.toInt()%60)
+fun time(sec:Double):String {
+ val seconds=sec.toInt().coerceAtLeast(0)
+ return (seconds/60).toString()+":"+(seconds%60).toString().padStart(2,'0')
+}
 val formats=setOf("mp3","m4a","wav","flac","aac","aif","aiff","caf","alac")
 fun File.stable()=absolutePath
 private fun String.isLegacySample()=startsWith("demo:")
@@ -205,6 +208,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   val manual=overrides[k]?.let(::File)
   val online=autoFiles[k]?.let(::File)
   val files=(listOfNotNull(manual)+t.near.texts+listOfNotNull(online)).distinct()
+  if(t.song.isBiliVideo&&manual==null){auto.request(t,true);return}
   if(files.isEmpty()){auto.request(t);return}
   auto.state[k]="正在加载歌词…"
   localRead=scope.launch{

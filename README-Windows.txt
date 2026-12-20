@@ -1,4 +1,4 @@
-流声音乐 CurrentMusic 1.6.23 · Windows 10 / 11 x64
+流声音乐 CurrentMusic 1.6.24 · Windows 10 / 11 x64
 
 1. Windows 10 / 11 64 位，完整解压文件夹后双击 CurrentMusic.exe。保留同目录的 app 和 runtime，无需另装 Java。首次启动需要加载图形和音频组件。
    已移除窗口菜单栏。标题栏颜色由 Windows 支持程度决定。打开、保存和选择文件夹使用系统原生文件窗口。保留 app 中的 CurrentDialogs.dll。

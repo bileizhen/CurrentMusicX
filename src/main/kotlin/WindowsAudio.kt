@@ -11,6 +11,8 @@ import kotlin.math.*
 
 /** One decoder per playback generation. Only its worker touches FFmpeg and Java Sound. */
 object Audio {
+ @Volatile var deviceName="WASAPI · 优先使用共享模式"
+  private set
  private const val RATE=48000
  private val output=AudioFormat(RATE.toFloat(),16,2,true,false)
  @Volatile private var current:Playback?=null
@@ -63,9 +65,9 @@ object Audio {
     if(effects.isNotEmpty())effects+="aformat=sample_fmts=s16:channel_layouts=stereo"
     (if(effects.isEmpty())null else FFmpegFrameFilter(effects.joinToString(","),2)).use{filter->
      if(filter!=null){filter.sampleFormat=AV_SAMPLE_FMT_S16;filter.sampleRate=RATE;filter.start()}
-     val line=AudioSystem.getSourceDataLine(output)
+     val line=OutputDevice(output)
      try{
-      line.open(output,RATE*4/10)
+      if(current===this)deviceName=line.name
       log("device")
       var bytes=ByteArray(32768)
       fun ready():Boolean{
@@ -109,7 +111,7 @@ object Audio {
         break
        }
       }
-     }finally{line.stop();line.flush();line.close()}
+     }finally{line.close()}
     }
    }
   }
@@ -187,5 +189,5 @@ object Audio {
  fun mvFrame(id:Long,pos:Double,rate:Float,jump:Boolean)=WindowsVideo.frame(id,pos,jump)
  fun video(url:String)=java.awt.Desktop.getDesktop().browse(java.net.URI(url))
  fun remote()=WindowsMedia.events.poll()?:0
- fun now(title:String?,artist:String?,pos:Double,dur:Double,rate:Double)=WindowsMedia.title(title,artist)
+ fun now(title:String?,artist:String?,pos:Double,dur:Double,rate:Double,artwork:String?=null)=WindowsMedia.title(title,artist)
 }

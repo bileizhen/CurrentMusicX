@@ -90,3 +90,4 @@ done:
     CoUninitialize();
     return hr==HRESULT_FROM_WIN32(ERROR_CANCELLED) ? S_FALSE : hr;
 }
+#include "wasapi.inc"

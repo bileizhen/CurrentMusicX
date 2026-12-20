@@ -33,7 +33,7 @@ class Options{
  val offsets=mutableStateMapOf<String,Int>()
  val movies=mutableStateMapOf<String,String>()
  val links=mutableStateMapOf<String,Long>()
- fun on(k:String)=flags[k]?: (k in setOf(autoLabel,"翻译","逐字动画","歌词辉光","逐字上提","模糊","错落滚动","加粗"))
+ fun on(k:String)=flags[k]?: (k=="系统媒体控制"&&System.getProperty("os.name").startsWith("Mac")||k in setOf(autoLabel,"翻译","逐字动画","歌词辉光","逐字上提","模糊","错落滚动","加粗"))
  fun num(k:String)=scores[k]?:when(k){"歌词字重"->500f;"界面字重"->400f;"字号"->30f;"行间距"->.65f;"行高"->1.2f;else->1f}
  fun display()=LyricsDisplayOptions(on("居中"),on("模糊"),on("错落滚动"),AppleMusicLyricsOptions(num("行间距"),num("行高"),num("动画速度"),num("高光强度"),num("模糊强度")).normalized(),scores["特效"]?.toInt()?:0,fontWeight=num("歌词字重").toInt(),glow=on("歌词辉光"),wordLift=on("逐字上提"))
  fun save(p:Properties){
@@ -95,11 +95,11 @@ suspend fun Library.systemControls(){
     in 10..Int.MAX_VALUE->seek((action-10)/1000.0)
    }
    val rate=if(playing)opt.num("倍速").toDouble() else 0.0
-   val stamp=listOf(key,rate,dur)
+   val stamp=listOf(key,rate,dur,current?.external)
    val now=System.nanoTime()
    if(last!=stamp||kotlin.math.abs(pos-previous-(now-timestamp)*rate/1e9)>.3){
     last=stamp;previous=pos;timestamp=now
-    Audio.now(current?.song?.name,current?.song?.artists,pos,dur,rate)
+    Audio.now(current?.song?.name,current?.song?.artists,pos,dur,rate,current?.external?.absolutePath)
    }
   }else if(last!=null){
    Audio.now(null,null,0.0,0.0,0.0);last=null

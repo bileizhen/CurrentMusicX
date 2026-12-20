@@ -56,7 +56,7 @@ private fun formatTrackDuration(durationMs: Long): String {
     enabled: Boolean = true,
 ) {
     val colors = COUITheme.colorScheme
-    val dark = true
+    val dark = !LocalDesktopLight.current
     val shape = remember { CircleShape }
     Row(
         modifier
@@ -151,7 +151,7 @@ private fun formatTrackDuration(durationMs: Long): String {
  val colors=COUITheme.colorScheme
  val primary:()->Unit={d.play(rows,index)}
  var menu by remember(song){mutableStateOf(false)}
- val dark=true
+ val dark=!LocalDesktopLight.current
     val rowShape = remember { RoundedCornerShape(14.dp) }
     val rowHighlight = if (inWideCard && selected) {
         colors.primary.copy(alpha = if (dark) .14f else .09f)
@@ -285,7 +285,7 @@ data class WideState(val title:String,val songs:List<Song>,val loading:Boolean)
   val bottomClearance=0.dp
   val searchClearance=0.dp
   val localCover=state.songs.firstOrNull()?.let(d::localFor)
-  PlaylistArtworkBackground(cover,localCover)
+  SideEffect{if(d.page==p&&d.playlistArt!=(p to cover))d.playlistArt=p to cover}
   Row(Modifier.fillMaxWidth().height(topInset).padding(start=LocalRailInset.current).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
    RoundIconButton({d.back()}){Icon(MusicIcons.Back,"返回",tint=white)}
    Label(title,19,white,bold,Modifier.weight(1f))
@@ -299,7 +299,7 @@ data class WideState(val title:String,val songs:List<Song>,val loading:Boolean)
    if(p.kind=="歌单详情"&&d.profile!=null&&!error&&!state.loading)PlaylistOptions(d,p,playlists)
    GlassDockedSearch(query,{query=it},Modifier.width(230.dp).height(42.dp),placeholder="搜索歌曲、歌手",onCancel={query=""})
   }
-                val dark = true
+                val dark = !LocalDesktopLight.current
                 val colors = COUITheme.colorScheme
                 val cardShape = remember { RoundedCornerShape(24.dp) }
                 val cardBg = colors.cardBackground.copy(alpha = if (dark) .86f else .94f)
@@ -472,10 +472,10 @@ data class WideState(val title:String,val songs:List<Song>,val loading:Boolean)
                 }
  }
 }
-@Composable private fun PlaylistArtworkBackground(cover:String,local:Track?){
- val dark=true
+@Composable internal fun PlaylistArtworkBackground(cover:String,local:Track?){
+ val dark=!LocalDesktopLight.current
  val ambientOnly=true
- val surface=COUITheme.colorScheme.background
+ val surface=desktopColors().background
  Box(Modifier.fillMaxSize().clipToBounds().background(surface)){
    val backdrop=Modifier.matchParentSize()
                 .graphicsLayer {
@@ -499,7 +499,8 @@ data class WideState(val title:String,val songs:List<Song>,val loading:Boolean)
                 }
                 .blur(if (ambientOnly) 22.dp else 12.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
 
-   if(local!=null)Cover(local,backdrop,0) else if(cover.isNotBlank())DeckArtwork(cover,backdrop)
+   if(local?.pic!=null)Image(local.pic,null,backdrop,contentScale=ContentScale.Crop)
+   else if(cover.startsWith("https://")||cover.startsWith("http://"))DeckArtwork(cover,backdrop)
         if (!ambientOnly) {
             Box(Modifier.matchParentSize().background(Brush.verticalGradient(
                 listOf(Color.Black.copy(alpha = .30f), Color.Black.copy(alpha = .52f)))))

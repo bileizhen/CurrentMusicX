@@ -20,3 +20,12 @@ internal fun applyWindowTheme(window:Window){
   set(36,0xf7f7f7)
  }
 }
+
+fun setOverlayInput(window:Window,locked:Boolean){
+ if(!windows)return
+ val api=com.sun.jna.platform.win32.User32.INSTANCE
+ val handle=com.sun.jna.platform.win32.WinDef.HWND(Native.getWindowPointer(window))
+ val style=api.GetWindowLong(handle,-20)
+ val tools=(style or 0x80 or 0x08000000) and 0x40000.inv()
+ api.SetWindowLong(handle,-20,if(locked)tools or 0x80000 or 0x20 else tools and 0x20.inv())
+}

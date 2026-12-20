@@ -77,7 +77,13 @@ val bold=FontWeight.SemiBold
 @Composable fun Player(s:Library,frame:Frame){
  val t=s.current
  val opening=s.desk.opening
- val compactMode=rememberPlayerCoverMotion(t?.song,true)
+ // Keep the same animation key while the network track becomes a local playback file.
+ val incoming=remember(opening){opening?.copy(id= -opening.id)}
+ val display=incoming?:if(t!=null&&t.online&&t.pic==null){
+  val remote=s.desk.songs.firstOrNull{it.musicSource==t.song.musicSource&&it.id== -t.song.id}
+  if(remote!=null)t.song.copy(cover=remote.cover) else t.song
+ }else t?.song
+ val compactMode=rememberPlayerCoverMotion(display,true)
  BoxWithConstraints(Modifier.fillMaxSize()){
   val compact=maxHeight<580.dp
   val controlsReserve=if(compact)258.dp else 296.dp
@@ -85,8 +91,7 @@ val bold=FontWeight.SemiBold
   Column(Modifier.fillMaxSize().padding(top=if(compact)8.dp else 14.dp,bottom=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if(compact)10.dp else 14.dp,Alignment.CenterVertically)){
    val flight=LocalFlight.current
    CompositionLocalProvider(movieLibrary provides s,LocalTracks provides s.items){
-    if(opening!=null)DeckArtwork(opening.pic,Modifier.size(coverSize).clip(RoundedCornerShape(5)))
-    else PlayerSongCover(t?.song?.cover.orEmpty(),Modifier.size(coverSize).onGloballyPositioned{if(flight.progress>=.999f||flight.big.isEmpty)flight.big=it.boundsInRoot()}.graphicsLayer{alpha=if(flight.moving)0f else 1f},Modifier.playerCoverShadow(true).clip(RoundedCornerShape(5)),compactMode,cornerRadius=15.dp)
+    PlayerSongCover(display?.cover.orEmpty(),Modifier.size(coverSize).onGloballyPositioned{if(flight.progress>=.999f||flight.big.isEmpty)flight.big=it.boundsInRoot()}.graphicsLayer{alpha=if(flight.moving)0f else 1f},Modifier.playerCoverShadow(true).clip(RoundedCornerShape(5)),compactMode,cornerRadius=15.dp)
    }
    Column(Modifier.widthIn(max=420.dp).fillMaxWidth().padding(horizontal=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
     Label(opening?.name?:t?.song?.name?:"还没有选择歌曲",if(compact)20 else 23,white,FontWeight.Bold)
@@ -111,17 +116,7 @@ val bold=FontWeight.SemiBold
     return@Column
    }
    Column(Modifier.widthIn(max=420.dp).fillMaxWidth().padding(horizontal=8.dp)){
-    var drag by remember(t){mutableStateOf<Float?>(null)}
-    val pos=drag?.let{it*s.dur}?:s.pos
-    val ink by animateColorAsState(lerp(t?.tint?:accent,white,.25f),tween(600))
-    key(t?.song?.id){
-     PlayerSeekBar(drag?:if(s.dur>0)(s.pos/s.dur).toFloat() else 0f,s.dur>0,{drag=it},{s.seek(it*s.dur);drag=null},{drag=null},durationMs=(s.dur*1000).toLong(),tint=ink)
-    }
-    Box(Modifier.fillMaxWidth()){
-     Label(time(pos),11,white.copy(.48f),m=Modifier.align(Alignment.CenterStart))
-     QualityBadge(s,Modifier.align(Alignment.Center))
-     Label("−"+time((s.dur-pos).coerceAtLeast(0.0)),11,white.copy(.48f),m=Modifier.align(Alignment.CenterEnd))
-    }
+    PlayerProgress(s,t)
     Row(Modifier.fillMaxWidth().padding(top=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically){
      Tool(when(s.mode){PlaybackMode.ONE->"repeat_one";PlaybackMode.SHUFFLE->"shuffle";else->"repeat"},s.mode.label){s.cycle()}
      PlayerTransportButton("上一首",{s.step(false)},Modifier.weight(1f),t!=null,direction=-1,compact=compact)
@@ -158,8 +153,8 @@ val bold=FontWeight.SemiBold
  val state=s.auto.state[s.key]
  val opening=s.desk.opening!=null
  val matching=when{
-  opening->if(s.opt.on(autoLabel))"正在匹配歌词…" else "正在缓冲音频…"
-  state=="正在加载歌词…"->state
+  opening->if(s.biliVideo)"正在加载 AI 字幕…" else if(s.opt.on(autoLabel))"正在匹配歌词…" else "正在缓冲音频…"
+  state=="正在加载歌词…"||state=="正在加载 AI 字幕…"->state
   state=="正在匹配歌词…"||state=="等待匹配歌词"->"正在匹配歌词…"
   else->null
  }
@@ -169,7 +164,12 @@ val bold=FontWeight.SemiBold
   }
  }else if(s.lyrics.isEmpty()){
   Column(Modifier.fillMaxSize(),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
-   IconShape("music",46,secondary);Spacer(Modifier.height(22.dp));Text(state?:"暂无同步歌词",fontFamily=LocalAppFont.current,fontSize=18.sp,color=white,fontWeight=bold)
+   IconShape("music",46,secondary);Spacer(Modifier.height(22.dp));Text(state?:if(s.biliVideo)"暂无字幕" else "暂无同步歌词",fontFamily=LocalAppFont.current,fontSize=18.sp,color=white,fontWeight=bold)
+   if(s.biliVideo){
+    Spacer(Modifier.height(12.dp))
+    Pill("重新加载 AI 字幕"){s.current?.let{s.auto.request(it,true)}}
+    return@Column
+   }
    Spacer(Modifier.height(9.dp));Label("支持同名 LRC、YRC、TTML 和 JSON",14,secondary)
    Spacer(Modifier.height(22.dp))
    Pill("在线匹配"){s.desk.visible=false;s.immersion=false;s.panel="在线匹配"}
@@ -408,4 +408,19 @@ fun main(args:Array<String>)=application {
    }
   }
  }
+}
+
+
+@Composable private fun PlayerProgress(s:Library,t:Track?){
+    var drag by remember(t){mutableStateOf<Float?>(null)}
+    val pos=drag?.let{it*s.dur}?:s.pos
+    val ink by animateColorAsState(lerp(t?.tint?:accent,white,.25f),tween(600))
+    key(t?.song?.id){
+     PlayerSeekBar(drag?:if(s.dur>0)(s.pos/s.dur).toFloat() else 0f,s.dur>0,{drag=it},{s.seek(it*s.dur);drag=null},{drag=null},durationMs=(s.dur*1000).toLong(),tint=ink)
+    }
+    Box(Modifier.fillMaxWidth()){
+     Label(time(pos),11,white.copy(.48f),m=Modifier.align(Alignment.CenterStart))
+     QualityBadge(s,Modifier.align(Alignment.Center))
+     Label("−"+time((s.dur-pos).coerceAtLeast(0.0)),11,white.copy(.48f),m=Modifier.align(Alignment.CenterEnd))
+    }
 }

@@ -35,7 +35,7 @@ class Platforms(private val community:Community) {
     val kg by lazy { KugouMusicRepository(store("kugou"),KugouClient(http)) }
     val qs by lazy { QishuiMusicRepository(store("qishui"),http) }
     val session by lazy { BiliSessionStore(store("bili")) }
-    val bili by lazy { BilibiliRepository(support,session) }
+    val bili by lazy { BilibiliRepository(support,session,subtitleCode={"desktop-ai"}) }
 
     suspend fun lists(platform:MusicPlatform):List<Playlist> = when(platform){
         MusicPlatform.QQ_MUSIC -> qq.playlists()
@@ -171,13 +171,19 @@ class Platforms(private val community:Community) {
                 else -> throw Unavailable()
             }
         },load={_,_,_->throw Unavailable()})
-    suspend fun audio(song:CloudSong,dir:File,quality:AudioQuality):CloudAudio {
+    suspend fun audio(song:CloudSong,dir:File,quality:AudioQuality,early:((CloudAudio,Long)->Unit)?=null):CloudAudio {
         val request=audioRequest(song,quality)
         val source=resolver.resolve(request).source
         val ext=if(source.format.lowercase()=="aac") "m4a" else source.format.lowercase().takeIf { it in listOf("flac","mp3","m4a","ogg","wav","aac","mp4") } ?: "m4a"
         val file=File.createTempFile("stream-","."+ext,dir).apply { deleteOnExit() }
         try {
-            transfer.fetch(source.url,file,192L*1024*1024){_,_->}
+            val progressive = early != null && song.musicSource == MusicSource.QQ_MUSIC &&
+                !source.preview && ext in setOf("mp3","flac")
+            val offer: ((Long)->Unit)? = if (!progressive) null else { size ->
+                check(valid(request))
+                early?.invoke(CloudAudio(file,false,source.clipStartMs,source.level),size)
+            }
+            transfer.fetch(source.url,file,192L*1024*1024,emptyMap(),offer){_,_->}
             check(valid(request))
             if(song.musicSource==MusicSource.QISHUI) qs.cencKeyFor(source.url)?.let {
                 QishuiCencMp4Decryptor.decryptFileInPlace(file,it)
