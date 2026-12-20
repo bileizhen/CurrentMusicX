@@ -1,5 +1,6 @@
-import subprocess,hashlib,concurrent.futures,pathlib
+import os,subprocess,hashlib,concurrent.futures,pathlib
 jobs=[]
+skip_mac=os.getenv('SKIP_MAC_DEPS')=='1'
 for d in ["common","win","mac"]:pathlib.Path("deps",d).mkdir(parents=True,exist_ok=True)
 def dep(group,artifact,version,folder='common',classifier=''):
  f=f'{artifact}-{version}{classifier}.jar'
@@ -8,7 +9,8 @@ def dep(group,artifact,version,folder='common',classifier=''):
 dep('org.bytedeco','javacv','1.5.12')
 for art,v in [('javacpp','1.5.12'),('ffmpeg','7.1.1-1.5.12')]:
  dep('org.bytedeco',art,v)
- for k,cl in [('win','windows-x86_64'),('mac','macosx-arm64')]:dep('org.bytedeco',art,v,k,'-'+cl)
+ targets=[('win','windows-x86_64')] if skip_mac else [('win','windows-x86_64'),('mac','macosx-arm64')]
+ for k,cl in targets:dep('org.bytedeco',art,v,k,'-'+cl)
 for a in ['jna','jna-platform']:dep('net.java.dev.jna',a,'5.17.0')
 dep('org.jetbrains.skiko','skiko-awt-runtime-windows-x64','0.9.37.4','win')
 def fetch(pair):

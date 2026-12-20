@@ -13,6 +13,14 @@
 
 请按 [构建说明](README-Build.md) 生成便携版；安装器另需 [.NET 构建工具](installer/README.md)。在 Windows 上可直接运行 `gradlew.bat dist`（或在 Bash 环境运行 `bash gradlew dist`）构建核心产物，并在便携版中运行 `Check-Windows.cmd` 进行基础检查。
 
+## 自动发版（GitHub Actions）
+
+- **CI 校验**：推送或向 `desktop/windows` 提交 PR 时，自动触发 `Windows Desktop CI`（`windows-2022` x64），校验版本号一致性、编译原生启动器/文件对话框 DLL、构建便携版 `.zip` 与 `.NET 4.8` 安装器 `Setup.exe`，并在真机 Windows Runner 上运行 `verify_pe.py` 与 `WindowsSmoke` 冒烟测试。
+- **正式版草稿发布**：
+  - 方式一：在 GitHub Actions 页面手动运行 **Release Windows Desktop**（`workflow_dispatch`），可留空 `tag` 自动按源码版本号推导 `windows-vX.Y.Z`；也可取消勾选 `create_release` 做纯构建试运行。
+  - 方式二：在 `desktop/windows` 分支打并推送 `windows-vX.Y.Z` 标签，自动构建 `CurrentMusic-X.Y.Z-Windows-x64-Setup.exe`、`CurrentMusic-X.Y.Z-Windows-x64.zip` 与 `SHA256SUMS.txt` 并创建 **Draft Release**。
+- **防冲突提醒**：桌面端正式版采用独立标签 `windows-vX.Y.Z` 并固定设置 `make_latest=false`。在 GitHub 页面人工核对草稿并点击 **Publish release** 时，请确认**取消勾选 "Set as the latest release"**，以免覆盖 Android 正式版的 `Latest` 更新通道；桌面端应用内更新会自动识别已发布的非草稿正式版。
+
 ## 验证范围与许可
 
 建议分别检查切换平台、刷新二维码、登录恢复、搜索点播、暂停和切歌。QQ 音乐登录后的播放、各平台真人扫码授权、Windows 实体设备音频输出仍需实机测试。

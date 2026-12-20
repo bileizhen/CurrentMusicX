@@ -1,0 +1,107 @@
+name: Windows Desktop CI
+
+on:
+  push:
+    branches: [desktop/windows]
+  pull_request:
+    branches: [desktop/windows]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Verify release scripts and version consistency
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --check .github/scripts/desktop-release.cjs
+          node --test .github/scripts/desktop-release.test.cjs
+          v="$(node -e "
+            const dr = require('./.github/scripts/desktop-release.cjs');
+            const v = dr.readSourceVersion('.');
+            dr.verifyPlatformVersions('windows', v, '.');
+            process.stdout.write(v);
+          ")"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "Windows version consistency OK: $v"
+
+      - name: Install native build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install ziglang==0.13.0 pillow==11.3.0 pefile
+
+      - name: Fetch verified runtime and native dependencies
+        env:
+          SKIP_MAC_DEPS: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python deps.py
+          python fetch.py
+
+      - name: Build Windows launcher, dialogs DLL, Gradle dist and installer
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PYTHON="$(command -v python)" bash exe.sh
+          ./gradlew.bat --no-daemon dist
+          javac -cp "build/dist/*" -d build WindowsSmoke.java
+          python verify_pe.py
+          rm -rf outputs
+          O="outputs" python pack.py
+          (cd installer && PYTHON="$(command -v python)" O="../outputs" bash Build.sh)
+          ls -lh "outputs/Windows-${APP_VERSION}"
+
+      - name: Run WindowsSmoke and PE checks on packaged output
+        env:
+          APP_VERSION: ${{ steps.version.outputs.version }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = $env:APP_VERSION
+          $outDir = Join-Path $PWD "outputs\Windows-$ver"
+          $portable = Join-Path $outDir "CurrentMusic"
+          $setupExe = Join-Path $outDir "CurrentMusic-$ver-Windows-x64-Setup.exe"
+          if (-not (Test-Path $setupExe)) { throw "Missing installer: $setupExe" }
+          python -c "import pefile, sys; pe=pefile.PE(sys.argv[1]); assert pe.FILE_HEADER.Machine==0x8664; assert pe.OPTIONAL_HEADER.Subsystem==2; print('Setup.exe x64 GUI PE OK')" "$setupExe"
+          Push-Location $portable
+          try {
+            & ".\runtime\bin\java.exe" -cp "checks;app\*" WindowsSmoke
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+          }
