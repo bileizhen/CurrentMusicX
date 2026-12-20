@@ -187,7 +187,7 @@ val bold=FontWeight.SemiBold
   Label(when{ s.busy->"正在读取音乐…";s.search.isNotBlank()->"没有匹配的歌曲";s.tab==1->"点按歌曲旁的爱心，收藏到这里";else->"拖入歌曲、文件夹或 ZIP 音乐包"},16,secondary)
  }else Box(Modifier.fillMaxSize()){
   EdgeColumn(Modifier.fillMaxSize().padding(end=10.dp),state=ls,verticalArrangement=Arrangement.spacedBy(4.dp)){
-   items(rows,key={it.song.id}){t->
+   items(rows,key={it.file.absolutePath}){t->
     val active=t==s.current
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if(active)white.copy(.14f) else Color.Transparent).tap("播放 "+t.song.name){if(active)s.toggle() else s.select(s.items.indexOf(t))}.padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
      Box(contentAlignment=Alignment.Center){

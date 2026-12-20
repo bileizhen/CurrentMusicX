@@ -16,7 +16,7 @@ private const val repo="https://github.com/bileizhen/CurrentMusicX"
 fun TabletModel.openExternal(target:String){
  try{ProcessBuilder("/usr/bin/open",target).start()}catch(_:Exception){s.info("打开失败")}
 }
-fun TabletModel.diagnostic()=listOf("CurrentMusic Mac 1.6.30","macOS "+System.getProperty("os.version"),"JVM "+System.getProperty("java.version"),
+fun TabletModel.diagnostic()=listOf("CurrentMusic Mac 1.6.31","macOS "+System.getProperty("os.version"),"JVM "+System.getProperty("java.version"),
  "playing="+s.playing,"queue="+s.items.size,"lyrics="+s.lyrics.size,"mv="+s.mv,"quality="+s.opt.quality.value,"EQ="+s.opt.eq.enabled,
  "preload="+!s.opt.on("关闭下一首预载")).joinToString("\n")
 fun TabletModel.exportLog(){
@@ -76,7 +76,7 @@ fun TabletModel.exportLog(){
    }
    "关于"->{
     Credits(d)
-    Label("CurrentMusic  ·  macOS 1.6.30",22,white,bold)
+    Label("CurrentMusic  ·  macOS 1.6.31",22,white,bold)
     Label("基于 CurrentMusicX 1.3.8 · d9bd105e")
     DesktopUpdates(d)
     Entry("项目主页"){d.openExternal(repo)}
