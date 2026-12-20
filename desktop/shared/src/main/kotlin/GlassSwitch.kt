@@ -106,10 +106,10 @@ val GlassSwitchGeometry=SemanticsPropertyKey<GlassSwitchFrame>("GlassSwitchGeome
     val thumbWidth=glassLerp(glassLerp(24f,34f,stretch),40f+10f*stretch,lift)
     val thumbHeight=glassLerp(glassLerp(24f,22f,stretch),40f-2f*stretch,lift)
     val lens=LocalLiquidGlassEnabled.current&&thumbBackdrop!=null&&lift>0f
-    val trackColor=if(enabled)lerp(colors.surfaceContainerHighest,colors.primary,raw)
+    val trackColor=if(enabled)lerp(if(LocalDesktopLight.current)Color(0xffccd1da) else colors.surfaceContainerHighest,colors.primary,raw)
         else lerp(colors.surfaceContainerHighest.copy(alpha=.12f),colors.labelPrimary.copy(alpha=.12f),raw)
     // Miuix's outline is a dim border, not Material's medium-gray outline role.
-    val thumbColor=if(enabled)lerp(colors.labelSecondary,colors.labelOnColor,raw)
+    val thumbColor=if(enabled)lerp(if(LocalDesktopLight.current)Color.White else colors.labelSecondary,colors.labelOnColor,raw)
         else lerp(colors.labelPrimary.copy(alpha=.38f),colors.cardBackground,raw)
     val thumbFill=if(lens)thumbColor.copy(alpha=thumbColor.alpha*(1-lift))else lerp(thumbColor,Color.White,lift)
     Box(modifier.size(60.dp,48.dp).semantics {

@@ -171,7 +171,7 @@ val GlassSliderGeometry=SemanticsPropertyKey<GlassSliderFrame>("GlassSliderGeome
         },contentAlignment=Alignment.CenterStart) {
         // Capture only the inert track, never a parent layer containing the thumb itself.
         val center=radius+(if(reversed)1-fraction else fraction)*(width-2*radius).coerceAtLeast(0f)
-        val trackColor=if(enabled)colors.sliderBackground else colors.disabledNeutral
+        val trackColor=if(enabled&&LocalDesktopLight.current)androidx.compose.ui.graphics.Color.Black.copy(.12f) else if(enabled)colors.sliderBackground else colors.disabledNeutral
         val fillColor=if(enabled)colors.primary else colors.disabledProgress
         val thumbColor=if(enabled)colors.onPrimary else colors.disabledSliderThumb
         // COUI keeps the enabled key-point colors inside its internal SliderColors; derive them

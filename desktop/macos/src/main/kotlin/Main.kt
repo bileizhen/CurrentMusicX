@@ -54,7 +54,7 @@ val bold=FontWeight.SemiBold
   }
   val visible=if(r>10)videoArt(t)?:art else art
   if(visible!=null)Image(visible,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,filterQuality=FilterQuality.High)
-  else IconShape("music",30,secondary)
+  else IconShape("music",30,Color.White.copy(.72f))
  }
 }
 @Composable fun Seek(x:Float,done:()->Unit={},set:(Float)->Unit){
@@ -174,29 +174,7 @@ val bold=FontWeight.SemiBold
    if(s.current!=null)TextButton({s.choose(frame,true)}){Label("选择歌词文件",15,accent)}
   }
  }else{
-  val doc=remember(s.lyrics){LyricsDocument(s.lyrics)}
-  val clock=remember{derivedStateOf{(s.pos*1000).toLong()}}
-  val o=s.opt
-  val opts=o.display().copy(wordAnimation=o.on("逐字动画"))
-  val offset=s.lyricOffset
-  val duration=(s.dur*1000).toLong()
-  val weight=if(o.on("加粗"))LyricsWeight.ALL else LyricsWeight.NORMAL
-  val action:(Int)->Unit={i->copyText(doc.lines[i].text);s.info("已复制歌词")}
-  val pic=s.current?.pic
-  val palette=remember(pic){
-   if(pic==null)io.github.currencortex.music.ui.component.ArtworkGlowPalette.Neutral else{
-    val pixels=IntArray(pic.width*pic.height)
-    pic.readPixels(pixels)
-    io.github.currencortex.music.ui.component.ArtworkGlowPalette.fromPixels(pixels)
-   }
-  }
-  val primary by animateColorAsState(Color(palette.primary),tween(700))
-  val secondaryTint by animateColorAsState(Color(palette.secondary),tween(700))
-  key(s.key,doc,opts.effect,LocalSongFont.current,LocalAppFont.current){
-   if(opts.effect in 1..2)io.github.currencortex.music.feature.lyrics.ui.StagePlayer(doc,clock,offset,duration,opts,o.num("字号"),weight,
-    o.on("翻译"),o.on("罗马音"),io.github.currencortex.music.feature.lyrics.ui.LyricsSmokeColors(primary,secondaryTint),s.playing,{s.seek(it/1000.0)},action)
-   else AppleMusicLyrics(doc,clock,{s.seek(it/1000.0)},Modifier.fillMaxSize().clipToBounds(),true,o.on("翻译"),o.on("罗马音"),opts.wordAnimation,true,o.num("字号"),weight,offset,opts,duration,s.playing,action)
-  }
+  SyncedLyrics(s)
  }
 }
 @Composable fun MusicList(s:Library,frame:Frame){
@@ -215,7 +193,7 @@ val bold=FontWeight.SemiBold
       Cover(t,Modifier.size(40.dp),8)
       if(active&&s.playing)Canvas(Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(.42f))){
        repeat(4){i->val h=size.height*(.08f+.09f*(1f+sin(i*1.6f+s.phase*4f))+.04f*s.energy)
-        val x=size.width*(.35f+.1f*i);drawLine(white,Offset(x,center.y-h),Offset(x,center.y+h),2.4.dp.toPx(),StrokeCap.Round)}
+        val x=size.width*(.35f+.1f*i);drawLine(Color.White,Offset(x,center.y-h),Offset(x,center.y+h),2.4.dp.toPx(),StrokeCap.Round)}
       }
      }
      Spacer(Modifier.width(10.dp))
@@ -255,15 +233,15 @@ val bold=FontWeight.SemiBold
  LaunchedEffect(s.panel,s.immersion,s.tab){if(s.panel.isNotEmpty()||s.immersion||s.tab>=2)s.mini=false}
  val amount by animateFloatAsState(if(s.mini)0f else 1f,if(s.mini)tween(360,easing=CubicBezierEasing(.3f,0f,.2f,1f)) else tween(420,easing=CubicBezierEasing(.2f,0f,0f,1f)))
  SideEffect{flight.progress=amount}
- CompositionLocalProvider(LocalLabelWeight provides s.opt.num("界面字重").toInt(),LocalFlight provides flight,LocalGlassBackdrop provides backdrop,LocalLiquidGlassEnabled provides !s.opt.on("关闭液态玻璃"),LocalAppFont provides ui,LocalSongFont provides lyric){
- MaterialTheme(typography=Typography(defaultFontFamily=ui),colors=darkColors(surface=Color(0xff242833),primary=accent)){
+ val light=s.desk.visible&&s.opt.on("浅色模式")
+ CompositionLocalProvider(LocalDesktopLight provides light,LocalLabelWeight provides s.opt.num("界面字重").toInt(),LocalFlight provides flight,LocalGlassBackdrop provides backdrop,LocalLiquidGlassEnabled provides !s.opt.on("关闭液态玻璃"),LocalAppFont provides ui,LocalSongFont provides lyric){
+ MaterialTheme(typography=Typography(defaultFontFamily=ui),colors=if(light)lightColors(primary=accent) else darkColors(surface=Color(0xff242833),primary=accent)){
   Box(Modifier.fillMaxSize().background(Color(0xff242438))){
    val modalSource=rememberGlassBackdrop()
    val adding=s.desk.visibleEdit?.action=="加入歌单"
    Box(Modifier.fillMaxSize().then(if(adding)Modifier.layerBackdrop(modalSource)else Modifier)){
    Box(Modifier.fillMaxSize().layerBackdrop(backdrop)){
-   if(s.desk.visible)Box(Modifier.fillMaxSize().background(desktopColors().background)) else if(s.opt.on("静态背景"))Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(Color.Black,s.current?.tint?:accent,.58f),Color(0xff151620)))))
-   else ConceptBackdrop(s.current?.song?.cover.orEmpty(),s.current?.pic,s.meter,s.playing,Modifier.fillMaxSize())
+   if(s.desk.visible)DeskBackground(s) else PlayerBackground(s)
    if(!s.desk.visible&&s.mv)PlayerMvBackdrop(s)
    }
    Crossfade(s.desk.visible,Modifier.fillMaxSize(),tween(300)){show->

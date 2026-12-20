@@ -57,7 +57,7 @@ import com.google.zxing.BarcodeFormat
 
 @Composable private fun VinylRecord(color:Color,url:String,m:Modifier){
  Box(m.clip(CircleShape).background(Color(0xff212124)),contentAlignment=Alignment.Center){
-  Canvas(Modifier.fillMaxSize()){repeat(14){drawCircle(white.copy(.09f),size.width*(.22f+it*.021f),style=Stroke(1f))}}
+  Canvas(Modifier.fillMaxSize()){repeat(14){drawCircle(Color.White.copy(.09f),size.width*(.22f+it*.021f),style=Stroke(1f))}}
   DeckArtwork(url,Modifier.fillMaxSize(.42f).clip(CircleShape))
  }
 }
@@ -367,7 +367,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
  CompositionLocalProvider(tileWidth provides (available-12.dp*(count-1))/count,
  LocalWideHeaderLyrics provides {WideHeaderLyrics(s){d.player()}}){
  // Record the page first. Both floating controls read this same layer, never each other.
- Column(Modifier.fillMaxSize().then(if(enabled)Modifier.layerBackdrop(optical) else Modifier).background(desktopColors().background)){
+ Column(Modifier.fillMaxSize().then(if(enabled)Modifier.layerBackdrop(optical) else Modifier).deskSurface(s)){
   Box(Modifier.fillMaxWidth().padding(start=inset)){
    if(d.page.kind=="首页"||d.page.kind=="搜索")HomeRootTopBar("home_root_toolbar",true,searchBar={
     Row(verticalAlignment=Alignment.CenterVertically){
@@ -568,12 +568,12 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
  if(p.kind=="歌词显示"){
   Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(16.dp)){
    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)){
-    LyricPreview(s)
+    LyricPreview(s,Modifier.fillMaxWidth().weight(1f))
     Entry("歌词字体",s.opt.songFont.fontTitle()){d.go("字体设置")}
     Flag(s,autoLabel)
     if(s.current!=null)Entry("导入同步歌词"){s.choose(frame,true)}
    }
-   EdgeColumn(Modifier.weight(1.35f).fillMaxHeight()){
+   EdgeColumn(Modifier.weight(1.08f).fillMaxHeight()){
     item{SettingsGroup{Column(Modifier.padding(16.dp)){LyricControls(s,false)}}}
    }
   }
@@ -691,6 +691,7 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
    "音效"->item{SettingsGroup{Column(Modifier.padding(20.dp)){EqualizerPage(s)}}}
    "字体设置"->item{SettingsGroup{Column(Modifier.height(440.dp).padding(16.dp)){FontPanel(s,frame)}}}
    "外观"->item{SettingsGroup{
+    Flag(s,"浅色模式")
     Column(Modifier.padding(16.dp)){WeightControl(s,"界面字重");WeightControl(s,"歌词字重")}
     SettingsPreference("歌词显示","预览字号、行距与逐字动画",onClick={d.go("歌词显示")})
     SettingsPreference("字体设置",onClick={d.go("字体设置")})

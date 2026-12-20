@@ -62,7 +62,7 @@ fun Library.preset(p:EqualizerPreset)=changeEQ(opt.eq.copy(preset=p,gains=p.gain
  val eq=s.opt.eq
  val preview=eq.gains
  val curve=preview.map{animateFloatAsState(it.toFloat(),tween(200,easing=LinearOutSlowInEasing))}
- val hint=secondary
+ val hint=secondary;val curveColor=accent
  Row(Modifier.fillMaxWidth().padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
   Column(Modifier.weight(1f)){
    Label("开启均衡器",16,white,bold)
@@ -97,9 +97,9 @@ fun Library.preset(p:EqualizerPreset)=changeEQ(opt.eq.copy(preset=p,gains=p.gain
                         val gain=state.value
                         val point = Offset(inset + width * index / 4f, inset + height * (1200 - gain) / 2400f)
                         if (index == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
-                        drawCircle(accent, 3.dp.toPx(), point)
+                        drawCircle(curveColor, 3.dp.toPx(), point)
                     }
-                    drawPath(path, accent, style = Stroke(2.dp.toPx()))
+                    drawPath(path, curveColor, style = Stroke(2.dp.toPx()))
                 }
  }
 

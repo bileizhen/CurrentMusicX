@@ -1,3 +1,6 @@
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.*
+import io.github.currencortex.music.ui.component.nativeui.LocalDesktopLight
 import androidx.compose.runtime.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -24,17 +27,17 @@ val LocalLabelWeight=compositionLocalOf{400}
   }
  }
 }
-@Composable fun LyricPreview(s:Library){
- val opt=s.opt
- val weight=if(opt.on("加粗"))opt.num("歌词字重").toInt().coerceIn(400,900) else 400
- Text(s.lyrics.getOrNull(s.lyrics.indexOfLast{it.startTimeMs<=s.pos*1000+s.lyricOffset})?.text?:"听见每一刻的旋律",
-  Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(white.copy(.06f)).padding(20.dp),
-  color=white,fontSize=opt.num("字号").sp,fontFamily=LocalSongFont.current,fontWeight=FontWeight(weight),
-  textAlign=if(opt.on("居中"))TextAlign.Center else TextAlign.Start,maxLines=2,overflow=TextOverflow.Ellipsis)
+@Composable fun LyricPreview(s:Library,modifier:Modifier){
+ CompositionLocalProvider(LocalDesktopLight provides false){
+  Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color(0xff202c45))){
+   PlayerBackground(s)
+   Box(Modifier.fillMaxSize().padding(horizontal=14.dp).clipToBounds()){SyncedLyrics(s)}
+  }
+ }
 }
 @Composable fun LyricControls(s:Library,preview:Boolean=true){
  val opt=s.opt
- if(preview)LyricPreview(s)
+ if(preview)LyricPreview(s,Modifier.fillMaxWidth().height(210.dp))
  WeightControl(s,"歌词字重")
  Spacer(Modifier.height(12.dp))
 
@@ -53,4 +56,14 @@ val LocalLabelWeight=compositionLocalOf{400}
   listOf("歌词字重","字号","行间距","行高","动画速度","高光强度","模糊强度","特效").forEach{opt.scores.remove(it)}
   s.store()
  }
+}
+
+@Composable fun Modifier.deskSurface(s:Library):Modifier{
+ val base=desktopColors().background
+ val tint=s.current?.tint?:Color(0xff648aca)
+ val colors=listOf(lerp(base,tint,if(LocalDesktopLight.current).18f else .26f),base,base)
+ return background(Brush.verticalGradient(colors))
+}
+@Composable fun DeskBackground(s:Library){
+ Box(Modifier.fillMaxSize().deskSurface(s))
 }
