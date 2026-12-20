@@ -1,0 +1,27 @@
+import java.io.*;
+import java.util.*;
+import java.nio.file.*;
+import java.util.zip.*;
+import java.lang.reflect.*;
+public class WindowsSmoke {
+ public static void main(String[] args)throws Exception{
+  if(!System.getProperty("os.name").startsWith("Windows"))throw new Exception("Windows required");
+  String value=UUID.randomUUID().toString();
+  byte[] protectedBytes=com.sun.jna.platform.win32.Crypt32Util.cryptProtectData(value.getBytes(),1);
+  if(!value.equals(new String(com.sun.jna.platform.win32.Crypt32Util.cryptUnprotectData(protectedBytes,1))))throw new Exception("DPAPI");
+  System.out.println("Windows DPAPI OK");
+  org.bytedeco.javacv.FFmpegFrameGrabber.tryLoad();
+  org.bytedeco.javacv.FFmpegFrameFilter.tryLoad();
+  System.out.println("FFmpeg decoder and filters OK");
+  try(var image=org.jetbrains.skia.Image.Companion.makeFromEncoded(Files.readAllBytes(Path.of("app","icon.png")))){
+   System.out.println("Skia OK "+image.getWidth());
+  }
+  try(var lib=com.sun.jna.NativeLibrary.getInstance(Path.of("app","CurrentDialogs.dll").toAbsolutePath().toString())){
+   if(lib.getFunction("choose_paths").invokeInt(new Object[]{null,-1,null,null,null,null,null,null,0})!=0x80070057)
+    throw new Exception("Unexpected file picker ABI");
+  }
+  System.out.println("Windows shell dialog bridge OK");
+  Class.forName("MainKt");
+  System.out.println("Desktop classes OK");
+ }
+}

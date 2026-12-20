@@ -1,0 +1,16 @@
+CurrentMusic Windows, desktop adaptation of CurrentMusicX. See LICENSE and THIRD_PARTY_NOTICES.md.
+Redistributed components are supplied under their respective licenses.
+Eclipse Temurin OpenJDK 21 (GPLv2 + Classpath Exception), notices under runtime/legal
+https://github.com/adoptium/temurin21-binaries/releases/tag/jdk-21.0.13.1%2B2
+JavaCV and JavaCPP 1.5.12 (Apache License 2.0)
+https://github.com/bytedeco/javacv/tree/1.5.12
+https://github.com/bytedeco/javacpp/tree/1.5.12
+FFmpeg 7.1.1 via JavaCPP Presets, non-GPL classifier. Dynamically loaded libraries, LGPL.
+https://ffmpeg.org/releases/ffmpeg-7.1.1.tar.xz
+https://github.com/bytedeco/javacpp-presets/tree/1.5.12/ffmpeg
+FFmpeg may be replaced with a compatible build. No restriction on reverse engineering for debugging modifications to LGPL components.
+JNA 5.17.0 (Apache License 2.0 option)
+https://github.com/java-native-access/jna/tree/5.17.0
+Skiko 0.9.37.4 and Compose Multiplatform (Apache License 2.0).
+https://github.com/JetBrains/skiko
+https://github.com/JetBrains/compose-multiplatform

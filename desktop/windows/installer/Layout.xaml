@@ -1,0 +1,55 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Width="588" SizeToContent="Height" ResizeMode="CanMinimize" WindowStartupLocation="CenterScreen" Background="@bg" Foreground="@ink" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <Style TargetType="Button">
+   <Setter Property="Foreground" Value="@ink"/><Setter Property="Background" Value="@card"/>
+   <Setter Property="BorderBrush" Value="@line"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Height" Value="36"/><Setter Property="Padding" Value="18,0"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+    <Border x:Name="frame" Background="{TemplateBinding Background}" CornerRadius="@r" Padding="{TemplateBinding Padding}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}">
+     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="frame" Property="BorderBrush" Value="@accent"/><Setter TargetName="frame" Property="Opacity" Value="0.88"/></Trigger>
+     <Trigger Property="IsPressed" Value="True"><Setter TargetName="frame" Property="Opacity" Value="0.68"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="frame" Property="Opacity" Value="0.42"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </Window.Resources>
+ <StackPanel>
+  <Grid Height="134" Margin="32,0">
+   <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+    <Image Name="Logo" Width="68" Height="68" RenderOptions.BitmapScalingMode="HighQuality"/>
+    <StackPanel VerticalAlignment="Center" Margin="18,0,0,0">
+     <TextBlock Text="流声音乐" FontSize="25" FontWeight="SemiBold"/>
+     <TextBlock Text="CurrentMusic   ·   1.6.19   ·   x64" Foreground="@sub" Margin="0,6,0,0" FontSize="13"/>
+    </StackPanel>
+   </StackPanel>
+   <StackPanel Name="Wave" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
+  </Grid>
+  <StackPanel Margin="32,0,32,26">
+   <TextBlock Name="Headline" FontSize="18" FontWeight="SemiBold" Text="安装位置"/>
+   <TextBlock Name="Description" Text="仅为当前用户安装，已包含运行环境。" Foreground="@sub" TextWrapping="Wrap" Margin="0,7,0,15"/>
+   <Grid Name="Location">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border Background="@card" BorderBrush="@line" BorderThickness="1" CornerRadius="@r">
+     <TextBox Name="Folder" Background="Transparent" Foreground="@ink" CaretBrush="@ink" BorderThickness="0" VerticalContentAlignment="Center" Padding="10,4" FontSize="13"/>
+    </Border>
+    <Button Name="Choose" Grid.Column="1" Content="更改位置…" Margin="10,0,0,0"/>
+   </Grid>
+   <TextBlock Name="Disk" TextWrapping="Wrap" Foreground="@sub" FontSize="12" Margin="0,9,0,0"/>
+   <CheckBox Name="Shortcut" Foreground="@ink" Margin="0,22,0,0" VerticalContentAlignment="Center" IsChecked="True"><TextBlock Text="创建桌面快捷方式" Margin="5,0,0,0"/></CheckBox>
+   <ProgressBar Name="Bar" Foreground="@accent" Background="@line" BorderThickness="0" Height="6" Visibility="Collapsed"/>
+   <TextBlock Name="Warning" TextWrapping="Wrap" Foreground="@warn" Margin="0,12,0,0" Visibility="Collapsed"/>
+  </StackPanel>
+  <Border BorderThickness="0,1,0,0" BorderBrush="@line" Background="@foot" Padding="32,16,32,10">
+   <StackPanel>
+   <StackPanel HorizontalAlignment="Right" Orientation="Horizontal">
+    <Button Name="Back" Content="取消" MinWidth="92" IsCancel="True"/>
+    <Button Name="Go" Margin="10,0,0,0" MinWidth="132" IsDefault="True" Content="立即安装" Background="@accent" Foreground="@on" BorderThickness="0" FontWeight="SemiBold"/>
+   </StackPanel>
+   <TextBlock Text="powered by Tusan" HorizontalAlignment="Right" Foreground="@sub" FontSize="11" Margin="0,8,0,0"/>
+   </StackPanel>
+  </Border>
+ </StackPanel>
+</Window>

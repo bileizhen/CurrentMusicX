@@ -1,0 +1,265 @@
+package io.github.currencortex.music.core.media
+
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.data.song.Song
+import kotlinx.serialization.Serializable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlin.random.Random
+
+@Serializable enum class PlaybackMode(val label: String) { LIST("列表循环"), ONE("单曲循环"), SHUFFLE("随机播放"), HEART("心动模式") }
+@Serializable data class QueueSnapshot(val songs: List<Song> = emptyList(), val index: Int = -1,
+    val positionMs: Long = 0, val mode: PlaybackMode = PlaybackMode.LIST, val quality: AudioQuality = AudioQuality.AUTO,
+    val shuffleHistory: List<Int> = emptyList(), val shuffleHistoryIndex: Int = -1,
+    val heartPlaylistId: Long = 0, val radioSession: String? = null) {
+    val current get() = songs.getOrNull(index)
+}
+class PlaybackQueue {
+    val state = MutableStateFlow(QueueSnapshot())
+    private data class NextChoice(val songs: List<Song>, val index: Int, val history: List<Int>, val historyIndex: Int, val target: Int)
+    private var plannedShuffle: NextChoice? = null
+    private fun QueueSnapshot.hasHistory() = shuffleHistoryIndex in shuffleHistory.indices &&
+        shuffleHistory[shuffleHistoryIndex] == index && shuffleHistory.all { it in songs.indices }
+    private fun resetHistory(s: QueueSnapshot): QueueSnapshot {
+        plannedShuffle = null
+        return s.copy(shuffleHistory = emptyList(), shuffleHistoryIndex = -1)
+    }
+    private fun nextIndex(s: QueueSnapshot, automatic: Boolean, random: Random): Int = when {
+        s.songs.isEmpty() || s.radioSession != null && s.index == s.songs.lastIndex -> -1
+        automatic && s.mode == PlaybackMode.ONE -> s.index
+        s.mode == PlaybackMode.SHUFFLE && s.songs.size > 1 -> {
+            if (s.hasHistory() && s.shuffleHistoryIndex < s.shuffleHistory.lastIndex)
+                s.shuffleHistory[s.shuffleHistoryIndex + 1]
+            else plannedShuffle?.takeIf { it.songs == s.songs && it.index == s.index &&
+                it.history == s.shuffleHistory && it.historyIndex == s.shuffleHistoryIndex }?.target
+                ?: ((s.index + random.nextInt(1, s.songs.size)) % s.songs.size).also {
+                    plannedShuffle = NextChoice(s.songs, s.index, s.shuffleHistory, s.shuffleHistoryIndex, it)
+                }
+        }
+        else -> (s.index + 1) % s.songs.size
+    }
+    /** Planning must use the same shuffle choice as the eventual transport command. */
+    fun previewNext(random: Random = Random.Default): Song? {
+        val s = state.value
+        return s.songs.getOrNull(nextIndex(s, automatic = true, random = random))?.takeIf { it.id != s.current?.id && !it.video }
+    }
+    fun replace(songs: List<Song>, index: Int) {
+        state.value = resetHistory(state.value.copy(songs = songs.toList(), index = if (songs.isEmpty()) -1 else index.coerceIn(songs.indices), positionMs = 0,
+            mode = if (state.value.mode == PlaybackMode.HEART) PlaybackMode.LIST else state.value.mode, heartPlaylistId = 0, radioSession = null))
+    }
+    /** Drop tracks persisted by the removed external-service feature before they reach playback or song actions. */
+    private fun QueueSnapshot.withoutRemovedServiceTracks(): QueueSnapshot {
+        if (songs.none { it.musicSource == MusicSource.SERVICE }) return this
+        val kept = songs.indices.filter { songs[it].musicSource != MusicSource.SERVICE }
+        if (kept.isEmpty()) return copy(songs = emptyList(), index = -1, positionMs = 0,
+            shuffleHistory = emptyList(), shuffleHistoryIndex = -1)
+        val current = songs.getOrNull(index)
+        val currentKept = current != null && current.musicSource != MusicSource.SERVICE
+        val nearest = kept.firstOrNull { it >= index } ?: kept.last()
+        val remapped = if (currentKept) kept.indexOf(index) else kept.indexOf(nearest)
+        return copy(songs = kept.map { songs[it] }, index = remapped,
+            positionMs = if (currentKept) positionMs else 0,
+            shuffleHistory = emptyList(), shuffleHistoryIndex = -1)
+    }
+    fun restore(value: QueueSnapshot) {
+        plannedShuffle = null
+        val clean = value.withoutRemovedServiceTracks()
+        val restored = clean.copy(index = if (clean.songs.isEmpty()) -1 else clean.index.coerceIn(clean.songs.indices), positionMs = clean.positionMs.coerceAtLeast(0), radioSession = null,
+            // A killed process cannot resume an unfinished optimistic recommendation request.
+            mode = if (clean.mode == PlaybackMode.HEART && clean.heartPlaylistId <= 0) PlaybackMode.LIST else clean.mode)
+        state.value = if (restored.mode == PlaybackMode.SHUFFLE && restored.hasHistory()) restored else resetHistory(restored)
+    }
+    fun next(automatic: Boolean = false, random: Random = Random.Default): Boolean {
+        val s = state.value
+        if (s.songs.isEmpty()) return false
+        val next = nextIndex(s, automatic, random)
+        if (next < 0) return false
+        return advance(s, next)
+    }
+    private fun advance(s: QueueSnapshot, next: Int): Boolean {
+        plannedShuffle = null
+        state.value = if (s.mode == PlaybackMode.SHUFFLE && s.songs.size > 1) {
+            val history = if (s.hasHistory()) s.shuffleHistory else listOf(s.index)
+            val cursor = if (s.hasHistory()) s.shuffleHistoryIndex else 0
+            if (cursor < history.lastIndex) s.copy(index = next, positionMs = 0, shuffleHistoryIndex = cursor + 1)
+            else {
+                val extended = (history + next).takeLast(1000)
+                s.copy(index = next, positionMs = 0, shuffleHistory = extended, shuffleHistoryIndex = extended.lastIndex)
+            }
+        } else resetHistory(s.copy(index = next, positionMs = 0))
+        return true
+    }
+    /** Moves like [next] while excluding rejected tracks. Leaves the queue in place if none can play. */
+    fun nextSkipping(skip: (Song) -> Boolean, automatic: Boolean = false, random: Random = Random.Default): Boolean {
+        val s = state.value
+        val next = nextIndex(s, automatic, random)
+        if (next < 0) return false
+        if (!skip(s.songs[next])) return advance(s, next)
+        val shuffled = s.mode == PlaybackMode.SHUFFLE && s.songs.size > 1
+        // Replayed shuffle order is walked like a list.
+        if (shuffled && s.hasHistory()) for (step in 1..s.shuffleHistory.lastIndex - s.shuffleHistoryIndex) {
+            val index = s.shuffleHistory[s.shuffleHistoryIndex + step]
+            if (!skip(s.songs[index])) {
+                plannedShuffle = null
+                state.value = s.copy(index = index, positionMs = 0, shuffleHistoryIndex = s.shuffleHistoryIndex + step)
+                return true
+            }
+        }
+        if (shuffled) {
+            // A fresh draw must not fall back on the track that was just left.
+            val candidates = s.songs.indices.filter { it != s.index && !skip(s.songs[it]) }
+            if (candidates.isNotEmpty()) {
+                // Whatever was replayed is replaced from here on, so the order stays a consistent path.
+                val base = if (s.hasHistory()) s.copy(shuffleHistory = s.shuffleHistory.take(s.shuffleHistoryIndex + 1)) else s
+                return advance(base, candidates[random.nextInt(candidates.size)])
+            }
+        } else for (step in 1 until s.songs.size) {
+            var forward = s.index + step
+            // A radio queue ends at its last recommendation instead of wrapping.
+            if (forward > s.songs.lastIndex) { if (s.radioSession != null) break; forward -= s.songs.size }
+            if (!skip(s.songs[forward])) return advance(s, forward)
+        }
+        if (!automatic || s.radioSession != null || s.current?.let(skip) != false) return false
+        state.value = s.copy(positionMs = 0)
+        return true
+    }
+    /** Moves back past rejected tracks, or restarts the current one if it is eligible. */
+    fun previousSkipping(skip: (Song) -> Boolean): Boolean {
+        val s = state.value
+        val current = s.current ?: return false
+        // Shuffle only knows the order it already played, which may be longer than the queue.
+        val steps = if (s.mode == PlaybackMode.SHUFFLE) {
+            if (s.hasHistory()) s.shuffleHistoryIndex else 0
+        } else s.songs.lastIndex
+        for (step in 1..steps) {
+            val index = if (s.mode == PlaybackMode.SHUFFLE) {
+                s.shuffleHistory.getOrNull(s.shuffleHistoryIndex - step) ?: break
+            } else {
+                var target = s.index - step
+                if (target < 0) { if (s.radioSession != null) break; target += s.songs.size }
+                target
+            }
+            if (!skip(s.songs[index])) {
+                plannedShuffle = null
+                state.value = if (s.mode == PlaybackMode.SHUFFLE) s.copy(index = index, positionMs = 0,
+                    shuffleHistoryIndex = s.shuffleHistoryIndex - step)
+                else resetHistory(s.copy(index = index, positionMs = 0))
+                return true
+            }
+        }
+        if (skip(current)) return false
+        state.value = s.copy(positionMs = 0)
+        return true
+    }
+    fun previous() {
+        val s = state.value
+        if (s.songs.isEmpty()) return
+        if (s.radioSession != null && s.index <= 0) { state.value = s.copy(positionMs = 0); return }
+        plannedShuffle = null
+        state.value = if (s.mode == PlaybackMode.SHUFFLE) {
+            if (s.hasHistory()) {
+                val cursor = (s.shuffleHistoryIndex - 1).coerceAtLeast(0)
+                s.copy(index = s.shuffleHistory[cursor], positionMs = 0, shuffleHistoryIndex = cursor)
+            } else s.copy(positionMs = 0, shuffleHistory = listOf(s.index), shuffleHistoryIndex = 0)
+        } else resetHistory(s.copy(index = (s.index - 1 + s.songs.size) % s.songs.size, positionMs = 0))
+    }
+    fun select(index: Int) { if (index in state.value.songs.indices) state.value = resetHistory(state.value.copy(index = index, positionMs = 0)) }
+    /** A search selection keeps the current queue and reuses a track already in it. */
+    fun playSong(song: Song) {
+        val current = state.value
+        val existing = current.songs.indexOfFirst { sameTrack(it, song) }
+        val index = if (existing >= 0) existing else (current.index + 1).coerceIn(0, current.songs.size)
+        val songs = if (existing >= 0) current.songs else current.songs.toMutableList().apply { add(index, song) }
+        state.value = resetHistory(current.copy(songs = songs, index = index, positionMs = 0, radioSession = null))
+    }
+    private fun sameTrack(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource && a.video == b.video &&
+        a.privateIdentity == b.privateIdentity
+    fun setMode(mode: PlaybackMode) {
+        if (state.value.mode != mode) state.value = resetHistory(state.value.copy(mode = mode, heartPlaylistId = 0, radioSession = null))
+    }
+    fun startHeart(songs: List<Song>, playlistId: Long, positionMs: Long) {
+        val current = state.value.current ?: return
+        require(playlistId > 0)
+        state.value = resetHistory(state.value.copy(songs = (listOf(current) + songs).distinctBy { it.id },
+            index = 0, positionMs = positionMs.coerceAtLeast(0), mode = PlaybackMode.HEART, heartPlaylistId = playlistId, radioSession = null))
+    }
+    fun appendHeart(songs: List<Song>, playlistId: Long) {
+        val s = state.value
+        if (s.mode != PlaybackMode.HEART || s.heartPlaylistId != playlistId) return
+        val existing = s.songs.map { it.id }.toSet()
+        val additions = songs.distinctBy { it.id }.filter { it.id !in existing }
+        if (additions.isNotEmpty()) state.value = s.copy(songs = s.songs + additions)
+    }
+    /** Returns true when the queue changes. Play next keeps a single copy of the requested track. */
+    fun add(song: Song, next: Boolean = false): Boolean {
+        val s = state.value
+        if (!next) {
+            state.value = resetHistory(s.copy(songs = s.songs + song, index = s.index.coerceAtLeast(0)))
+            return true
+        }
+
+        val songs = ArrayList<Song>(s.songs.size + 1)
+        var currentIndex = -1
+        var queued: Song? = null
+        for ((index, entry) in s.songs.withIndex()) {
+            when {
+                index == s.index -> {
+                    // Anchor to the playing occurrence even if the same song appears earlier.
+                    currentIndex = songs.size
+                    songs.add(entry)
+                }
+                sameTrack(entry, song) -> if (queued == null) queued = entry
+                else -> songs.add(entry)
+            }
+        }
+        if (s.current?.let { sameTrack(it, song) } != true) songs.add(currentIndex + 1, queued ?: song)
+        val index = currentIndex.coerceAtLeast(0)
+        if (index == s.index && songs == s.songs) return false
+        state.value = resetHistory(s.copy(songs = songs, index = index))
+        return true
+    }
+    /** Move one occurrence without restarting playback or losing shuffle navigation history. */
+    fun move(from: Int, to: Int, expectedSongs: List<Song>): Boolean {
+        val s = state.value
+        // A drag must not apply stale indices after another queue edit.
+        if (s.songs !== expectedSongs || from !in s.songs.indices || to !in s.songs.indices || from == to) return false
+        fun remap(index: Int): Int = when {
+            index == from -> to
+            from < to && index in (from + 1)..to -> index - 1
+            from > to && index in to until from -> index + 1
+            else -> index
+        }
+        plannedShuffle = null
+        state.value = s.copy(
+            songs = s.songs.toMutableList().apply { add(to, removeAt(from)) },
+            index = remap(s.index),
+            shuffleHistory = s.shuffleHistory.map(::remap),
+        )
+        return true
+    }
+    fun remove(index: Int): Boolean {
+        val s = state.value
+        if (index !in s.songs.indices) return false
+        val songs = s.songs.toMutableList().apply { removeAt(index) }
+        val changed = index == s.index
+        state.value = resetHistory(s.copy(songs = songs, index = when {
+            songs.isEmpty() -> -1; index < s.index -> s.index - 1; else -> s.index.coerceAtMost(songs.lastIndex)
+        }, positionMs = if (changed) 0 else s.positionMs))
+        return changed
+    }
+    fun startRadio(songs: List<Song>, session: String) {
+        require(songs.isNotEmpty() && session.isNotBlank())
+        state.value = resetHistory(state.value.copy(songs = songs.distinctBy { it.id }, index = 0,
+            positionMs = 0, mode = PlaybackMode.LIST, heartPlaylistId = 0, radioSession = session))
+    }
+    fun appendRadio(songs: List<Song>, session: String): Boolean {
+        val current = state.value
+        if (current.radioSession != session) return false
+        val existing = current.songs.map { it.id }.toSet()
+        val additions = songs.distinctBy { it.id }.filter { it.id !in existing }
+        if (additions.isEmpty()) return false
+        val trim = (current.index - 20).coerceAtLeast(0)
+        state.value = current.copy(songs = current.songs.drop(trim) + additions, index = current.index - trim)
+        return true
+    }
+    fun clear() { state.value = resetHistory(state.value.copy(songs = emptyList(), index = -1, positionMs = 0, radioSession = null)) }
+}
