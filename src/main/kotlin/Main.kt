@@ -126,8 +126,7 @@ val bold=FontWeight.SemiBold
     }
    }
    PlayerFunctionBar(Modifier.widthIn(max=420.dp),actionCount=5,transportAligned=true){
-    val liked=t?.let{s.isLiked(it)}==true
-    Tool(if(liked)"favorite_fill1" else "favorite",if(liked)"取消喜欢" else "喜欢",liked){t?.let{s.heart(it)}}
+    HeartControl(s,t)
     Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Tool("chat_bubble","评论区"){s.panel="歌曲评论"}}
     Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Tool("alarm","定时关闭",s.deadline>0||s.finish){s.panel="定时关闭"}}
     Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Tool("graphic_eq","音效",s.opt.eq.enabled&&s.eqAvailable){s.panel="音效"}}
@@ -204,8 +203,11 @@ val bold=FontWeight.SemiBold
       Spacer(Modifier.height(2.dp))
       Label(listOf(t.song.artists,t.song.album).filter{it.isNotBlank()}.joinToString(" · "),12,white.copy(.48f))
      }
-     val on=s.isLiked(t)
-     Btn("heart","喜欢 "+t.song.name,17,if(on)Color(0xffff879a) else subtle,on){s.heart(t)}
+     val remote=t.song.takeIf{it.alternate}?.let{it.copy(id= -it.id)}
+     val on=if(remote!=null)s.desk.observeLike(remote) else s.isLiked(t)
+     Btn(if(on==null)"more" else "heart",likeLabel(on)+" "+t.song.name,17,if(on==true)Color(0xffff879a) else subtle,on==true){
+      if(remote!=null)s.desk.togglePlatform(remote,on) else s.heart(t)
+     }
      Label(time(t.song.durationMs/1000.0),13,secondary,m=Modifier.padding(horizontal=10.dp))
      var menu by remember{mutableStateOf(false)}
      Box{

@@ -25,14 +25,17 @@ suspend fun TabletModel.observeAccounts(){
  c.accounts.sessionRevision.collectLatest{
   c.user=null
   if(profile!=null)detachMusic()
-  val id=c.accounts.state.value.account?.id?:return@collectLatest
+  val id=c.accounts.state.value.account?.id?:run{musicReady.complete(Unit);return@collectLatest}
   val owner=c.session()
   val previous=api
   coroutineScope{
    launch{runCatching{c.profiles.me()}.getOrNull()?.takeIf{it.id==id&&c.session()==owner}?.let{c.user=it}}
-   val saved=withContext(Dispatchers.IO){c.logins.music(id)}?:return@coroutineScope
-   if(owner!=c.session()||api!==previous)return@coroutineScope
+   val saved=withContext(Dispatchers.IO){c.logins.music(id)}
+   if(owner!=c.session())return@coroutineScope
+   if(saved==null||api!==previous){musicReady.complete(Unit);return@coroutineScope}
    api=saved;profile=saved.account()
+   // Playback needs the restored client, not the result of the network validation.
+   musicReady.complete(Unit)
    // Validate only this Mac's session directly with NetEase. No project binding.
    try{withTimeoutOrNull(10000){saved.call("ncmbind/live")}}
    catch(e:CancellationException){throw e}catch(_:Exception){return@coroutineScope}

@@ -8,7 +8,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import okhttp3.*
 
-internal const val currentDesktopVersion="1.6.29"
+internal const val currentDesktopVersion="1.6.30"
 private const val origin="bileizhen/CurrentMusicX"
 private const val maxInstaller=600L*1024*1024
 private val updateHttp by lazy{OkHttpClient.Builder().desktopTrust().followSslRedirects(false).cookieJar(CookieJar.NO_COOKIES).build()}

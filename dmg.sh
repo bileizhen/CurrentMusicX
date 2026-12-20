@@ -1,7 +1,7 @@
 set -eu
 app=$(cat build/latest)
-version=1.6.29
-out="$O/Mac-1.6.29"
+version=1.6.30
+out="$O/Mac-1.6.30"
 mkdir -p "$out"
 mode=--local
 stage=$(mktemp -d)

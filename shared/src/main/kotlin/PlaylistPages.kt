@@ -144,7 +144,7 @@ private fun formatTrackDuration(durationMs: Long): String {
  val song=rows[index]
  val local=d.localFor(song)
  val selected=if(local!=null)d.s.current==local else d.s.current?.song?.musicSource==song.musicSource && d.s.current?.song?.id== -song.id
- val liked=if(local!=null)local.file.stable() in d.s.liked else if(song.alternate)d.platformLikes[song.musicSource to song.id]==true else d.api.library.liked(song.id)
+ val liked=if(local!=null)local.file.stable() in d.s.liked else if(song.alternate)d.confirmedLike(song)==true else d.api.library.liked(song.id)
  val pending=local==null&&d.loading==song.id
  val inWideCard=true
  val trackNumber:Int?=index+1
