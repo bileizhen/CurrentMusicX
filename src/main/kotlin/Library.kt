@@ -108,11 +108,21 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
  private val motion=FluidBackgroundMotion()
  private var hide:Job?=null
  fun info(text:String){notice=text;hide?.cancel();hide=scope.launch{delay(3600);notice=""}}
+ private var pendingRestore:Pair<String,Double>?=null
+ private var checkpoint=System.nanoTime()
  fun store(){
   if(busy)return
   runCatching{
    val p=Properties()
    opt.save(p)
+   val track=current
+   if(track!=null){
+    p["position"]=pos.toString()
+    if(track.online){
+     val song=desk.songs.firstOrNull{it.musicSource==track.song.musicSource&&it.id== -track.song.id}
+     if(song!=null&&!song.privateLibrary)p["lastOnline"]=Json.encodeToString(song.copy(localUri="",cover=song.cover.substringBefore('?')))
+    }
+   }else pendingRestore?.let{p["lastOnline"]=it.first;p["position"]=it.second.toString()}
    p["platformRecent"]=Json.encodeToString(desk.platformRecent.toList())
    p["favorites"]=desk.favorites.joinToString(",")
    desk.recent.forEachIndexed{i,k->p["recent$i"]=k}
@@ -155,7 +165,16 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   withContext(Dispatchers.IO){val folders=FolderIndex();files.map{readTrack(it,seq++,folders)}}.also{items.addAll(it)}
   queue.replace(items.map{it.song},initial)
   busy=false
-  if(items.isNotEmpty())select(initial,false)
+  val at=p.getProperty("position")?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>=0}?:0.0
+  val saved=p.getProperty("lastOnline")
+  val song=saved?.let{runCatching{Json.decodeFromString<Song>(it)}.getOrNull()}
+  if(song!=null){
+   pendingRestore=saved to at
+   desk.play(listOf(song),0,restore=at)
+  }else if(items.isNotEmpty()){
+   select(initial,false)
+   if(key==p["current"]&&at>0&&at<dur){seek(at);store()}
+  }
   if(lyrics.isNotEmpty())tab=2
  }
  fun add(files:List<File>){
@@ -258,6 +277,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   localRead?.cancel()
   if(auto.state[key]=="正在加载歌词…")auto.state.remove(key)
   if(manual)queue.select(i)
+  pendingRestore=null
   index=i;pos=0.0;playing=false;energy=0f
   dur=if(bytes>0&&Audio.stream(t.file.absolutePath,bytes))t.song.durationMs/1000.0 else Audio.load(t.file.absolutePath)
   eqAvailable=Audio.eq(opt.eq.enabled,opt.eq.gains.toIntArray())
@@ -315,6 +335,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   store()
  }
  fun tick(){
+  if(playing&&System.nanoTime()-checkpoint>15_000_000_000L){checkpoint=System.nanoTime();store()}
   if(deadline>0){
    left=((deadline-System.currentTimeMillis()+999)/1000).toInt().coerceAtLeast(0)
    if(left==0){

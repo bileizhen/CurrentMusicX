@@ -1,4 +1,3 @@
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -86,7 +85,7 @@ val bold=FontWeight.SemiBold
  val compactMode=rememberPlayerCoverMotion(display,true)
  BoxWithConstraints(Modifier.fillMaxSize()){
   val compact=maxHeight<580.dp
-  val controlsReserve=if(compact)258.dp else 296.dp
+  val controlsReserve=if(compact)290.dp else 328.dp
   val coverSize=minOf(maxWidth*.82f,(maxHeight-controlsReserve).coerceAtLeast(132.dp),312.dp)
   Column(Modifier.fillMaxSize().padding(top=if(compact)8.dp else 14.dp,bottom=4.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(if(compact)10.dp else 14.dp,Alignment.CenterVertically)){
    val flight=LocalFlight.current
@@ -96,7 +95,7 @@ val bold=FontWeight.SemiBold
    Column(Modifier.widthIn(max=420.dp).fillMaxWidth().padding(horizontal=8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
     Label(opening?.name?:t?.song?.name?:"还没有选择歌曲",if(compact)20 else 23,white,FontWeight.Bold)
     var menu by remember(t){mutableStateOf(false)}
-    val ids=(opening?:t?.song)?.artistIds.orEmpty()
+    val ids=(opening?:t?.song)?.takeUnless{it.alternate}?.artistIds.orEmpty()
     Box{
      Label(opening?.artists?:t?.song?.artists?:"导入音乐，开始播放",if(compact)13 else 15,white.copy(.58f),m=if(ids.isEmpty())Modifier else Modifier.clip(RoundedCornerShape(6.dp)).tap("查看音乐人"){menu=true})
      DropdownMenu(menu,{menu=false}){
@@ -117,6 +116,7 @@ val bold=FontWeight.SemiBold
    }
    Column(Modifier.widthIn(max=420.dp).fillMaxWidth().padding(horizontal=8.dp)){
     PlayerProgress(s,t)
+    PlayerVolume(s,Modifier.fillMaxWidth().height(32.dp))
     Row(Modifier.fillMaxWidth().padding(top=if(compact)6.dp else 12.dp),verticalAlignment=Alignment.CenterVertically){
      Tool(when(s.mode){PlaybackMode.ONE->"repeat_one";PlaybackMode.SHUFFLE->"shuffle";else->"repeat"},s.mode.label){s.cycle()}
      PlayerTransportButton("上一首",{s.step(false)},Modifier.weight(1f),t!=null,direction=-1,compact=compact)
@@ -262,6 +262,7 @@ val bold=FontWeight.SemiBold
       Spacer(Modifier.width(20.dp))
       Box(Modifier.weight(1f)){Seek(if(s.dur>0)(s.pos/s.dur).toFloat() else 0f){s.seek(it*s.dur)}}
       Spacer(Modifier.width(20.dp));Pill("下一首"){s.step(true)}
+      PlayerVolume(s,Modifier.width(195.dp))
      }
     }
    }else Column(Modifier.fillMaxSize().padding(horizontal=32.dp,vertical=14.dp)){
@@ -329,6 +330,7 @@ val bold=FontWeight.SemiBold
     if(desk.profile!=null)try{desk.api.library.likes()}catch(e:kotlinx.coroutines.CancellationException){throw e}
     catch(_:Exception){s.info("网易云红心加载失败，打开「我喜欢」可重试")}
    }
+   desk.downloads.OptionsDialog()
    desk.visibleEdit?.let{edit->key(desk.api,edit){
     io.github.suqi8.coui.kmp.theme.COUITheme(colors=desktopColors()){CompositionLocalProvider(LocalGlassBackdrop provides modalSource){CloudDialog(desk,edit)}}
    }}
@@ -344,8 +346,15 @@ fun main(args:Array<String>)=application {
  if(s.opt.on("桌面悬浮歌词"))FloatingLyrics(s)
  val focus=remember{FocusRequester()}
  val state=rememberWindowState(position=WindowPosition(Alignment.Center),width=1090.dp,height=760.dp)
- fun closePlayer(){s.store();Audio.cmd(7);exitApplication()}
- Window(undecorated=true,onCloseRequest={closePlayer()},state=state,title="流声音乐",onPreviewKeyEvent={e->
+ var shown by remember{mutableStateOf(true)}
+ var frame by remember{mutableStateOf<java.awt.Window?>(null)}
+ fun quit(){s.store();Audio.cmd(7);exitApplication()}
+ val background=BackgroundWindow(s,{
+  shown=true;state.isMinimized=false
+  javax.swing.SwingUtilities.invokeLater{frame?.toFront();frame?.requestFocus()}
+ },::quit)
+ fun closePlayer(){if(background)shown=false else quit()}
+ Window(visible=shown,undecorated=true,onCloseRequest={closePlayer()},state=state,title="流声音乐",onPreviewKeyEvent={e->
   if(s.desk.visibleEdit?.action=="加入歌单"){
    if(e.type==KeyEventType.KeyDown&&e.key==Key.Escape)s.desk.dismissPicker?.invoke()
    e.key==Key.Escape||e.isCtrlPressed||e.key==Key.Spacebar
@@ -359,6 +368,7 @@ fun main(args:Array<String>)=application {
   }else false
  },onKeyEvent={e->if(e.type==KeyEventType.KeyDown&&e.key==Key.Spacebar&&!e.isCtrlPressed){s.toggle();true}else false}){
   val f=window
+  SideEffect{frame=f}
   LaunchedEffect(Unit){
    host=f
    if(windows)launch{
@@ -391,7 +401,20 @@ fun main(args:Array<String>)=application {
     if(!s.desk.visible&&!s.mini)Tool("keyboard_arrow_down","收起播放器"){s.collapse()}
     WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()){
      Box(Modifier.fillMaxSize().pointerInput(Unit){
-      detectTapGestures(onDoubleTap={maximize()})
+      // Observe presses without consuming the drag area's initial down.
+      awaitPointerEventScope{
+       var last=0L
+       var origin=Offset.Zero
+       while(true){
+        val event=awaitPointerEvent(PointerEventPass.Initial)
+        if(event.type==PointerEventType.Press&&event.buttons.isPrimaryPressed){
+         val click=event.changes.first()
+         if(click.uptimeMillis-last in 40..400&&(click.position-origin).getDistance()<8.dp.toPx()){
+          maximize();last=0L
+         }else{last=click.uptimeMillis;origin=click.position}
+        }
+       }
+      }
      },contentAlignment=Alignment.CenterStart){
       if(s.desk.visible)Label("流声音乐",12,secondary,m=Modifier.padding(start=12.dp))
      }

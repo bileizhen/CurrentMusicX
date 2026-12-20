@@ -11,6 +11,8 @@ val roots=listOf("我的","首页","发现","设置")
 val Track.online get()=song.musicSource!=MusicSource.LOCAL
 val CloudSong.alternate get()=musicSource!=MusicSource.NETEASE && musicSource!=MusicSource.LOCAL
 class TabletModel(val s:Library){
+ internal var lx by mutableStateOf(DesktopLx.load())
+ internal fun plugin(song:CloudSong)=lx?.takeIf{!s.opt.on("停用落雪音源")&&it.supports(song)}
  val community=Community(s.scope)
  val platforms=Platforms(community)
  var feed by mutableStateOf(PlatformFeed())
@@ -131,7 +133,7 @@ class TabletModel(val s:Library){
   return active.session==request.session&&active.accountId==request.accountId&&active.providerIdentity==request.providerIdentity
  }
  internal fun preloadFile()=warm?.file
- internal fun clearPreload(){warmJob?.cancel();warmJob=null;warm?.let(::clean);warm=null;warmRequest=null}
+ internal fun clearPreload(){attempted=null;warmJob?.cancel();warmJob=null;warm?.let(::clean);warm=null;warmRequest=null}
  private var attempted:File?=null
  fun cancel(){
   pending?.cancel();pending=null;loading=null;opening=null
@@ -139,6 +141,7 @@ class TabletModel(val s:Library){
  }
  fun primeNext(){
   val t=s.current?:return
+  if(plugin(t.song)!=null)return
   if((t.song.musicSource!=MusicSource.QQ_MUSIC&&(selectedSource()!=null||t.song.alternate))||!t.online||!s.playing||loading!=null||attempted==t.file||s.mode!=PlaybackMode.LIST||songs.size<2||s.finish||s.opt.on("关闭下一首预载"))return
   attempted=t.file
   val index=songs.indexOfFirst{it.musicSource==t.song.musicSource&&it.id== -t.song.id}
@@ -159,13 +162,14 @@ class TabletModel(val s:Library){
  }
  private suspend fun download(client:NetEase,song:CloudSong,quality:io.github.currencortex.music.core.media.AudioQuality,early:((CloudAudio,Long)->Unit)?=null,own:(File)->Unit):Track{
   val dir=Files.createTempDirectory("CurrentMusic-").toFile().apply{deleteOnExit()};own(dir)
+  val plugin=plugin(song)
   val source=if(song.musicSource==MusicSource.NETEASE)selectedSource() else null
-  val (file,trial,startMs,actual)=if(source!=null)serverAudio(source,song,dir,quality) else if(song.alternate)platforms.audio(song,dir,quality,early) else client.audio(song,dir,quality,early)
+  val (file,trial,startMs,actual)=if(plugin!=null)plugin.audio(song,dir,quality) else if(source!=null)serverAudio(source,song,dir,quality) else if(song.alternate)platforms.audio(song,dir,quality,early) else client.audio(song,dir,quality,early)
   currentCoroutineContext().ensureActive()
   val duration=if(song.durationMs>0)song.durationMs else readTrack(file,-song.id).song.durationMs
   return Track(file,song.copy(id= -song.id,cover=file.stable(),durationMs=duration),null,
    androidx.compose.ui.graphics.Color(0xff305483),Nearby(emptyList(),emptyList()),emptyList(),null,
-   startMs,trial,actual,quality.value+if(source==null)"" else "|"+community.sourceKey()+"|"+source.id)
+   startMs,trial,actual,quality.value+if(plugin!=null)"|lx|"+plugin.info.id else if(source==null)"" else "|"+community.sourceKey()+"|"+source.id)
  }
  private val fetchingArt=mutableSetOf<File>()
  private fun attachArt(t:Track,song:CloudSong){
@@ -214,13 +218,13 @@ class TabletModel(val s:Library){
   val i=songs.indexOfFirst{it.id==id&&it.musicSource==t.song.musicSource}
   if(i>=0)play(songs,i,t) else play(listOf(t.song.copy(id=id,cover="")),0,t)
  }
- fun play(list:List<CloudSong>,i:Int,replacing:Track?=null){
+ fun play(list:List<CloudSong>,i:Int,replacing:Track?=null,restore:Double?=null){
   val song=list.getOrNull(i)?:return
   if(s.busy){s.info("正在读取本地曲库，请稍后再试");return}
-  if(replacing==null&&selectedSource()==null&&song.musicSource==MusicSource.NETEASE&&s.current?.song?.musicSource==song.musicSource&&s.current?.song?.id== -song.id&&Audio.cmd(12)>0){
+  if(plugin(song)==null&&replacing==null&&selectedSource()==null&&song.musicSource==MusicSource.NETEASE&&s.current?.song?.musicSource==song.musicSource&&s.current?.song?.id== -song.id&&Audio.cmd(12)>0){
    cancel();songs=list;s.seek(0.0);if(!s.playing)s.toggle();return
   }
-  val ready=warm?.takeIf{(song.alternate||selectedSource()==null)&&sameOwner(warmRequest)}?.takeIf{it.song.id== -song.id&&song.musicSource==it.song.musicSource&&it.requestedLevel==s.opt.quality.value&&it.file.isFile}
+  val ready=warm?.takeIf{plugin(song)==null}?.takeIf{(song.alternate||selectedSource()==null)&&sameOwner(warmRequest)}?.takeIf{it.song.id== -song.id&&song.musicSource==it.song.musicSource&&it.requestedLevel==s.opt.quality.value&&it.file.isFile}
   if(ready!=null)warm=null
   cancel()
   if(song.musicSource==MusicSource.LOCAL){
@@ -251,7 +255,8 @@ class TabletModel(val s:Library){
     s.opt.movies[oldKey]?.let{s.opt.movies[newKey]=it}
    }
    val timer=s.finish
-   s.select(s.items.indexOf(track),play=replacing==null,bytes=bytes)
+   s.select(s.items.indexOf(track),play=replacing==null&&restore==null,bytes=bytes)
+   if(restore!=null&&restore>0&&restore<s.dur){s.seek(restore);s.store()}
    if(replacing!=null){
     s.finish=timer
     val seek=timeline-track.clipStartMs/1000.0
@@ -267,7 +272,7 @@ class TabletModel(val s:Library){
    }
   }
   if(ready!=null){start(ready);return}
-  if(replacing==null&&(song.alternate||selectedSource()==null))s.items.find{it.requestedLevel==quality.value&&it.file.isFile&&!transferring(it.file)&&it.song.musicSource==song.musicSource&&!it.preview&&it.song.id== -song.id}?.let{start(it);return}
+  if(plugin(song)==null&&replacing==null&&(song.alternate||selectedSource()==null))s.items.find{it.requestedLevel==quality.value&&it.file.isFile&&!transferring(it.file)&&it.song.musicSource==song.musicSource&&!it.preview&&it.song.id== -song.id}?.let{start(it);return}
   loading=song.id
   if(replacing==null){
    opening=song
@@ -278,7 +283,7 @@ class TabletModel(val s:Library){
   pending=s.scope.launch{
    val owner=coroutineContext.job
    var started:Track?=null
-   val early:((CloudAudio,Long)->Unit)?=if(replacing!=null||s.opt.eq.enabled||song.durationMs<=0)null else {data,size->
+   val early:((CloudAudio,Long)->Unit)?=if(restore!=null||replacing!=null||s.opt.eq.enabled||song.durationMs<=0)null else {data,size->
     s.scope.launch{
      if(pending===owner&&owner.isActive&&!s.busy&&!s.opt.eq.enabled&&data.file.isFile&&data.file.length()<size){
       val part=Track(data.file,song.copy(id= -song.id,cover=data.file.stable()),null,
@@ -315,7 +320,7 @@ class TabletModel(val s:Library){
     temp=null;pending=null;loading=null;start(track)
 
    }catch(e:CancellationException){throw e}
-   catch(e:Exception){if(isActive)s.info(if(song.alternate) (e as? io.github.currencortex.music.core.network.ApiException)?.userMessage
+   catch(e:Exception){if(isActive)s.info(if(plugin(song)!=null)"第三方音源播放失败，请检查音源或切换音质" else if(song.alternate) (e as? io.github.currencortex.music.core.network.ApiException)?.userMessage
      ?: "当前平台未能播放此歌曲，请检查网络、登录状态或音质" else playbackMessage(e))}
    finally{
     started?.let{part->

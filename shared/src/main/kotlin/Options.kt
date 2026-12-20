@@ -66,7 +66,27 @@ fun Library.move(t:Track,to:Int){
  if(busy)return
  val i=items.indexOf(t)
  if(queue.move(i,to,queue.state.value.songs)){
-  items.add(to,items.removeAt(i));index=queue.state.value.index;store()
+  val anchor=items[to]
+  items.add(to,items.removeAt(i))
+  index=queue.state.value.index
+  // Move the same occurrence relative to its neighbour in the full playlist.
+  // Unbuffered songs must remain in the playlist even when absent from items.
+  val order=desk.songs.toMutableList()
+  fun locate(track:Track)=order.indexOfFirst{song->
+   if(track.online)song.musicSource==track.song.musicSource&&song.id== -track.song.id
+   else desk.localFor(song)==track
+  }
+  val from=locate(t)
+  if(locate(anchor)>=0){
+   val moved=if(from>=0)order.removeAt(from) else if(t.online)t.song.copy(id= -t.song.id,cover="") else t.song
+   val at=locate(anchor)
+   if(at>=0){
+    order.add(at+if(i<to)1 else 0,moved)
+    desk.songs=order
+    desk.clearPreload()
+   }
+  }
+  store()
  }
 }
 fun Library.timer(minutes:Int){
