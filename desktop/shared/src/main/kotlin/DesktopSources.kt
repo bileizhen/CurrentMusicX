@@ -16,6 +16,7 @@ internal fun TabletModel.selectedSource():ServerAudioSource? {
 }
 
 @Composable fun DesktopSources(d:TabletModel,frame:Frame){
+ LxSettings(d,frame)
  val c=d.community
  val account=c.accounts.state.collectAsState().value.account
  val owner=c.sourceKey()
@@ -34,6 +35,7 @@ internal fun TabletModel.selectedSource():ServerAudioSource? {
    if(d.loading!=null){status="请等待当前歌曲加载完成";return}
    if(owner!=c.sourceKey()||session!=c.session())return
    if(source==null)d.s.opt.serverSources.remove(owner) else d.s.opt.serverSources[owner]=source
+   d.s.opt.flags["停用落雪音源"]=true
    d.clearPreload()
    d.s.store()
    status="下次选曲时生效"
@@ -49,7 +51,7 @@ internal fun TabletModel.selectedSource():ServerAudioSource? {
   Entry("平台直连",if(active==null)"✓" else ""){choose(null)}
   choices.forEach{source->Entry(source.name,if(active?.id==source.id)"✓" else ""){choose(source)}}
   if(active!=null&&choices.none{it.id==active.id})Group("已选 · "+active.name)
-  Entry("导入音源","服务器音源 JSON"){
+  Entry("导入服务器音源","JSON"){
    val dialog=FileDialog(frame,"导入流声音源 JSON")
    dialog.isVisible=true
    val file=dialog.files.firstOrNull()

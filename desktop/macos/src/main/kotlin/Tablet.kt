@@ -439,6 +439,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
 }
 @Composable fun CloudActions(d:TabletModel,song:CloudSong,editable:Boolean,close:()->Unit){
   if(song.alternate){
+   RoundedMenuItem({close();d.downloads.start(song)}){Label(d.downloads.label(song))}
    RoundedMenuItem({close();d.togglePlatform(song)}){Label(if(d.platformLikes[song.musicSource to song.id]==true)"取消喜欢" else "喜欢")}
    RoundedMenuItem({close();d.addToPlaylist(song)}){Label("加入歌单")}
    return
@@ -446,7 +447,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
   val liked=d.api.library.liked(song.id)
   RoundedMenuItem({close();d.like(song.id)}){Label(if(liked)"取消网易云喜欢" else "喜欢到网易云")}
   RoundedMenuItem({close();d.addToPlaylist(song)}){Label("加入歌单")}
-  RoundedMenuItem({close();d.downloads.start(song)}){Label(d.downloads.label(song.id))}
+  RoundedMenuItem({close();d.downloads.start(song)}){Label(d.downloads.label(song))}
   if(d.page.kind=="本机收藏"&&song.id in d.favorites)RoundedMenuItem({
    close();d.favorites=d.favorites-song.id;d.s.store()
   }){Label("移出本机收藏")}

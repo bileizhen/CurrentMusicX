@@ -197,7 +197,8 @@ import kotlin.math.*
        when(name){
         "播放与歌词"->{
          s.current?.takeIf{it.online}?.let{track->
-          if(!track.song.alternate)Entry(s.desk.downloads.label(-track.song.id),s.opt.quality.label){s.desk.downloads.start(track.song.copy(id= -track.song.id,cover=""))}
+          val original=s.desk.songs.firstOrNull{it.id== -track.song.id&&it.musicSource==track.song.musicSource}?:track.song.copy(id= -track.song.id,cover="")
+          Entry(s.desk.downloads.label(original)){s.desk.downloads.start(original)}
           Entry("加入歌单",MusicPlatform.from(track.song.musicSource.name).label){s.desk.addToPlaylist(track.song.copy(id= -track.song.id,cover=""))}
          }
          Entry("播放设置","%.2f ×".format(opt.num("倍速"))){s.panel="播放设置"}
@@ -230,6 +231,7 @@ import kotlin.math.*
         }
         "播放设置"->{
          Flag(s,"系统媒体控制")
+    Flag(s,"关闭窗口时后台运行")
          Entry("音效与倍速","%.2f ×".format(opt.num("倍速"))){s.panel="音效"}
          Entry("播放模式",s.mode.label){s.cycle()}
          Group("播放背景")

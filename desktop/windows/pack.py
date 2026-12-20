@@ -1,6 +1,6 @@
 import os,json,hashlib,zipfile,shutil
 from pathlib import Path
-base=Path(os.getenv('O','outputs'))/'Windows-1.6.24'
+base=Path(os.getenv('O','outputs'))/'Windows-1.6.26'
 base.mkdir(parents=True,exist_ok=True)
 root=base/'CurrentMusic'
 assert not root.exists()
@@ -46,7 +46,7 @@ for f in ['app/CurrentDialogs.dll','app/icon.png','app/CurrentMusicWindows.jar',
 with zipfile.ZipFile(root/'app/CurrentMusicWindows.jar') as j:
  assert all(n+'.class' in j.namelist() for n in ['MainKt','Audio','WindowsVideo','LocalSessions'])
  assert 'TestKt.class' not in j.namelist()
-out=base/'CurrentMusic-1.6.24-Windows-x64.zip'
+out=base/'CurrentMusic-1.6.26-Windows-x64.zip'
 with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED,compresslevel=7) as pkg:
  for f in sorted(root.rglob('*')):
   if f.is_file():pkg.write(f,f.relative_to(base))

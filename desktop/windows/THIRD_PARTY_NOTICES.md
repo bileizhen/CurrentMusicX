@@ -573,3 +573,10 @@ CurrentMusicX d9bd105eea1b6d79c6b7f7ad4429ed3000bebe86, adapted Compose layouts 
 ZXing core 3.5.4 (https://github.com/zxing/zxing), MaterialKolor utilities 4.1.1 (https://github.com/jordond/MaterialKolor), Compose Material icons and AndroidX are under Apache License 2.0. COUI KMP Desktop 2.1.0 components retain upstream licensing.
 
 OkHttp 4.12.0 and Okio (Square, https://square.github.io/okhttp/) are distributed under Apache License 2.0.
+
+## Desktop LX source runtime
+
+GraalJS Community and GraalVM Polyglot 24.2.2 are distributed with their
+license notices in the corresponding JARs. Source and license details are at
+https://github.com/oracle/graaljs and https://github.com/oracle/graal.
+CryptoJS is bundled under the MIT license, included in legal/CRYPTO-JS-MIT.txt.

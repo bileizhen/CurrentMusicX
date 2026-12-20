@@ -19,8 +19,8 @@ using System.Windows.Interop;
 using System.Security.Cryptography;
 [assembly:AssemblyTitle("CurrentMusic Setup")]
 [assembly:AssemblyProduct("流声音乐")]
-[assembly:AssemblyVersion("1.6.24.0")]
-[assembly:AssemblyFileVersion("1.6.24.0")]
+[assembly:AssemblyVersion("1.6.26.0")]
+[assembly:AssemblyFileVersion("1.6.26.0")]
 
 static class Setup {
 #if REMOVE
@@ -59,8 +59,11 @@ static class Setup {
  static string Destination(string path){
   string p=path.Trim().Trim('"').Replace('/','\\').TrimEnd('\\');
   GuardPath(p);
-  if(Directory.Exists(p)&&Directory.EnumerateFileSystemEntries(p).Any())throw new IOException("此目录不是空目录，请选一个新位置。");
-  if(Available(p)<280L*1024*1024)throw new IOException("磁盘空间不足，请至少留出 280 MB。");
+  if(Exists(Registered())){
+   if(!string.Equals(p,Registered(),StringComparison.OrdinalIgnoreCase)||!File.Exists(Path.Combine(p,App))||
+      !File.Exists(Path.Combine(p,@"app\CurrentMusicWindows.jar")))throw new IOException("请使用原安装位置升级流声音乐。");
+  }else if(Directory.Exists(p)&&Directory.EnumerateFileSystemEntries(p).Any())throw new IOException("此目录不是空目录，请选一个新位置。");
+  if(Available(p)<360L*1024*1024)throw new IOException("磁盘空间不足，请至少留出 360 MB。");
   return p;
  }
  [ComImport,Guid("000214F9-0000-0000-C000-000000000046"),InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -94,9 +97,13 @@ static class Setup {
   }finally{Marshal.FinalReleaseComObject(obj);}
  }
  static void Install(bool desktop,Action<int> progress){
-  if(Exists(Registered()))throw new IOException("已经安装流声音乐。如需更改位置，请先在 Windows 设置中卸载原版本。");
+  bool upgrade=Exists(Registered());
   Root=Destination(Root);
   string stage=Path.Combine(Path.GetDirectoryName(Root),".cm-"+Guid.NewGuid().ToString("N"));
+  string backup=stage+"-previous";
+  var saved=new Stack<string>();
+  var added=new Stack<string>();
+  var dirs=new Stack<string>();
   bool moved=false,start=false,desk=false,reg=false;
   try{
    Directory.CreateDirectory(stage);
@@ -115,25 +122,62 @@ static class Setup {
     if(n!=Files.Count)throw new InvalidDataException();
    }
    using(var u=Resource("remove"))using(var f=File.Create(Path.Combine(stage,Un)))u.CopyTo(f);
+   if(upgrade){
+    CheckStopped();
+    // Only touch paths owned by this release. Keep user files and shortcuts in place.
+    foreach(string rel in Files.Keys.Concat(new[]{Un})){
+     string path=Path.Combine(Root,rel);
+     string parent=Path.GetDirectoryName(path);
+     var missing=new Stack<string>();
+     while(!Directory.Exists(parent)){
+      missing.Push(parent);
+      parent=Path.GetDirectoryName(parent);
+     }
+     if(!Safe(parent))throw new IOException("安装目录中存在链接，请检查安装位置。");
+     while(missing.Count>0){
+      string folder=missing.Pop();
+      Directory.CreateDirectory(folder);dirs.Push(folder);
+     }
+     if(File.Exists(path)){
+      if(!Safe(path))throw new IOException("不能覆盖链接文件。");
+      var old=Path.Combine(backup,rel);
+      Directory.CreateDirectory(Path.GetDirectoryName(old));
+      File.Move(path,old);saved.Push(rel);
+     }
+     File.Move(Path.Combine(stage,rel),path);added.Push(path);
+    }
+    using(var k=Registry.CurrentUser.OpenSubKey(Key,true)){
+     if(k==null||Registered()!=Root)throw new IOException("安装记录已更改。");
+     k.SetValue("DisplayVersion","1.6.26");
+    }
+    try{Directory.Delete(backup,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+    return;
+   }
    bool empty=Directory.Exists(Root);
    if(empty)Directory.Delete(Root,false);
    try{Directory.Move(stage,Root);moved=true;}catch{if(empty)Directory.CreateDirectory(Root);throw;}
    Shortcut(false,false);start=true;
    if(desktop){Shortcut(true,false);desk=true;}
    using(var k=Registry.CurrentUser.CreateSubKey(Key)){
-    reg=true;k.SetValue("DisplayName","流声音乐 (CurrentMusic)");k.SetValue("DisplayVersion","1.6.24");
+    reg=true;k.SetValue("DisplayName","流声音乐 (CurrentMusic)");k.SetValue("DisplayVersion","1.6.26");
     k.SetValue("InstallLocation",Root);k.SetValue("DisplayIcon",Path.Combine(Root,App));
     k.SetValue("UninstallString",Quote(Path.Combine(Root,Un)));k.SetValue("QuietUninstallString",Quote(Path.Combine(Root,Un))+" /quiet");
-    k.SetValue("NoModify",1);k.SetValue("NoRepair",1);k.SetValue("EstimatedSize",244000);
+    k.SetValue("NoModify",1);k.SetValue("NoRepair",1);k.SetValue("EstimatedSize",310000);
    }
    progress(100);
   }catch{
+   if(upgrade){
+    foreach(var path in added)File.Delete(path);
+    foreach(var rel in saved)File.Move(Path.Combine(backup,rel),Path.Combine(Root,rel));
+    foreach(var dir in dirs)if(!Directory.EnumerateFileSystemEntries(dir).Any())Directory.Delete(dir);
+    if(Directory.Exists(backup))Directory.Delete(backup,true);
+   }
    if(reg)Registry.CurrentUser.DeleteSubKeyTree(Key,false);
    if(desk)Shortcut(true,true);
    if(start)Shortcut(false,true);
    if(moved)DeletePayload(_=>{});
    throw;
-  }finally{if(Directory.Exists(stage))Directory.Delete(stage,true);}
+  }finally{try{if(Directory.Exists(stage))Directory.Delete(stage,true);}catch(IOException){}catch(UnauthorizedAccessException){}}
  }
  static bool Safe(string path){
   for(string p=path;p!=null&&p.Length>=Root.Length;p=Path.GetDirectoryName(p))
@@ -154,13 +198,17 @@ static class Setup {
   File.Delete(Path.Combine(Root,Un));
   if(!Directory.EnumerateFileSystemEntries(Root).Any())Directory.Delete(Root);
  }
+ static void CheckStopped(){
+  foreach(var name in new[]{"CurrentMusic","CurrentMusicHost","javaw","java"})
+  foreach(var p in Process.GetProcessesByName(name)){
+   string file=null;try{file=p.MainModule.FileName;}catch{}finally{p.Dispose();}
+   if(file!=null&&file.StartsWith(Root+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("请先从托盘彻底退出流声音乐，然后重试。");
+  }
+ }
  static void Uninstall(Action<int> progress){
   GuardPath(Root);
   if(Registered()!=Root||!Exists(Root)||Hash(Self.Location)!=Hash(Path.Combine(Root,Un)))throw new IOException("未找到对应的安装记录。");
-  foreach(var p in Process.GetProcessesByName("CurrentMusic")){
-   string file=null;try{file=p.MainModule.FileName;}catch{}finally{p.Dispose();}
-   if(string.Equals(file,Path.Combine(Root,App),StringComparison.OrdinalIgnoreCase))throw new IOException("请先退出流声音乐再卸载。");
-  }
+  CheckStopped();
   Shortcut(false,true);Shortcut(true,true);
   DeletePayload(progress);
   Registry.CurrentUser.DeleteSubKeyTree(Key,false);progress(100);
@@ -218,11 +266,11 @@ static class Setup {
   var go=Get<Button>("Go");
   box.ToolTip=box.Text;
   try{
-   if(Exists(Registered()))throw new IOException("已安装流声音乐，请先从 Windows 设置卸载旧版，再重新安装。");
+
    Root=Destination(box.Text);
-   disk.Text="需要 280 MB     ·     "+Root.Substring(0,2)+" 可用 "+(Available(Root)/1073741824.0).ToString("0.0")+" GB";
+   disk.Text="需要 360 MB     ·     "+Root.Substring(0,2)+" 可用 "+(Available(Root)/1073741824.0).ToString("0.0")+" GB";
    Warn("");go.IsEnabled=true;
-  }catch(Exception e){Warn(e.Message);disk.Text="需要 280 MB";go.IsEnabled=false;}
+  }catch(Exception e){Warn(e.Message);disk.Text="需要 360 MB";go.IsEnabled=false;}
  }
  static string Explain(Exception ex)=>ex is UnauthorizedAccessException?"没有此位置的写入权限，请选择个人文件夹。":ex.Message;
  static async void Run(){
@@ -245,13 +293,13 @@ static class Setup {
     Action<int> progress=n=>{if(n==last)return;last=n;win.Dispatcher.Invoke(()=>{bar.Value=n;go.Content=n+"%";});};
     if(Remove)Uninstall(progress);else Install(desktop,progress);
    });
-   finished=true;title.Text=Remove?"卸载完成":"安装完成";
+   bar.Value=100;finished=true;title.Text=Remove?"卸载完成":"安装完成";
    info.Text=Remove?"本地歌曲和个人设置已保留。":"已添加到开始菜单。\n"+Root;
    go.Content=Remove?"完成":"启动流声音乐";back.Content="关闭";
    if(Remove)back.Visibility=Visibility.Collapsed;
   }catch(Exception e){
    Warn(Explain(e));info.Text=Root;title.Text=Remove?"卸载未完成":"安装未完成";go.Content="重试";
-   if(!Remove)Get<Grid>("Location").Visibility=choice.Visibility=Get<TextBlock>("Disk").Visibility=Visibility.Visible;
+   if(!Remove){Get<Grid>("Location").Visibility=Get<TextBlock>("Disk").Visibility=Visibility.Visible;if(!Exists(Installed))choice.Visibility=Visibility.Visible;}
   }finally{go.IsEnabled=back.IsEnabled=true;busy=false;bar.Visibility=Visibility.Collapsed;}
  }
  static int UI(){
@@ -284,6 +332,13 @@ static class Setup {
    Get<Grid>("Location").Visibility=Get<CheckBox>("Shortcut").Visibility=Visibility.Collapsed;
    Get<TextBlock>("Disk").Text=Root;
   }else{
+   if(Exists(Installed)){
+    Get<TextBlock>("Headline").Text="更新流声音乐";
+    Get<TextBlock>("Description").Text="在原位置更新，保留登录状态、个人设置和本地音乐。";
+    Get<Button>("Go").Content="立即更新";
+    Get<Grid>("Location").IsEnabled=false;
+    Get<CheckBox>("Shortcut").Visibility=Visibility.Collapsed;
+   }
    var folder=Get<TextBox>("Folder");folder.TextChanged+=(s,e)=>Refresh();folder.Text=Root;
    Get<Button>("Choose").Click+=(s,e)=>{try{Browse();}catch(Exception ex){Warn(Explain(ex));}};
   }
@@ -302,7 +357,7 @@ static class Setup {
      Process.Start(new ProcessStartInfo(copy,quiet?"/quiet":""){WorkingDirectory=Path.GetTempPath(),UseShellExecute=false});
      return 0;
     }
-   }else Root=args.FirstOrDefault(a=>a.StartsWith("/dir=",StringComparison.OrdinalIgnoreCase))?.Substring(5)??Default;
+   }else Root=args.FirstOrDefault(a=>a.StartsWith("/dir=",StringComparison.OrdinalIgnoreCase))?.Substring(5)??(Exists(Installed)?Installed:Default);
    using(var mutex=new Mutex(true,@"Local\CurrentMusic.Desktop.Install",out bool first)){
     if(!first)throw new IOException("已有安装或卸载程序正在运行。");
     if(!quiet)return UI();
