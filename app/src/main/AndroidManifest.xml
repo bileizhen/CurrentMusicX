@@ -106,6 +106,24 @@
                 <data android:path="/app" />
                 <data android:pathPrefix="/app/" />
             </intent-filter>
+            <!-- Custom scheme for browser-to-app deep links (e.g. from web song share pages). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="currentmusicx" />
+                <data android:host="home" />
+                <data android:host="song" />
+                <data android:host="qq" />
+                <data android:host="kugou" />
+                <data android:host="qishui" />
+                <data android:host="album" />
+                <data android:host="artist" />
+                <data android:host="mv" />
+                <data android:host="ncmpl" />
+                <data android:host="pl" />
+                <data android:host="post" />
+            </intent-filter>
             <!-- Third-party domains require the user's approval in Android link settings. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

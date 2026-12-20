@@ -1,8 +1,10 @@
 package io.github.currencortex.music.core.links
 
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import io.github.currencortex.music.data.netease.listen.ListenTogetherInvitation
+import java.util.Locale
 
 sealed interface MusicWebLink {
     data object Home : MusicWebLink
@@ -42,7 +44,11 @@ sealed interface MusicWebLink {
         /** Only public content routes are accepted; URLs cannot change servers or account state. */
         fun parse(raw: String): MusicWebLink? {
             if (raw.length > 8192) return null
-            val url = raw.trim().toHttpUrlOrNull() ?: return null
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("currentmusicx://", ignoreCase = true)) {
+                return parseCustomScheme(trimmed)
+            }
+            val url = trimmed.toHttpUrlOrNull() ?: return null
             if (url.username.isNotEmpty() || url.password.isNotEmpty() ||
                 url.port != HttpUrl.defaultPort(url.scheme)) return null
             if (isShortLink(url)) return ShortLink(url.newBuilder().scheme("https").build())
@@ -84,6 +90,41 @@ sealed interface MusicWebLink {
             if (ids.size != 1) return null
             val id = positiveId(ids.single().orEmpty()) ?: return null
             return target(route, id, project = false)
+        }
+
+        private fun parseCustomScheme(raw: String): MusicWebLink? {
+            val rest = raw.substring("currentmusicx://".length)
+            if (rest.any { it <= ' ' || it == '\u007f' || it == '\\' }) return null
+            val authorityAndPath = rest.substringBefore('#').substringBefore('?')
+            val slashIndex = authorityAndPath.indexOf('/')
+            val rawHost = if (slashIndex < 0) authorityAndPath else authorityAndPath.substring(0, slashIndex)
+            val rawPath = if (slashIndex < 0) "" else authorityAndPath.substring(slashIndex)
+            if ('@' in rawHost || ':' in rawHost) return null
+            val host = rawHost.lowercase(Locale.ROOT)
+            val path = rawPath.trimEnd('/')
+            val segments = if (path.isEmpty()) emptyList() else path.removePrefix("/").split('/')
+            if (segments.any { it.isEmpty() }) return null
+            return when (host) {
+                "home" -> if (segments.isEmpty()) Home else null
+                "song", "album", "artist", "mv", "ncmpl", "pl", "post" -> {
+                    if (segments.size != 1) return null
+                    val id = positiveId(segments[0]) ?: return null
+                    if (host == "post") Post(id, "https://music.20110208.xyz/app/#/post/$id".toHttpUrl())
+                    else target(host, id, project = true)
+                }
+                "qq" -> if (segments.size == 2 && segments[0] == "song") {
+                    segments[1].takeIf(qqMid::matches)?.let(::QqSong)
+                } else null
+                "qishui" -> if (segments.size == 2 && segments[0] == "song") {
+                    segments[1].takeIf(qishuiId::matches)?.let(::QishuiSong)
+                } else null
+                "kugou" -> if (segments.size == 2) when (segments[0]) {
+                    "song" -> positiveId(segments[1])?.let(::KugouSong)
+                    "hash" -> segments[1].takeIf(kugouHash::matches)?.let(::KugouHashSong)
+                    else -> null
+                } else null
+                else -> null
+            }
         }
 
         private fun isShortLink(url: HttpUrl): Boolean = when {
