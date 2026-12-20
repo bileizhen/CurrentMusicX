@@ -15,11 +15,19 @@ import kotlinx.coroutines.*
 import io.github.currencortex.music.core.network.*
 
 data class CloudEdit(val action:String,val target:Page,val song:CloudSong?=null)
+internal val CloudEdit.playlistPlatform: MusicPlatform?
+ get() = if (action == "加入歌单") song?.let { track ->
+  MusicPlatform.entries.firstOrNull { it != MusicPlatform.NETEASE && it.name == track.musicSource.name }
+ } else null
+
+internal val TabletModel.visibleEdit: CloudEdit?
+ get() = edit?.takeIf { it.playlistPlatform != null || profile != null }
+
 @Composable fun CloudDialog(d:TabletModel,edit:CloudEdit){
  val api=d.api
  val repo=api.library
  val scope=rememberCoroutineScope()
- val platform=edit.song?.takeIf{it.alternate}?.let{MusicPlatform.valueOf(it.musicSource.name)}
+ val platform=edit.playlistPlatform
  val action=edit.action
  val page=edit.target
  val entry=action in listOf("创建歌单","重命名")

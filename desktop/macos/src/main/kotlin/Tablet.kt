@@ -455,7 +455,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
    val artist=song.artists.split(" / ").getOrNull(idx)?:"音乐人"
    if(id>0)RoundedMenuItem({close();d.route(Page(artist,"歌手",id))}){Label("查看歌手 · "+artist)}
   }
-  if(song.mv>0)RoundedMenuItem({close();d.openVideo(song.mv)}){Label("播放 MV")}
+  if(song.hasRemoteMv)RoundedMenuItem({close();d.openVideo(song)}){Label("播放 MV")}
   if(song.albumId>0)RoundedMenuItem({close();d.route(Page(song.album,"专辑",song.albumId))}){Label("查看专辑")}
   RoundedMenuItem({close();copyText(Ncm.link(song.id));d.s.info("已复制歌曲链接")}){Label("复制歌曲链接")}
 }

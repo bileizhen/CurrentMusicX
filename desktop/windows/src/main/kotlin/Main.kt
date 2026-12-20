@@ -259,7 +259,7 @@ val bold=FontWeight.SemiBold
  MaterialTheme(typography=Typography(defaultFontFamily=ui),colors=darkColors(surface=Color(0xff242833),primary=accent)){
   Box(Modifier.fillMaxSize().background(Color(0xff242438))){
    val modalSource=rememberGlassBackdrop()
-   val adding=s.desk.edit?.action=="加入歌单"
+   val adding=s.desk.visibleEdit?.action=="加入歌单"
    Box(Modifier.fillMaxSize().then(if(adding)Modifier.layerBackdrop(modalSource)else Modifier)){
    Box(Modifier.fillMaxSize().layerBackdrop(backdrop)){
    if(s.desk.visible)Box(Modifier.fillMaxSize().background(desktopColors().background)) else if(s.opt.on("静态背景"))Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(Color.Black,s.current?.tint?:accent,.58f),Color(0xff151620)))))
@@ -348,7 +348,7 @@ val bold=FontWeight.SemiBold
     if(desk.profile!=null)try{desk.api.library.likes()}catch(e:kotlinx.coroutines.CancellationException){throw e}
     catch(_:Exception){s.info("网易云红心加载失败，打开「我喜欢」可重试")}
    }
-   desk.edit?.let{edit->if(desk.profile!=null)key(desk.api,edit){
+   desk.visibleEdit?.let{edit->key(desk.api,edit){
     io.github.suqi8.coui.kmp.theme.COUITheme(colors=desktopColors()){CompositionLocalProvider(LocalGlassBackdrop provides modalSource){CloudDialog(desk,edit)}}
    }}
    if(s.notice.isNotEmpty())Label(s.notice,14,white,m=Modifier.align(Alignment.BottomCenter).padding(bottom=if(s.desk.visible)100.dp else 14.dp).background(Color(0xee252a34),CircleShape).padding(horizontal=18.dp,vertical=10.dp))
@@ -364,7 +364,7 @@ fun main(args:Array<String>)=application {
  val focus=remember{FocusRequester()}
  val state=rememberWindowState(position=WindowPosition(Alignment.Center),width=1090.dp,height=760.dp)
  Window(onCloseRequest={s.store();Audio.cmd(7);exitApplication()},state=state,title="流声音乐",onPreviewKeyEvent={e->
-  if(s.desk.edit?.action=="加入歌单"){
+  if(s.desk.visibleEdit?.action=="加入歌单"){
    if(e.type==KeyEventType.KeyDown&&e.key==Key.Escape)s.desk.dismissPicker?.invoke()
    e.key==Key.Escape||e.isCtrlPressed||e.key==Key.Spacebar
   }else if(e.type==KeyEventType.KeyDown&&e.key==Key.Escape){when{ s.panel!=""->s.panel="";s.immersion->s.immersion=false;s.desk.visible->s.desk.back();else->s.collapse() };true}
