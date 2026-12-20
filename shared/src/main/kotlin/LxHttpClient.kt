@@ -15,7 +15,7 @@ import kotlin.coroutines.resumeWithException
 
 /** A script never receives CurrentMusic tokens, NetEase cookies, or the app's authenticated client. */
 class LxHttpClient(private val allowPrivateForTests: Boolean = false) {
-    internal val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES)
+    internal val client = OkHttpClient.Builder().desktopTrust().proxy(java.net.Proxy.NO_PROXY).cookieJar(CookieJar.NO_COOKIES)
         .connectTimeout(10, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS)
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
         .dns(object : Dns {
