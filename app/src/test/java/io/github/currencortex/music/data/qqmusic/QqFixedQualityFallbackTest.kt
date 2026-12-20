@@ -274,6 +274,15 @@ class QqFixedQualityFallbackTest {
         assertEquals(listOf("lossless"), levels)
     }
 
+    @Test fun qqDirectStreamProbeReportsTotalSizeFromContentRange() = runBlocking {
+        val fixture = PlaybackFixture().apply {
+            playablePrefix = "O801"
+            probedContentRange = "bytes 0-1/9876543"
+        }
+        val data = fixture.resolve("lossless")
+        assertEquals(9_876_543L, data.getValue("size").jsonPrimitive.content.toLong())
+    }
+
     private class PlaybackServer(
         totalTimeoutMillis: Long,
         stepTimeoutMillis: Long,
@@ -343,6 +352,7 @@ class QqFixedQualityFallbackTest {
         val deadlines = mutableListOf<Pair<String, Long>>()
         var playablePrefix: String? = null
         var malformedPrefix: String? = null
+        var probedContentRange: String? = null
         var result = 104003
         private val http = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
@@ -350,6 +360,7 @@ class QqFixedQualityFallbackTest {
             val response = Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK")
             if (request.url.host == "stream.example.test") {
                 deadlines += request.url.encodedPath.removePrefix("/").take(4) to deadline
+                probedContentRange?.let { response.header("Content-Range", it) }
                 response.code(206).body("ok".toResponseBody()).build()
             } else {
                 val requestBody = Buffer().apply { requireNotNull(request.body).writeTo(this) }
