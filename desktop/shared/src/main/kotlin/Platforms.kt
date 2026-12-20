@@ -173,19 +173,23 @@ class Platforms(private val community:Community) {
         },load={_,_,_->throw Unavailable()})
     suspend fun audio(song:CloudSong,dir:File,quality:AudioQuality,early:((CloudAudio,Long)->Unit)?=null):CloudAudio {
         val request=audioRequest(song,quality)
-        val source=resolver.resolve(request).source
+        val initial=resolver.resolve(request).source
+        val source=if(song.musicSource==MusicSource.QISHUI && initial.preview && qs.state.value.loggedIn)
+            resolver.resolve(request,refresh=true).source else initial
         val ext=if(source.format.lowercase()=="aac") "m4a" else source.format.lowercase().takeIf { it in listOf("flac","mp3","m4a","ogg","wav","aac","mp4") } ?: "m4a"
         val file=File.createTempFile("stream-","."+ext,dir).apply { deleteOnExit() }
         try {
-            val progressive = early != null && song.musicSource == MusicSource.QQ_MUSIC &&
-                !source.preview && ext in setOf("mp3","flac")
+            val key=if(song.musicSource==MusicSource.QISHUI)qs.cencKeyFor(source.url) else null
+            val progressive = early != null && key==null &&
+                !source.preview && ext in setOf("mp3","flac","mp4","m4a")
             val offer: ((Long)->Unit)? = if (!progressive) null else { size ->
                 check(valid(request))
-                early?.invoke(CloudAudio(file,false,source.clipStartMs,source.level),size)
+                if(ext !in setOf("mp4","m4a") || file.hasInitialMovieBox())
+                    early.invoke(CloudAudio(file,false,source.clipStartMs,source.level),size)
             }
             transfer.fetch(source.url,file,192L*1024*1024,emptyMap(),offer){_,_->}
             check(valid(request))
-            if(song.musicSource==MusicSource.QISHUI) qs.cencKeyFor(source.url)?.let {
+            key?.let {
                 QishuiCencMp4Decryptor.decryptFileInPlace(file,it)
             }
             if(!Audio.decodable(file.absolutePath)) throw BadAudio()
@@ -217,4 +221,19 @@ fun Platforms.accountName(p:MusicPlatform):String? = when(p) {
     MusicPlatform.QISHUI -> qs.state.value.run { effectiveNickname.takeIf { hasAccountSession } }
     MusicPlatform.BILIBILI -> session.profile?.uname
     else -> null
+}
+
+// A growing ISO media file needs the complete movie metadata before playback.
+private fun File.hasInitialMovieBox()=java.io.RandomAccessFile(this,"r").use { input ->
+    val end=input.length()
+    var pos=0L
+    while(pos+8<=end){
+        input.seek(pos)
+        val size=input.readInt().toLong() and 0xffffffffL
+        val type=input.readInt()
+        if(size<8 || size>end-pos)break
+        if(type==0x6d6f6f76)return@use true // moov
+        pos+=size
+    }
+    false
 }

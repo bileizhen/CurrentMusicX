@@ -1,4 +1,4 @@
-# Windows x64 桌面版 1.6.28
+# Windows x64 桌面版 1.6.29
 
 Mac 桌面版 1.6.11 的独立移植，源自 CurrentMusicX d9bd105eea1b6d79c6b7f7ad4429ed3000bebe86。保留上游和 Mac 版既有版权、许可证及声明。Windows 特有的实现见 WindowsAudio.kt、WindowsVideo.kt、WindowsMedia.kt、LocalSessions.kt 和 launcher.c。保留 Mac 用户界面层，Windows 优先使用 WASAPI 共享模式，无可用端点时回退 Java Sound。通过 FFmpeg 和 JNA 调用系统设备与本机登录保护。FFmpeg 通过未静态链接的 JavaCPP 库加载。
 
@@ -18,7 +18,7 @@ toolsenv/bin/python verify_pe.py
 toolsenv/bin/python pack.py
 ```
 
-默认输出到 outputs/Windows-1.6.28。adopt.json 记录所用的 Windows x64 JRE 的下载地址及 SHA-256。JRE 原始许可保留在 runtime/legal。deps.py 同时获取开发机用的 macOS FFmpeg 库，发行时只取 deps/common 和 deps/win。
+默认输出到 outputs/Windows-1.6.29。adopt.json 记录所用的 Windows x64 JRE 的下载地址及 SHA-256。JRE 原始许可保留在 runtime/legal。deps.py 同时获取开发机用的 macOS FFmpeg 库，发行时只取 deps/common 和 deps/win。
 
 ## 验证
 

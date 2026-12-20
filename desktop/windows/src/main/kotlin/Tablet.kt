@@ -349,7 +349,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
    }catch(e:CancellationException){throw e}catch(e:Exception){cardsError=homeMessage(e)}
   }
  }
- fun search(){if(d.term.isNotBlank()){manager.clearFocus();d.route(Page(d.term.trim(),"搜索",1))}}
+ fun search(){if(d.term.isNotBlank()){manager.clearFocus();d.submitSearch(d.term)}}
  BoxWithConstraints(Modifier.fillMaxSize()){
  val compactNav=maxWidth<1020.dp
  val optical=rememberGlassBackdrop()
@@ -452,6 +452,9 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
 }
 @Composable fun CloudActions(d:TabletModel,song:CloudSong,editable:Boolean,close:()->Unit){
   if(song.alternate){
+   song.musicians().forEach{artist->
+    RoundedMenuItem({close();d.openMusician(artist)}){Label((if(artist.platform==MusicPlatform.BILIBILI)"查看 UP 主" else "查看音乐人")+" · "+artist.name)}
+   }
    RoundedMenuItem({close();d.downloads.start(song)}){Label(d.downloads.label(song))}
    RoundedMenuItem({close();d.togglePlatform(song)}){Label(if(d.platformLikes[song.musicSource to song.id]==true)"取消喜欢" else "喜欢")}
    RoundedMenuItem({close();d.addToPlaylist(song)}){Label("加入歌单")}
@@ -545,8 +548,10 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
   }
  }
 }
-internal val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机收藏","本地音乐","最近播放","云端最近播放","歌单详情","专辑","私人漫游","猜你喜欢","每日推荐","播放队列")
+internal val widePages=setOf("平台音乐人","平台详情","我喜欢","网易云喜欢","本机收藏","本地音乐","最近播放","云端最近播放","歌单详情","专辑","私人漫游","猜你喜欢","每日推荐","播放队列")
 @Composable private fun Browse(d:TabletModel,p:Page,frame:Frame,songsError:String?,cardsError:String?){
+ p.musician?.let{MusicCatalog(d,p,it.platform);return}
+ if(p.kind=="平台详情"&&p.shelf!=null){PlatformPage(d,p,frame);return}
  val s=d.s
  val api=d.api
  val account=d.profile

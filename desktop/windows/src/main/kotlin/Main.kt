@@ -95,13 +95,12 @@ val bold=FontWeight.SemiBold
     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
     Label(opening?.name?:t?.song?.name?:"还没有选择歌曲",if(compact)20 else 23,white,FontWeight.Bold)
     var menu by remember(t){mutableStateOf(false)}
-    val ids=(opening?:t?.song)?.takeUnless{it.alternate}?.artistIds.orEmpty()
+    val ids=(opening?:t?.song)?.musicians().orEmpty()
     Box{
-     Label(opening?.artists?:t?.song?.artists?:"导入音乐，开始播放",if(compact)13 else 15,white.copy(.58f),m=if(ids.isEmpty())Modifier else Modifier.clip(RoundedCornerShape(6.dp)).tap("查看音乐人"){menu=true})
+     Label(opening?.artists?:t?.song?.artists?:"导入音乐，开始播放",if(compact)13 else 15,white.copy(.58f),m=if(ids.isEmpty())Modifier else Modifier.clip(RoundedCornerShape(6.dp)).tap("查看音乐人"){if(ids.size==1)s.desk.openMusician(ids.first()) else menu=true})
      DropdownMenu(menu,{menu=false}){
-      ids.forEachIndexed{i,id->
-       val artist=(opening?:t?.song)?.artists?.split(" / ")?.getOrNull(i)?:"音乐人"
-       RoundedMenuItem({menu=false;s.desk.route(Page(artist,"歌手",id))}){Label(artist)}
+      ids.forEach{artist->
+       RoundedMenuItem({menu=false;s.desk.openMusician(artist)}){Label(artist.name)}
       }
      }
     }
