@@ -15,6 +15,12 @@ fun TabletModel.logoutMusic(){
 }
 suspend fun TabletModel.observeAccounts(){
  val c=community
+ // Refresh the two independent Qishui grants without delaying startup or requiring a community login.
+ s.scope.launch(Dispatchers.IO){
+  val qs=platforms.qs
+  if(qs.state.value.loggedIn)io.github.currencortex.music.core.network.appResult{qs.loginStatus()}
+  if(qs.state.value.mobileLoggedIn)io.github.currencortex.music.core.network.appResult{qs.renewMobileSession()}
+ }
  try{c.auth.restore(c.accounts.server)}finally{c.restoring=false}
  c.accounts.sessionRevision.collectLatest{
   c.user=null

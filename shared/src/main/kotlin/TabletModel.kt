@@ -6,13 +6,13 @@ import java.nio.file.Files
 import io.github.currencortex.music.core.media.PlaybackMode
 import io.github.currencortex.music.data.song.MusicSource
 
-data class Page(val name:String,val kind:String=name,val id:Long=0,val shelf:PlatformShelf?=null)
+data class Page(val name:String,val kind:String=name,val id:Long=0,val shelf:PlatformShelf?=null,val musician:Musician?=null)
 val roots=listOf("我的","首页","发现","设置")
 val Track.online get()=song.musicSource!=MusicSource.LOCAL
 val CloudSong.alternate get()=musicSource!=MusicSource.NETEASE && musicSource!=MusicSource.LOCAL
 class TabletModel(val s:Library){
  internal var lx by mutableStateOf(DesktopLx.load())
- internal fun plugin(song:CloudSong)=lx?.takeIf{!s.opt.on("停用落雪音源")&&it.supports(song)}
+ internal fun plugin(song:CloudSong)=lx?.takeIf{provider()==io.github.currencortex.music.data.settings.AudioProvider.LX&&it.supports(song)}
  val community=Community(s.scope)
  val platforms=Platforms(community)
  var feed by mutableStateOf(PlatformFeed())
@@ -142,7 +142,7 @@ class TabletModel(val s:Library){
  fun primeNext(){
   val t=s.current?:return
   if(plugin(t.song)!=null)return
-  if((t.song.musicSource!=MusicSource.QQ_MUSIC&&(selectedSource()!=null||t.song.alternate))||!t.online||!s.playing||loading!=null||attempted==t.file||s.mode!=PlaybackMode.LIST||songs.size<2||s.finish||s.opt.on("关闭下一首预载"))return
+  if((!t.song.alternate&&selectedSource()!=null)||!t.online||!s.playing||loading!=null||attempted==t.file||s.mode!=PlaybackMode.LIST||songs.size<2||s.finish||s.opt.on("关闭下一首预载"))return
   attempted=t.file
   val index=songs.indexOfFirst{it.musicSource==t.song.musicSource&&it.id== -t.song.id}
   if(index<0)return
@@ -153,9 +153,9 @@ class TabletModel(val s:Library){
   warmJob=s.scope.launch{
    var dir:File?=null
    try{
-    val owner=if(next.musicSource==MusicSource.QQ_MUSIC)platforms.audioRequest(next,quality) else null
+    val owner=if(next.alternate)platforms.audioRequest(next,quality) else null
     val track=withContext(Dispatchers.IO){download(client,next,quality){dir=it}}
-    if(s.current?.file==t.file&&client===api&&quality==s.opt.quality&&isActive&&sameOwner(owner)){warmRequest=owner;warm=track;dir=null}
+    if(!track.preview&&s.current?.file==t.file&&client===api&&quality==s.opt.quality&&isActive&&sameOwner(owner)){warmRequest=owner;warm=track;dir=null}
    }catch(e:CancellationException){throw e}catch(_:Exception){/* normal playback retries on demand */}
    finally{dir?.deleteRecursively()}
   }
@@ -164,7 +164,7 @@ class TabletModel(val s:Library){
   val dir=Files.createTempDirectory("CurrentMusic-").toFile().apply{deleteOnExit()};own(dir)
   val plugin=plugin(song)
   val source=if(song.musicSource==MusicSource.NETEASE)selectedSource() else null
-  val (file,trial,startMs,actual)=if(plugin!=null)plugin.audio(song,dir,quality) else if(source!=null)serverAudio(source,song,dir,quality) else if(song.alternate)platforms.audio(song,dir,quality,early) else client.audio(song,dir,quality,early)
+  val (file,trial,startMs,actual)=if(plugin!=null)plugin.audio(song,dir,quality,early=early) else if(source!=null)serverAudio(source,song,dir,quality) else if(song.alternate)platforms.audio(song,dir,quality,early) else client.audio(song,dir,quality,early)
   currentCoroutineContext().ensureActive()
   val duration=if(song.durationMs>0)song.durationMs else readTrack(file,-song.id).song.durationMs
   return Track(file,song.copy(id= -song.id,cover=file.stable(),durationMs=duration),null,
@@ -221,7 +221,7 @@ class TabletModel(val s:Library){
  fun play(list:List<CloudSong>,i:Int,replacing:Track?=null,restore:Double?=null){
   val song=list.getOrNull(i)?:return
   if(s.busy){s.info("正在读取本地曲库，请稍后再试");return}
-  if(plugin(song)==null&&replacing==null&&selectedSource()==null&&song.musicSource==MusicSource.NETEASE&&s.current?.song?.musicSource==song.musicSource&&s.current?.song?.id== -song.id&&Audio.cmd(12)>0){
+  if(plugin(song)==null&&replacing==null&&selectedSource()==null&&song.musicSource==MusicSource.NETEASE&&s.current?.song?.musicSource==song.musicSource&&s.current?.song?.id== -song.id&&s.current?.requestedLevel==s.opt.quality.value&&Audio.cmd(12)>0){
    cancel();songs=list;s.seek(0.0);if(!s.playing)s.toggle();return
   }
   val ready=warm?.takeIf{plugin(song)==null}?.takeIf{(song.alternate||selectedSource()==null)&&sameOwner(warmRequest)}?.takeIf{it.song.id== -song.id&&song.musicSource==it.song.musicSource&&it.requestedLevel==s.opt.quality.value&&it.file.isFile}
@@ -265,14 +265,16 @@ class TabletModel(val s:Library){
    }
    s.items.filter{it!==track&&it.song.musicSource==track.song.musicSource&&it.song.id==track.song.id}.forEach{old->s.remove(old);clean(old)}
    attachArt(track,song)
-   if(track.preview)s.info("当前平台仅提供 ${s.dur.toInt()} 秒试听，完整版取决于账号和版权权限")
+   if(track.preview&&song.musicSource==MusicSource.QISHUI&&!platforms.qs.state.value.loggedIn)
+    s.info("汽水仅返回试听，请在第三方账号登录中用抖音补充授权后重试")
+   else if(track.preview)s.info("当前平台仅提供 ${s.dur.toInt()} 秒试听，完整版取决于账号和版权权限")
    else if(quality.value!="auto"&&quality.value!=track.streamLevel)s.info("实际返回音质 · "+track.audioLabel())
    while(s.items.count{it.online}>8){
     val old=s.items.first{it.online&&it!=s.current};s.remove(old);clean(old)
    }
   }
   if(ready!=null){start(ready);return}
-  if(plugin(song)==null&&replacing==null&&(song.alternate||selectedSource()==null))s.items.find{it.requestedLevel==quality.value&&it.file.isFile&&!transferring(it.file)&&it.song.musicSource==song.musicSource&&!it.preview&&it.song.id== -song.id}?.let{start(it);return}
+  if(song.musicSource!=MusicSource.QISHUI&&plugin(song)==null&&replacing==null&&(song.alternate||selectedSource()==null))s.items.find{it.requestedLevel==quality.value&&it.file.isFile&&!transferring(it.file)&&it.song.musicSource==song.musicSource&&!it.preview&&it.song.id== -song.id}?.let{start(it);return}
   loading=song.id
   if(replacing==null){
    opening=song
@@ -288,7 +290,7 @@ class TabletModel(val s:Library){
      if(pending===owner&&owner.isActive&&!s.busy&&!s.opt.eq.enabled&&data.file.isFile&&data.file.length()<size){
       val part=Track(data.file,song.copy(id= -song.id,cover=data.file.stable()),null,
         androidx.compose.ui.graphics.Color(0xff305483),Nearby(emptyList(),emptyList()),emptyList(),null,
-        data.clipStartMs,false,data.level,quality.value)
+        data.clipStartMs,false,data.level,quality.value+(plugin(song)?.let{"|lx|"+it.info.id}?:""))
       started=part;transfers[data.file]=owner
       pending=null;loading=null;opening=null
       start(part,size)

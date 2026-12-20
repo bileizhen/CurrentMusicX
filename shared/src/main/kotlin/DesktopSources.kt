@@ -1,4 +1,6 @@
 import androidx.compose.runtime.*
+import io.github.currencortex.music.data.settings.AudioProvider
+import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedControl
 import io.github.currencortex.music.data.song.*
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.download.MediaDownloadTransfer
@@ -10,13 +12,44 @@ import kotlinx.serialization.json.Json
 
 internal fun Community.sourceKey()=accounts.state.value.account?.let{accounts.server+"|"+it.id}
 
+internal fun TabletModel.provider()=s.opt.provider ?: when{
+ lx!=null&&!s.opt.on("停用落雪音源")->AudioProvider.LX
+ community.sourceKey()?.let{s.opt.serverSources[it]}!=null->AudioProvider.SERVER
+ else->AudioProvider.NETEASE
+}
+
+internal fun TabletModel.chooseProvider(value:AudioProvider){
+ s.opt.provider=value
+ clearPreload()
+ s.store()
+}
+
 internal fun TabletModel.selectedSource():ServerAudioSource? {
+ if(provider()!=AudioProvider.SERVER)return null
  val key=community.sourceKey()?:return null
  return s.opt.serverSources[key]
 }
 
 @Composable fun DesktopSources(d:TabletModel,frame:Frame){
- LxSettings(d,frame)
+ val modes=listOf(AudioProvider.NETEASE,AudioProvider.SERVER,AudioProvider.LX)
+ val mode=d.provider()
+ Group("播放音源 · 下次选曲或下载时生效")
+ SettingsSegmentedControl(listOf("平台直连","流声引擎","第三方导入"),modes.indexOf(mode),{
+  d.chooseProvider(modes[it])
+ },tag="audio_provider",enabled=d.loading==null)
+ when(mode){
+  AudioProvider.NETEASE->{
+   Group("使用各音乐平台的登录状态和播放权限")
+   Entry("第三方账号登录"){d.go(THIRD_PARTY)}
+   return
+  }
+  AudioProvider.LX->{
+   Group("未导入或脚本未支持的平台使用直连")
+   LxSettings(d,frame)
+   return
+  }
+  AudioProvider.SERVER->Group("仅支持网易云曲库，其他平台或未配置引擎时使用直连")
+ }
  val c=d.community
  val account=c.accounts.state.collectAsState().value.account
  val owner=c.sourceKey()
@@ -31,11 +64,10 @@ internal fun TabletModel.selectedSource():ServerAudioSource? {
   var choices by remember{mutableStateOf(emptyList<ServerAudioSource>())}
   var status by remember{mutableStateOf("")}
   var reload by remember{mutableIntStateOf(0)}
-  fun choose(source:ServerAudioSource?){
+  fun choose(source:ServerAudioSource){
    if(d.loading!=null){status="请等待当前歌曲加载完成";return}
    if(owner!=c.sourceKey()||session!=c.session())return
-   if(source==null)d.s.opt.serverSources.remove(owner) else d.s.opt.serverSources[owner]=source
-   d.s.opt.flags["停用落雪音源"]=true
+   d.s.opt.serverSources[owner]=source
    d.clearPreload()
    d.s.store()
    status="下次选曲时生效"
@@ -48,7 +80,6 @@ internal fun TabletModel.selectedSource():ServerAudioSource? {
    }catch(e:CancellationException){throw e}
    catch(_:Exception){status="无法获取音源，请检查登录和服务器"}
   }
-  Entry("平台直连",if(active==null)"✓" else ""){choose(null)}
   choices.forEach{source->Entry(source.name,if(active?.id==source.id)"✓" else ""){choose(source)}}
   if(active!=null&&choices.none{it.id==active.id})Group("已选 · "+active.name)
   Entry("导入服务器音源","JSON"){

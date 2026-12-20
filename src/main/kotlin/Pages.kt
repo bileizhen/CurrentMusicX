@@ -126,7 +126,7 @@ private data class SettingsDestination(
   SettingsDestination("style","桌面悬浮歌词","透明歌词、穿透、字号与翻译",COUIIcons.Messages){d.go("桌面悬浮歌词")},
   SettingsDestination("player","播放","播放模式、倍速、系统媒体控制与 MV 背景",COUIIcons.Play,colors.green){panel("播放设置")},
   SettingsDestination("player","歌词显示","逐字动画、辉光、模糊与行距",COUIIcons.Messages){d.go("歌词显示")},
-  SettingsDestination("player","音源与网络","音质、预加载与自动匹配歌词",COUIIcons.CloudFill,colors.blue){d.go("音源与网络")},
+  SettingsDestination("player","音源与网络","直连、流声引擎、第三方导入与音质",COUIIcons.CloudFill,colors.blue){d.go("音源与网络")},
   SettingsDestination("player","音效","均衡器和预设",COUIIcons.Tune,colors.mint){d.go("音效")},
   SettingsDestination("player","音频输出","输出设备、采样率与 MIDI 设置",COUIIcons.VolumeUp){d.go("音频输出")},
   SettingsDestination("community","评论黑名单","管理屏蔽的帖子评论用户",COUIIcons.Contacts){d.go("评论黑名单")},

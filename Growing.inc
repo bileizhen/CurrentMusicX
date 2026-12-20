@@ -67,7 +67,7 @@ JNIEXPORT jboolean JNICALL Java_Audio_stream(JNIEnv *env,jobject o,jstring path,
  source.fd=open(file.fileSystemRepresentation,O_RDONLY);
  if(source.fd<0)return NO;
  source.length=length;
- source.type=[file.pathExtension isEqualToString:@"mp3"]?@"public.mp3":@"org.xiph.flac";
+ source.type=[file.pathExtension isEqualToString:@"mp3"]?@"public.mp3":([file.pathExtension isEqualToString:@"flac"]?@"org.xiph.flac":@"public.mpeg-4-audio");
  AVURLAsset *asset=[AVURLAsset URLAssetWithURL:[NSURL URLWithString:[@"cmx-buffer://audio/song." stringByAppendingString:file.pathExtension]] options:nil];
  [asset.resourceLoader setDelegate:source queue:source.queue];
  AVPlayerItem *item=[AVPlayerItem playerItemWithAsset:asset];

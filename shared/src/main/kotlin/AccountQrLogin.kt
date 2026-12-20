@@ -310,6 +310,8 @@ fun qrPixels(url: String, size: Int = 512): IntArray {
         var generation by remember { mutableIntStateOf(0) }
         var channel by remember { mutableIntStateOf(0) }
         val account=accountLabel(d,platform)
+        val qs=if(platform==MusicPlatform.QISHUI)clients.qs.state.collectAsState().value else null
+        var adding by remember(qs?.loggedIn,qs?.mobileLoggedIn){mutableStateOf(false)}
         val signedIn=account!=null
         var previous by remember { mutableStateOf(signedIn) }
         LaunchedEffect(signedIn) {
@@ -323,6 +325,15 @@ fun qrPixels(url: String, size: Int = 512): IntArray {
         Column(Modifier.fillMaxWidth().padding(14.dp),verticalArrangement=Arrangement.spacedBy(10.dp),horizontalAlignment=Alignment.CenterHorizontally) {
             if(account!=null) {
                 Label(platform.label+" · "+account.orEmpty().ifBlank{"已登录"})
+                if(qs!=null){
+                    fun tier(value:String)=when(value){"NONE"->"未显示会员";"MEMBER"->"会员";else->value}
+                    if(qs.loggedIn)Label("抖音授权 · "+qs.nickname+" · "+tier(qs.membership.name))
+                    if(qs.mobileLoggedIn)Label("汽水高音质 · "+qs.mobileNickname+" · "+tier(qs.mobileMembership.name))
+                    if(!qs.loggedIn||!qs.mobileLoggedIn){
+                        Label("请用同一会员账号授权。搜索歌曲使用抖音授权，高音质授权适用于支持的歌单和推荐。")
+                        TabletButton(if(adding)"取消补充授权" else if(!qs.loggedIn)"补充抖音授权" else "补充汽水高音质授权"){adding=!adding}
+                    }
+                }
                 TabletButton("退出登录"){scope.launch {
                     withContext(Dispatchers.IO){
                         when(platform){
@@ -334,14 +345,15 @@ fun qrPixels(url: String, size: Int = 512): IntArray {
                         }
                     }
                 }}
-            } else {
-                val options by produceState<List<String>?>(null,platform,generation){
+            }
+            if(account==null||adding) {
+                val options by produceState<List<String>?>(null,platform,generation,qs?.loggedIn,qs?.mobileLoggedIn){
                     value=when(platform){
                         MusicPlatform.QQ_MUSIC -> when(val result=appResult { clients.qq.channels() }){
                             is AppResult.Success -> result.value.usableChannels.map { it.id }.filter { it!="phone" }
                             is AppResult.Failure -> emptyList()
                         }
-                        MusicPlatform.QISHUI -> listOf("mobile","car")
+                        MusicPlatform.QISHUI -> listOfNotNull("mobile".takeUnless{qs?.mobileLoggedIn==true},"car".takeUnless{qs?.loggedIn==true})
                         else -> listOf("default")
                     }
                 }

@@ -191,6 +191,7 @@ private fun TabletModel.openShelf(shelf:PlatformShelf){
 }
 
 @Composable fun PlatformPage(d:TabletModel,page:Page,frame:java.awt.Frame){
+    if(page.kind=="搜索"){MusicCatalog(d,page,d.s.opt.platform);return}
     val p=d.s.opt.platform
     val clients=d.platforms
     val feed=d.feed
@@ -254,17 +255,6 @@ private fun TabletModel.openShelf(shelf:PlatformShelf){
         PlaylistIndexBody(d,converted,loading,error,retry={retry++},onRemote={list->
             if(list.nativeLiked)d.go("我喜欢") else d.openShelf(clients.shelf(p,lists[converted.indexOf(list)]))
         })
-        return
-    }
-    if(page.kind=="搜索"){
-        EdgeColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=110.dp)){
-            item{Label(if(page.id==0L)"热门推荐" else "搜索 · "+page.name,22,white,bold,m=Modifier.padding(vertical=14.dp))}
-            if(loading)item{LoadingTextList(3)}
-            if(error)item{MusicTextAction("加载失败，点击重试",{retry++})}
-            if(!loading&&!error&&songs.isEmpty())item{ArtistEmpty("暂无搜索结果")}
-            val rows=songs
-            itemsIndexed(rows){index,_->CloudRow(d,rows,index)}
-        }
         return
     }
     PlaylistDetailBody(d,page,WideState(page.name,songs,loading),page.shelf?.cover.orEmpty(),p.label,page.shelf?.subtitle.orEmpty(),emptyList(),error,
