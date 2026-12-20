@@ -19,8 +19,8 @@ using System.Windows.Interop;
 using System.Security.Cryptography;
 [assembly:AssemblyTitle("CurrentMusic Setup")]
 [assembly:AssemblyProduct("流声音乐")]
-[assembly:AssemblyVersion("1.6.29.0")]
-[assembly:AssemblyFileVersion("1.6.29.0")]
+[assembly:AssemblyVersion("1.6.30.0")]
+[assembly:AssemblyFileVersion("1.6.30.0")]
 
 static class Setup {
 #if REMOVE
@@ -148,7 +148,7 @@ static class Setup {
     }
     using(var k=Registry.CurrentUser.OpenSubKey(Key,true)){
      if(k==null||Registered()!=Root)throw new IOException("安装记录已更改。");
-     k.SetValue("DisplayVersion","1.6.29");
+     k.SetValue("DisplayVersion","1.6.30");
     }
     try{Directory.Delete(backup,true);}catch(IOException){}catch(UnauthorizedAccessException){}
     return;
@@ -159,7 +159,7 @@ static class Setup {
    Shortcut(false,false);start=true;
    if(desktop){Shortcut(true,false);desk=true;}
    using(var k=Registry.CurrentUser.CreateSubKey(Key)){
-    reg=true;k.SetValue("DisplayName","流声音乐 (CurrentMusic)");k.SetValue("DisplayVersion","1.6.29");
+    reg=true;k.SetValue("DisplayName","流声音乐 (CurrentMusic)");k.SetValue("DisplayVersion","1.6.30");
     k.SetValue("InstallLocation",Root);k.SetValue("DisplayIcon",Path.Combine(Root,App));
     k.SetValue("UninstallString",Quote(Path.Combine(Root,Un)));k.SetValue("QuietUninstallString",Quote(Path.Combine(Root,Un))+" /quiet");
     k.SetValue("NoModify",1);k.SetValue("NoRepair",1);k.SetValue("EstimatedSize",310000);

@@ -218,6 +218,7 @@ private fun TabletModel.openShelf(shelf:PlatformShelf){
     var retry by remember{mutableIntStateOf(0)}
     val recent=if(page.kind=="最近播放") d.platformRecent.filter{it.musicSource.name==p.name} else emptyList()
     LaunchedEffect(page,p,retry,d.refresh,recent,feed){
+        val likeOwner=if(page.kind=="我喜欢")clients.likeRevision(io.github.currencortex.music.data.song.MusicSource.valueOf(p.name)) else null
         loading=true
         error=false
         try{
@@ -245,7 +246,9 @@ private fun TabletModel.openShelf(shelf:PlatformShelf){
                 }
                 else -> songs=withContext(Dispatchers.IO){clients.songs(p,page)}
             }
-            if(page.kind=="我喜欢")songs.forEach{d.platformLikes[it.musicSource to it.id]=true}
+            if(likeOwner!=null)songs.forEach{
+                if(it.alternate&&it.musicSource.name==p.name&&clients.likeRevision(it.musicSource)==likeOwner)d.rememberLike(it,true)
+            }
         }catch(e:CancellationException){throw e}
         catch(e:Exception){error=true}
         finally{loading=false}

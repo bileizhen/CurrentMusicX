@@ -317,7 +317,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   mode=when(mode){PlaybackMode.LIST->PlaybackMode.ONE;PlaybackMode.ONE->PlaybackMode.SHUFFLE;else->PlaybackMode.LIST}
   queue.setMode(mode);info(mode.label);store()
  }
- fun isLiked(t:Track)=if(t.song.alternate)desk.platformLikes[t.song.musicSource to -t.song.id]==true else if(t.online)desk.api.library.liked(-t.song.id) else t.file.stable() in liked
+ fun isLiked(t:Track)=if(t.song.alternate)desk.confirmedLike(t.song.copy(id= -t.song.id))==true else if(t.online)desk.api.library.liked(-t.song.id) else t.file.stable() in liked
  fun heart(t:Track){
   if(t.song.alternate){desk.togglePlatform(t.song.copy(id= -t.song.id));return}
   if(t.online){desk.like(-t.song.id);return}

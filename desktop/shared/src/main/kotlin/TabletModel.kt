@@ -16,18 +16,9 @@ class TabletModel(val s:Library){
  val community=Community(s.scope)
  val platforms=Platforms(community)
  var feed by mutableStateOf(PlatformFeed())
- val platformLikes=mutableStateMapOf<Pair<MusicSource,Long>,Boolean>()
- fun togglePlatform(song:CloudSong){
-  s.scope.launch{
-   try{
-    val liked=withContext(Dispatchers.IO){platforms.toggle(song)}
-    platformLikes[song.musicSource to song.id]=liked
-    s.info(if(liked)"已喜欢" else "已取消喜欢")
-    if(page.kind=="我喜欢")refresh++
-   }catch(e:CancellationException){throw e}
-   catch(e:Exception){s.info("操作失败，请检查平台登录状态")}
-  }
- }
+ internal val musicReady=CompletableDeferred<Unit>()
+ internal val platformLikes=mutableStateMapOf<Pair<MusicSource,Long>,ConfirmedLike>()
+ internal val likeRequests=mutableSetOf<Pair<Pair<MusicSource,Long>,Long>>()
  var visible by mutableStateOf(true)
  var playlistArt by mutableStateOf<Pair<Page,String>?>(null)
  val stack=mutableStateListOf(Page("首页"))
@@ -232,7 +223,6 @@ class TabletModel(val s:Library){
    if(local==null){s.info("本地文件已移除");return}
    songs=list;s.select(s.items.indexOf(local));return
   }
-  val client=api
   val quality=s.opt.quality
   fun start(track:Track,bytes:Long=0L){
    val oldKey=replacing?.file?.stable()
@@ -299,6 +289,9 @@ class TabletModel(val s:Library){
    }
    var temp:File?=null
    try{
+    // Keep the wait inside pending so another selection cancels a delayed resume.
+    if(restore!=null&&!song.alternate&&plugin(song)==null&&selectedSource()==null)musicReady.await()
+    val client=api
     val track=withContext(Dispatchers.IO){
      val fetched=download(client,song,quality,early){temp=it}
      if(replacing?.external?.isFile==true)runCatching{

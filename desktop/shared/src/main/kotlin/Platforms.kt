@@ -109,11 +109,24 @@ class Platforms(private val community:Community) {
         }.distinctBy { it.id }
     }
 
-    suspend fun toggle(song:CloudSong) = when(song.musicSource) {
-        MusicSource.QQ_MUSIC -> qq.toggleLiked(song)
-        MusicSource.KUGOU -> kg.toggleLiked(song)
-        MusicSource.QISHUI -> qs.toggleLiked(song)
-        MusicSource.BILIBILI -> bili.toggleLike(song,session.revision.value)
+    suspend fun refreshLike(song:CloudSong):Boolean = when(song.musicSource) {
+        MusicSource.QQ_MUSIC -> qq.refreshLiked(song)
+        MusicSource.KUGOU -> kg.refreshLiked(song)
+        MusicSource.QISHUI -> qs.refreshLiked(song)
+        MusicSource.BILIBILI -> {
+            val revision=session.revision.value
+            check(session.loggedIn)
+            bili.refreshVideo(song,revision)
+            checkNotNull(bili.states.value[song.id]?.takeIf { it.revision==revision }?.liked)
+        }
+        else -> error("未知平台")
+    }
+
+    suspend fun setLike(song:CloudSong, desired:Boolean) = when(song.musicSource) {
+        MusicSource.QQ_MUSIC -> qq.toggleLiked(song,desired)
+        MusicSource.KUGOU -> kg.toggleLiked(song,desired)
+        MusicSource.QISHUI -> qs.toggleLiked(song,desired)
+        MusicSource.BILIBILI -> bili.toggleLike(song,session.revision.value,desired)
         else -> error("未知平台")
     }
 
