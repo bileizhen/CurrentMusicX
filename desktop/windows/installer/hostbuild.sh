@@ -15,8 +15,8 @@ PY
 python3 - <<'PY'
 import zipfile,os
 from pathlib import Path
-base=Path(os.environ['O'])/'Windows-1.6.27'
-with zipfile.ZipFile(base/'CurrentMusic-1.6.27-Windows-x64.zip') as a,zipfile.ZipFile('payload.zip','w',zipfile.ZIP_DEFLATED,compresslevel=3) as b:
+base=Path(os.environ['O'])/'Windows-1.6.28'
+with zipfile.ZipFile(base/'CurrentMusic-1.6.28-Windows-x64.zip') as a,zipfile.ZipFile('payload.zip','w',zipfile.ZIP_DEFLATED,compresslevel=3) as b:
  for n in a.namelist():
   if n=='CurrentMusic/CurrentMusic.exe':b.write('CurrentMusic.exe',n)
   elif n.endswith('/Check-Windows.cmd'):b.writestr(n,b'@echo off\r\npushd "%~dp0"\r\nstart /wait "" "runtime\\bin\\CurrentMusicHost.exe" --check\r\nif errorlevel 1 (echo Check failed) else (echo OK)\r\npopd\r\npause\r\n')

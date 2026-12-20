@@ -14,6 +14,23 @@ import java.nio.file.StandardCopyOption.*
 import javax.swing.JOptionPane
 import javax.swing.JPasswordField
 
+// LX quality describes the requested tier. The actual container can differ,
+// especially for Qishui AAC in an ISO base media container.
+internal fun lxAudioContainer(file:File):String{
+ val header=file.inputStream().use{it.readNBytes(12)}
+ fun tag(offset:Int,text:String)=header.size>=offset+text.length&&text.indices.all{header[offset+it].toInt()==text[it].code}
+ return when{
+  tag(4,"ftyp")->"m4a"
+  tag(0,"fLaC")->"flac"
+  tag(0,"RIFF")&&tag(8,"WAVE")->"wav"
+  tag(0,"OggS")->"ogg"
+  tag(0,"ID3")->"mp3"
+  header.size>=2&&header[0].toInt()==-1&&(header[1].toInt() and 0xf6)==0xf0->"aac"
+  header.size>=2&&header[0].toInt()==-1&&(header[1].toInt() and 0xe0)==0xe0->"mp3"
+  else->file.extension
+ }
+}
+
 @Serializable internal class DesktopLx(val script:String,val capabilities:List<LxCapability>){
  val info get()=lxScriptInfo(script)
  fun supports(song:CloudSong)=song.musicSource in setOf(MusicSource.NETEASE,MusicSource.QQ_MUSIC,MusicSource.KUGOU,MusicSource.QISHUI)&&
@@ -30,8 +47,14 @@ import javax.swing.JPasswordField
    .addNetworkInterceptor{chain->http.url(chain.request().url.toString());chain.proceed(chain.request())}
    .callTimeout(90,java.util.concurrent.TimeUnit.SECONDS).build()
   MediaDownloadTransfer(media).fetch(url,target,192L*1024*1024){_,_->}
-  if(!Audio.decodable(target.absolutePath))throw BadAudio()
-  return CloudAudio(target,false,0L,lxQualityLevel(LxPlatform.from(song),request.quality))
+  val ext=lxAudioContainer(target)
+  val audio=if(ext==target.extension)target else {
+   val typed=File(dir,target.nameWithoutExtension+"."+ext)
+   Files.move(target.toPath(),typed.toPath())
+   typed.apply{deleteOnExit()}
+  }
+  if(!Audio.decodable(audio.absolutePath))throw BadAudio()
+  return CloudAudio(audio,false,0L,lxQualityLevel(LxPlatform.from(song),request.quality))
  }
 
  companion object{
