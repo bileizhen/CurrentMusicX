@@ -33,7 +33,7 @@ jobs:
           node-version: '22'
           package-manager-cache: false
 
-      - uses: gradle/actions/setup-gradle@v6
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
 
       - name: Verify release scripts and version consistency
         shell: bash
