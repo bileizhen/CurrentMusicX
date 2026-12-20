@@ -1608,16 +1608,16 @@ class QqDirectMusicClient(
                     continue
                 }
                 hadAddress = true
-                resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential, candidateDeadline)?.let { url ->
-                    return streamUrlResponse(candidate, requested, url, resolved.data)
+                resolvePlayableStreamUrl(candidate, resolved.url, resolved.data, credential, candidateDeadline)?.let { playable ->
+                    return streamUrlResponse(candidate, requested, playable.url, resolved.data, playable.sizeBytes)
                 }
                 if (!resolved.usedEvkey) {
                     val evkeyResolved = evkeyPlaybackFile(filename, mid, credential, candidateDeadline)
                     if (evkeyResolved.result != 0L && lastResult == 0L) lastResult = evkeyResolved.result
                     if (evkeyResolved.url.isNotBlank()) {
                         hadAddress = true
-                        resolvePlayableStreamUrl(candidate, evkeyResolved.url, evkeyResolved.data, credential, candidateDeadline)?.let { url ->
-                            return streamUrlResponse(candidate, requested, url, evkeyResolved.data)
+                        resolvePlayableStreamUrl(candidate, evkeyResolved.url, evkeyResolved.data, credential, candidateDeadline)?.let { playable ->
+                            return streamUrlResponse(candidate, requested, playable.url, evkeyResolved.data, playable.sizeBytes)
                         }
                     } else {
                         // Standard UrlGetVkey already accepted the session for this candidate, so an
@@ -1664,13 +1664,14 @@ class QqDirectMusicClient(
         requested: String,
         url: String,
         data: JsonObject,
+        probedSizeBytes: Long = 0L,
     ): JsonObject = wrapped(buildJsonObject {
         put("url", url)
         put("level", candidate.level)
         put("requestedLevel", requested)
         put("type", candidate.format)
         put("expi", (data.firstLong("expiration").takeIf { it > 0 } ?: 120) / 2)
-        put("size", payloadSize(candidate.prefix))
+        put("size", probedSizeBytes.takeIf { it > 0L } ?: payloadSize(candidate.prefix))
         put("br", candidate.nominalBitrate.takeIf { it > 0 } ?: payloadBitrate(candidate.prefix))
     })
 
@@ -1688,7 +1689,16 @@ class QqDirectMusicClient(
 
     private enum class StreamProbeResult { Available, Rejected, Inconclusive }
 
-    private data class StreamProbeOutcome(val result: StreamProbeResult, val status: Int = 0)
+    private data class StreamProbeOutcome(
+        val result: StreamProbeResult,
+        val status: Int = 0,
+        val sizeBytes: Long = 0L,
+    )
+
+    private data class PlayableStream(
+        val url: String,
+        val sizeBytes: Long = 0L,
+    )
 
     private fun isIpLiteral(host: String): Boolean =
         host.contains(':') || host.matches(Regex("""\d+(?:\.\d+){3}"""))
@@ -1785,8 +1795,10 @@ class QqDirectMusicClient(
                 checkPlaybackDeadline(deadline)
                 log("QQ direct CDN host=${safeLogHost(url)} HTTP ${response.code}")
                 when {
-                    response.isSuccessful ->
-                        StreamProbeOutcome(StreamProbeResult.Available, response.code)
+                    response.isSuccessful -> {
+                        val sizeBytes = parseProbeTotalSize(response.code, response.header("Content-Range"), response.header("Content-Length"))
+                        StreamProbeOutcome(StreamProbeResult.Available, response.code, sizeBytes)
+                    }
                     response.code in 400..499 ->
                         StreamProbeOutcome(StreamProbeResult.Rejected, response.code)
                     else ->
@@ -1801,13 +1813,28 @@ class QqDirectMusicClient(
         }
     }
 
+    private fun parseProbeTotalSize(code: Int, contentRange: String?, contentLength: String?): Long {
+        if (!contentRange.isNullOrBlank()) {
+            val slash = contentRange.lastIndexOf('/')
+            if (slash >= 0) {
+                val total = contentRange.substring(slash + 1).trim().toLongOrNull()
+                if (total != null && total > 0L) return total
+            }
+        }
+        if (code == 200) {
+            val total = contentLength?.trim()?.toLongOrNull()
+            if (total != null && total > 0L) return total
+        }
+        return 0L
+    }
+
     private fun resolvePlayableStreamUrl(
         candidate: QqMusicStreamQuality,
         rawPurl: String,
         data: JsonObject,
         credential: DirectCredential?,
         deadline: Long,
-    ): String? {
+    ): PlayableStream? {
         val triedOrigins = mutableSetOf<String>()
         var firstInconclusiveFallback: String? = null
         var recoveredAfterFailure = false
@@ -1815,7 +1842,7 @@ class QqDirectMusicClient(
             val parsed = rawPurl.toHttpUrlOrNull() ?: return null
             val outcome = probeStream(rawPurl, deadline)
             when (outcome.result) {
-                StreamProbeResult.Available -> return rawPurl
+                StreamProbeResult.Available -> return PlayableStream(rawPurl, outcome.sizeBytes)
                 StreamProbeResult.Rejected -> {
                     recoveredAfterFailure = true
                     log("QQ direct stream ${candidate.prefix} rejected (status=${outcome.status} host=${safeLogHost(rawPurl)})")
@@ -1826,7 +1853,7 @@ class QqDirectMusicClient(
                 }
             }
             if (!parsed.host.endsWith(".qq.com", ignoreCase = true)) {
-                return firstInconclusiveFallback
+                return firstInconclusiveFallback?.let { PlayableStream(it) }
             }
             triedOrigins += "${parsed.scheme}://${parsed.host}/"
             parsed.encodedPath.trimStart('/') + parsed.encodedQuery?.let { "?$it" }.orEmpty()
@@ -1855,7 +1882,7 @@ class QqDirectMusicClient(
         }
 
         var probesUsed = 0
-        fun probeOriginList(origins: Iterable<String>, limit: Int = MAX_STREAM_ORIGINS_PER_CANDIDATE): String? {
+        fun probeOriginList(origins: Iterable<String>, limit: Int = MAX_STREAM_ORIGINS_PER_CANDIDATE): PlayableStream? {
             for (origin in origins) {
                 if (probesUsed >= limit) break
                 if (!triedOrigins.add(origin)) continue
@@ -1868,7 +1895,7 @@ class QqDirectMusicClient(
                         if (recoveredAfterFailure) {
                             log("QQ direct stream ${candidate.prefix} recovered (host=${safeLogHost(url)})")
                         }
-                        return url
+                        return PlayableStream(url, outcome.sizeBytes)
                     }
                     StreamProbeResult.Rejected -> {
                         recoveredAfterFailure = true
@@ -1899,7 +1926,7 @@ class QqDirectMusicClient(
 
         firstInconclusiveFallback?.let { fallback ->
             log("QQ direct stream ${candidate.prefix} probe fallback (host=${safeLogHost(fallback)})")
-            return fallback
+            return PlayableStream(fallback)
         }
         return null
     }

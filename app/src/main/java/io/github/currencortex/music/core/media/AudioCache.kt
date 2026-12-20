@@ -72,13 +72,34 @@ class AudioCache(context: Context, directory: File,
     val entries = MutableStateFlow(0)
     val maxBytes = MutableStateFlow(initialMaxBytes)
     val clearing = MutableStateFlow(false)
+    private fun recordingUpstream(): DataSource.Factory = DataSource.Factory {
+        val delegate = upstream.createDataSource()
+        object : DataSource {
+            override fun addTransferListener(transferListener: TransferListener) = delegate.addTransferListener(transferListener)
+            override fun open(dataSpec: DataSpec): Long {
+                val openedLength = delegate.open(dataSpec)
+                val key = dataSpec.key?.takeIf { it.startsWith(PREFIX) }
+                if (key != null && capacityReady.isCompleted) {
+                    val totalLength = resolveTotalContentLength(dataSpec, openedLength, delegate.responseHeaders)
+                    if (totalLength > 0L) {
+                        runCatching { recordContentLengthIfMissing(key, totalLength) }
+                    }
+                }
+                return openedLength
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int) = delegate.read(buffer, offset, length)
+            override fun getUri(): Uri? = delegate.uri
+            override fun getResponseHeaders(): Map<String, List<String>> = delegate.responseHeaders
+            override fun close() = delegate.close()
+        }
+    }
     private fun cachedFactory(block: Boolean = false, cacheOnly: Boolean = false) = CacheDataSource.Factory()
         .setCache(cache)
         .setCacheWriteDataSinkFactory(
             if (cacheOnly) null
             else CacheDataSink.Factory().setCache(cache).setFragmentSize(CACHE_FRAGMENT_BYTES),
         )
-        .setUpstreamDataSourceFactory(if (cacheOnly) null else upstream)
+        .setUpstreamDataSourceFactory(if (cacheOnly) null else recordingUpstream())
         .setFlags(if (block) CacheDataSource.FLAG_BLOCK_ON_CACHE else CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /** Called on the resolver's IO dispatcher; the provider enforces current URI read access. */
@@ -100,6 +121,12 @@ class AudioCache(context: Context, directory: File,
             activeKey = dataSpec.key?.takeIf { it.startsWith(PREFIX) }
             val cacheOnlyUri = dataSpec.uri.scheme == "cache"
             if (activeKey != null && cacheOnlyUri && !capacityReady.isCompleted) awaitCapacityReady()
+            val key = activeKey
+            if (key != null && !cacheOnlyUri && capacityReady.isCompleted &&
+                dataSpec.length == C.LENGTH_UNSET.toLong() &&
+                ContentMetadata.getContentLength(cache.getContentMetadata(key)) == C.LENGTH_UNSET.toLong()) {
+                runCatching { ensureContentLengthKnown(key, dataSpec.uri, dataSpec.position) }
+            }
             val source = if (activeKey != null && capacityReady.isCompleted) {
                 if (cacheOnlyUri) cachedFactory(cacheOnly = true).createDataSource()
                 else runCatching { cachedFactory().createDataSource() }.getOrElse { upstream.createDataSource() }
@@ -187,6 +214,12 @@ class AudioCache(context: Context, directory: File,
                 !old.format.equals(source.format, ignoreCase = true) || !old.md5.equals(source.md5, ignoreCase = true))) cache.removeResource(key)
         val metadata = ContentMetadataMutations().set(SOURCE, ApiJson.encodeToString(source.copy(url = "cache://audio/${key.substringAfter(PREFIX)}")))
         ContentMetadataMutations.setRedirectedUri(metadata, null)
+        if (source.size > 0L && ContentMetadata.getContentLength(cache.getContentMetadata(key)) <= 0L) {
+            val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
+            if (source.size >= maxCachedEnd) {
+                ContentMetadataMutations.setContentLength(metadata, source.size)
+            }
+        }
         cache.applyContentMetadataMutations(key, metadata)
         updateUsage(key)
     }
@@ -211,6 +244,45 @@ class AudioCache(context: Context, directory: File,
         val metadata = ContentMetadataMutations()
         ContentMetadataMutations.setRedirectedUri(metadata, null)
         cache.applyContentMetadataMutations(key, metadata)
+    }
+
+    private fun recordContentLengthIfMissing(key: String, totalLength: Long) {
+        if (totalLength <= 0L) return
+        if (ContentMetadata.getContentLength(cache.getContentMetadata(key)) > 0L) return
+        val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
+        if (totalLength < maxCachedEnd) return
+        val metadata = ContentMetadataMutations()
+        ContentMetadataMutations.setContentLength(metadata, totalLength)
+        cache.applyContentMetadataMutations(key, metadata)
+    }
+
+    private fun ensureContentLengthKnown(key: String, uri: Uri, position: Long = 0L) {
+        if (ContentMetadata.getContentLength(cache.getContentMetadata(key)) > 0L) return
+        // Only needed when opening a partially cached resource whose opening bytes are already on
+        // disk: CacheDataSource serves the cached prefix without opening upstream, so it would
+        // return LENGTH_UNSET unless exo_len is present in SimpleCache metadata.
+        if (cache.getCachedLength(key, position, 1L) <= 0L) return
+        val knownSize = cachedSource(key)?.size?.takeIf { it > 0L }
+        if (knownSize != null) {
+            val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
+            if (knownSize >= maxCachedEnd) {
+                recordContentLengthIfMissing(key, knownSize)
+                return
+            }
+        }
+        val scheme = uri.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return
+        val probe = networkUpstream.createDataSource()
+        try {
+            val probeSpec = DataSpec.Builder().setUri(uri).setPosition(0L).setLength(1L).build()
+            val openedLength = probe.open(probeSpec)
+            val totalLength = resolveTotalContentLength(probeSpec, openedLength, probe.responseHeaders)
+            if (totalLength > 0L) {
+                recordContentLengthIfMissing(key, totalLength)
+            }
+        } finally {
+            runCatching { probe.close() }
+        }
     }
 
     /** Read only the contiguous cached prefix, with no upstream even if a span is evicted. Call on IO. */
@@ -380,6 +452,46 @@ class AudioCache(context: Context, directory: File,
             val preference = if (quality == AudioQuality.AUTO && supportsDolby) ":prefer-dolby" else ""
             return "${songKeyPrefix(server, accountId, songId, providerIdentity)}${quality.value}$preference"
         }
+
+        internal fun parseDocumentSize(contentRange: String?): Long {
+            val raw = contentRange?.trim()?.takeIf { it.isNotEmpty() } ?: return C.LENGTH_UNSET.toLong()
+            val match = CONTENT_RANGE_WITH_SIZE.matchEntire(raw) ?: return C.LENGTH_UNSET.toLong()
+            return match.groupValues[1].toLongOrNull()?.takeIf { it > 0L } ?: C.LENGTH_UNSET.toLong()
+        }
+
+        internal fun resolveTotalContentLength(
+            dataSpec: DataSpec,
+            openedLength: Long,
+            responseHeaders: Map<String, List<String>>,
+        ): Long = resolveTotalContentLength(dataSpec.position, dataSpec.length, openedLength, responseHeaders)
+
+        internal fun resolveTotalContentLength(
+            requestPosition: Long,
+            requestLength: Long,
+            openedLength: Long,
+            responseHeaders: Map<String, List<String>>,
+        ): Long {
+            val contentRange = responseHeaders.entries
+                .firstOrNull { it.key.equals("Content-Range", ignoreCase = true) }
+                ?.value?.firstOrNull()
+            val documentSize = parseDocumentSize(contentRange)
+            if (documentSize > 0L) return documentSize
+            if (requestLength == C.LENGTH_UNSET.toLong() && openedLength > 0L) {
+                return requestPosition + openedLength
+            }
+            if (requestPosition == 0L && contentRange.isNullOrBlank()) {
+                val contentLength = responseHeaders.entries
+                    .firstOrNull { it.key.equals("Content-Length", ignoreCase = true) }
+                    ?.value?.firstOrNull()?.trim()?.toLongOrNull()
+                if (contentLength != null && contentLength > 0L &&
+                    (requestLength == C.LENGTH_UNSET.toLong() || contentLength > requestLength)) {
+                    return contentLength
+                }
+            }
+            return C.LENGTH_UNSET.toLong()
+        }
+
+        private val CONTENT_RANGE_WITH_SIZE = Regex("""bytes\s+(?:\d+-\d+|\*)/(\d+)""", RegexOption.IGNORE_CASE)
     }
 }
 
