@@ -22,7 +22,7 @@
     <Image Name="Logo" Width="68" Height="68" RenderOptions.BitmapScalingMode="HighQuality"/>
     <StackPanel VerticalAlignment="Center" Margin="18,0,0,0">
      <TextBlock Text="流声音乐" FontSize="25" FontWeight="SemiBold"/>
-     <TextBlock Text="CurrentMusic   ·   1.6.27   ·   x64" Foreground="@sub" Margin="0,6,0,0" FontSize="13"/>
+     <TextBlock Text="CurrentMusic   ·   1.6.28   ·   x64" Foreground="@sub" Margin="0,6,0,0" FontSize="13"/>
     </StackPanel>
    </StackPanel>
    <StackPanel Name="Wave" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False"/>
