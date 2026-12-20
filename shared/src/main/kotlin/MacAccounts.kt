@@ -51,6 +51,6 @@ fun TabletModel.acceptMusic(user:CloudAccount,client:NetEase,owner:RequestSessio
  community.logins.remember(id,client)
  profile=user
  api=client
- go("我的")
+ if(page.kind!=THIRD_PARTY)go("我的")
  s.info(if(community.logins.error)"本机保存失败，请检查文件权限" else "网易云音乐已登录")
 }

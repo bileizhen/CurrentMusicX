@@ -113,7 +113,7 @@ private fun clockMs()=System.nanoTime()/1000000L
      }
      val user=readApprovedAccount(client::account)
      ensureActive()
-     if(d.page.kind=="网易云登录"){
+     if(d.page.kind in setOf("网易云登录",THIRD_PARTY)){
       d.acceptMusic(user,client,projectOwner)
      }
     }
@@ -130,7 +130,7 @@ private fun clockMs()=System.nanoTime()/1000000L
  Box(Modifier.fillMaxWidth().padding(top=60.dp),contentAlignment=Alignment.TopCenter){
   Column(Modifier.widthIn(max=460.dp).fillMaxWidth(),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(16.dp)){
    Label("短信登录",22,white,bold)
-   Label("手机号和验证码仅提交给网易云音乐，登录仅本次运行有效",13,secondary)
+   Label("手机号和验证码仅提交给网易云音乐",13,secondary)
    if(!approved)AccountSmsForm(phone,{phone=it.filter{c->c in '0'..'9'}.take(15);code="";message=""},
     code,{code=it.filter{c->c in '0'..'9'}.take(8)},d.smsUntil,busy,validMobile(phone,country),
     validMobile(phone,country)&&code.length>=4,{request(true)},{request(false)},country=country,

@@ -67,12 +67,13 @@ internal fun postTime(seconds: Long, now: Long = System.currentTimeMillis() / 10
  val state by c.accounts.state.collectAsState()
  val me=state.account
  val scope=rememberCoroutineScope()
- Column(Modifier.fillMaxSize().padding(horizontal=18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-  Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
+ val isAccount=kind=="流声账号"
+ Column(Modifier.fillMaxSize().padding(horizontal=if(isAccount)0.dp else 18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+  if(!isAccount)Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
    TabletButton("返回"){d.back()}
    if(kind in listOf("Chat","用户帖子","用户广场"))CommunityTabs(d,when(kind){"Chat"->2;"用户广场"->3;else->1})
    Spacer(Modifier.weight(1f))
-   if(kind!="流声账号")TabletButton(me?.nickname?:"登录流声"){d.go("流声账号")}
+   TabletButton(me?.nickname?:"登录流声"){d.go("流声账号")}
   }
   when(kind){
    "流声账号"->{
@@ -80,15 +81,13 @@ internal fun postTime(seconds: Long, now: Long = System.currentTimeMillis() / 10
     DisposableEffect(vm){onDispose{vm.onCleared()}}
     val st by vm.state.collectAsState()
     val proof by vm.loginChallenge.collectAsState()
-    Column(Modifier.widthIn(max=540.dp).fillMaxWidth().align(Alignment.CenterHorizontally).edgeScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    Column(Modifier.fillMaxSize().edgeScroll(rememberScrollState()).padding(bottom=20.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
+     val user=me?.let{c.identity()}
+     AccountBanner(d,user,true)
      if(c.logins.error)Label("本机登录数据不可用，请检查文件权限")
-     if(c.restoring){Label("正在恢复登录…")}else if(me!=null){
-      c.identity()?.let{ProfileIdentity(d,it,true)}
-      Label("@"+me.username+"   ·   UID "+me.id+(me.level?.let{"   ·   Lv.$it"}?:""))
-      Entry("我的帖子"){d.go("我的帖子")}
-      Entry("评论黑名单"){d.go("评论黑名单")}
-      TabletButton("退出流声账号"){vm.logout()}
-     }else{
+     if(c.restoring){Label("正在恢复登录…")}else if(user!=null){
+      AccountDetails(d,user){vm.logout()}
+     }else Column(Modifier.align(Alignment.CenterHorizontally).widthIn(max=480.dp).fillMaxWidth().padding(top=8.dp),verticalArrangement=Arrangement.spacedBy(13.dp)){
       if(state.offline){
        Label("流声登录暂时无法验证")
        TabletButton("重试恢复登录"){vm.retry()}
@@ -114,17 +113,17 @@ internal fun postTime(seconds: Long, now: Long = System.currentTimeMillis() / 10
          Field("邮箱验证码",code){code=it}
          TabletButton("发送验证码"){when(mode){1->vm.loginEmailCode(mail.trim());2->vm.code(mail,false);else->vm.passwordCode(mail)}}
         }
-        TabletButton(if(st.loading)"处理中…" else modes[mode],true){if(!st.loading)when(mode){
+        GlassActionButton(if(st.loading)"处理中…" else modes[mode],onClick={if(!st.loading)when(mode){
          0->vm.login(name,pwd)
          1->vm.loginWithEmail(mail.trim(),code.trim())
          2->vm.register(RegistrationInput(name.trim(),pwd,nick.trim(),mail.trim(),code.trim(),false))
          else->vm.resetPassword(mail.trim(),code.trim(),pwd)
-        }}
+        }},modifier=Modifier.fillMaxWidth(),primary=true,enabled=!st.loading)
        }
       }
-      Text("两个账号分别在这台 Mac 上保留登录，不同步登录凭据。",color=secondary)
+
      }
-     st.message?.let{Text(it,color=white)}
+     st.message?.let{Text(it,Modifier.align(Alignment.CenterHorizontally),color=white)}
     }
    }
    "评论黑名单"->{

@@ -106,7 +106,7 @@ private fun TabletModel.openShelf(shelf:PlatformShelf){
                     }
                 }
                 SettingsGroup(Modifier.weight(1f)){
-                    ProfileDestination(if(feed.connected)"哔哩哔哩账号" else "连接哔哩哔哩","管理登录状态",MusicIcons.Heart,"bili_account"){d.go("音源与网络")}
+                    ProfileDestination(if(feed.connected)"哔哩哔哩账号" else "连接哔哩哔哩","管理登录状态",MusicIcons.Heart,"bili_account"){d.go(THIRD_PARTY)}
                 }
             }else{
                 SettingsGroup(Modifier.weight(1f)){
