@@ -150,10 +150,10 @@ internal val PlayerSeekVisuals = SemanticsPropertyKey<PlayerSeekVisual>("PlayerS
         val y = size.height / 2
         val end = size.width * if (pressed) target else progress
         val stroke = thickness.value.dp.toPx()
-        val ink = if (enabled) tint else Color.White.copy(alpha = .28f)
+        val ink = if (enabled) tint else tint.copy(alpha = .28f)
         if (!isVolume && glowAlpha.value > 0f) with(glow) { drawHalo(end, stroke, glowAlpha.value) }
-        drawLine(Color.White.copy(alpha = .18f), Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
-        if (buffered.value > 0f) drawLine(Color.White.copy(alpha = .42f), Offset(0f, y),
+        drawLine(tint.copy(alpha = .18f), Offset(0f, y), Offset(size.width, y), stroke, StrokeCap.Round)
+        if (buffered.value > 0f) drawLine(tint.copy(alpha = .42f), Offset(0f, y),
             Offset(size.width * buffered.value, y), stroke, StrokeCap.Round)
         if (end > 0f) drawLine(ink, Offset(0f, y), Offset(end, y), stroke, StrokeCap.Round)
         // Draw above the buffer/progress so markers remain visible after playback passes them.
@@ -180,7 +180,7 @@ internal val PlayerSeekVisuals = SemanticsPropertyKey<PlayerSeekVisual>("PlayerS
             scaleX = scale.value; scaleY = scaleX
             translationX = direction * 3.dp.toPx() * ((1 - scale.value) / .1f)
         }) {
-            val ink = Color.White.copy(alpha = if (enabled) 1f else .28f)
+            val ink = (if(LocalDesktopLight.current)Color(0xff191c22) else Color.White).copy(alpha = if (enabled) 1f else .28f)
             if (direction == 0) {
                 val progress=glyph.value
                 Box(Modifier.fillMaxSize()){Symbol("play_arrow_fill1",ink,1f-progress);Symbol("pause_fill1",ink,progress)}

@@ -77,12 +77,13 @@ val LocalFlight=staticCompositionLocalOf<CoverBounds>{error("Missing cover bound
  val threshold=with(LocalDensity.current){48.dp.toPx()}
  var drag by remember{mutableFloatStateOf(0f)}
  val shift by animateFloatAsState(drag.coerceIn(-threshold*2,threshold*2)*.15f,tween(90))
+ val trackInk=white;val fillInk=accent
  fun expand(){s.mini=false;s.tab=s.resumeTab}
  Box(mod.glassSurface(LocalGlassBackdrop.current,CircleShape)){
   Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal=24.dp).height(2.5.dp)){
    val ratio=if(s.dur>0)(s.pos/s.dur).toFloat() else 0f
-   drawLine(white.copy(.12f),Offset(0f,center.y),Offset(size.width,center.y),size.height,StrokeCap.Round)
-   if(ratio>0)drawLine(accent.copy(.85f),Offset(0f,center.y),Offset(size.width*ratio,center.y),size.height,StrokeCap.Round)
+   drawLine(trackInk.copy(.12f),Offset(0f,center.y),Offset(size.width,center.y),size.height,StrokeCap.Round)
+   if(ratio>0)drawLine(fillInk.copy(.85f),Offset(0f,center.y),Offset(size.width*ratio,center.y),size.height,StrokeCap.Round)
   }
   Row(Modifier.height(56.dp).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
    Cover(t,Modifier.size(42.dp).onGloballyPositioned{b.small=it.boundsInRoot()}.graphicsLayer{alpha=if(b.moving)0f else 1f}.clip(RoundedCornerShape(8.dp)).tap("展开播放器"){expand()},8)

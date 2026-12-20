@@ -39,7 +39,7 @@ import kotlinx.coroutines.*
 import kotlin.math.*
 
 @Composable fun Pill(text:String,selected:Boolean=false,action:()->Unit){
- ElasticPress{Label(text,13,if(selected)Color(0xff202129) else white,FontWeight.Medium,Modifier.clip(CircleShape).background(if(selected)white else white.copy(.11f)).tap(text,action).padding(horizontal=13.dp,vertical=8.dp))}
+ ElasticPress{Label(text,13,if(selected&&LocalDesktopLight.current)Color.White else if(selected)Color(0xff202129) else white,FontWeight.Medium,Modifier.clip(CircleShape).background(if(selected)white else white.copy(.11f)).tap(text,action).padding(horizontal=13.dp,vertical=8.dp))}
 }
 @Composable fun Entry(text:String,value:String="›",action:()->Unit){
  Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).tap(text,action).padding(horizontal=12.dp,vertical=13.dp),verticalAlignment=Alignment.CenterVertically){

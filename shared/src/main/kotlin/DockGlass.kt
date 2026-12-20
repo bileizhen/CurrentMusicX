@@ -15,5 +15,5 @@ val LocalRailInset=staticCompositionLocalOf{0.dp}
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable fun Modifier.dockGlass(backdrop:Backdrop?,shape:Shape,modal:Boolean=false):Modifier{
- return clip(shape).glassSurface(backdrop,shape,dock=true,menu=modal).pointerGlow(dock=true)
+ return clip(shape).glassSurface(backdrop,shape,dock=true,menu=modal).then(if(LocalDesktopLight.current)Modifier.background(Color.White.copy(.30f)) else Modifier).pointerGlow(dock=true)
 }

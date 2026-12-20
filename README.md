@@ -17,7 +17,7 @@ bash package.sh
 O="$PWD/outputs" bash dmg.sh
 ```
 
-产物位于 `outputs/Mac-1.6.22`。本地构建使用临时签名，未公证。再次打包请使用空输出目录。
+产物位于 `outputs/Mac-1.6.23`。本地构建使用临时签名，未公证。再次打包请使用空输出目录。
 
 ## Windows
 
