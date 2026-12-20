@@ -321,7 +321,7 @@ fun qrPixels(url: String, size: Int = 512): IntArray {
                         when(platform){
                             MusicPlatform.QQ_MUSIC -> clients.qq.logout()
                             MusicPlatform.KUGOU -> clients.kg.logout()
-                            MusicPlatform.QISHUI -> clients.qs.logout()
+                            MusicPlatform.QISHUI -> clients.qs.logoutAll()
                             MusicPlatform.BILIBILI -> clients.session.clear()
                             else -> Unit
                         }

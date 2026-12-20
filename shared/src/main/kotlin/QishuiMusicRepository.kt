@@ -282,6 +282,17 @@ class QishuiMusicRepository(
         }
     }
 
+    // The desktop account page has a single sign-out action for both channels.
+    // Invalidate pending scans before persisting the cleared sessions together.
+    suspend fun logoutAll() = loginLock.withLock {
+        mobileRepository.clearPendingQrLogins()
+        synchronized(this) {
+            mobileSession.clear()
+            mutableLikedPlaylistRevision.value++
+        }
+        clearSession()
+    }
+
     suspend fun logout() {
         loginLock.withLock {
             pending.clear()

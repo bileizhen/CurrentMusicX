@@ -17,6 +17,6 @@ class Community(scope:CoroutineScope,client:okhttp3.OkHttpClient=ApiClient.defau
  val profiles=ProfileRepository(api,session=::session)
  val posts=PostsRepository(api,::session)
  val chat=ChatRepository(api,::session)
- internal val postDraftStore=PostDraftStore(scope)
+ internal val postDraftStore=PostDraftStore(scope, support.toPath().resolve("PostDrafts"))
  internal val commentBlocks=CommentBlocksRepository(api,::session){accounts.state.value.account?.id}
 }
