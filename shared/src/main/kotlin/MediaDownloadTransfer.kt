@@ -12,13 +12,14 @@ import kotlin.coroutines.resumeWithException
 internal class MediaDownloadTransfer(private val http: OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS).readTimeout(45, TimeUnit.SECONDS).build()) {
     suspend fun fetch(url: String, target: File, limit: Long, progress: suspend (Long, Long) -> Unit) =
-        fetch(url, target, limit, emptyMap(), progress)
+        fetch(url, target, limit, emptyMap(), progress = progress)
 
     suspend fun fetch(
         url: String,
         target: File,
         limit: Long,
         headers: Map<String, String>,
+        firstBuffer: ((Long) -> Unit)? = null,
         progress: suspend (Long, Long) -> Unit,
     ) {
         val request = Request.Builder().url(url).header("Accept-Encoding", "identity").apply {
@@ -41,6 +42,7 @@ internal class MediaDownloadTransfer(private val http: OkHttpClient = OkHttpClie
             val body = it.body ?: throw IOException("下载内容为空")
             val total = body.contentLength()
             check(total <= limit) { "下载内容超过支持大小" }
+            var offered = false
             var received = 0L; var lastProgress = 0L
             body.byteStream().use { input -> target.outputStream().use { output ->
                 val buffer = ByteArray(65536)
@@ -50,6 +52,12 @@ internal class MediaDownloadTransfer(private val http: OkHttpClient = OkHttpClie
                     if (count < 0) break
                     received += count; check(received <= limit) { "下载内容超过支持大小" }
                     output.write(buffer, 0, count)
+                    if (!offered && firstBuffer != null && total > 1048576L && received >= 196608L && received < total) {
+                        offered = true
+                        output.flush()
+                        currentCoroutineContext().ensureActive()
+                        firstBuffer(total)
+                    }
                     val now = System.nanoTime()
                     if (now - lastProgress > 300_000_000) { progress(received, total); lastProgress = now }
                 }

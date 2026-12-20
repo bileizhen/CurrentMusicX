@@ -167,8 +167,9 @@ JNIEXPORT jint JNICALL Java_Audio_remote(JNIEnv *env,jobject o){
  if(action==6)return (int)MIN(2147483600LL,atomic_load(&seekMilliseconds))+10;
  return action;
 }
-JNIEXPORT void JNICALL Java_Audio_now(JNIEnv *env,jobject o,jstring title,jstring artist,jdouble elapsed,jdouble length,jdouble rate){
+JNIEXPORT void JNICALL Java_Audio_now(JNIEnv *env,jobject o,jstring title,jstring artist,jdouble elapsed,jdouble length,jdouble rate,jstring artwork){
  @autoreleasepool{
+ NSString *artPath=artwork?stringValue(env,artwork):nil;
  NSString *name=title?stringValue(env,title):nil;
  NSString *by=artist?stringValue(env,artist):@"";
  dispatch_async(dispatch_get_main_queue(),^{
@@ -194,7 +195,12 @@ JNIEXPORT void JNICALL Java_Audio_now(JNIEnv *env,jobject o,jstring title,jstrin
     [remoteTargets addObject:target];
    }
   }
-  center.nowPlayingInfo=@{MPMediaItemPropertyTitle:name,MPMediaItemPropertyArtist:by,MPMediaItemPropertyPlaybackDuration:@(length),MPNowPlayingInfoPropertyElapsedPlaybackTime:@(elapsed),MPNowPlayingInfoPropertyPlaybackRate:@(rate)};
+  NSMutableDictionary *info=[@{MPMediaItemPropertyTitle:name,MPMediaItemPropertyArtist:by,MPMediaItemPropertyPlaybackDuration:@(length),MPNowPlayingInfoPropertyElapsedPlaybackTime:@(elapsed),MPNowPlayingInfoPropertyPlaybackRate:@(rate)} mutableCopy];
+  if(artPath){
+   NSImage *image=[[NSImage alloc] initByReferencingFile:artPath];
+   if(image)info[MPMediaItemPropertyArtwork]=[[MPMediaItemArtwork alloc] initWithBoundsSize:NSMakeSize(512,512) requestHandler:^NSImage *(CGSize requestedSize){return image;}];
+  }
+  center.nowPlayingInfo=info;
   center.playbackState=rate>0?MPNowPlayingPlaybackStatePlaying:MPNowPlayingPlaybackStatePaused;
  });
  }}
@@ -259,3 +265,14 @@ JNIEXPORT jboolean JNICALL Java_Audio_decodable(JNIEnv *env,jobject o,jstring s)
 }
 
 #include "Mv.inc"
+
+JNIEXPORT void JNICALL Java_Audio_lockLyrics(JNIEnv *env,jobject o,jboolean locked){
+ dispatch_async(dispatch_get_main_queue(),^{
+  for(NSWindow *window in NSApp.windows){
+   if(![window.title isEqualToString:@"流声 · 桌面歌词"])continue;
+   window.hasShadow=NO;
+   window.ignoresMouseEvents=locked;
+   window.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
+  }
+ });
+}

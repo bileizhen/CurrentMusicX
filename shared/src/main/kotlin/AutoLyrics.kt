@@ -1,8 +1,12 @@
 import androidx.compose.runtime.*
 import kotlinx.coroutines.*
 import java.io.File
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.feature.lyrics.parser.LrcParser
 import kotlin.math.abs
 
+val CloudSong?.isBiliVideo get()=this?.musicSource==MusicSource.BILIBILI
+val Library.biliVideo get()=(desk.opening?:current?.song).isBiliVideo
 const val autoLabel="自动匹配歌词"
 interface LyricLookup {
  fun search(q:String):List<Hit>
@@ -88,17 +92,40 @@ class AutoLyrics(private val s:Library,private val lookup:LyricLookup){
    s.info("已自动匹配"+s.timingLabel())
   }
  }
+ private var subtitleJob:Job?=null
+ private var subtitleKey:String?=null
+ private fun subtitles(t:Track,k:String,force:Boolean){
+  if(s.key!=k||k in s.overrides||(!force&&(s.lyrics.isNotEmpty()||subtitleKey==k)))return
+  subtitleJob?.cancel()
+  subtitleKey?.let{state.remove(it)}
+  subtitleKey=k
+  state[k]="正在加载 AI 字幕…"
+  val song=t.song.copy(id= -t.song.id)
+  subtitleJob=s.scope.launch{
+   val lines=try{
+    withContext(Dispatchers.IO){
+     s.desk.platforms.bili.lyrics(song,true)?.let{LrcParser.parse(it).lines}.orEmpty()
+    }
+   }catch(e:CancellationException){throw e}catch(_:Exception){emptyList()}
+   if(subtitleKey!=k||k!=s.key||k in s.overrides){state.remove(k);if(subtitleKey==k)subtitleKey=null;return@launch}
+   s.lyrics=lines
+   s.lyricSource=if(lines.isEmpty())"暂无字幕" else "哔哩哔哩 · AI 字幕"
+   if(lines.isEmpty())state[k]="暂无字幕" else state.remove(k)
+  }
+ }
  fun cancel(key:String){
+  if(subtitleKey==key){subtitleJob?.cancel();subtitleKey=null}
   if(deliveryKey==key){delivery?.cancel();deliveryKey=null}
   pending.remove(key);state.remove(key);tried.remove(key)
  }
  fun switch(on:Boolean){
   s.opt.flags[autoLabel]=on;s.store()
-  if(!on){val reading=state.filterValues{it=="正在加载歌词…"};delivery?.cancel();fetching?.cancel();fetching=null;deliveryKey=null;job?.cancel();job=null;pending.clear();state.clear();state.putAll(reading);tried.clear()}
+  if(!on){val reading=state.filter{(k,v)->v=="正在加载歌词…"||k==subtitleKey};delivery?.cancel();fetching?.cancel();fetching=null;deliveryKey=null;job?.cancel();job=null;pending.clear();state.clear();state.putAll(reading);tried.clear()}
   else s.current?.let{request(it,true)}
  }
  fun request(t:Track,force:Boolean=false){
   val key=t.file.stable()
+  if(t.song.isBiliVideo){subtitles(t,key,force);return}
   if(t.online&&!t.song.alternate){
    if(enabled&&key==s.key&&key !in s.overrides&&(force||s.lyrics.isEmpty()))online(t,key,force)
    return

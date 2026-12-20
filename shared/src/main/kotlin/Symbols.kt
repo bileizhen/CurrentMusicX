@@ -8,11 +8,13 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.unit.*
+import DeckArtwork
 import Cover
 import Track
 internal val LocalTracks=staticCompositionLocalOf<List<Track>>{emptyList()}
 @Composable internal fun MusicCover(url:String,modifier:Modifier,pixels:Int,cornerRadius:Dp){
- Cover(LocalTracks.current.firstOrNull{it.song.cover==url},modifier,cornerRadius.value.toInt())
+ if(url.startsWith("https://")||url.startsWith("http://"))DeckArtwork(url,modifier,pixels)
+ else Cover(LocalTracks.current.firstOrNull{it.song.cover==url},modifier,cornerRadius.value.toInt())
 }
 @Composable internal fun Symbol(id:String,ink:Color,opacity:Float=1f){
  val (width,path)=remember(id){val v=paths.getValue(id);v.first to PathParser().parsePathString(v.second).toPath()}

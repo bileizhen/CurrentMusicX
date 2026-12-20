@@ -24,7 +24,8 @@ object Audio{
  init { System.load(File(home,"libCurrentAudio.dylib").absolutePath) }
  @Synchronized external fun frame(file:String?,seconds:Double):ByteArray?
  external fun remote():Int
- external fun now(title:String?,artist:String?,pos:Double,dur:Double,rate:Double)
+ external fun lockLyrics(locked:Boolean)
+ external fun now(title:String?,artist:String?,pos:Double,dur:Double,rate:Double,artwork:String?=null)
  external fun eq(enabled:Boolean,gains:IntArray):Boolean
  external fun stream(path:String,length:Long):Boolean
  external fun load(path:String):Double
@@ -33,7 +34,10 @@ object Audio{
  external fun cover(file:String,edge:Int):ByteArray?
  external fun meta(path:String):ByteArray
 }
-fun time(sec:Double)= "%d:%02d".format(sec.toInt()/60,sec.toInt()%60)
+fun time(sec:Double):String {
+ val seconds=sec.toInt().coerceAtLeast(0)
+ return (seconds/60).toString()+":"+(seconds%60).toString().padStart(2,'0')
+}
 val formats=setOf("mp3","m4a","wav","flac","aac","aif","aiff","caf","alac")
 fun File.stable()=absolutePath
 private fun String.isLegacySample()=startsWith("demo:")
@@ -222,6 +226,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   val manual=overrides[k]?.let(::File)
   val online=autoFiles[k]?.let(::File)
   val files=(listOfNotNull(manual)+t.near.texts+listOfNotNull(online)).distinct()
+  if(t.song.isBiliVideo&&manual==null){auto.request(t,true);return}
   if(files.isEmpty()){auto.request(t);return}
   auto.state[k]="正在加载歌词…"
   localRead=scope.launch{
@@ -352,4 +357,8 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   meter.publish(energy,0f,pulse=((energy-old)*4).coerceIn(0f,1f))
   phase+=motion.update(DockAudioLevel.Sample(energy,0f),.05f)*.05f
  }
+}
+
+fun setOverlayInput(window:java.awt.Window,locked:Boolean){
+ Audio.lockLyrics(locked)
 }
