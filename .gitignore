@@ -1,0 +1,16 @@
+*.dll
+*.dylib
+*.exe
+*.zip
+*.res
+*.class
+*.icns
+*.iconset/
+*.ico
+outputs/
+windows/deps/
+windows/toolsenv/
+windows/installer/tools/
+windows/installer/Start.c
+windows/installer/files.txt
+!*/THIRD_PARTY_NOTICES.md
