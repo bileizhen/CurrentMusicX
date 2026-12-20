@@ -43,7 +43,7 @@ import kotlinx.coroutines.*
 import kotlin.math.*
 
 @Composable fun Label(s:String,n:Int=14,col:Color=white,weight:FontWeight=FontWeight.Normal,m:Modifier=Modifier){
- Text(s,m,color=col,fontSize=n.sp,fontWeight=weight,maxLines=1,overflow=TextOverflow.Ellipsis)
+ Text(s,m,color=col,fontSize=n.sp,fontWeight=FontWeight((weight.weight+LocalLabelWeight.current-400).coerceIn(100,900)),maxLines=1,overflow=TextOverflow.Ellipsis)
 }
 val bold=FontWeight.SemiBold
 @Composable fun Cover(t:Track?,m:Modifier,r:Int){
@@ -255,7 +255,7 @@ val bold=FontWeight.SemiBold
  LaunchedEffect(s.panel,s.immersion,s.tab){if(s.panel.isNotEmpty()||s.immersion||s.tab>=2)s.mini=false}
  val amount by animateFloatAsState(if(s.mini)0f else 1f,if(s.mini)tween(360,easing=CubicBezierEasing(.3f,0f,.2f,1f)) else tween(420,easing=CubicBezierEasing(.2f,0f,0f,1f)))
  SideEffect{flight.progress=amount}
- CompositionLocalProvider(LocalFlight provides flight,LocalGlassBackdrop provides backdrop,LocalLiquidGlassEnabled provides !s.opt.on("关闭液态玻璃"),LocalAppFont provides ui,LocalSongFont provides lyric){
+ CompositionLocalProvider(LocalLabelWeight provides s.opt.num("界面字重").toInt(),LocalFlight provides flight,LocalGlassBackdrop provides backdrop,LocalLiquidGlassEnabled provides !s.opt.on("关闭液态玻璃"),LocalAppFont provides ui,LocalSongFont provides lyric){
  MaterialTheme(typography=Typography(defaultFontFamily=ui),colors=darkColors(surface=Color(0xff242833),primary=accent)){
   Box(Modifier.fillMaxSize().background(Color(0xff242438))){
    val modalSource=rememberGlassBackdrop()

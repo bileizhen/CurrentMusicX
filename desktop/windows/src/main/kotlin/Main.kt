@@ -1,3 +1,5 @@
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -43,7 +45,7 @@ import kotlinx.coroutines.*
 import kotlin.math.*
 
 @Composable fun Label(s:String,n:Int=14,col:Color=white,weight:FontWeight=FontWeight.Normal,m:Modifier=Modifier){
- Text(s,m,color=col,fontSize=n.sp,fontWeight=weight,maxLines=1,overflow=TextOverflow.Ellipsis)
+ Text(s,m,color=col,fontSize=n.sp,fontWeight=FontWeight((weight.weight+LocalLabelWeight.current-400).coerceIn(100,900)),maxLines=1,overflow=TextOverflow.Ellipsis)
 }
 val bold=FontWeight.SemiBold
 @Composable fun Cover(t:Track?,m:Modifier,r:Int){
@@ -246,7 +248,7 @@ val bold=FontWeight.SemiBold
   VerticalScrollbar(rememberScrollbarAdapter(ls),Modifier.align(Alignment.CenterEnd).fillMaxHeight())
  }
 }
-@Composable fun MainView(s:Library,frame:ComposeWindow,focus:FocusRequester){
+@Composable fun MainView(s:Library,frame:ComposeWindow,focus:FocusRequester,caption:(@Composable ()->Unit)?=null){
  val manager=LocalFocusManager.current
  val ui=remember(s.opt.appFont){face(s.opt.appFont)}
  val lyric=if(s.opt.songFont=="跟随软件字体")ui else remember(s.opt.songFont){face(s.opt.songFont)}
@@ -255,7 +257,7 @@ val bold=FontWeight.SemiBold
  LaunchedEffect(s.panel,s.immersion,s.tab){if(s.panel.isNotEmpty()||s.immersion||s.tab>=2)s.mini=false}
  val amount by animateFloatAsState(if(s.mini)0f else 1f,if(s.mini)tween(360,easing=CubicBezierEasing(.3f,0f,.2f,1f)) else tween(420,easing=CubicBezierEasing(.2f,0f,0f,1f)))
  SideEffect{flight.progress=amount}
- CompositionLocalProvider(LocalFlight provides flight,LocalGlassBackdrop provides backdrop,LocalLiquidGlassEnabled provides !s.opt.on("关闭液态玻璃"),LocalAppFont provides ui,LocalSongFont provides lyric){
+ CompositionLocalProvider(LocalLabelWeight provides s.opt.num("界面字重").toInt(),LocalFlight provides flight,LocalGlassBackdrop provides backdrop,LocalLiquidGlassEnabled provides !s.opt.on("关闭液态玻璃"),LocalAppFont provides ui,LocalSongFont provides lyric){
  MaterialTheme(typography=Typography(defaultFontFamily=ui),colors=darkColors(surface=Color(0xff242833),primary=accent)){
   Box(Modifier.fillMaxSize().background(Color(0xff242438))){
    val modalSource=rememberGlassBackdrop()
@@ -266,7 +268,7 @@ val bold=FontWeight.SemiBold
    else ConceptBackdrop(s.current?.song?.cover.orEmpty(),s.current?.pic,s.meter,s.playing,Modifier.fillMaxSize())
    if(!s.desk.visible&&s.mv)PlayerMvBackdrop(s)
    }
-   Crossfade(s.desk.visible,Modifier.fillMaxSize(),tween(300)){show->
+   Crossfade(s.desk.visible,Modifier.fillMaxSize().padding(top=if(caption==null)0.dp else 36.dp),tween(300)){show->
    if(show)Tablet(s,frame) else Box(Modifier.fillMaxSize()){
    Crossfade(s.immersion,Modifier.fillMaxSize(),tween(360)){immersive->
    if(immersive){
@@ -343,6 +345,7 @@ val bold=FontWeight.SemiBold
    FlightLayer(s,flight)
    }}
    }
+   caption?.invoke()
    val desk=s.desk
    LaunchedEffect(desk.api,desk.profile){
     if(desk.profile!=null)try{desk.api.library.likes()}catch(e:kotlinx.coroutines.CancellationException){throw e}
@@ -363,7 +366,8 @@ fun main(args:Array<String>)=application {
  if(s.opt.on("桌面悬浮歌词"))FloatingLyrics(s)
  val focus=remember{FocusRequester()}
  val state=rememberWindowState(position=WindowPosition(Alignment.Center),width=1090.dp,height=760.dp)
- Window(onCloseRequest={s.store();Audio.cmd(7);exitApplication()},state=state,title="流声音乐",onPreviewKeyEvent={e->
+ fun closePlayer(){s.store();Audio.cmd(7);exitApplication()}
+ Window(undecorated=true,onCloseRequest={closePlayer()},state=state,title="流声音乐",onPreviewKeyEvent={e->
   if(s.desk.visibleEdit?.action=="加入歌单"){
    if(e.type==KeyEventType.KeyDown&&e.key==Key.Escape)s.desk.dismissPicker?.invoke()
    e.key==Key.Escape||e.isCtrlPressed||e.key==Key.Spacebar
@@ -403,6 +407,24 @@ fun main(args:Array<String>)=application {
    launch{while(isActive){delay(3500);if(f.isActive)try{s.refreshCurrent()}catch(e:java.io.IOException){}}}
    while(isActive){delay(if(s.playing)25 else 90);s.tick()}
   }
-  MainView(s,f,focus)
+  MainView(s,f,focus){
+   fun maximize(){state.placement=if(state.placement==WindowPlacement.Maximized)WindowPlacement.Floating else WindowPlacement.Maximized}
+   Row(Modifier.fillMaxWidth().height(36.dp).padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically){
+    WindowDraggableArea(Modifier.weight(1f).fillMaxHeight()){
+     Box(Modifier.fillMaxSize().pointerInput(Unit){
+      detectTapGestures(onDoubleTap={maximize()})
+     },contentAlignment=Alignment.CenterStart){
+      Label("流声音乐",12,secondary,m=Modifier.padding(start=12.dp))
+     }
+    }
+    @Composable fun windowButton(text:String,name:String,click:()->Unit){
+     Box(Modifier.size(42.dp,30.dp).clip(CircleShape).tap(name,click),contentAlignment=Alignment.Center){Label(text,16)}
+    }
+    windowButton("⛶","切换全屏"){state.placement=if(state.placement==WindowPlacement.Fullscreen)WindowPlacement.Floating else WindowPlacement.Fullscreen}
+    windowButton("−","最小化"){state.isMinimized=true}
+    windowButton(if(state.placement==WindowPlacement.Maximized)"❐" else "□","最大化或还原"){maximize()}
+    windowButton("×","关闭"){closePlayer()}
+   }
+  }
  }
 }

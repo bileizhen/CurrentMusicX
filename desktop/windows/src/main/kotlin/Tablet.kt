@@ -259,7 +259,7 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
   val centerWidth=(maxWidth*.38f).coerceAtMost(496.dp)
   Row(Modifier.fillMaxSize().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
    Row(Modifier.weight(1f),verticalAlignment=Alignment.CenterVertically){
-    Row(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).tap("展开播放器"){d.player()}.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
+    Row(Modifier.weight(1f).clip(CircleShape).tap("展开播放器"){d.player()}.padding(4.dp),verticalAlignment=Alignment.CenterVertically){
      if(opening!=null)DeckArtwork(opening.pic,Modifier.size(50.dp).clip(CircleShape))else Cover(t,Modifier.size(50.dp).clip(CircleShape),25)
      Column(Modifier.padding(start=12.dp)){
       Label(opening?.name?:t?.song?.name?:"选择歌曲",15,white,bold)
@@ -376,7 +376,12 @@ private val tileWidth=staticCompositionLocalOf{158.dp}
      placeholder="搜索歌曲、歌手",focusRequester=focus,onSubmit={search()},onCancel={if(d.page.kind=="搜索")d.back()})
     }
     LaunchedEffect(s.requestFocus){if(s.requestFocus>0){focus.requestFocus();s.requestFocus=0}}
-   }){} else if(d.page.kind !in setOf("流声账号","我的")&&d.page.kind!="歌手"&&d.page.kind !in widePages&&d.page.kind!="歌单")SettingsRootTopBar(d.page.name,actions={RoundIconButton({d.route(Page("搜索","搜索"));s.requestFocus++}){Icon(MusicIcons.Search,"搜索",Modifier.size(22.dp),tint=COUITheme.colorScheme.labelPrimary)}})
+   }){} else if(d.page.kind !in setOf("流声账号","我的")&&d.page.kind!="歌手"&&d.page.kind !in widePages&&d.page.kind!="歌单")SettingsRootTopBar(d.page.name,titleContent=if(d.page.kind in preferencePages)({
+    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+     RoundIconButton({d.back()}){Icon(MusicIcons.Back,"返回",Modifier.size(20.dp),tint=white)}
+     Label(d.page.name,24,white,bold)
+    }
+   }) else null,actions={RoundIconButton({d.route(Page("搜索","搜索"));s.requestFocus++}){Icon(MusicIcons.Search,"搜索",Modifier.size(22.dp),tint=COUITheme.colorScheme.labelPrimary)}})
   }
    Spacer(Modifier.height(8.dp))
    val state=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
@@ -560,6 +565,20 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
   key(d.s.opt.platform){PlatformPage(d,p,frame)}
   return
  }
+ if(p.kind=="歌词显示"){
+  Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(16.dp)){
+   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)){
+    LyricPreview(s)
+    Entry("歌词字体",s.opt.songFont.fontTitle()){d.go("字体设置")}
+    Flag(s,autoLabel)
+    if(s.current!=null)Entry("导入同步歌词"){s.choose(frame,true)}
+   }
+   EdgeColumn(Modifier.weight(1.35f).fillMaxHeight()){
+    item{SettingsGroup{Column(Modifier.padding(16.dp)){LyricControls(s,false)}}}
+   }
+  }
+  return
+ }
  if(p.kind==THIRD_PARTY){
   if(d.page==p)ThirdPartyAccounts(d){Login(d)}
   return
@@ -619,7 +638,7 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
  val scroll=rememberLazyListState()
  Box(Modifier.fillMaxSize()){
  EdgeColumn(Modifier.fillMaxSize().padding(end=10.dp),state=scroll,verticalArrangement=Arrangement.spacedBy(if(p.kind=="首页")14.dp else 0.dp),contentPadding=PaddingValues(bottom=if(p.kind in listOf("首页","发现"))114.dp else 36.dp)){
-  if(p.kind!="首页"&&p.kind!="设置"&&p.kind!="发现")item{
+  if(p.kind !in preferencePages&&p.kind!="首页"&&p.kind!="设置"&&p.kind!="发现")item{
    Row(Modifier.fillMaxWidth().padding(vertical=14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
     if(d.stack.size>1)RoundIconButton({d.back()}){Icon(MusicIcons.Back,"返回",Modifier.size(20.dp),tint=white)}
     Label(when(p.kind){"搜索"->"搜索 · "+p.name;"本机收藏"->"我喜欢 · 本机";else->""},27,white,bold,Modifier.weight(1f))
@@ -668,12 +687,18 @@ private val widePages=setOf("平台详情","我喜欢","网易云喜欢","本机
 
    "设置"->item{SettingsScreen(d)}
    "空间管理","打开音乐链接","桌面悬浮歌词","流声服务器","音频输出","关于","开发者选项"->item{ExtraSettings(d,p.kind)}
+
+   "音效"->item{SettingsGroup{Column(Modifier.padding(20.dp)){EqualizerPage(s)}}}
+   "字体设置"->item{SettingsGroup{Column(Modifier.height(440.dp).padding(16.dp)){FontPanel(s,frame)}}}
    "外观"->item{SettingsGroup{
-    SettingsPreference("字体设置",onClick={d.player();s.panel="字体设置"})
+    Column(Modifier.padding(16.dp)){WeightControl(s,"界面字重");WeightControl(s,"歌词字重")}
+    SettingsPreference("歌词显示","预览字号、行距与逐字动画",onClick={d.go("歌词显示")})
+    SettingsPreference("字体设置",onClick={d.go("字体设置")})
     listOf("静态背景","关闭液态玻璃","停用动态封面").forEach{Flag(s,it)}
    }}
    "音源与网络"->item{SettingsGroup{
     PlatformSettings(d)
+    DesktopSources(d,frame)
     QualitySetting(s)
     Flag(s,"关闭下一首预载")
     Flag(s,autoLabel)

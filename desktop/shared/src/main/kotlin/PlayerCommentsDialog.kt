@@ -264,7 +264,7 @@ data class PlayerCommentComposer(val input: TextFieldState = TextFieldState(), v
     }
 }
 
-@Composable fun DesktopComments(s:Library,id:Long){
+@Composable fun DesktopComments(s:Library,id:Long,song:CloudSong?=null){
  val api=s.desk.api
  val repo=remember(api){SongCommentsRepository(api)}
  val scope=rememberCoroutineScope()
@@ -277,12 +277,12 @@ data class PlayerCommentComposer(val input: TextFieldState = TextFieldState(), v
   state=old.copy(loading=true,error=null)
   scope.launch{
    try{
-    val result=repo.comments(id,sort,old.nextPage,old.cursor)
+    val result=if(song!=null)s.desk.platforms.commentPage(song,sort,old.nextPage,old.cursor) else repo.comments(id,sort,old.nextPage,old.cursor)
     if(epoch!=generation)return@launch
     val rows=(old.latest+result.comments).distinctBy{it.id}
     state=old.copy(latest=rows,total=result.total,more=result.more&&rows.size>old.latest.size,meUid=result.meUid,
       loading=false,nextPage=old.nextPage+1,cursor=result.nextCursor,error=null)
-   }catch(e:CancellationException){throw e}catch(_:Exception){if(epoch==generation)state=old.copy(loading=false,error="评论加载失败",retryMore=more)}
+   }catch(e:CancellationException){throw e}catch(e:Exception){if(epoch==generation)state=old.copy(loading=false,error=(e as? io.github.currencortex.music.core.network.ApiException)?.userMessage?:"评论加载失败",retryMore=more)}
   }
  }
  fun replies(c:NeteaseComment,more:Boolean){
@@ -292,9 +292,9 @@ data class PlayerCommentComposer(val input: TextFieldState = TextFieldState(), v
   update(old.copy(loading=true,error=null))
   scope.launch{
    try{
-    val r=repo.replies(id,c.id,old.cursor)
+    val r=if(song!=null)s.desk.platforms.commentPage(song,state.sort,old.nextPage,old.cursor,c.id) else repo.replies(id,c.id,old.cursor)
     val rows=(old.comments+r.comments).distinctBy{it.id}
-    update(CommentReplies(rows,r.total,r.nextCursor,r.more&&rows.size>old.comments.size))
+    update(CommentReplies(rows,r.total,r.nextCursor,r.more&&rows.size>old.comments.size,nextPage=old.nextPage+1))
    }catch(e:CancellationException){throw e}catch(_:Exception){update(old.copy(error="回复加载失败"))}
   }
  }
@@ -324,6 +324,6 @@ data class PlayerCommentComposer(val input: TextFieldState = TextFieldState(), v
  COUITheme(colors=desktopColors()){
   PlayerCommentsDialog(state,{s.panel=""},{load()},{load(true)},composer,
    {composer=composer.copy(message=null,error=null)},{composer=composer.copy(replyTo=it)},::send,
-   {load(sort=it)},::replies,{act(it,false)},{act(it,true)},readOnly=s.desk.profile==null)
+   {load(sort=it)},::replies,{act(it,false)},{act(it,true)},title=(song?.platform()?.label?:"网易云")+"评论",fallbackUser="听友",readOnly=song!=null||s.desk.profile==null)
  }
 }

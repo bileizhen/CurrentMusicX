@@ -103,7 +103,7 @@ class AutoLyrics(private val s:Library,private val lookup:LyricLookup){
    if(enabled&&key==s.key&&key !in s.overrides&&(force||s.lyrics.isEmpty()))online(t,key,force)
    return
   }
-  if(!enabled||key in s.overrides||t.song.durationMs<=0L||queryFor(t).isBlank())return
+  if(!enabled||key in s.overrides||(!t.song.alternate&&(t.song.durationMs<=0L||queryFor(t).isBlank())))return
   if(key==s.key&&s.lyrics.isNotEmpty())return
   if(!force&&System.currentTimeMillis()-(tried[key]?:0L)<600000L)return
   tried[key]=System.currentTimeMillis()
@@ -122,12 +122,12 @@ class AutoLyrics(private val s:Library,private val lookup:LyricLookup){
      if(local){if(state[k]!="正在加载歌词…")state.remove(k);tried.remove(k);continue}
      if(!valid()){state.remove(k);tried.remove(k);continue}
      state[k]="正在匹配歌词…"
-     val id=prior?:withContext(Dispatchers.IO){bestHit(track,lookup.search(queryFor(track)))?.id}
+     val id=if(track.song.alternate) -track.song.id else prior?:withContext(Dispatchers.IO){bestHit(track,lookup.search(queryFor(track)))?.id}
      if(!valid()){state.remove(k);tried.remove(k);continue}
      if(id==null)state[k]="未找到可靠版本，可手动匹配"
      else{
       val result=withContext(Dispatchers.IO){
-       val file=lookup.lyrics(id)
+       val file=if(track.song.alternate)s.desk.platforms.lyricFile(track.song.copy(id=id),force) else lookup.lyrics(id)
        require(parseLyrics(file).isNotEmpty())
        file
       }

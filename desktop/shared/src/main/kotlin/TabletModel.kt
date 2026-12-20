@@ -131,7 +131,7 @@ class TabletModel(val s:Library){
  }
  fun primeNext(){
   val t=s.current?:return
-  if(t.song.alternate||!t.online||!s.playing||loading!=null||attempted==t.file||s.mode!=PlaybackMode.LIST||songs.size<2||s.finish||s.opt.on("关闭下一首预载"))return
+  if(selectedSource()!=null||t.song.alternate||!t.online||!s.playing||loading!=null||attempted==t.file||s.mode!=PlaybackMode.LIST||songs.size<2||s.finish||s.opt.on("关闭下一首预载"))return
   attempted=t.file
   val index=songs.indexOfFirst{it.musicSource==MusicSource.NETEASE&&it.id== -t.song.id}
   if(index<0)return
@@ -150,12 +150,13 @@ class TabletModel(val s:Library){
  }
  private suspend fun download(client:NetEase,song:CloudSong,quality:io.github.currencortex.music.core.media.AudioQuality,early:((CloudAudio,Long)->Unit)?=null,own:(File)->Unit):Track{
   val dir=Files.createTempDirectory("CurrentMusic-").toFile().apply{deleteOnExit()};own(dir)
-  val (file,trial,startMs,actual)=if(song.alternate)platforms.audio(song,dir,quality) else client.audio(song,dir,quality,early)
+  val source=if(song.musicSource==MusicSource.NETEASE)selectedSource() else null
+  val (file,trial,startMs,actual)=if(source!=null)serverAudio(source,song,dir,quality) else if(song.alternate)platforms.audio(song,dir,quality) else client.audio(song,dir,quality,early)
   currentCoroutineContext().ensureActive()
   val duration=if(song.durationMs>0)song.durationMs else readTrack(file,-song.id).song.durationMs
   return Track(file,song.copy(id= -song.id,cover=file.stable(),durationMs=duration),null,
    androidx.compose.ui.graphics.Color(0xff305483),Nearby(emptyList(),emptyList()),emptyList(),null,
-   startMs,trial,actual,quality.value)
+   startMs,trial,actual,quality.value+if(source==null)"" else "|"+community.sourceKey()+"|"+source.id)
  }
  private val fetchingArt=mutableSetOf<File>()
  private fun attachArt(t:Track,song:CloudSong){
@@ -207,10 +208,10 @@ class TabletModel(val s:Library){
  fun play(list:List<CloudSong>,i:Int,replacing:Track?=null){
   val song=list.getOrNull(i)?:return
   if(s.busy){s.info("正在读取本地曲库，请稍后再试");return}
-  if(replacing==null&&song.musicSource==MusicSource.NETEASE&&s.current?.song?.musicSource==song.musicSource&&s.current?.song?.id== -song.id&&Audio.cmd(12)>0){
+  if(replacing==null&&selectedSource()==null&&song.musicSource==MusicSource.NETEASE&&s.current?.song?.musicSource==song.musicSource&&s.current?.song?.id== -song.id&&Audio.cmd(12)>0){
    cancel();songs=list;s.seek(0.0);if(!s.playing)s.toggle();return
   }
-  val ready=warm?.takeIf{it.song.id== -song.id&&song.musicSource==MusicSource.NETEASE&&it.requestedLevel==s.opt.quality.value&&it.file.isFile}
+  val ready=warm?.takeIf{selectedSource()==null}?.takeIf{it.song.id== -song.id&&song.musicSource==MusicSource.NETEASE&&it.requestedLevel==s.opt.quality.value&&it.file.isFile}
   if(ready!=null)warm=null
   cancel()
   if(song.musicSource==MusicSource.LOCAL){
@@ -257,7 +258,7 @@ class TabletModel(val s:Library){
    }
   }
   if(ready!=null){start(ready);return}
-  if(replacing==null)s.items.find{it.requestedLevel==quality.value&&it.file.isFile&&!transferring(it.file)&&it.song.musicSource==song.musicSource&&!it.preview&&it.song.id== -song.id}?.let{start(it);return}
+  if(replacing==null&&(song.alternate||selectedSource()==null))s.items.find{it.requestedLevel==quality.value&&it.file.isFile&&!transferring(it.file)&&it.song.musicSource==song.musicSource&&!it.preview&&it.song.id== -song.id}?.let{start(it);return}
   loading=song.id
   if(replacing==null){
    opening=song

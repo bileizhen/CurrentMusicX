@@ -107,9 +107,22 @@ fun Library.preset(p:EqualizerPreset)=changeEQ(opt.eq.copy(preset=p,gains=p.gain
   Row(Modifier.fillMaxWidth().padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically){
     Label(if(hz>=1000)String.format(Locale.ROOT,"%.1f kHz",hz/1000f) else "$hz Hz",m=Modifier.width(74.dp))
    GlassSlider(preview[i]/100f,{v->s.changeEQ(s.opt.eq.withBand(i,v.roundToInt()*100),false)},
-    Modifier.weight(1f),enabled=eq.enabled&&s.eqAvailable,valueRange=-12f..12f,steps=23,
+    Modifier.weight(1f),enabled=true,valueRange=-12f..12f,steps=23,
     onValueChangeFinished={s.store()},onValueChangeCancelled={s.store()})
    Label(String.format(Locale.ROOT,"%+.1f dB",preview[i]/100f),12,secondary,m=Modifier.padding(start=12.dp).width(62.dp))
+  }
+ }
+ Group("自定义预设")
+ for(slot in 1..3){
+  val name="预设 $slot"
+  val saved=EqualizerSettings.FREQUENCIES.indices.mapNotNull{s.opt.scores["eq.$slot.$it"]?.toInt()}
+  Row(Modifier.fillMaxWidth().padding(8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   Label(name,14,white,m=Modifier.weight(1f))
+   if(saved.size==eq.gains.size){
+    Pill("应用",saved==eq.gains){s.changeEQ(eq.copy(enabled=true,preset=EqualizerPreset.CUSTOM,gains=saved))}
+    Pill("清除"){saved.indices.forEach{s.opt.scores.remove("eq.$slot.$it")};s.store()}
+   }
+   Pill(if(saved.isEmpty())"保存当前曲线" else "覆盖"){eq.gains.forEachIndexed{i,g->s.opt.scores["eq.$slot.$i"]=g.toFloat()};s.store()}
   }
  }
 }
