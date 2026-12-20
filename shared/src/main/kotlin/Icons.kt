@@ -12,10 +12,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.geometry.Offset
-val white=Color.White
-val secondary=white.copy(.63f)
-val subtle=white.copy(.44f)
-val accent=Color(0xffa6cdff)
+val white:Color @Composable get()=if(LocalDesktopLight.current)Color(0xff191c22) else Color.White
+val secondary:Color @Composable get()=white.copy(.63f)
+val subtle:Color @Composable get()=white.copy(.44f)
+val accent:Color @Composable get()=if(LocalDesktopLight.current)Color(0xff075ec7) else Color(0xffa6cdff)
 val paths=mapOf(
 "首页" to "M3 10L12 3L21 10V20H15V14H9V20H3Z",
 "发现" to "M22 12A10 10 0 1 1 2 12A10 10 0 1 1 22 12 M17 7L14 14L7 17L10 10Z",

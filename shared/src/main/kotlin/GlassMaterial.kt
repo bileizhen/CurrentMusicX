@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.*
 
 /** The existing appearance switch controls the full optical material; there is no quality tier UI. */
+val LocalDesktopLight=staticCompositionLocalOf{false}
 val LocalLiquidGlassEnabled = staticCompositionLocalOf { true }
 val LocalGlassBlurEnabled = staticCompositionLocalOf { true }
 val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
@@ -69,7 +70,9 @@ private val program by lazy{
  org.jetbrains.skia.RuntimeEffect.makeForShader(source)
 }
 @Composable fun Modifier.glassSurface(backdrop:Backdrop?,shape:Shape,menu:Boolean=false,lens:Boolean=false,tint:Color?=null,glow:()->Float={0f},strength:()->Float={1f},dock:Boolean=false):Modifier{
- if(backdrop==null||!LocalLiquidGlassEnabled.current)return clip(shape).background(Color(0xff252528))
+ val dark=!LocalDesktopLight.current
+ val surface=if(dark)Color(0xff252528) else Color(0xfff6f8fc)
+ if(backdrop==null||!LocalLiquidGlassEnabled.current)return clip(shape).background(surface)
  var pos by remember{mutableStateOf(Offset.Zero)}
  return clip(shape).pointerGlow(!dock && !lens).onGloballyPositioned{pos=it.positionInRoot()}.drawWithCache{
   val radius=when(val outline=shape.createOutline(size,layoutDirection,this)){
@@ -81,7 +84,7 @@ private val program by lazy{
   val amount=strength()
   val blur=if(lens)null else org.jetbrains.skia.ImageFilter.makeBlur((if(dock&&menu)20f else if(dock)7f else if(menu)12f else 2.5f)*density,(if(dock&&menu)20f else if(dock)7f else if(menu)12f else 2.5f)*density,org.jetbrains.skia.FilterTileMode.CLAMP)
   val filter=org.jetbrains.skia.RuntimeShaderBuilder(program).use{
-   it.applyLiquidGlass(geometry,tint?:Color(0xff252528),if(menu)1f else 0f,true,tint!=null,glow(),lens,amount,amount,false,density,size,dock)
+   it.applyLiquidGlass(geometry,tint?:surface,if(menu)1f else 0f,dark,tint!=null,glow(),lens,amount,amount,false,density,size,dock)
    org.jetbrains.skia.ImageFilter.makeRuntimeShader(it,"content",blur)
   }
   paint.asFrameworkPaint().imageFilter=filter

@@ -66,9 +66,9 @@ import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.preference.PreferenceCategoryMarginStartType
 import com.materialkolor.hct.Hct
-@Composable internal fun desktopColors()=remember {
-    val dark=true
-    val base=darkColorScheme()
+@Composable internal fun desktopColors(light:Boolean=LocalDesktopLight.current)=remember(light) {
+    val dark=!light
+    val base=if(dark)darkColorScheme() else io.github.suqi8.coui.kmp.theme.lightColorScheme()
     val seed=Hct.fromInt(0xFF007AFF.toInt())
     val colorful=true
         fun tone(hue: Double, chroma: Double, value: Double) =
@@ -591,7 +591,7 @@ internal data class DuoSideAction(
     tabTags: List<String>? = null, avatarTabIndex: Int? = null,
     avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null, pinFooter: Boolean = false) {
 
-    val dark = true
+    val dark = !LocalDesktopLight.current
     val shape = remember { RoundedCornerShape(30.dp) }
     val primary = COUITheme.colorScheme.primary
     val scroll = rememberScrollState()
@@ -767,7 +767,7 @@ internal data class DuoSideAction(
     val combined = rememberCombinedBackdrop(backdrop, tabs)
     val shape = CircleShape
     val primary = COUITheme.colorScheme.primary
-    val dark = true
+    val dark = !LocalDesktopLight.current
     val surfaceTint = if (neutralTint) (if (dark) Color.White else Color.Black) else primary
     val surfaceAlpha = if (neutralTint) (if (dark) .15f else .08f) else .12f
     val shadowTint = if (neutralTint) (if (dark) Color.White else Color.Black) else primary
