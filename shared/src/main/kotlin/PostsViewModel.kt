@@ -203,7 +203,12 @@ internal class PostsViewModel(
             draftLoadTask?.cancel()
             draftLoadTask = viewModelScope.launch {
 
-                val draft = container.postDraftStore.load(current.key)
+                val draft = try {
+                    container.postDraftStore.load(current.key)
+                } catch (_: java.io.IOException) {
+                    state.update { it.copy(message = "读取草稿失败，请检查本地存储后重试") }
+                    return@launch
+                }
                 if (current != owner()) {
                     state.update { it.copy(message = "登录状态已变化，请重新打开发帖编辑器") }
                     return@launch
@@ -214,7 +219,10 @@ internal class PostsViewModel(
         } else {
             draftLoadTask?.cancel()
             picker(false)
-            draftOwner?.let { container.postDraftStore.flush(it.key) }
+            if (draftOwner?.let { container.postDraftStore.flush(it.key) } == false) {
+                state.update { it.copy(message = "草稿保存失败，请检查本地存储后重试") }
+                return
+            }
             draftOwner = null
             state.update { it.copy(editor = false, draft = PostDraft(), draftRestored = false, message = null) }
         }
@@ -245,12 +253,13 @@ internal class PostsViewModel(
         if (draft.canPublish) action("帖子已发布", { expected ->
             if (current != owner()) throw ApiException(ErrorKind.Unauthorized)
             val id = repository.create(draft.content, draft.attachments, draft.title, current.accountId, expected)
-            withContext(NonCancellable) { container.postDraftStore.clearPublished(current.key, draft) }
-            id
-        }) { id ->
+            val cleared = withContext(NonCancellable) { container.postDraftStore.clearPublished(current.key, draft) }
+            id to cleared
+        }) { (id, cleared) ->
             publication = Publication(id, current.accountId)
             editor(false)
             detail(id)
+            if (!cleared) state.update { it.copy(message = "帖子已发布，但本机草稿清理失败") }
         }
     }
     fun picker(open: Boolean) {

@@ -27,16 +27,16 @@ fun musicScrollPadding(p:PaddingValues)=p
   Box(Modifier.weight(1f)){content(0.dp)}
  }}
 }
-fun TabletModel.openVideo(id:Long){
+fun TabletModel.openVideo(id:Long) = openVideo(CloudSong(0,"",mv=id))
+
+fun TabletModel.openVideo(song:CloudSong){
  val client=api;val startPage=page
  s.scope.launch{
   try{
-   val url=client.call("mv/url","id" to "$id").obj("data").v("url").replaceFirst("http://","https://")
-   val uri=java.net.URI(url)
-   require(uri.scheme=="https"&&uri.userInfo==null&&uri.host?.let{it.endsWith(".vod.126.net")||it.endsWith(".music.126.net")}==true)
+   val url=mvCandidates(song,song.videoQuality).first()
    if(api!==client||page!=startPage)return@launch
    if(s.playing)s.toggle()
    Audio.video(url)
-  }catch(e:CancellationException){throw e}catch(_:Exception){s.info("网易云暂未提供可播放的 MV")}
+  }catch(e:CancellationException){throw e}catch(_:Exception){s.info("当前音源暂未提供可播放的 MV")}
  }
 }

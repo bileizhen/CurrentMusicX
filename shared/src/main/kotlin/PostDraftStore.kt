@@ -1,6 +1,5 @@
 package io.github.currencortex.music.data.profile
 
-
 import io.github.currencortex.music.core.network.ApiJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -8,12 +7,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.io.IOException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import java.util.concurrent.ConcurrentHashMap
 
 @Serializable
 internal data class PostDraft(
@@ -25,64 +26,82 @@ internal data class PostDraft(
     val canPublish: Boolean get() = title.validPostTitle() && content.postCharacterCount() in 1..POST_CONTENT_LIMIT
 }
 
-internal class PostDraftStore(private val scope: CoroutineScope) {
-    // Shared preferences are excluded by this app's file-only backup rules.
-    private val preferences = java.util.concurrent.ConcurrentHashMap<String,String>()
-    private val writes = Mutex()
-    private val pending = ConcurrentHashMap<String, PendingDraft>()
-
+internal class PostDraftStore(private val scope: CoroutineScope, private val directory: Path) {
+    private val pending = mutableMapOf<String, PendingDraft>()
     private class PendingDraft(val draft: PostDraft, val job: Job)
 
+    // The owner key includes the server URL. Never interpret it as a path.
+    private fun file(key: String): Path {
+        val hash = MessageDigest.getInstance("SHA-256").digest(key.encodeToByteArray())
+        return directory.resolve(java.util.HexFormat.of().formatHex(hash) + ".json")
+    }
+
     suspend fun load(key: String): PostDraft = withContext(Dispatchers.IO) {
-        pending[key]?.draft ?: read(key)
+        synchronized(this@PostDraftStore) { pending[key]?.draft ?: read(key) }
     }
 
     private fun read(key: String): PostDraft {
-        val value = preferences[key] ?: return PostDraft()
+        val path = file(key)
+        if (Files.notExists(path)) return PostDraft()
         return try {
-            ApiJson.decodeFromString<PostDraft>(value)
-        } catch (_: SerializationException) {
-            PostDraft()
+            ApiJson.decodeFromString<PostDraft>(Files.readString(path))
+        } catch (e: SerializationException) {
+            throw IOException("草稿格式错误", e)
         }
     }
 
-    fun flush(key: String) {
-        pending[key]?.let { queueSave(key, it.draft, flush = it) }
+    private fun persist(key: String, draft: PostDraft) {
+        val path = file(key)
+        if (draft.isEmpty) {
+            Files.deleteIfExists(path)
+            return
+        }
+        Files.createDirectories(directory)
+        val temp = Files.createTempFile(directory, "draft-", ".tmp")
+        try {
+            Files.writeString(temp, ApiJson.encodeToString(PostDraft.serializer(), draft))
+            Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
     }
 
-    fun save(key: String, draft: PostDraft) = queueSave(key, draft)
+    // Explicit save must finish before the editor closes, even if the app exits next.
+    @Synchronized fun flush(key: String): Boolean {
+        val current = pending[key] ?: return true
+        return try {
+            persist(key, current.draft)
+            pending.remove(key)
+            true
+        } catch (_: IOException) {
+            false // Keep the pending draft for a retry.
+        }
+    }
 
-    private fun queueSave(key: String, draft: PostDraft, flush: PendingDraft? = null) {
+    @Synchronized fun save(key: String, draft: PostDraft) {
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
-            if (flush == null && !draft.isEmpty) delay(300)
-            writes.withLock {
-                val current = pending[key] ?: return@withLock
-                if (current.job != coroutineContext[Job]) return@withLock
-                if (draft.isEmpty) preferences.remove(key)
-                else preferences.put(key, ApiJson.encodeToString(PostDraft.serializer(), draft))
-                pending.remove(key, current)
+            if (!draft.isEmpty) delay(300)
+            synchronized(this@PostDraftStore) {
+                if (pending[key]?.job === coroutineContext[Job]) flush(key)
             }
         }
-        val next = PendingDraft(draft, job)
-        if (flush == null) {
-            pending.put(key, next)?.job?.cancel()
-        } else {
-            if (!pending.replace(key, flush, next)) {
-                job.cancel()
-                return
-            }
-            flush.job.cancel()
-        }
+        pending.put(key, PendingDraft(draft, job))?.job?.cancel()
         job.start()
     }
 
     suspend fun clearPublished(key: String, draft: PostDraft) = withContext(Dispatchers.IO) {
-        writes.withLock {
+        synchronized(this@PostDraftStore) {
             val current = pending[key]
-            if ((current?.draft ?: read(key)) != draft) return@withLock
-            if (current != null && !pending.remove(key, current)) return@withLock
+            if (current != null && current.draft != draft) return@synchronized true
             current?.job?.cancel()
-            preferences.remove(key)
+            pending.remove(key)
+            try {
+                if (current != null || read(key) == draft) Files.deleteIfExists(file(key))
+                true
+            } catch (_: IOException) {
+                // A local cleanup failure must not turn a successful post into a retry.
+                false
+            }
         }
     }
 }
