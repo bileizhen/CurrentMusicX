@@ -17,6 +17,7 @@ class TabletModel(val s:Library){
  val platforms=Platforms(community)
  var feed by mutableStateOf(PlatformFeed())
  internal val musicReady=CompletableDeferred<Unit>()
+ internal val qishuiReady=CompletableDeferred<Unit>()
  internal val platformLikes=mutableStateMapOf<Pair<MusicSource,Long>,ConfirmedLike>()
  internal val likeRequests=mutableSetOf<Pair<Pair<MusicSource,Long>,Long>>()
  var visible by mutableStateOf(true)
@@ -290,7 +291,13 @@ class TabletModel(val s:Library){
    var temp:File?=null
    try{
     // Keep the wait inside pending so another selection cancels a delayed resume.
-    if(restore!=null&&!song.alternate&&plugin(song)==null&&selectedSource()==null)musicReady.await()
+    if(restore!=null&&plugin(song)==null){
+     when(song.musicSource){
+      MusicSource.QISHUI -> qishuiReady.await()
+      MusicSource.NETEASE -> if(selectedSource()==null)musicReady.await()
+      else -> Unit
+     }
+    }
     val client=api
     val track=withContext(Dispatchers.IO){
      val fetched=download(client,song,quality,early){temp=it}

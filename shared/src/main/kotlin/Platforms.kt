@@ -27,6 +27,23 @@ enum class MusicPlatform(val label: String) {
     companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: NETEASE }
 }
 
+internal suspend fun collectKugouTracks(load:suspend (Int)->KugouUserPlaylistPage):List<CloudSong> {
+    val tracks=mutableListOf<CloudSong>()
+    val seen=mutableSetOf<List<Pair<Long,Int?>>>()
+    var page=1
+    while(true){
+        currentCoroutineContext().ensureActive()
+        val result=load(page++)
+        val songs=result.playlist.songs
+        // Detect a gateway ignoring the offset without dropping individual repeated tracks.
+        if(songs.isNotEmpty()) check(seen.add(songs.map { it.id to it.kugou?.fileId })) {
+            "酷狗返回了重复分页，请重新加载歌单"
+        }
+        tracks.addAll(songs)
+        if(!result.hasMore) return tracks
+    }
+}
+
 class Platforms(private val community:Community) {
     private val http by lazy { ApiClient.defaultHttpClient() }
     private fun store(name:String) = community.logins.platform(name)
@@ -68,7 +85,14 @@ class Platforms(private val community:Community) {
         val id=list.remoteId.ifBlank { list.id.toString() }
         return when(platform){
             MusicPlatform.QQ_MUSIC -> qq.playlist(id).songs
-            MusicPlatform.KUGOU -> kg.userPlaylist(list.id.toInt(),list.name).songs
+            MusicPlatform.KUGOU -> {
+                val owner=kg.session()
+                collectKugouTracks { page ->
+                    val result=kg.userPlaylistPage(list.id.toInt(),list.name,page=page,pageSize=300)
+                    check(owner==kg.session()) { "酷狗账号已更换，请重新打开歌单" }
+                    result
+                }
+            }
             MusicPlatform.QISHUI -> qs.allPlaylistTracks(id)
             MusicPlatform.BILIBILI -> bili.allPlaylistTracks(id,session.revision.value)
             else -> emptyList()

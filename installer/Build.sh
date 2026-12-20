@@ -1,5 +1,5 @@
 set -eu
-out="$O/Windows-1.6.30"
+out="$O/Windows-1.6.31"
 bash hostbuild.sh
 zip="payload.zip"
 python3 - "$zip" <<'PY'
@@ -16,5 +16,5 @@ compile(){
 }
 compile /define:REMOVE /out:Uninstall.exe
 compile /out:Setup.exe /resource:Uninstall.exe,remove /resource:"$zip",payload
-cp Setup.exe "$out/CurrentMusic-1.6.30-Windows-x64-Setup.exe"
+cp Setup.exe "$out/CurrentMusic-1.6.31-Windows-x64-Setup.exe"
 (cd "$out";shasum -a 256 *.zip *.exe >SHA256SUMS)
