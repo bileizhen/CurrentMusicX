@@ -1,5 +1,7 @@
 package io.github.currencortex.music.data.kugou
 
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -62,6 +64,10 @@ object KugouProtocol {
 
     /** Native Android QR login (`KGQRCodeApi`) uses `appid=1005` + `plat=1` + `SIGN_KEY` so the issued token works on all Android APIs. */
     const val QR_APP_ID = APP_ID
+
+    /** Key & IV from KuGou `libj.so` for AES-256-CBC `u_info` token envelope in `personal_recommend`. */
+    private const val PERSONAL_FM_UINFO_KEY = "269b560a2955ee7c8aeeeefaafe136da"
+    private const val PERSONAL_FM_UINFO_IV = "6a74a4b145d6a017"
 
     private val CHINA_MOBILE_REGEX = Regex("^((13|14|15|17|18|19)\\d{9})$")
     private val secureRandom = SecureRandom()
@@ -233,6 +239,22 @@ object KugouProtocol {
         all.putAll(params)
         all["signature"] = signature(all, body, key, maxBodyBytes)
         return all
+    }
+
+    /**
+     * `u_info` token envelope for `persnfm.service/personal_recommend` (KuGou Android `libj.so`):
+     * AES-256-CBC/PKCS5 over `{"token": token}` using ASCII key & IV bytes, encoded as lowercase hex.
+     */
+    fun personalFmUserInfo(token: String): String {
+        val clean = token.trim()
+        if (clean.isEmpty()) return ""
+        val plaintext = buildJsonObject { put("token", clean) }.toString()
+        val keySpec = SecretKeySpec(PERSONAL_FM_UINFO_KEY.toByteArray(Charsets.US_ASCII), "AES")
+        val ivSpec = IvParameterSpec(PERSONAL_FM_UINFO_IV.toByteArray(Charsets.US_ASCII))
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.ENCRYPT_MODE, keySpec, ivSpec)
+        return cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     /** Matches `com.kugou.common.useraccount.entity.QRCode.getFinalQrcodeString()`. */
