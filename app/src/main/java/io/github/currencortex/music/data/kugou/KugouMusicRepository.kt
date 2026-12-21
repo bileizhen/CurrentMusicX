@@ -150,6 +150,9 @@ class KugouMusicRepository(
     private val mvDetailCache = mutableMapOf<String, KugouMvDetail>()
     private val artistCache = mutableMapOf<String, KugouArtistDetail>()
     private var personalFmMarkList = ""
+    private var personalFmCurMark = ""
+    private var personalFmLastHash = ""
+    private var personalFmLastSongId = 0L
     private var personalFmLastPoolId = 0
     private var personalFmInitialized = false
 
@@ -285,6 +288,9 @@ class KugouMusicRepository(
             mvDetailCache.clear()
             artistCache.clear()
             personalFmMarkList = ""
+            personalFmCurMark = ""
+            personalFmLastHash = ""
+            personalFmLastSongId = 0L
             personalFmLastPoolId = 0
             personalFmInitialized = false
         }
@@ -2258,59 +2264,98 @@ class KugouMusicRepository(
         excludedHashes: List<String> = emptyList(),
         excludedIds: List<Long> = emptyList(),
     ): List<Song> {
+        val expectedIdentity = audioIdentity
         val (dev, creds) = snapshot()
-        val ts = client.nowSeconds()
-        val (action, markList) = synchronized(this) {
-            val nextAction = when {
-                !personalFmInitialized -> "login"
-                songPoolId != personalFmLastPoolId -> "change_song_pool"
-                else -> "next"
-            }
-            nextAction to personalFmMarkList
-        }
         val hashList = excludedHashes.asSequence().filter(String::isNotBlank).distinct().toList().takeLast(30)
-        val body = buildJsonObject {
-            put("appid", KugouProtocol.APP_ID)
-            put("clientver", KugouProtocol.CLIENT_VERSION)
-            put("platform", "android")
-            put("mid", dev.mid)
-            put("clienttime", ts.toString())
-            put("key", KugouProtocol.commentKey(ts))
-            put("userid", creds?.userId ?: 0L)
-            put("area_code", "1")
-            put("action", action)
-            put("module_id", 1)
-            put("playlist_ver", 2)
-            put("mark_list", markList)
-            put("hash_like_list", hashList.joinToString("-"))
-            put("callerid", "0")
-            put("song_pool_id", songPoolId)
-            put("peak_mode", "0")
-            put("mode", "normal")
-            put("active_swtich", "off")
-            put("item_is_long_audio", 0)
-            put("fresh_mode", 0)
-            put("recommend_source_locked", "0")
-            put("rec_song_version", 1)
+        val uInfo = creds?.token?.takeIf(String::isNotBlank)?.let(KugouProtocol::personalFmUserInfo).orEmpty()
+
+        repeat(2) {
+            val ts = client.nowSeconds()
+            var action = "login"
+            var markList = ""
+            var curMark = ""
+            var lastHash = ""
+            var lastSongId = 0L
+            synchronized(this) {
+                action = when {
+                    !personalFmInitialized -> "login"
+                    songPoolId != personalFmLastPoolId -> "change_song_pool"
+                    else -> "play"
+                }
+                markList = personalFmMarkList
+                curMark = personalFmCurMark
+                lastHash = personalFmLastHash
+                lastSongId = personalFmLastSongId
+            }
+            val effectiveHash = lastHash.ifBlank { hashList.lastOrNull().orEmpty() }
+            val body = buildJsonObject {
+                put("appid", KugouProtocol.APP_ID)
+                put("clientver", KugouProtocol.CLIENT_VERSION)
+                put("platform", "android")
+                put("mid", dev.mid)
+                put("clienttime", ts.toString())
+                put("key", KugouProtocol.commentKey(ts))
+                put("userid", creds?.userId ?: 0L)
+                if (creds != null) {
+                    put("kguid", creds.userId)
+                    if (creds.token.isNotBlank()) put("token", creds.token)
+                    if (uInfo.isNotBlank()) put("u_info", uInfo)
+                    if (creds.vipType > 0) put("vip_type", creds.vipType)
+                }
+                put("area_code", "1")
+                put("action", action)
+                put("module_id", 1)
+                put("playlist_ver", 2)
+                put("mark_list", markList)
+                put("hash_like_list", hashList.joinToString("-"))
+                put("callerid", "0")
+                put("song_pool_id", songPoolId)
+                put("peak_mode", "0")
+                put("mode", "normal")
+                put("active_swtich", "off")
+                put("item_is_long_audio", 0)
+                put("fresh_mode", 0)
+                put("recommend_source_locked", "0")
+                put("rec_song_version", 1)
+                if (action == "play" || action == "change_song_pool") {
+                    put("remain_songcnt", 0)
+                    put("playtime", 0)
+                    if (action == "play") put("is_overplay", 1)
+                    if (effectiveHash.isNotBlank()) put("hash", effectiveHash)
+                    if (lastSongId > 0L) put("songid", lastSongId)
+                    if (curMark.isNotBlank()) put("cur_mark", curMark)
+                }
+            }
+            val root = gatewayPostJson(
+                path = "persnfm.service/personal_recommend",
+                body = body,
+                params = mapOf("fakem" to ""),
+                clientTimeSeconds = ts,
+                includeAuth = false,
+                maxSignatureBodyBytes = 256,
+            )
+            val data = root.obj("data")
+            val rawItems = data.array("song_list")
+            val firstItem = rawItems.firstOrNull() as? JsonObject
+            val nextMark = data.text("mark_list")
+            val nextCurMark = data.text("cur_mark")
+            val nextHash = firstItem.text("hash", "hash_128").uppercase()
+            val nextSongId = firstItem.long("songid", "scid", "mixsongid")
+            if (audioIdentity != expectedIdentity) return emptyList()
+            synchronized(this) {
+                personalFmInitialized = true
+                personalFmLastPoolId = songPoolId
+                if (nextMark.isNotBlank()) personalFmMarkList = nextMark
+                if (nextCurMark.isNotBlank()) personalFmCurMark = nextCurMark
+                if (nextHash.isNotBlank()) personalFmLastHash = nextHash
+                if (nextSongId > 0L) personalFmLastSongId = nextSongId
+            }
+            val parsed = KugouParsing.songs(rawItems)
+            val fresh = parsed.filterNot { it.id in excludedIds }
+            if (fresh.isNotEmpty()) return fresh
+            if (parsed.isEmpty()) return if (songPoolId == 0) fallbackRadio(excludedIds) else emptyList()
         }
-        val root = gatewayPostJson(
-            path = "persnfm.service/personal_recommend",
-            body = body,
-            params = mapOf("fakem" to ""),
-            clientTimeSeconds = ts,
-            includeAuth = false,
-            maxSignatureBodyBytes = 256,
-        )
-        val data = root.obj("data")
-        val nextMark = data.text("mark_list")
-        synchronized(this) {
-            personalFmInitialized = true
-            personalFmLastPoolId = songPoolId
-            if (nextMark.isNotBlank()) personalFmMarkList = nextMark
-        }
-        val songs = KugouParsing.songs(data.array("song_list")).filterNot { it.id in excludedIds }
-        if (songs.isNotEmpty() || songPoolId != 0) return songs
-        return fallbackRadio(excludedIds)
+        return if (songPoolId == 0) fallbackRadio(excludedIds) else emptyList()
     }
 
     suspend fun radio(excluded: List<Long> = emptyList()): List<Song> =

@@ -98,7 +98,10 @@ internal object KugouParsing {
             .uppercase().takeIf(::isNonZeroHash).orEmpty()
         val fileId = item.long("fileid", "file_id").toInt()
         val id = albumAudioId.takeIf { it > 0 } ?: audioId.takeIf { it > 0 } ?: hash.take(15).toLong(16)
-        val albumName = item.text("AlbumName", "album_name").ifBlank { albumInfo.text("album_name", "name") }.cleanText()
+        val albumName = item.text("AlbumName", "album_name")
+            .ifBlank { albumInfo.text("album_name", "name") }
+            .ifBlank { relateGoods.firstNotNullOfOrNull { it.text("albumname", "album_name").takeIf(String::isNotBlank) }.orEmpty() }
+            .cleanText()
         return Song(
             id = id, name = title, artists = artists, album = albumName,
             cover = cover(
