@@ -65,6 +65,8 @@ class PlayerDetailsFormattingTest {
         assertEquals("立体声", formatChannelLabel(2))
         assertEquals("5.1 声道", formatChannelLabel(6))
         assertEquals("7.1 声道", formatChannelLabel(8))
+        assertEquals("7.1.4 声道", formatChannelLabel(12))
+        assertEquals("9.1.6 声道", formatChannelLabel(16))
         assertNull(formatChannelLabel(0))
 
         assertEquals("软解 · c2.android.mp3.decoder", formatDecoderOutput("c2.android.mp3.decoder", false))

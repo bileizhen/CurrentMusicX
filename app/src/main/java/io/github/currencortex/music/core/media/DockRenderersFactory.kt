@@ -68,6 +68,7 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                 return result
             }
             override fun onOutputFormatChanged(format: androidx.media3.common.Format, mediaFormat: android.media.MediaFormat?) {
+                repairVorbisOutputMediaFormat(format, mediaFormat)
                 val declaredBits = when (format.pcmEncoding) {
                     androidx.media3.common.C.ENCODING_PCM_24BIT -> 24
                     androidx.media3.common.C.ENCODING_PCM_32BIT -> 32
@@ -113,7 +114,10 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                 diagnostics = diagnostics, primary = primary, router = router))
             // Keep the optional stage present before an engine import, so an existing
             // playback session can begin using it without recreating the player.
-            .setAudioProcessors(arrayOf(LoudnessNormalizationProcessor({
+            .setAudioProcessors(arrayOf(MultichannelDownmixAudioProcessor { audioFormat ->
+                val current = outputSettings()
+                shouldDownmixMultichannelToStereo(context, current.mode, current.deviceKey, audioFormat)
+            }, LoudnessNormalizationProcessor({
                 val settings = volumeNormalizationSettings()
                 if (processingSettings().mode.bypassProcessing) settings.copy(enabled = false) else settings
             }, volumeNormalizationTrack, volumeNormalizationMeasured, volumeNormalizationReport), NeteaseOriginalAudioProcessor({
@@ -146,4 +150,72 @@ internal fun decoderPreservesPrecision(declared: Int, actual: Int): Boolean {
             )
         else -> false
     }
+}
+
+private val VORBIS_HEADER_MAGIC = byteArrayOf(
+    0x01,
+    'v'.code.toByte(),
+    'o'.code.toByte(),
+    'r'.code.toByte(),
+    'b'.code.toByte(),
+    'i'.code.toByte(),
+    's'.code.toByte(),
+)
+
+/** Extracts the channel count byte from a Vorbis identification header packet (`csd-0`). */
+internal fun vorbisHeaderChannelCount(initializationData: List<ByteArray>): Int? {
+    val idHeader = initializationData.firstOrNull() ?: return null
+    if (idHeader.size < 12) return null
+    for (i in VORBIS_HEADER_MAGIC.indices) {
+        if (idHeader[i] != VORBIS_HEADER_MAGIC[i]) return null
+    }
+    return (idHeader[11].toInt() and 0xFF).takeIf { it > 0 }
+}
+
+/**
+ * Android's AOSP `c2.android.vorbis.decoder` restricts its `C2StreamChannelCountInfo` parameter to
+ * `1..8` with `StrictValueWithNoDeps`, which silently reverts `channel-count` to its previous value
+ * (default `1`) while Tremolo still writes all `mVi->channels` interleaved PCM channels into output
+ * buffers. Returns the true channel count when that mismatch occurs, or null when no repair applies.
+ */
+internal fun repairedVorbisOutputChannelCount(
+    sampleMimeType: String?,
+    declaredChannelCount: Int,
+    initializationData: List<ByteArray>,
+    reportedChannelCount: Int,
+): Int? {
+    if (sampleMimeType != androidx.media3.common.MimeTypes.AUDIO_VORBIS) return null
+    val expected = vorbisHeaderChannelCount(initializationData) ?: declaredChannelCount
+    if (expected <= 8 || reportedChannelCount == expected) return null
+    return expected
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun repairVorbisOutputMediaFormat(
+    format: androidx.media3.common.Format,
+    mediaFormat: android.media.MediaFormat?,
+): Int? {
+    if (mediaFormat == null) return null
+    val reported = if (mediaFormat.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) {
+        mediaFormat.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+    } else {
+        androidx.media3.common.Format.NO_VALUE
+    }
+    val repaired = repairedVorbisOutputChannelCount(
+        sampleMimeType = format.sampleMimeType,
+        declaredChannelCount = format.channelCount,
+        initializationData = format.initializationData,
+        reportedChannelCount = reported,
+    ) ?: return null
+    mediaFormat.setInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT, repaired)
+    if (mediaFormat.containsKey(android.media.MediaFormat.KEY_CHANNEL_MASK)) {
+        val reportedMask = mediaFormat.getInteger(android.media.MediaFormat.KEY_CHANNEL_MASK)
+        if (Integer.bitCount(reportedMask) != repaired) {
+            mediaFormat.setInteger(android.media.MediaFormat.KEY_CHANNEL_MASK, 0)
+        }
+    }
+    CurrentMusicAudioDiagnostics.record(
+        "decoder.vorbisChannelCountRepaired declared=$repaired reported=$reported",
+    )
+    return repaired
 }

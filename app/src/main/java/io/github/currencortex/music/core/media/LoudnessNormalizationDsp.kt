@@ -293,6 +293,11 @@ internal class EbuR128Meter(val sampleRate: Int, val channels: Int) {
                 4, 5, 6, 7 -> 1.41
                 else -> 1.0
             }
+            10, 12, 14, 16 -> when (index) {
+                3 -> 0.0 // LFE
+                in 4 until totalChannels -> 1.41
+                else -> 1.0
+            }
             else -> 1.0
         }
     }
