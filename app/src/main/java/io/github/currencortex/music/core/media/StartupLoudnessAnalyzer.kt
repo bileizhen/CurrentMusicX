@@ -72,7 +72,7 @@ internal suspend fun analyzeStartupLoudness(prefix: ByteArray): Float? {
                 if (index < 0) continue
                 try {
                     if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
-                        val preview = pcm ?: PcmLoudnessPreview.create(decoder.getOutputFormat(index))
+                        val preview = pcm ?: PcmLoudnessPreview.create(decoder.getOutputFormat(index), format)
                             ?.also { pcm = it } ?: return null
                         val buffer = decoder.getOutputBuffer(index) ?: return null
                         buffer.limit(info.offset + info.size)
@@ -121,10 +121,26 @@ private class PcmLoudnessPreview(sampleRate: Int, private val channels: Int, pri
     }
 
     companion object {
-        fun create(format: MediaFormat): PcmLoudnessPreview? {
+        fun create(format: MediaFormat, inputFormat: MediaFormat? = null): PcmLoudnessPreview? {
             val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            if (rate !in 8_000..192_000 || channels !in 1..8) return null
+            val reportedChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            val inputMime = inputFormat?.getString(MediaFormat.KEY_MIME)
+            val inputChannels = if (inputFormat != null && inputFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            } else {
+                -1
+            }
+            val csd0 = inputFormat?.getByteBuffer("csd-0")?.let { buffer ->
+                val duplicate = buffer.duplicate()
+                ByteArray(duplicate.remaining()).also(duplicate::get)
+            }
+            val channels = repairedVorbisOutputChannelCount(
+                sampleMimeType = inputMime,
+                declaredChannelCount = inputChannels,
+                initializationData = listOfNotNull(csd0),
+                reportedChannelCount = reportedChannels,
+            ) ?: reportedChannels
+            if (rate !in 8_000..192_000 || channels !in 1..24) return null
             val encoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING))
                 format.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
             return when (encoding) {

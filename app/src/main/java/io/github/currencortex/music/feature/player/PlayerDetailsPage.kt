@@ -771,6 +771,8 @@ internal fun formatChannelLabel(channels: Int?): String? = when (channels) {
     4 -> "四声道"
     6 -> "5.1 声道"
     8 -> "7.1 声道"
+    12 -> "7.1.4 声道"
+    16 -> "9.1.6 声道"
     in 3..32 -> "$channels 声道"
     else -> null
 }
