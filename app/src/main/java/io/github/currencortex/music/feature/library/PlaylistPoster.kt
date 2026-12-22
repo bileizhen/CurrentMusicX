@@ -44,9 +44,12 @@ import io.github.currencortex.music.ui.component.*
     val context = LocalContext.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = visible && LocalMusicPageActive.current && lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    val drift = if (active && cover.isNotBlank()) rememberInfiniteTransition(label = "海报").animateFloat(
-        initialValue = 0f, targetValue = 1f, animationSpec = infiniteRepeatable(
-            tween(8600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "封面缓移") else null
+    val drift = remember(cover) { Animatable(0f) }
+    LaunchedEffect(active, drift) {
+        if (active && cover.isNotBlank() && drift.value < 1f) {
+            drift.animateTo(1f, tween(2600, easing = FastOutSlowInEasing))
+        }
+    }
     Box(modifier.clipToBounds().background(Color(0xFF252831)).testTag("playlist_artwork_background")) {
         if (cover.isNotBlank()) {
             // Leave room for the zoom and crop without decoding the full camera original.
@@ -63,7 +66,7 @@ import io.github.currencortex.music.ui.component.*
                 onSuccess = { loaded = it.result.image },
                 onError = { if (!fallback && hd != cover) fallback = true },
                 modifier = Modifier.matchParentSize().testTag("playlist_cover").graphicsLayer {
-                    val t = drift?.value ?: 0f
+                    val t = drift.value
                     // Keep the mask tied to the text. The photo moves more slowly than the mask.
                     val y = if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset.toFloat() else 0f
                     val scroll = (y / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
