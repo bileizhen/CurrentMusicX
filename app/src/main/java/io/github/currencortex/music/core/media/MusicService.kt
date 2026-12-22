@@ -31,6 +31,7 @@ import io.github.currencortex.music.data.settings.AudioProvider
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -498,7 +499,9 @@ class MusicService : MediaSessionService() {
                     slot?.haptics?.stopPolling()
                     musicHaptics.stop(); lastFrameAt = 0
                 }
-                delay(if (!options.enabled || !options.haptics) 500 else if (allowed) MusicHapticTimeline.POLL_INTERVAL_MS else 80)
+                if (!options.enabled || !options.haptics || options.hapticStrength <= 0) {
+                    container.adaptiveAudio.effective.first { it.enabled && it.haptics && it.hapticStrength > 0 }
+                } else delay(if (allowed) MusicHapticTimeline.POLL_INTERVAL_MS else 80)
             }
         }
         scope.launch {
@@ -578,15 +581,26 @@ class MusicService : MediaSessionService() {
         scope.launch {
             while (isActive) {
                 val settings = container.musicSettings.state.value
+                val metering = container.dockAudioLevel.enabled
                 // A fading pause must not arm or promote an automatic next track.
-                if (!pauseFade.pausedIntent && !directOutput()) transitions.tick(settings.transitionMode, settings.crossfadeSeconds)
+                val transitionsOff = settings.transitionMode == io.github.currencortex.music.data.settings.MusicTransitionMode.OFF
+                if (transitionsOff || (!pauseFade.pausedIntent && !directOutput())) {
+                    transitions.tick(settings.transitionMode, settings.crossfadeSeconds)
+                }
                 playerSlots.forEach { (source, slot) ->
-                    slot.meter.enabled = source === player && container.dockAudioLevel.enabled
+                    slot.meter.enabled = source === player && metering
                     if (source === player) slot.meter.sample.let {
                         container.dockAudioLevel.publish(it.energy, it.bass, it.timestampNanos, it.bpm, it.pulse)
                     }
                 }
-                delay(if (settings.transitionMode != io.github.currencortex.music.data.settings.MusicTransitionMode.OFF || container.dockAudioLevel.enabled) 40 else 250)
+                if (metering || !transitionsOff) {
+                    delay(40)
+                } else {
+                    // No periodic timer when neither a transition nor a visible meter needs samples.
+                    combine(container.musicSettings.state, container.dockAudioLevel.requested) { config, requested ->
+                        requested || config.transitionMode != io.github.currencortex.music.data.settings.MusicTransitionMode.OFF
+                    }.first { it }
+                }
             }
         }
         scope.launch {
