@@ -14,6 +14,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -48,12 +49,19 @@ import io.github.currencortex.music.ui.component.*
             tween(8600, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "封面缓移") else null
     Box(modifier.clipToBounds().background(Color(0xFF252831)).testTag("playlist_artwork_background")) {
         if (cover.isNotBlank()) {
-            // Same request as the originating poster. Coil can reuse its decoded bitmap.
-            val image = remember(cover, context) {
-                ImageRequest.Builder(context).data(coverRequestUrl(cover, 900)).size(900).allowHardware(false).crossfade(120).build()
+            // Leave room for the zoom and crop without decoding the full camera original.
+            val pixels = (LocalWindowInfo.current.containerSize.width * 3 / 2).coerceIn(1200, 1920)
+            val hd = remember(cover, pixels) { posterArtworkUrl(cover, pixels) }
+            var fallback by remember(cover, pixels) { mutableStateOf(false) }
+            val image = remember(context, cover, pixels, fallback) {
+                ImageRequest.Builder(context).data(if (fallback) cover else hd)
+                    .placeholderMemoryCacheKey(coverRequestUrl(cover, 900))
+                    .size(pixels).allowHardware(false).crossfade(120).build()
             }
             AsyncImage(image, if (portrait) "音乐人照片" else "封面", contentScale = ContentScale.Crop,
-                alignment = if (portrait) androidx.compose.ui.Alignment.TopCenter else androidx.compose.ui.Alignment.Center, onSuccess = { loaded = it.result.image },
+                alignment = if (portrait) androidx.compose.ui.Alignment.TopCenter else androidx.compose.ui.Alignment.Center,
+                onSuccess = { loaded = it.result.image },
+                onError = { if (!fallback && hd != cover) fallback = true },
                 modifier = Modifier.matchParentSize().testTag("playlist_cover").graphicsLayer {
                     val t = drift?.value ?: 0f
                     // Keep the mask tied to the text. The photo moves more slowly than the mask.
