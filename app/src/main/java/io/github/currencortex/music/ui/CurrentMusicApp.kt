@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-only.
 package io.github.currencortex.music.ui
 
+import io.github.currencortex.music.feature.library.DetailBarStyle
 import kotlinx.coroutines.flow.map as flowMap
 import kotlinx.coroutines.flow.emitAll
 
@@ -333,22 +334,24 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     val navigationInsets = WindowInsets.navigationBars
     val sideSystemNavigation = navigationInsets.getLeft(systemBarDensity, systemBarDirection) > 0 ||
         navigationInsets.getRight(systemBarDensity, systemBarDirection) > 0
-    var playlistDarkStatus by remember(backStack.last()) { mutableStateOf(true) }
-    val playlistStatusStyle = remember(backStack.last()) { { dark: Boolean -> playlistDarkStatus = dark } }
+    val detailBars = remember(backStack.last()) { mutableStateOf<DetailBarStyle?>(null) }
+    val publishDetailBars = remember(detailBars) { { style: DetailBarStyle? -> detailBars.value = style } }
+    val pageBars = if (playlistPage || artistPage) detailBars.value else null
     val darkLaunchStyles = setOf(io.github.currencortex.music.data.settings.LaunchStyle.HALO,
         io.github.currencortex.music.data.settings.LaunchStyle.SIGNATURE)
     val haloVisible = (!launchFinished && launchStyle in darkLaunchStyles) || launchPreview in darkLaunchStyles
-    LeiTheme(settings, darkSystemBars = if (haloVisible || updateDialogVisible || miniQueueOpen || (playlistPage && (settings.playlistDepthRibbon || settings.playlistRecordShelf)) || backStack.last() in setOf(PLAYER.toString(), "lib/video")) true else null,
-        darkStatusBars = if (haloVisible || updateDialogVisible || miniQueueOpen ||
-            (playlistPage && (settings.playlistDepthRibbon || settings.playlistRecordShelf))) true
-            else if (playlistPage || artistPage) playlistDarkStatus else null,
+    val forceDarkBars = haloVisible || updateDialogVisible || miniQueueOpen ||
+        (playlistPage && (settings.playlistDepthRibbon || settings.playlistRecordShelf)) ||
+        backStack.last() in setOf(PLAYER.toString(), "lib/video")
+    LeiTheme(settings, darkSystemBars = if (forceDarkBars) true else pageBars?.darkNavigation,
+        darkStatusBars = if (forceDarkBars) true else pageBars?.darkStatus,
         // A side system bar can span both dark artwork and the light song list.
         // Let Android protect its icons without narrowing the full-bleed cover.
         enforceNavigationBarContrast = playlistPage && sideSystemNavigation &&
             !settings.playlistDepthRibbon && !settings.playlistRecordShelf) {
         CompositionLocalProvider(LocalDocumentRequests provides documentRequests,
             io.github.currencortex.music.feature.lyrics.ui.LocalLyricsFont provides lyricsFont,
-            io.github.currencortex.music.feature.library.LocalPlaylistStatusBarStyle provides playlistStatusStyle,
+            io.github.currencortex.music.feature.library.LocalDetailBarStyle provides publishDetailBars,
             LocalLaunchBrand provides launchBrand, LocalAvatarFlight provides avatarFlight,
             LocalRefreshRatePreference provides settings.refreshRate) {
         Box(Modifier.fillMaxSize().musicRefreshRate(settings.refreshRate)) {

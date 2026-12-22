@@ -40,10 +40,7 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
     body: @Composable (androidx.compose.ui.unit.Dp, @Composable () -> Unit) -> Unit,
 ) {
     val tint = rememberStyleTint(image)
-    val style = io.github.currencortex.music.feature.library.LocalPlaylistStatusBarStyle.current
     if (!home) {
-        val dark = io.github.currencortex.music.ui.theme.LocalDarkTheme.current
-        LaunchedEffect(style, dark) { style?.invoke(dark) }
         MusicSubpage(title, "${prefix}_page", back, backTag = "${prefix}_back") { body(it) {} }
         return
     }

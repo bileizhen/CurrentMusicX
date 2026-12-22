@@ -38,7 +38,8 @@ import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
-internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit)?> { null }
+internal data class DetailBarStyle(val darkStatus: Boolean, val darkNavigation: Boolean)
+internal val LocalDetailBarStyle = compositionLocalOf<((DetailBarStyle?) -> Unit)?> { null }
 
 /** The cover spans the system bars and hero, then fades into the actual list background. */
 @Composable internal fun PlaylistPageLayout(cover: String, list: LazyListState,
@@ -57,13 +58,17 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
         else if (list.firstVisibleItemIndex > 0) 1f
         else (list.firstVisibleItemScrollOffset / (heroHeightPx * (if (poster) .88f else .4f)).coerceAtLeast(1f)).coerceIn(0f, 1f)
     } }
-    val pageActive = LocalMusicPageActive.current
-    val statusStyle = LocalPlaylistStatusBarStyle.current
-    val darkStatusBackground = LocalDarkTheme.current || remember(progress, pinnedBackdrop) {
+    val darkNavigation = LocalDarkTheme.current
+    val darkStatusBackground = darkNavigation || remember(progress, pinnedBackdrop) {
         derivedStateOf { !pinnedBackdrop && progress.value < .8f }
     }.value
-    LaunchedEffect(pageActive, darkStatusBackground, statusStyle) {
-        if (pageActive) statusStyle?.invoke(darkStatusBackground)
+    // Artist subpages can replace the poster without changing the navigation route.
+    val publishStyle = LocalDetailBarStyle.current
+    if (LocalMusicPageActive.current && publishStyle != null) {
+        DisposableEffect(publishStyle, darkStatusBackground, darkNavigation) {
+            publishStyle(DetailBarStyle(darkStatusBackground, darkNavigation))
+            onDispose { publishStyle(null) }
+        }
     }
     val base = rememberGlassBackdrop()
     val body = rememberGlassBackdrop()
