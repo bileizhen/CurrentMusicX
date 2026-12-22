@@ -69,7 +69,6 @@ import io.github.currencortex.music.ui.component.SongRowUi
 import io.github.currencortex.music.ui.component.nativeui.ElasticLazyRow
 import io.github.currencortex.music.ui.component.nativeui.MusicArtworkCard
 import io.github.currencortex.music.ui.component.nativeui.homePosterWidth
-import io.github.currencortex.music.ui.component.nativeui.SettingsListHeader
 import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
@@ -371,7 +370,7 @@ fun QqMusicHomeScreen(
                             }
                         }
                         item(key = "recommended-playlists-header") {
-                            SettingsListHeader("每日推荐歌单")
+                            HomeSectionHeader("每日推荐歌单")
                         }
                         if (state.loading && state.recommendedPlaylists.isEmpty()) {
                             item(key = "recommended-playlists-loading") { LoadingArtworkCards(artworkCardWidth) }

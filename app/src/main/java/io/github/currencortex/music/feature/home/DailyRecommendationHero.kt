@@ -90,10 +90,11 @@ import kotlinx.coroutines.launch
                 GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 34.dp)
             }
         } else {
-            SettingsListHeader("每日推荐") {
+            Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("每日推荐", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary)
                 GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 36.dp)
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(listOfNotNull(dateLabel.takeIf(String::isNotBlank),
                         if (loading) "更新中" else if (songs.isNotEmpty()) "${songs.size} 首${if (discovery) "新歌推荐" else "为你精选"}" else null).joinToString(" · "),

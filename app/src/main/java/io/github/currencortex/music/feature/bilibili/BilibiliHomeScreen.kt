@@ -191,7 +191,7 @@ internal fun BilibiliHomeScreen(
                                 Triple("bili/new", "音乐区上新", fresh),
                             ).filter { it.third.isNotEmpty() }
                             if (collections.isNotEmpty()) {
-                                item("collections-title") { SettingsListHeader("推荐歌单") }
+                                item("collections-title") { HomeSectionHeader("推荐歌单") }
                                 item("collections") {
                                     ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                         itemsIndexed(collections, key = { _, group -> group.first }) { index, (route, title, songs) ->

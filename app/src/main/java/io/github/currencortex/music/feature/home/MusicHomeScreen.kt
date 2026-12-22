@@ -161,7 +161,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                     MusicTextAction("登录后查看推荐与音乐库 ›", { navigate("user/login") })
                 }
             }
-            item(key = "recommended-playlists-header") { SettingsListHeader("每日推荐歌单") }
+            item(key = "recommended-playlists-header") { HomeSectionHeader("每日推荐歌单") }
             if (recommendedPlaylistsLoading && home.recommendedPlaylists.isEmpty() && home.daily.isEmpty())
                 item(key = "recommended-playlists-loading") { LoadingArtworkCards(artworkCardWidth) }
             val posterWidth = homePosterWidth(contentWidth)
@@ -256,9 +256,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
     }
 }
 
-@Composable internal fun HomeSectionHeader(title: String, action: String, onClick: () -> Unit) {
-    SettingsListHeader(title) {
-        GlassActionButton(action, onClick, fillWidth = false, minHeight = 36.dp)
+@Composable internal fun HomeSectionHeader(title: String, action: String? = null, onClick: () -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontSize = 17.sp,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = COUITheme.colorScheme.labelPrimary)
+        if (action != null) GlassActionButton(action, onClick, fillWidth = false, minHeight = 36.dp)
     }
 }
 
