@@ -73,7 +73,11 @@ import kotlinx.coroutines.launch
         sameSong && playback.showPause -> "暂停推荐歌曲"
         else -> "播放推荐歌曲"
     }
-    Column(modifier.fillMaxWidth().testTag("home_daily_hero")
+    val dailyMotion = remember(songs.firstOrNull()?.cover) {
+        io.github.currencortex.music.ui.component.PlaylistContainerMotion(songs.firstOrNull()?.cover.orEmpty(), "每日推荐")
+    }
+    val entry = io.github.currencortex.music.ui.component.rememberPageNavigationSource("每日推荐", playlistMotion = dailyMotion)
+    Column(modifier.fillMaxWidth().then(entry.modifier).testTag("home_daily_hero")
         .then(if (compactCard) Modifier.padding(top = 12.dp, bottom = 14.dp) else Modifier)) {
         if (compactCard) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -83,11 +87,11 @@ import kotlinx.coroutines.launch
                         if (loading) "更新中" else if (songs.isNotEmpty()) "${songs.size} 首${if (discovery) "新歌推荐" else "为你精选"}" else null).joinToString(" · "),
                         fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .50f))
                 }
-                GlassActionButton("全部", onOpen, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 34.dp)
+                GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 34.dp)
             }
         } else {
             SettingsListHeader("每日推荐") {
-                GlassActionButton("全部", onOpen, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 36.dp)
+                GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 36.dp)
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

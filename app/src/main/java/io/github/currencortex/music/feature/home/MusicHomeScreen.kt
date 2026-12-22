@@ -1,6 +1,10 @@
 package io.github.currencortex.music.feature.home
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PageSize
 import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,10 +57,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
         vm.container.profileRepository.avatarUrl(preferences.server, avatar, avatarVersions)
     }
     val request = LocalRoomSongRequest.current
-    val downloadSong = LocalSongDownload.current
-    var artworkPreview by remember { mutableStateOf<Pair<Song, Rect>?>(null) }
     var playlistPreview by remember { mutableStateOf<Pair<Playlist, Rect>?>(null) }
-    var sharingSong by remember { mutableStateOf<Song?>(null) }
     val bottomInset = LocalMusicBottomInset.current
     val playbackSummary = remember(vm) { vm.container.playerController.state.mapPlayback {
         PlayerState(song = it.song, playing = it.playing, loading = it.loading, playRequested = it.playRequested,
@@ -160,32 +161,30 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                     MusicTextAction("登录后查看推荐与音乐库 ›", { navigate("user/login") })
                 }
             }
-            item(key = "for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("lib/foryou") } }
-            if (dailyLoading && home.forYou.isEmpty()) item(key = "for-you-loading") { LoadingArtworkCards(artworkCardWidth) }
-            if (home.forYou.isNotEmpty()) item(key = "for-you") { ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
-                itemsIndexed(home.forYou.take(shelfLimit), key = { _, song -> song.id }) { index, song ->
-                        MusicArtworkCard(song.cover, song.name, song.artists, {
-                            if (request != null) request.request(song) else play(home.forYou, index)
-                        }, Modifier.width(artworkCardWidth).testTag("home_recommendation_${song.id}"),
-                            enabled = request?.pending?.invoke(song.id) != true,
-                            onLongClick = { bounds -> artworkPreview = song to bounds })
-                }
-            } }
-            if (!dailyLoading && home.forYou.isEmpty()) item(key = "for-you-empty") {
-                Text(if (home.errors["每日推荐"] != null) "推荐暂时不可用，稍后重试" else "暂无推荐，先从每日精选开始听",
-                    fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-            }
             item(key = "recommended-playlists-header") { SettingsListHeader("每日推荐歌单") }
-            if (recommendedPlaylistsLoading && home.recommendedPlaylists.isEmpty())
+            if (recommendedPlaylistsLoading && home.recommendedPlaylists.isEmpty() && home.daily.isEmpty())
                 item(key = "recommended-playlists-loading") { LoadingArtworkCards(artworkCardWidth) }
-            if (home.recommendedPlaylists.isNotEmpty()) item(key = "recommended-playlists") { ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+            val posterWidth = homePosterWidth(contentWidth)
+            if (home.recommendedPlaylists.isNotEmpty() || home.daily.isNotEmpty()) item(key = "recommended-playlists") { ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                if (home.daily.isNotEmpty()) item(key = "daily-poster") {
+                    MusicArtworkCard(home.daily.first().cover, "每日推荐",
+                        home.daily.take(4).joinToString("、") { it.artists }, { navigate("lib/daily") },
+                        Modifier.width(posterWidth).testTag("daily_poster"), playlistTransition = true, poster = true)
+                }
+                if (home.recommendedPlaylists.isEmpty() && home.forYou.isNotEmpty()) item(key = "mix-poster") {
+                    val mixCover = home.forYou.firstOrNull { it.cover.isNotBlank() && it.cover != home.daily.firstOrNull()?.cover }
+                        ?.cover ?: home.forYou.first().cover
+                    MusicArtworkCard(mixCover, "猜你喜欢",
+                        home.forYou.asSequence().map { it.artists }.distinct().drop(1).take(4).joinToString("、").ifBlank { "为你精选" }, { navigate("lib/foryou") },
+                        Modifier.width(posterWidth).testTag("mix_poster"), playlistTransition = true, poster = true)
+                }
                 items(home.recommendedPlaylists, key = { it.id }) { playlist ->
                     MusicArtworkCard(playlist.cover, playlist.name,
                         playlist.description.ifBlank { if (playlist.count > 0) "${playlist.count} 首" else "为你推荐" },
                         { navigate("lib/ncmplaylist/${playlist.id}") },
-                        Modifier.width(artworkCardWidth).testTag("home_recommended_playlist_${playlist.id}"),
+                        Modifier.width(posterWidth).testTag("home_recommended_playlist_${playlist.id}"),
                         onLongClick = { bounds -> playlistPreview = playlist to bounds },
-                        longClickLabel = "预览歌单与操作", playlistTransition = true)
+                        longClickLabel = "预览歌单与操作", playlistTransition = true, poster = true)
                 }
             } }
             if (!recommendedPlaylistsLoading && (home.recommendedPlaylists.isEmpty() || home.errors["每日推荐歌单"] != null)) item(key = "recommended-playlists-status") {
@@ -198,6 +197,15 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                     home.recommendedPlaylists.isEmpty() -> Text("今天暂无推荐歌单，稍后再来看看",
                         fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                 }
+            }
+            item(key = "for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("lib/foryou") } }
+            if (dailyLoading && home.forYou.isEmpty()) item(key = "for-you-loading") { LoadingSongList(3) }
+            if (home.forYou.isNotEmpty()) item(key = "for-you") {
+                RecommendationPager(home.forYou, contentWidth, horizontalPad, vm, play, navigate)
+            }
+            if (!dailyLoading && home.forYou.isEmpty()) item(key = "for-you-empty") {
+                Text(if (home.errors["每日推荐"] != null) "推荐暂时不可用，稍后重试" else "暂无推荐，先从每日精选开始听",
+                    fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
             }
             item(key = "recent-header") { HomeSectionHeader("最近播放", "全部") { navigate("lib/recent") } }
             home.errors["最近播放"]?.let { item { Text(it, fontSize = 13.sp) } }
@@ -240,27 +248,12 @@ import androidx.lifecycle.compose.LifecycleEventEffect
     }
     }
     }
-    artworkPreview?.let { (song, bounds) ->
-        SongArtworkPreview(vm, song, bounds,
-            play = {
-                if (request != null) request.request(song)
-                else {
-                    val index = home.forYou.indexOfFirst { it.id == song.id }
-                    if (index >= 0) play(home.forYou, index) else play(listOf(song), 0)
-                }
-            }, queue = { vm.container.playerController.add(song) }, roomRequest = request != null,
-            playEnabled = request?.pending?.invoke(song.id) != true,
-            playVersion = { version -> if (request != null) request.request(version) else play(listOf(version), 0) },
-            navigate = navigate, share = { sharingSong = it }, download = downloadSong,
-            onDismiss = { artworkPreview = null })
-    }
     playlistPreview?.let { (playlist, bounds) ->
         PlaylistArtworkPreview(vm, playlist, bounds, canPlay = playlistPlayback.enabled,
             onPlay = { shuffle -> playlistPlayback.play(playlist, shuffle) },
             onOpen = { navigate("lib/${if (playlist.source == "netease") "ncmplaylist" else "playlist"}/${playlist.id}") },
             onDismiss = { playlistPreview = null })
     }
-    sharingSong?.let { song -> io.github.currencortex.music.feature.share.SongShareDialog(song) { sharingSong = null } }
 }
 
 @Composable internal fun HomeSectionHeader(title: String, action: String, onClick: () -> Unit) {
@@ -276,5 +269,33 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             Modifier.testTag("open_personal_roaming"), onClick = onOpen,
             leading = { Icon(MusicIcons.Headphones, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary) },
             trailing = { MusicTransportButton(if (guessYouLike) "播放推荐歌曲" else "打开私人漫游", onOpen) })
+    }
+}
+
+
+@Composable internal fun RecommendationPager(
+    tracks: List<Song>, contentWidth: androidx.compose.ui.unit.Dp, horizontalPad: androidx.compose.ui.unit.Dp,
+    vm: LibraryViewModel, play: (List<Song>, Int) -> Unit, navigate: (String) -> Unit, prefix: String = "",
+) {
+    val pager = rememberPagerState { (tracks.size + 2) / 3 }
+    val width = ((contentWidth - horizontalPad * 2) * .85f).coerceAtMost(388.dp)
+    HorizontalPager(pager, Modifier.fillMaxWidth().testTag("${prefix}for_you_pager"),
+        pageSize = PageSize.Fixed(width), pageSpacing = 14.dp,
+        verticalAlignment = Alignment.Top) { page ->
+        Column(Modifier.fillMaxWidth().heightIn(min = 180.dp)) {
+            repeat(3) { offset ->
+                val index = page * 3 + offset
+                val song = tracks.getOrNull(index) ?: return@repeat
+                if (offset > 0) Box(Modifier.padding(start = 60.dp).fillMaxWidth()
+                    .height(.5.dp).background(COUITheme.colorScheme.labelPrimary.copy(alpha = .10f)))
+                Box(Modifier.testTag("${prefix}home_recommendation_${song.id}")) {
+                    SongRow(SongRowUi(song, subtitle = song.artists.ifBlank { song.album }, compact = true),
+                        { play(tracks, index) }, { vm.container.playerController.add(song, true) },
+                        { vm.container.playerController.add(song) }) {
+                        LibrarySongActions(vm, song, navigate)
+                    }
+                }
+            }
+        }
     }
 }

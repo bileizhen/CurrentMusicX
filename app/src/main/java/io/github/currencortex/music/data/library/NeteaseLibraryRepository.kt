@@ -121,6 +121,11 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
         if (info.id != id) throw ApiException(ErrorKind.Parse)
         return info
     }
+    internal fun cachedPlaylist(id: Long): Playlist? {
+        val status = binding.state.value ?: return null
+        val uid = status.profile?.uid?.takeIf { status.bound && !status.stale && it > 0 } ?: return null
+        return reads.peek("playlist/$uid/$id") as? Playlist
+    }
     suspend fun playlist(id: Long, fresh: Boolean = false): Playlist = withContext(Dispatchers.Default) {
         val expectedOwner = session()
         val uid = owner(fresh)

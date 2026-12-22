@@ -326,6 +326,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     var listenInvitationId by rememberSaveable { mutableStateOf<String?>(null) }
     var miniQueueOpen by rememberSaveable { mutableStateOf(false) }
     val playlistPage = isPlaylistRoute(backStack.last())
+    val artistPage = (backStack.last().substringBeforeLast('/') in setOf(
+        "lib/artist", "qq/artist", "kugou/artist", "qishui/artist", "bili/creator"))
     val systemBarDensity = LocalDensity.current
     val systemBarDirection = LocalLayoutDirection.current
     val navigationInsets = WindowInsets.navigationBars
@@ -339,7 +341,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     LeiTheme(settings, darkSystemBars = if (haloVisible || updateDialogVisible || miniQueueOpen || (playlistPage && (settings.playlistDepthRibbon || settings.playlistRecordShelf)) || backStack.last() in setOf(PLAYER.toString(), "lib/video")) true else null,
         darkStatusBars = if (haloVisible || updateDialogVisible || miniQueueOpen ||
             (playlistPage && (settings.playlistDepthRibbon || settings.playlistRecordShelf))) true
-            else if (playlistPage) playlistDarkStatus else null,
+            else if (playlistPage || artistPage) playlistDarkStatus else null,
         // A side system bar can span both dark artwork and the light song list.
         // Let Android protect its icons without narrowing the full-bleed cover.
         enforceNavigationBarContrast = playlistPage && sideSystemNavigation &&
@@ -884,11 +886,23 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val pageStack = remember(sceneStack) {
             sceneStack.mapIndexed { position, route -> MusicPageKey(route, position) as NavKey }.toMutableStateList()
         }
+        var poster by remember { mutableStateOf<PosterOrigin?>(null) }
+        val previousRoute = remember { arrayOf(sceneStack.last()) }
+        // Freeze the transition for this stack change, even if the source is disposed during pop.
+        val transitionOrigin = remember(sceneStack) {
+            poster?.takeIf { (sceneStack.last() == it.route && previousRoute[0] == it.parent) ||
+                (previousRoute[0] == it.route && sceneStack.last() == it.parent) }
+        }
+        SideEffect { previousRoute[0] = sceneStack.last() }
+        val pageMotion = remember(transitionOrigin) {
+            transitionOrigin?.let { posterTransition(it.bounds) } ?: NavTransitions.COUIDefault
+        }
         var pageTransitionRunning by remember { mutableStateOf(false) }
         LaunchedEffect(pageStack.toList()) {
             pageTransitionRunning = true
-            kotlinx.coroutines.delay(450)
+            kotlinx.coroutines.delay(if (transitionOrigin != null) PosterMotionMillis.toLong() else 450L)
             pageTransitionRunning = false
+            if (poster?.route !in sceneStack) poster = null
         }
         LaunchedEffect(backStack, pageTransitionRunning) {
             if (!pageTransitionRunning) linkedPostViews.retain(backStack.toSet())
@@ -1691,7 +1705,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 .background(COUITheme.colorScheme.background)
                 // 滚动边缘触感: the developer option buzzes once when a list flings into its end.
                 .then(if (settings.scrollEdgeHaptic) Modifier.scrollEndHaptic() else Modifier),
-            transition = NavTransitions.COUIDefault,
+            transition = pageMotion,
             effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
             onBack = ::navigateBack,
         ) {
@@ -1711,7 +1725,22 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     covered = page.position < currentPagePosition,
                     entering = pageTransitionRunning && page.route == (pageStack.lastOrNull() as? MusicPageKey)?.route,
                     endInset = pageEndInset,
-                ) { (content ?: lastContent.value)?.invoke() }
+                ) {
+                    CompositionLocalProvider(
+                        LocalPlaylistContainerMotion provides poster?.takeIf { it.route == page.route }?.motion,
+                        LocalPageContainerSource provides { origin, action ->
+                            val motion = origin.playlistMotion
+                            val bounds = if (motion != null && origin.coordinates.isAttached)
+                                origin.coordinates.boundsInRoot() else null
+                            action()
+                            val target = backStack.last()
+                            if (motion != null && bounds != null && !bounds.isEmpty &&
+                                target != page.route && isPlaylistRoute(target) && !wideLayout && !ribbonEnabled.value) {
+                                poster = PosterOrigin(target, page.route, bounds, motion)
+                            }
+                        }
+                    ) { (content ?: lastContent.value)?.invoke() }
+                }
             }
         }
         }

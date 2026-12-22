@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.qqmusic
 
+import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -50,7 +51,6 @@ import io.github.currencortex.music.ui.component.LocalMusicWindowLayout
 import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.feature.library.PlaylistArtworkPreview
-import io.github.currencortex.music.feature.library.SongArtworkPreview
 import io.github.currencortex.music.feature.library.rememberPlaylistPreviewPlayback
 import io.github.currencortex.music.ui.component.HomeProfileAvatar
 import io.github.currencortex.music.ui.component.HomeBrandTitle
@@ -68,6 +68,7 @@ import io.github.currencortex.music.ui.component.SongRow
 import io.github.currencortex.music.ui.component.SongRowUi
 import io.github.currencortex.music.ui.component.nativeui.ElasticLazyRow
 import io.github.currencortex.music.ui.component.nativeui.MusicArtworkCard
+import io.github.currencortex.music.ui.component.nativeui.homePosterWidth
 import io.github.currencortex.music.ui.component.nativeui.SettingsListHeader
 import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
@@ -161,10 +162,7 @@ fun QqMusicHomeScreen(
     var refresh by remember { mutableIntStateOf(0) }
     val initialHome = remember { container.qqMusic.cachedHome() }
     var state by remember(initialHome) { mutableStateOf(initialHome.toUiState(qqAccount.loggedIn)) }
-    var artworkPreview by remember { mutableStateOf<Pair<Song, Rect>?>(null) }
     var playlistPreview by remember { mutableStateOf<Pair<Playlist, Rect>?>(null) }
-    var sharingSong by remember { mutableStateOf<Song?>(null) }
-    val downloadSong = LocalSongDownload.current
     val playlistPlayback = rememberPlaylistPreviewPlayback(libraryVm, play)
     val identity = "${preferences.server}|$sessionRevision|${qqAccount.revision}|${qqAccount.loggedIn}"
     var loadedIdentity by remember { mutableStateOf(identity) }
@@ -372,31 +370,6 @@ fun QqMusicHomeScreen(
                                 MusicTextAction("登录 QQ 音乐，获取个人推荐与完整播放权限 ›", { navigate("qq/account") })
                             }
                         }
-                        item(key = "for-you-header") {
-                            HomeSectionHeader("猜你喜欢", "更多") { navigate("qq/foryou") }
-                        }
-                        if (state.loading && state.forYou.isEmpty()) item(key = "for-you-loading") {
-                            LoadingArtworkCards(artworkCardWidth)
-                        }
-                        if (state.forYou.isNotEmpty()) item(key = "for-you") {
-                            ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
-                                itemsIndexed(state.forYou.take(shelfLimit), key = { _, song -> song.id }) { index, song ->
-                                    MusicArtworkCard(
-                                        song.cover,
-                                        song.name,
-                                        song.artists,
-                                        { play(state.forYou, index) },
-                                        Modifier.width(artworkCardWidth).testTag("qq_home_recommendation_${song.id}"),
-                                        onLongClick = { bounds -> artworkPreview = song to bounds },
-                                    )
-                                }
-                            }
-                        }
-                        if (!state.loading && state.forYou.isEmpty() && state.errors["猜你喜欢"] == null) {
-                            item(key = "for-you-empty") {
-                                EmptyHomeText(if (qqAccount.loggedIn) "暂时没有猜你喜欢，稍后再来看看" else "登录后获取 QQ 音乐个性化推荐")
-                            }
-                        }
                         item(key = "recommended-playlists-header") {
                             SettingsListHeader("每日推荐歌单")
                         }
@@ -420,17 +393,29 @@ fun QqMusicHomeScreen(
                                                 ),
                                             )
                                         },
-                                        Modifier.width(artworkCardWidth)
+                                        Modifier.width(homePosterWidth(contentWidth))
                                             .testTag("qq_home_recommended_playlist_${playlist.remoteId}"),
                                         onLongClick = { bounds -> playlistPreview = playlist to bounds },
                                         longClickLabel = "预览歌单与操作",
-                                        playlistTransition = true,
+                                        playlistTransition = true, poster = true,
                                     )
                                 }
                             }
                         }
                         if (!state.loading && state.recommendedPlaylists.isEmpty() && state.errors["推荐歌单"] == null) {
                             item(key = "recommended-playlists-empty") { EmptyHomeText("今天暂无推荐歌单，稍后再来看看") }
+                        }
+                        item(key = "for-you-header") {
+                            HomeSectionHeader("猜你喜欢", "更多") { navigate("qq/foryou") }
+                        }
+                        if (state.loading && state.forYou.isEmpty()) item(key = "for-you-loading") { io.github.currencortex.music.ui.component.LoadingSongList(3) }
+                        if (state.forYou.isNotEmpty()) item(key = "for-you") {
+                            RecommendationPager(state.forYou, contentWidth, horizontalPad, libraryVm, play, navigate, "qq_")
+                        }
+                        if (!state.loading && state.forYou.isEmpty() && state.errors["猜你喜欢"] == null) {
+                            item(key = "for-you-empty") {
+                                EmptyHomeText(if (qqAccount.loggedIn) "暂时没有猜你喜欢，稍后再来看看" else "登录后获取 QQ 音乐个性化推荐")
+                            }
                         }
                         item(key = "playlists-header") {
                             HomeSectionHeader("我的歌单", "管理") { navigate("qq/playlists") }
@@ -527,27 +512,6 @@ fun QqMusicHomeScreen(
                 }
             }
         }
-    }
-    artworkPreview?.let { (song, bounds) ->
-        SongArtworkPreview(
-            libraryVm,
-            song,
-            bounds,
-            play = {
-                val index = state.forYou.indexOfFirst { it.id == song.id }
-                if (index >= 0) play(state.forYou, index) else play(listOf(song), 0)
-            },
-            queue = { container.playerController.add(song) },
-            roomRequest = false,
-            playVersion = { version -> play(listOf(version), 0) },
-            navigate = navigate,
-            share = { sharingSong = it },
-            download = downloadSong,
-            onDismiss = { artworkPreview = null },
-        )
-    }
-    sharingSong?.let { song ->
-        io.github.currencortex.music.feature.share.SongShareDialog(song) { sharingSong = null }
     }
     playlistPreview?.let { (playlist, bounds) ->
         PlaylistArtworkPreview(

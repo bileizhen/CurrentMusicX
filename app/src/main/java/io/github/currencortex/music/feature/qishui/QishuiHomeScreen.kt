@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.qishui
 
+import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -63,6 +64,7 @@ import io.github.currencortex.music.ui.component.SongRowUi
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.nativeui.ElasticLazyRow
 import io.github.currencortex.music.ui.component.nativeui.MusicArtworkCard
+import io.github.currencortex.music.ui.component.nativeui.homePosterWidth
 import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
@@ -319,46 +321,42 @@ fun QishuiHomeScreen(
                                         { navigate("qishui/account") }, Modifier.testTag("qishui_home_login"))
                                 }
                             }
-                            val forYou = state.recommended.drop(10).ifEmpty { state.recommended.take(8) }
-                            item(key = "for-you-header") {
-                                HomeSectionHeader("猜你喜欢", "更多") { navigate("qishui/foryou") }
-                            }
-                            if (state.loading && forYou.isEmpty()) item(key = "for-you-loading") {
-                                LoadingArtworkCards(cardWidth)
-                            }
-                            if (forYou.isNotEmpty()) item(key = "for-you") {
-                                ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
-                                    itemsIndexed(forYou.take(if (isExpanded) 16 else 8), key = { _, song -> song.id }) { index, song ->
-                                        MusicArtworkCard(
-                                            song.cover,
-                                            song.name,
-                                            song.artists.ifBlank { song.album },
-                                            { play(forYou, index) },
-                                            Modifier.width(cardWidth).testTag("qishui_home_recommendation_${song.id}"),
-                                        )
-                                    }
-                                }
-                            }
-                            if (!state.loading && forYou.isEmpty() && state.errors["为你推荐"] == null) {
-                                item(key = "for-you-empty") { EmptyHomeText("暂时没有猜你喜欢，稍后再来看看") }
-                            }
                             item(key = "scenes-header") {
-                                HomeSectionHeader("场景电台", "全部") { navigate("qishui/scenes") }
+                                HomeSectionHeader("推荐歌单", "场景电台") { navigate("qishui/scenes") }
                             }
-                            if (state.loading && state.scenes.isEmpty()) item(key = "scenes-loading") {
+                            if (state.loading && state.scenes.isEmpty() && state.recommended.isEmpty()) item(key = "scenes-loading") {
                                 LoadingArtworkCards(cardWidth)
                             }
-                            if (state.scenes.isNotEmpty()) item(key = "qishui-scenes") {
+                            if (state.scenes.isNotEmpty() || state.recommended.isNotEmpty()) item(key = "qishui-scenes") {
                                 ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                                    if (state.recommended.isNotEmpty()) item(key = "explore-poster") {
+                                        MusicArtworkCard(state.recommended.first().cover, "探索推荐",
+                                            state.recommended.take(4).joinToString("、") { it.artists },
+                                            { navigate("qishui/explore") },
+                                            Modifier.width(homePosterWidth(contentWidth)),
+                                            playlistTransition = true, poster = true)
+                                    }
                                     items(state.scenes, key = QishuiScene::id) { scene ->
                                         MusicArtworkCard(scene.cover, scene.name, scene.group.ifBlank { "汽水场景" },
                                             { navigate("qishui/scene/${scene.id}") },
-                                            Modifier.width(cardWidth).testTag("qishui_scene_${scene.id}"))
+                                            Modifier.width(homePosterWidth(contentWidth)).testTag("qishui_scene_${scene.id}"),
+                                            playlistTransition = true, poster = true, sceneIcon = true)
                                     }
                                 }
                             }
                             if (!state.loading && state.scenes.isEmpty() && state.errors["场景电台"] == null) {
                                 item(key = "scenes-empty") { EmptyHomeText("暂时没有场景电台，稍后再来看看") }
+                            }
+                            val forYou = state.recommended.drop(10).ifEmpty { state.recommended.take(8) }
+                            item(key = "for-you-header") {
+                                HomeSectionHeader("猜你喜欢", "更多") { navigate("qishui/foryou") }
+                            }
+                            if (state.loading && forYou.isEmpty()) item(key = "for-you-loading") { io.github.currencortex.music.ui.component.LoadingSongList(3) }
+                            if (forYou.isNotEmpty()) item(key = "for-you") {
+                                RecommendationPager(forYou, contentWidth, horizontalPad, libraryVm, play, navigate, "qishui_")
+                            }
+                            if (!state.loading && forYou.isEmpty() && state.errors["为你推荐"] == null) {
+                                item(key = "for-you-empty") { EmptyHomeText("暂时没有猜你喜欢，稍后再来看看") }
                             }
                             item(key = "playlists-header") {
                                 HomeSectionHeader("我的汽水歌单", "全部") { navigate("qishui/playlists") }
@@ -372,7 +370,7 @@ fun QishuiHomeScreen(
                                         MusicArtworkCard(playlist.cover, playlist.name,
                                             if (playlist.count > 0) "${playlist.count} 首" else "汽水歌单",
                                             { navigate(qishuiPlaylistRoute(playlist.remoteId)) },
-                                            Modifier.width(cardWidth).testTag("qishui_home_playlist_${playlist.id}"))
+                                            Modifier.width(cardWidth).testTag("qishui_home_playlist_${playlist.id}"), playlistTransition = true)
                                     }
                                 }
                             }

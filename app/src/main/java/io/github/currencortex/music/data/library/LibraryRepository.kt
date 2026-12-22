@@ -29,6 +29,8 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
         api.decode(api.request("GET", path, query, authenticated = true, expectedSession = expected))
     private suspend fun <T : Any> backgroundRead(key: String, fresh: Boolean = false, load: suspend (RequestSession) -> T): T =
         withContext(Dispatchers.Default) { reads.read(key, fresh, load) }
+    internal fun cachedDaily() = reads.peek("daily") as? Daily
+    internal fun cachedPlaylist(id: Long) = reads.peek("playlist/$id") as? Playlist
     suspend fun daily(fresh: Boolean = false): Daily = backgroundRead("daily", fresh) { expected ->
         val d = api.netease?.takeIf { api.nativeMediaEnabled || api.hasLocalNeteaseLogin || expected.token == null }
             ?.let { api.decode<DailyDto>(it.daily(expected.neteaseRevision)) } ?: read<DailyDto>("daily", expected)

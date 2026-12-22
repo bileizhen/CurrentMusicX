@@ -43,17 +43,19 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
 /** The cover spans the system bars and hero, then fades into the actual list background. */
 @Composable internal fun PlaylistPageLayout(cover: String, list: LazyListState,
     heroHeightPx: Int, tag: String, toolbar: @Composable (Float) -> Unit,
-    pinnedBackdrop: Boolean = false,
+    pinnedBackdrop: Boolean = false, poster: Boolean = false, initialHeroHeight: Dp = 240.dp,
+    portrait: Boolean = false, posterPull: PlaylistPullMotion? = null, posterTint: MutableState<Color?>? = null,
     content: @Composable (Dp) -> Unit) {
+    PosterTheme(poster, posterTint) {
     val colors = COUITheme.colorScheme
     val density = LocalDensity.current
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + SettingsToolbarHeight
     val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val heroHeight = with(density) { heroHeightPx.takeIf { it > 0 }?.toDp() ?: 240.dp }
+    val heroHeight = with(density) { heroHeightPx.takeIf { it > 0 }?.toDp() ?: initialHeroHeight }
     val progress = remember(list, heroHeightPx, pinnedBackdrop) { derivedStateOf {
         if (pinnedBackdrop) 1f
         else if (list.firstVisibleItemIndex > 0) 1f
-        else (list.firstVisibleItemScrollOffset / (heroHeightPx * .4f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        else (list.firstVisibleItemScrollOffset / (heroHeightPx * (if (poster) .88f else .4f)).coerceAtLeast(1f)).coerceIn(0f, 1f)
     } }
     val pageActive = LocalMusicPageActive.current
     val statusStyle = LocalPlaylistStatusBarStyle.current
@@ -92,6 +94,11 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
                     modifier = Modifier.fillMaxWidth().fillMaxHeight(0.62f),
                     ambientOnly = true,
                 )
+            } else if (poster) {
+                PlaylistPoster(cover, colors.background, Modifier.fillMaxWidth()
+                    .height(topInset + heroHeight + 8.dp).graphicsLayer {
+                        translationY = if (list.firstVisibleItemIndex == 0) -list.firstVisibleItemScrollOffset.toFloat() else -size.height
+                    }, artworkVisible, list, posterPull, posterTint, portrait)
             } else {
                 PlaylistArtworkBackground(cover, colors.background, Modifier.fillMaxWidth()
                     .height(topInset + heroHeight + 8.dp).graphicsLayer {
@@ -113,6 +120,7 @@ internal val LocalPlaylistStatusBarStyle = compositionLocalOf<((Boolean) -> Unit
                 }
             }
         }
+    }
     }
     }
     }
