@@ -47,6 +47,7 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.auth.AuthViewModel
 import io.github.currencortex.music.feature.auth.LoginScreen
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.feature.account.AccountStatus
 import io.github.currencortex.music.feature.account.musicAccounts
 import io.github.currencortex.music.ui.component.*
 import io.github.suqi8.coui.kmp.basic.*
@@ -94,29 +95,40 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 @Composable fun MeScreen(vm: ProfileViewModel, auth: AuthViewModel, navigate: (String) -> Unit, onSettings: () -> Unit,
-    play: (List<Song>, Int) -> Unit, platform: MusicPlatform = MusicPlatform.NETEASE) {
+    play: (List<Song>, Int) -> Unit, platform: MusicPlatform = MusicPlatform.NETEASE,
+    requireProjectAccount: Boolean = false) {
     val account by vm.container.accountRepository.state.collectAsStateWithLifecycle()
     // The bottom navigation already owns "设置"; a second entry above the login form was redundant.
-    if (platform == MusicPlatform.NETEASE && account.account == null && vm.container.nativeNetease != null)
-        NativeMeScreen(vm.container, navigate, onSettings)
+    if (!requireProjectAccount && account.account == null &&
+        (platform != MusicPlatform.NETEASE || vm.container.nativeNetease != null))
+        NativeMeScreen(vm.container, navigate, onSettings, platform)
     else if (account.account == null) ProfilePageLayout(navigate, onSettings) { topInset ->
         LoginScreen(auth, showTitle = false, contentTopInset = topInset)
     } else ProfileScreen(vm, navigate, play, onSettings = onSettings, platform = platform)
 }
 
-@Composable private fun NativeMeScreen(container: AppContainer, navigate: (String) -> Unit, onSettings: () -> Unit) {
+@Composable private fun NativeMeScreen(container: AppContainer, navigate: (String) -> Unit, onSettings: () -> Unit,
+    platform: MusicPlatform = MusicPlatform.NETEASE) {
     val tasksEnabled by container.neteaseTasksEnabled.collectAsStateWithLifecycle()
     val navidromeAccount by container.navidrome.state.collectAsStateWithLifecycle()
     val embyAccount by container.emby.state.collectAsStateWithLifecycle()
-    val account by container.neteaseSessions.state.collectAsStateWithLifecycle()
+    val netease by container.neteaseSessions.state.collectAsStateWithLifecycle()
+    val service = musicAccounts(container).first { it.platform == platform }
+    val signedIn = service.status == AccountStatus.SignedIn || service.status == AccountStatus.Expired
+    val expired = service.status == AccountStatus.Expired
+    val displayName = service.nickname.ifBlank { platform.label }
+    val displayAvatar = service.avatar
+    val heroUid = if (platform == MusicPlatform.NETEASE) netease.profile?.uid ?: 0L else 0L
     val bottomInset = LocalMusicBottomInset.current
     val avatarFlight = LocalAvatarFlight.current
     val listState = rememberLazyListState()
-    var avatarPreview by rememberSaveable(account.profile?.uid) { mutableStateOf(false) }
-    val bannerModel = account.profile?.backgroundUrl?.takeIf { it.isNotBlank() }?.let {
-        if (it.startsWith("http://")) "https://${it.removePrefix("http://")}" else it
-    }
-    var bannerPreview by rememberSaveable(account.profile?.uid, bannerModel) { mutableStateOf(false) }
+    var avatarPreview by rememberSaveable(platform, heroUid, displayName, displayAvatar) { mutableStateOf(false) }
+    val bannerModel = if (platform == MusicPlatform.NETEASE) {
+        netease.profile?.backgroundUrl?.takeIf { it.isNotBlank() }?.let {
+            if (it.startsWith("http://")) "https://${it.removePrefix("http://")}" else it
+        }
+    } else null
+    var bannerPreview by rememberSaveable(platform, heroUid, bannerModel) { mutableStateOf(false) }
     LaunchedEffect(avatarFlight?.request) { if (avatarFlight?.active == true && !avatarFlight.returning) listState.scrollToItem(0) }
     LaunchedEffect(listState, avatarFlight) {
         snapshotFlow { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
@@ -127,49 +139,37 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         val isDualPane = maxWidth >= 820.dp
         val leftWidth = (maxWidth * 0.36f).coerceIn(320.dp, 400.dp)
         val identityCard: @Composable () -> Unit = {
-            if (account.profile != null) {
-                val native = account.profile!!
-                Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                    val avatarSize = 72.dp
-                    val ringSize = avatarSize + 7.dp
-                    val overlap = 70.dp
-                    ProfileHeroHeader(
-                        overlap = overlap,
-                        banner = {
-                            ProfileBannerHero(
-                                model = bannerModel,
-                                onClick = if (bannerModel != null) ({ bannerPreview = true }) else null,
-                            )
-                        },
-                        overlay = {
-                            ProfileCenteredAvatar(
-                                user = ProfileUser(id = native.uid, nickname = native.nickname, avatar = native.avatar),
-                                container = container,
-                                avatarSize = avatarSize,
-                                ringSize = ringSize,
-                                listState = listState,
-                                avatarFlight = avatarFlight,
-                                onClick = { avatarPreview = true },
-                            )
-                        },
-                    )
-                    Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(native.nickname, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(if (account.stale) "网易云登录已过期" else "网易云音乐", fontSize = 13.sp,
-                            textAlign = TextAlign.Center, color = COUITheme.colorScheme.labelSecondaryVariant)
-                    }
-                }
-            } else {
-                Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                    CardListGroup {
-                        item {
-                            ProfileDestination("登录 CurrentMusic", "登录后同步资料与音乐收藏", COUIIcons.Contacts,
-                                "open_currentmusic_login", iconColor = COUITheme.colorScheme.blue) { navigate("user/login") }
-                        }
-                    }
+            Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                val avatarSize = 72.dp
+                val ringSize = avatarSize + 7.dp
+                val overlap = 70.dp
+                ProfileHeroHeader(
+                    overlap = overlap,
+                    banner = {
+                        ProfileBannerHero(
+                            model = bannerModel,
+                            onClick = if (bannerModel != null) ({ bannerPreview = true }) else null,
+                        )
+                    },
+                    overlay = {
+                        ProfileCenteredAvatar(
+                            user = ProfileUser(id = heroUid, nickname = displayName, avatar = displayAvatar),
+                            container = container,
+                            avatarSize = avatarSize,
+                            ringSize = ringSize,
+                            listState = listState,
+                            avatarFlight = avatarFlight,
+                            onClick = { avatarPreview = true },
+                        )
+                    },
+                )
+                Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(displayName, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (expired) "${platform.label}登录已过期" else platform.label, fontSize = 13.sp,
+                        textAlign = TextAlign.Center, color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
             }
         }
@@ -181,17 +181,17 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 SpringLazyColumn(Modifier.width(leftWidth).fillMaxHeight(),
                     contentPadding = PaddingValues(top = topInset + 8.dp, bottom = 24.dp + bottomInset),
                     verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                    item("identity") { identityCard() }
+                    if (signedIn) item("identity") { identityCard() }
                     item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
                         navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
-                        service = musicAccounts(container).first { it.platform == MusicPlatform.NETEASE }) }
+                        service = service) }
                 }
                 SpringLazyColumn(Modifier.weight(1f).fillMaxHeight().testTag("profile_screen"), state = listState,
                     contentPadding = PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottomInset),
                     verticalArrangement = Arrangement.spacedBy(0.dp)) {
                     rootMotionItems {
-                        item("library") { ProfileLibrarySection(navigate) }
-                        if (account.profile != null) item("account") { ProfileAccountSection(navigate, native = true) }
+                        item("library") { ProfileLibrarySection(navigate, platform) }
+                        item("account") { ProfileAccountSection(navigate, native = true) }
                     }
                 }
             }
@@ -200,27 +200,19 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 contentPadding = PaddingValues(start = 16.dp, top = topInset + 8.dp, end = 16.dp, bottom = 32.dp + bottomInset),
                 verticalArrangement = Arrangement.spacedBy(0.dp)) {
                 rootMotionItems {
-                account.profile?.let { item("identity") { identityCard() } }
-                if (account.profile == null) item("identity") { Card(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                    CardListGroup {
-                        item {
-                            ProfileDestination("登录 CurrentMusic", "登录后同步资料与音乐收藏", COUIIcons.Contacts,
-                                "open_currentmusic_login", iconColor = COUITheme.colorScheme.blue) { navigate("user/login") }
-                        }
-                    }
-                } }
-                item("library") { ProfileLibrarySection(navigate) }
-                item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
-                    navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
-                    service = musicAccounts(container).first { it.platform == MusicPlatform.NETEASE }) }
-                if (account.profile != null) item("account") { ProfileAccountSection(navigate, native = true) }
-            }
+                    if (signedIn) item("identity") { identityCard() }
+                    item("library") { ProfileLibrarySection(navigate, platform) }
+                    item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
+                        navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
+                        service = service) }
+                    item("account") { ProfileAccountSection(navigate, native = true) }
+                }
             }
         }
     }
     }
-    if (avatarPreview) account.profile?.let { native ->
-        AvatarPreviewDialog(ProfileUser(id = native.uid, nickname = native.nickname, avatar = native.avatar),
+    if (avatarPreview && signedIn) {
+        AvatarPreviewDialog(ProfileUser(id = heroUid, nickname = displayName, avatar = displayAvatar),
             container, onDismiss = { avatarPreview = false })
     }
     if (bannerPreview && bannerModel != null) {

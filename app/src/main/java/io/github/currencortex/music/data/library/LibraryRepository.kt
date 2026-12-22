@@ -13,6 +13,7 @@ import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /** Server data is authoritative. Like toggles are serialized and rollback on failure. */
 class LibraryRepository(private val api: ApiClient, private val accountId: () -> Long,
@@ -25,13 +26,31 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
     fun clearReads() = reads.clear()
     fun invalidate() { reads.clear(); revision.update { it + 1 } }
     fun clearSession() { reads.clear(); statuses.value = emptyMap(); revision.update { it + 1 } }
-    private suspend inline fun <reified T> read(path: String, expected: RequestSession, query: Map<String, String> = emptyMap()): T =
-        api.decode(api.request("GET", path, query, authenticated = true, expectedSession = expected))
+    private suspend inline fun <reified T> read(
+        path: String,
+        expected: RequestSession,
+        query: Map<String, String> = emptyMap(),
+        retryConnection: Boolean = true,
+        callTimeoutMillis: Long? = null,
+    ): T = api.decode(api.request("GET", path, query, authenticated = true, expectedSession = expected,
+        retryConnection = retryConnection, callTimeoutMillis = callTimeoutMillis))
     private suspend fun <T : Any> backgroundRead(key: String, fresh: Boolean = false, load: suspend (RequestSession) -> T): T =
         withContext(Dispatchers.Default) { reads.read(key, fresh, load) }
     suspend fun daily(fresh: Boolean = false): Daily = backgroundRead("daily", fresh) { expected ->
-        val d = api.netease?.takeIf { api.nativeMediaEnabled || api.hasLocalNeteaseLogin || expected.token == null }
-            ?.let { api.decode<DailyDto>(it.daily(expected.neteaseRevision)) } ?: read<DailyDto>("daily", expected)
+        val native = api.netease
+        val d = if (native != null && (api.nativeMediaEnabled || api.hasLocalNeteaseLogin || expected.token == null)) {
+            api.decode<DailyDto>(native.daily(expected.neteaseRevision))
+        } else if (native != null) {
+            try {
+                read<DailyDto>("daily", expected, retryConnection = false, callTimeoutMillis = 6_000L)
+            } catch (error: ApiException) {
+                if (error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.NeteaseSessionChanged) || expected != session()) throw error
+                api.decode<DailyDto>(native.daily(expected.neteaseRevision))
+            } catch (_: IOException) {
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                api.decode<DailyDto>(native.daily(expected.neteaseRevision))
+            }
+        } else read<DailyDto>("daily", expected)
         val daily = d.daily.map(SongDto::toDomain)
         val recommended = d.forYou.map(SongDto::toDomain).distinctBy { it.id }
         // Preserve FM/server order; fill a short batch from the already loaded daily list.
@@ -40,15 +59,31 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
             (recommended + daily).distinctBy { it.id }.take(12)
         Daily(daily, forYou, d.artists)
     }
-    suspend fun recent(fresh: Boolean = false): List<Song> = backgroundRead("recent", fresh) {
+    suspend fun recent(fresh: Boolean = false): List<Song> = backgroundRead("recent", fresh) { expected ->
         // Project play reports are already uploaded separately from NetEase scrobbles.
-        // A project login must read the same cross-device history that the web client uses.
-        (if (it.token != null && !api.nativeMediaEnabled) read<SongListDto>("plays/recent", it, mapOf("limit" to "50"))
-        else api.netease?.let { native -> api.decode<SongListDto>(native.recent(expectedRevision = it.neteaseRevision)) }
-            ?: read<SongListDto>("plays/recent", it, mapOf("limit" to "50"))).songs.map(SongDto::toDomain)
+        // A project login reads cross-device history when reachable, and falls back to NetEase if the server is down.
+        val native = api.netease
+        val list = if (expected.token != null && !api.nativeMediaEnabled) {
+            if (native != null) {
+                try {
+                    read<SongListDto>("plays/recent", expected, mapOf("limit" to "50"), retryConnection = false, callTimeoutMillis = 6_000L)
+                } catch (error: ApiException) {
+                    if (error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.NeteaseSessionChanged) || expected != session()) throw error
+                    api.decode<SongListDto>(native.recent(expectedRevision = expected.neteaseRevision))
+                } catch (_: IOException) {
+                    if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                    api.decode<SongListDto>(native.recent(expectedRevision = expected.neteaseRevision))
+                }
+            } else read<SongListDto>("plays/recent", expected, mapOf("limit" to "50"))
+        } else native?.let { api.decode<SongListDto>(it.recent(expectedRevision = expected.neteaseRevision)) }
+            ?: read<SongListDto>("plays/recent", expected, mapOf("limit" to "50"))
+        list.songs.map(SongDto::toDomain)
     }
     suspend fun likedSongs(fresh: Boolean = false): List<Song> = backgroundRead("likes", fresh) { read<SongListDto>("likes/mine", it).songs.map(SongDto::toDomain) }
-    suspend fun playlists(): List<Playlist> = backgroundRead("playlists") { read<PlaylistsDto>("playlists", it).playlists.map(PlaylistDto::domain) }
+    suspend fun playlists(): List<Playlist> = backgroundRead("playlists") {
+        read<PlaylistsDto>("playlists", it, retryConnection = api.netease == null,
+            callTimeoutMillis = if (api.netease != null) 8_000L else null).playlists.map(PlaylistDto::domain)
+    }
     suspend fun playlist(id: Long, fresh: Boolean = false): Playlist = backgroundRead("playlist/$id", fresh) { read<PlaylistDto>("playlists/$id", it).domain() }
     suspend fun refreshStatus(ids: List<Long>) {
         if (accountId() == 0L) return
@@ -190,7 +225,12 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
     suspend fun mv(id: Long) = api.get<MvDetailDto>("ncm/mv/detail", mapOf("mvid" to "$id")).data
     suspend fun mvSource(id: Long, resolution: Int = 1080): String {
         require(resolution in listOf(240, 480, 720, 1080))
-        val url = read<MvUrlDto>("ncm/mv/url", session(), mapOf("id" to "$id", "r" to "$resolution")).data.url
+        val expected = session()
+        val requestSession = if (api.netease != null) RequestSession(expected.server, null, expected.neteaseRevision) else expected
+        val url = api.decode<MvUrlDto>(api.request(
+            "GET", "ncm/mv/url", mapOf("id" to "$id", "r" to "$resolution"),
+            authenticated = api.netease == null, expectedSession = requestSession,
+        )).data.url
         return url?.toHttpUrlOrNull()?.toString() ?: throw ApiException(ErrorKind.NotFound)
     }
     companion object {

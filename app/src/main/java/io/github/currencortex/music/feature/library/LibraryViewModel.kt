@@ -187,16 +187,25 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                     }
                     return@launch
                 }
-                val current = if (container.accountRepository.token == null) AppResult.Success(emptyList())
-                    else appResult { container.libraryRepository.playlists().filter { it.editable(container.accountRepository.state.value.account?.id ?: 0) } }
-                val native = appResult {
-                    if (container.bindingRepository.cachedStatus().bound) container.neteaseLibrary.playlists(fresh = true).filter { it.nativeOwned }
-                    else emptyList()
+                val (current, native) = coroutineScope {
+                    val cloudDeferred = async {
+                        if (container.accountRepository.token == null) AppResult.Success(emptyList())
+                        else appResult { container.libraryRepository.playlists().filter { it.editable(container.accountRepository.state.value.account?.id ?: 0) } }
+                    }
+                    val nativeDeferred = async {
+                        appResult {
+                            if (container.bindingRepository.cachedStatus().bound) container.neteaseLibrary.playlists(fresh = true).filter { it.nativeOwned }
+                            else emptyList()
+                        }
+                    }
+                    cloudDeferred.await() to nativeDeferred.await()
                 }
                 if (expected != container.musicSession()) return@launch
-                availablePlaylists.value = (native as? AppResult.Success)?.value.orEmpty() + (current as? AppResult.Success)?.value.orEmpty()
-                playlistError.value = listOfNotNull((native as? AppResult.Failure)?.kind?.message,
-                    (current as? AppResult.Failure)?.kind?.message).distinct().joinToString("；").ifBlank { null }
+                val combined = (native as? AppResult.Success)?.value.orEmpty() + (current as? AppResult.Success)?.value.orEmpty()
+                availablePlaylists.value = combined
+                playlistError.value = if (combined.isNotEmpty() && native is AppResult.Success) null
+                    else listOfNotNull((native as? AppResult.Failure)?.kind?.message,
+                        (current as? AppResult.Failure)?.kind?.message).distinct().joinToString("；").ifBlank { null }
             }
             finally { busy.value = false }
         }

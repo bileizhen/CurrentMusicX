@@ -15,6 +15,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.data.profile.ProfileUser
 import io.github.currencortex.music.data.profile.listeningDuration
+import io.github.currencortex.music.feature.account.AccountStatus
+import io.github.currencortex.music.feature.account.musicAccounts
 import io.github.currencortex.music.feature.profile.UserAvatar
 import io.github.currencortex.music.feature.profile.UserRoleBadge
 import io.github.currencortex.music.feature.profile.UserTitleBadge
@@ -27,11 +29,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable internal fun PlayerListeningPage(container: AppContainer, onPlay: () -> Unit,
     onBinding: () -> Unit, onDialogActive: (Boolean) -> Unit, onListening: () -> Unit = {}) {
     val account by container.accountRepository.state.collectAsStateWithLifecycle()
-    val netease by container.neteaseSessions.state.collectAsStateWithLifecycle()
+    val preferences by container.musicSettings.state.collectAsStateWithLifecycle()
+    val platformAccounts = musicAccounts(container)
+    val activePlatformAccount = platformAccounts.firstOrNull {
+        it.platform == preferences.musicPlatform && it.status == AccountStatus.SignedIn
+    } ?: platformAccounts.firstOrNull { it.status == AccountStatus.SignedIn }
     val today by container.todayListening.today.collectAsStateWithLifecycle()
     val user = account.account?.let { ProfileUser(id = it.id, username = it.username, nickname = it.nickname,
         avatar = it.avatar, isAdmin = it.isAdmin, isSuper = it.isSuper, title = it.title) }
-        ?: netease.profile?.takeIf { netease.loggedIn }?.let { ProfileUser(nickname = it.nickname, avatar = it.avatar) }
+        ?: activePlatformAccount?.let { ProfileUser(nickname = it.nickname.ifBlank { it.platform.label }, avatar = it.avatar) }
         ?: ProfileUser(nickname = "未登录")
     LaunchedEffect(container) {
         while (true) { container.todayListening.refresh(); delay(15_000) }

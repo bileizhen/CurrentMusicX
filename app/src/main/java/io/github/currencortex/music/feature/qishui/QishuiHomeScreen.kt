@@ -128,8 +128,10 @@ fun QishuiHomeScreen(
     val decorationUrl = remember(preferences.server, decoration) {
         container.profileRepository.decorationUrl(preferences.server, decoration)
     }
-    val avatarUrl = remember(preferences.server, user?.avatar, account.account?.avatar, avatarVersions) {
-        container.profileRepository.avatarUrl(preferences.server, user?.avatar ?: account.account?.avatar.orEmpty(), avatarVersions)
+    val avatar = user?.avatar ?: account.account?.avatar
+        ?: qishuiAccount.avatar.ifBlank { qishuiAccount.mobileAvatar }.takeIf { qishuiAccount.hasAccountSession }.orEmpty()
+    val avatarUrl = remember(preferences.server, avatar, avatarVersions) {
+        container.profileRepository.avatarUrl(preferences.server, avatar, avatarVersions)
     }
     val bottom = LocalMusicBottomInset.current
     val playbackSummary = remember(container.playerController) {

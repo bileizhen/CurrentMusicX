@@ -123,7 +123,7 @@ fun KugouHomeScreen(
     val scales by container.profileRepository.scales.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val user = profile?.takeIf { it.id == account.account?.id }
-    val avatar = user?.avatar ?: account.account?.avatar.orEmpty()
+    val avatar = user?.avatar ?: account.account?.avatar ?: kugouAccount.avatar.takeIf { kugouAccount.loggedIn }.orEmpty()
     val decoration = user?.decoration.orEmpty()
     val decorationUrl = remember(preferences.server, decoration) { container.profileRepository.decorationUrl(preferences.server, decoration) }
     val avatarUrl = remember(preferences.server, avatar, avatarVersions) {

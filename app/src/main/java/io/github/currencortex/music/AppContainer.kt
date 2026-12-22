@@ -707,8 +707,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         context.applicationContext, storageSuffix, apiClient, ::projectSession,
         { accountRepository.state.value.account?.id })
     internal val postsRepository = io.github.currencortex.music.data.profile.PostsRepository(apiClient, ::projectSession)
-    val bindingRepository: io.github.currencortex.music.data.binding.BindingRepository = io.github.currencortex.music.data.binding.BindingRepository(apiClient,
-        { musicSession() }) { libraryRepository.invalidate(); neteaseLibrary.invalidate() }
+    val bindingRepository: io.github.currencortex.music.data.binding.BindingRepository = io.github.currencortex.music.data.binding.BindingRepository(
+        apiClient, { musicSession() }, syncScope = appScope) { libraryRepository.invalidate(); neteaseLibrary.invalidate() }
     private val remoteProfileImage by lazy { io.github.currencortex.music.data.profile.RemoteAvatarImage() }
     private val neteaseAvatarImporter by lazy {
         io.github.currencortex.music.data.profile.NeteaseAvatarImporter(accountRepository, authRepository,

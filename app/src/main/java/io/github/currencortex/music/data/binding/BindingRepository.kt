@@ -1,8 +1,11 @@
 package io.github.currencortex.music.data.binding
 
 import io.github.currencortex.music.core.network.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import java.io.IOException
 import java.net.URLEncoder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -21,7 +24,12 @@ import kotlinx.coroutines.sync.withLock
     fun message() = "已同步 $imported 个歌单 / $tracks 首歌曲" +
         (if (pending > 0) "，$pending 个待续传" else "") + (if (failed > 0) "，$failed 个失败" else "")
 }
-class BindingRepository(private val api: ApiClient, private val session: () -> RequestSession, private val invalidate: () -> Unit) {
+class BindingRepository(
+    private val api: ApiClient,
+    private val session: () -> RequestSession,
+    private val syncScope: CoroutineScope? = null,
+    private val invalidate: () -> Unit,
+) {
     private val projectSync = ProjectBindingSync(session, { owner ->
         val local = requireNotNull(api.netease).sessions.snapshot()
         check(owner.neteaseRevision == null || owner.neteaseRevision == local.revision)
@@ -37,12 +45,18 @@ class BindingRepository(private val api: ApiClient, private val session: () -> R
             result.jsonObject["profile"]?.jsonObject?.get("uid")?.jsonPrimitive?.longOrNull == login.uid)
     })
     val projectBindingSync = projectSync.state
-    suspend fun syncProjectBinding() { if (api.hasLocalNeteaseLogin) projectSync.sync() }
+    suspend fun syncProjectBinding() {
+        if (api.hasLocalNeteaseLogin && !session().token.isNullOrBlank()) projectSync.sync()
+    }
     suspend fun autoSyncProjectBinding(expected: RequestSession) {
-        if (api.hasLocalNeteaseLogin) projectSync.syncAutomatically(expected)
+        if (api.hasLocalNeteaseLogin && !expected.token.isNullOrBlank()) projectSync.syncAutomatically(expected)
     }
     private suspend fun shareNewBinding(original: RequestSession) {
-        if (api.netease != null && sameOwner(original, loginChanged = true)) projectSync.sync(session())
+        val current = session()
+        if (api.netease == null || current.token.isNullOrBlank() || !sameOwner(original, loginChanged = true)) return
+        // Optional cloud sync runs asynchronously so an unreachable CurrentMusic server never stalls NetEase login.
+        if (syncScope != null) syncScope.launch { projectSync.sync(current) }
+        else projectSync.sync(current)
     }
     val state = MutableStateFlow<BindingState?>(null)
     private val statusMutex = Mutex()
@@ -55,7 +69,24 @@ class BindingRepository(private val api: ApiClient, private val session: () -> R
     fun clearSession() { stateOwner = null; state.value = null; projectSync.reset() }
     private suspend fun readStatus(): BindingState {
         val expected = session()
-        val value = api.decode<BindingState>(api.request("GET", "ncmbind", authenticated = true, expectedSession = expected))
+        val cloudProbe = api.netease != null && !api.hasLocalNeteaseLogin && !expected.token.isNullOrBlank()
+        val value = try {
+            api.decode<BindingState>(api.request(
+                "GET", "ncmbind", authenticated = true, expectedSession = expected,
+                retryConnection = !cloudProbe,
+                callTimeoutMillis = if (cloudProbe) 5_000L else null,
+            ))
+        } catch (error: ApiException) {
+            if (cloudProbe && error.kind !in setOf(ErrorKind.Unauthorized, ErrorKind.NeteaseSessionChanged)) {
+                val local = requireNotNull(api.netease).sessions.state.value
+                BindingState(local.loggedIn, local.stale, local.profile)
+            } else throw error
+        } catch (error: IOException) {
+            if (cloudProbe) {
+                val local = requireNotNull(api.netease).sessions.state.value
+                BindingState(local.loggedIn, local.stale, local.profile)
+            } else throw error
+        }
         if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
         stateOwner = expected; state.value = value
         return value

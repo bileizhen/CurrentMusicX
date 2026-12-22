@@ -254,11 +254,16 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
 /** Bound accounts can use the live NetEase library without importing CurrentMusic snapshots. */
 class PrimaryMusicLibrary(private val current: LibraryRepository, private val netease: NeteaseLibraryRepository,
     private val binding: BindingRepository, private val settings: MusicSettingsRepository, scope: CoroutineScope) {
-    val identity = combine(binding.state, settings.state.map { it.neteaseMainLibrary }.distinctUntilChanged()) { bound, preferred ->
-        Triple(preferred && bound?.bound == true, bound?.profile?.uid ?: 0, bound?.stale == true)
+    val identity = combine(
+        binding.state,
+        settings.state.map { it.neteaseMainLibrary }.distinctUntilChanged(),
+        current.revision,
+    ) { bound, preferred, _ ->
+        Triple((preferred || !current.hasCurrentMusicAccount) && bound?.bound == true, bound?.profile?.uid ?: 0, bound?.stale == true)
     }.stateIn(scope, SharingStarted.Eagerly, Triple(false, 0L, false))
     val usesNetease = identity.map { it.first }.stateIn(scope, SharingStarted.Eagerly, false)
-    suspend fun resolveNetease(): Boolean = settings.snapshot().neteaseMainLibrary && binding.cachedStatus().bound
+    suspend fun resolveNetease(): Boolean =
+        (settings.snapshot().neteaseMainLibrary || !current.hasCurrentMusicAccount) && binding.cachedStatus().bound
     val likesUseNetease = binding.state.map { it?.let { value -> value.bound && !value.stale } == true }
         .stateIn(scope, SharingStarted.Eagerly, false)
     suspend fun resolveLikeNetease(): Boolean = binding.cachedStatus().let { it.bound && !it.stale }

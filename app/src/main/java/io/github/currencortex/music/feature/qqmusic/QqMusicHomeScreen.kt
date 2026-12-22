@@ -135,7 +135,7 @@ fun QqMusicHomeScreen(
     val avatarVersions by container.profileRepository.avatarVersions.collectAsStateWithLifecycle()
     val scales by container.profileRepository.scales.collectAsStateWithLifecycle()
     val user = profile?.takeIf { it.id == account.account?.id }
-    val avatar = user?.avatar ?: account.account?.avatar.orEmpty()
+    val avatar = user?.avatar ?: account.account?.avatar ?: qqAccount.avatar.takeIf { qqAccount.loggedIn }.orEmpty()
     val decoration = user?.decoration.orEmpty()
     val decorationUrl = remember(preferences.server, decoration) {
         container.profileRepository.decorationUrl(preferences.server, decoration)
