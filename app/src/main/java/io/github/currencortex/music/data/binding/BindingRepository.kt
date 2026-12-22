@@ -7,6 +7,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
 import java.io.IOException
 import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -28,6 +30,7 @@ class BindingRepository(
     private val api: ApiClient,
     private val session: () -> RequestSession,
     private val syncScope: CoroutineScope? = null,
+    private val clock: () -> Long = System::nanoTime,
     private val invalidate: () -> Unit,
 ) {
     private val projectSync = ProjectBindingSync(session, { owner ->
@@ -60,15 +63,39 @@ class BindingRepository(
     }
     val state = MutableStateFlow<BindingState?>(null)
     private val statusMutex = Mutex()
-    private var stateOwner: RequestSession? = null
+    @Volatile private var stateOwner: RequestSession? = null
+    @Volatile private var outageOwner: RequestSession? = null
+    @Volatile private var outageRetryAtNanos: Long = 0L
+    private val sessionEpoch = AtomicLong()
+    private val outageEpoch = AtomicLong()
     private fun sameOwner(expected: RequestSession, loginChanged: Boolean = false): Boolean {
         val now = session()
         return expected.server == now.server && expected.token == now.token &&
             (loginChanged || expected.neteaseRevision == null || expected.neteaseRevision == now.neteaseRevision)
     }
-    fun clearSession() { stateOwner = null; state.value = null; projectSync.reset() }
+    fun clearSession() {
+        sessionEpoch.incrementAndGet()
+        outageEpoch.incrementAndGet()
+        stateOwner = null
+        outageOwner = null
+        outageRetryAtNanos = 0L
+        state.value = null
+        projectSync.reset()
+    }
+    /** Clears any transient cloud-outage fallback so the next status read re-probes the server. */
+    fun clearOutageFallback() {
+        outageEpoch.incrementAndGet()
+        outageOwner = null
+        outageRetryAtNanos = 0L
+    }
+    private fun localFallback(): BindingState {
+        val local = requireNotNull(api.netease).sessions.state.value
+        return BindingState(local.loggedIn, local.stale, local.profile)
+    }
     private suspend fun readStatus(): BindingState {
         val expected = session()
+        val currentSessionEpoch = sessionEpoch.get()
+        val currentOutageEpoch = outageEpoch.get()
         val cloudProbe = api.netease != null && !api.hasLocalNeteaseLogin && !expected.token.isNullOrBlank()
         val value = try {
             api.decode<BindingState>(api.request(
@@ -78,16 +105,29 @@ class BindingRepository(
             ))
         } catch (error: ApiException) {
             if (cloudProbe && error.kind !in setOf(ErrorKind.Unauthorized, ErrorKind.NeteaseSessionChanged)) {
-                val local = requireNotNull(api.netease).sessions.state.value
-                BindingState(local.loggedIn, local.stale, local.profile)
+                if (expected != session() || sessionEpoch.get() != currentSessionEpoch) throw ApiException(ErrorKind.Unauthorized)
+                // Keep outage fallbacks transient: do not store them as an authoritative unbound cache.
+                if (outageEpoch.get() == currentOutageEpoch) {
+                    outageOwner = expected
+                    outageRetryAtNanos = clock() + CLOUD_OUTAGE_COOLDOWN_NANOS
+                }
+                return localFallback()
             } else throw error
         } catch (error: IOException) {
             if (cloudProbe) {
-                val local = requireNotNull(api.netease).sessions.state.value
-                BindingState(local.loggedIn, local.stale, local.profile)
+                if (expected != session() || sessionEpoch.get() != currentSessionEpoch) throw ApiException(ErrorKind.Unauthorized)
+                if (outageEpoch.get() == currentOutageEpoch) {
+                    outageOwner = expected
+                    outageRetryAtNanos = clock() + CLOUD_OUTAGE_COOLDOWN_NANOS
+                }
+                return localFallback()
             } else throw error
         }
-        if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+        if (expected != session() || sessionEpoch.get() != currentSessionEpoch) throw ApiException(ErrorKind.Unauthorized)
+        if (outageEpoch.get() == currentOutageEpoch) {
+            outageOwner = null
+            outageRetryAtNanos = 0L
+        }
         stateOwner = expected; state.value = value
         return value
     }
@@ -122,7 +162,15 @@ class BindingRepository(
         if (expected != session()) throw ApiException(ErrorKind.NeteaseSessionChanged)
         return value
     }
-    suspend fun cachedStatus() = statusMutex.withLock { state.value?.takeIf { stateOwner == session() } ?: readStatus() }
+    suspend fun cachedStatus(refreshOutage: Boolean = false) = statusMutex.withLock {
+        val current = session()
+        state.value?.takeIf { stateOwner == current }?.let { return@withLock it }
+        if (!refreshOutage && api.netease != null && !api.hasLocalNeteaseLogin &&
+            outageOwner == current && clock() < outageRetryAtNanos) {
+            return@withLock localFallback()
+        }
+        readStatus()
+    }
     suspend fun live() = api.get<LiveBinding>("ncmbind/live", authenticated = true)
     suspend fun refresh(expected: RequestSession = session()) { write("POST", "ncmbind/refresh", expected = expected) }
     suspend fun unbind(expected: RequestSession = session()) {
@@ -171,4 +219,7 @@ class BindingRepository(
             if (it.code == 803) { clearSession(); invalidate(); shareNewBinding(expected) }
         }
     fun qrUrl(key: String) = "https://music.163.com/login?codekey=${URLEncoder.encode(key, "UTF-8")}"
+    private companion object {
+        val CLOUD_OUTAGE_COOLDOWN_NANOS = TimeUnit.SECONDS.toNanos(30)
+    }
 }

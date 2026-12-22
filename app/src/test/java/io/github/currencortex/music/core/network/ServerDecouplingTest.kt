@@ -240,6 +240,7 @@ class ServerDecouplingTest {
             // Cached CurrentMusic token + dead server must still allow checking status and signing into NetEase locally.
             val before = binding.status()
             assertFalse(before.bound)
+            assertNull(binding.state.value)
 
             val loginSession = RequestSession(serverUrl, "cm-token")
             val key = binding.qrKey(loginSession)
@@ -248,6 +249,82 @@ class ServerDecouplingTest {
             assertEquals(803, status.code)
             assertTrue(gateway.sessions.state.value.loggedIn)
             assertEquals(2001L, gateway.sessions.state.value.profile?.uid)
+        } finally {
+            scope.cancel()
+            projectServer.shutdown()
+            neteaseServer.shutdown()
+        }
+    }
+
+    @Test fun cloudBindingOutageFallbackIsTransientAndRecoversOnRefreshAndExpiry() = runBlocking {
+        val projectServer = MockWebServer()
+        val neteaseServer = MockWebServer()
+        projectServer.start()
+        neteaseServer.start()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            var serverHealthy = false
+            projectServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when {
+                    !serverHealthy -> MockResponse().setResponseCode(503)
+                    request.path == "/ncmbind" -> MockResponse().setBody(
+                        """{"bound":true,"stale":false,"profile":{"uid":8888,"nickname":"CloudUser","avatar":""}}"""
+                    )
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+            val serverUrl = projectServer.url("/").toString()
+            val gateway = neteaseGateway(neteaseServer, scope)
+            gateway.sessions.ready.await()
+            val api = ApiClient(
+                server = { serverUrl },
+                token = { "cm-token" },
+                onUnauthorized = {},
+                client = localHttpClient(),
+                netease = gateway,
+                nativeMedia = { false },
+            )
+            val session = { RequestSession(serverUrl, "cm-token", gateway.sessions.state.value.revision) }
+            val fakeClock = AtomicLong(1_000_000_000L)
+            val binding = BindingRepository(api, session, syncScope = scope, clock = fakeClock::get) {}
+            val library = LibraryRepository(api, { 10L }, session)
+            val actions = NeteaseSongActionsRepository(api, session = session)
+            val neteaseLibrary = NeteaseLibraryRepository(api, binding, actions, session)
+            val settings = MusicSettingsRepository(MemoryPreferencesDataStore(), scope)
+            val primary = PrimaryMusicLibrary(library, neteaseLibrary, binding, settings, scope)
+
+            // Outage returns transient unbound state without poisoning authoritative state.
+            assertFalse(primary.resolveNetease())
+            assertNull(binding.state.value)
+            assertEquals(1, projectServer.requestCount)
+
+            // Burst calls within the cooldown window do not repeatedly hammer a down server.
+            fakeClock.addAndGet(TimeUnit.SECONDS.toNanos(5))
+            assertFalse(primary.resolveLikeNetease())
+            assertEquals(1, projectServer.requestCount)
+
+            // Explicit refresh clears the outage fallback and recovers as soon as the server returns.
+            serverHealthy = true
+            binding.clearOutageFallback()
+            assertTrue(primary.resolveNetease())
+            assertTrue(primary.resolveLikeNetease())
+            assertEquals(8888L, binding.state.value?.profile?.uid)
+            assertEquals(2, projectServer.requestCount)
+
+            // Separate session verifies automatic recovery once the 30s outage cooldown expires.
+            serverHealthy = false
+            binding.clearSession()
+            assertFalse(binding.cachedStatus().bound)
+            assertNull(binding.state.value)
+            assertEquals(3, projectServer.requestCount)
+
+            serverHealthy = true
+            fakeClock.addAndGet(TimeUnit.SECONDS.toNanos(31))
+            val recovered = binding.cachedStatus()
+            assertTrue(recovered.bound)
+            assertEquals(8888L, recovered.profile?.uid)
+            assertEquals(8888L, binding.state.value?.profile?.uid)
+            assertEquals(4, projectServer.requestCount)
         } finally {
             scope.cancel()
             projectServer.shutdown()

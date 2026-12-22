@@ -96,6 +96,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
     fun refresh() {
         if (home.value.loading) return
         home.update { it.copy(loading = true, errors = emptyMap(), pendingSections = setOf("每日推荐", "每日推荐歌单", "最近播放", "我的歌单")) }
+        container.bindingRepository.clearOutageFallback()
         container.libraryRepository.clearReads(); container.neteaseLibrary.invalidate(); refreshRequest.update { it + 1 }
     }
     fun refreshForNewDay() { if (homeDay != LocalDate.now()) refresh() }

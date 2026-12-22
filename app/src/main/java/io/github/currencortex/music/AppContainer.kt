@@ -1279,8 +1279,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         }
         appScope.launch {
             sessionRestored.await()
+            var resumed = false
             appForeground.filter { it }.collect {
+                val returningToForeground = resumed
+                resumed = true
                 if (nativeNetease != null) neteaseSessions.ensureLoaded()
+                if (returningToForeground && accountRepository.token != null &&
+                    bindingRepository.state.value == null && !apiClient.hasLocalNeteaseLogin) {
+                    appScope.launch { appResult { bindingRepository.cachedStatus(refreshOutage = true) } }
+                }
                 if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
                 if (qishui.state.value.loggedIn) appResult { qishui.loginStatus() }
                 if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }
