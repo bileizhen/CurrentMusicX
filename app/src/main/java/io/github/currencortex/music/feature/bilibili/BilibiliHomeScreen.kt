@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.currencortex.music.feature.bilibili
 
+import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -184,6 +185,28 @@ internal fun BilibiliHomeScreen(
                                 }
                             }
                             if (error != null && picks.isNotEmpty()) item("retry") { MusicTextAction("刷新失败，重试", ::reload) }
+                            val collections = listOf(
+                                Triple("bili/daily", "每日推荐", picks),
+                                Triple("bili/chart", "音乐热榜", chart),
+                                Triple("bili/new", "音乐区上新", fresh),
+                            ).filter { it.third.isNotEmpty() }
+                            if (collections.isNotEmpty()) {
+                                item("collections-title") { HomeSectionHeader("推荐歌单") }
+                                item("collections") {
+                                    ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
+                                        itemsIndexed(collections, key = { _, group -> group.first }) { index, (route, title, songs) ->
+                                            MusicArtworkCard(songs[index % songs.size].cover, title,
+                                                songs.drop(index % songs.size).take(4).joinToString("、") { it.artists }.ifBlank { "哔哩哔哩音乐" },
+                                                { navigate(route) }, Modifier.width(homePosterWidth(contentWidth)),
+                                                playlistTransition = true, poster = true)
+                                        }
+                                    }
+                                }
+                            }
+                            if (picks.isNotEmpty()) {
+                                item("for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("bili/daily") } }
+                                item("for-you") { RecommendationPager(picks, contentWidth, horizontalPad, libraryVm, play, navigate, "bili_") }
+                            }
                             if (container.biliSession.loggedIn) {
                                 item("folders-title") { HomeSectionHeader("我的哔哩哔哩歌单", "全部") { navigate("bili/playlists") } }
                                 item("folders") {
@@ -191,7 +214,7 @@ internal fun BilibiliHomeScreen(
                                         folders.isNotEmpty() -> ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                             items(folders, key = { it.route }) { folder ->
                                                 MusicArtworkCard(folder.cover, folder.name, "${folder.count} 首",
-                                                    { navigate(folder.route) }, Modifier.width(cardWidth))
+                                                    { navigate(folder.route) }, Modifier.width(cardWidth), playlistTransition = true)
                                             }
                                         }
                                         foldersLoading -> LoadingArtworkCards(cardWidth)
@@ -217,12 +240,7 @@ internal fun BilibiliHomeScreen(
                             if (chart.isNotEmpty()) {
                                 item("chart-title") { HomeSectionHeader("音乐热榜", "全部") { navigate("bili/chart") } }
                                 item("chart") {
-                                    ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
-                                        itemsIndexed(chart, key = { _, song -> song.id }) { index, song ->
-                                            MusicArtworkCard(song.cover, song.name, song.artists, { play(chart, index) },
-                                                Modifier.width(cardWidth).testTag("bili_chart_${song.id}"))
-                                        }
-                                    }
+                                    RecommendationPager(chart, contentWidth, horizontalPad, libraryVm, play, navigate, "bili_chart_")
                                 }
                             }
                             if (fresh.isNotEmpty()) {
