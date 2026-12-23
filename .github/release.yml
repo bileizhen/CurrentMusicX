@@ -1,39 +1,39 @@
 changelog:
   exclude:
     labels:
-      - ignore-for-release
-      - ci-internal
+      - 忽略发布
+      - 内部变更
   categories:
-    - title: Breaking Changes
+    - title: 不兼容变更
       labels:
-        - breaking
-        - breaking-change
-    - title: New features
+        - 不兼容
+        - 不兼容变更
+    - title: 功能请求
       labels:
-        - enhancement
-        - feature
-    - title: Bug Fixes
+        - 功能请求
+        - 新功能
+    - title: 缺陷修复
       labels:
-        - bug
-        - fix
-    - title: Performance Improvements
+        - 缺陷
+        - 修复
+    - title: 性能优化
       labels:
-        - performance
-        - perf
-    - title: Documentation
+        - 性能优化
+        - 性能
+    - title: 优化改进
       labels:
-        - documentation
-    - title: Dependencies
+        - 优化改进
+    - title: 依赖更新
       labels:
-        - dependencies
-    - title: Maintenance
+        - 依赖更新
+    - title: 维护
       labels:
-        - maintenance
-        - chore
-        - ci
-        - build
-        - refactor
-        - test
-    - title: Other Changes
+        - 维护
+        - 杂项
+        - 持续集成
+        - 构建
+        - 重构
+        - 测试
+    - title: 其他变更
       labels:
         - '*'

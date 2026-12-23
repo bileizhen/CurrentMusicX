@@ -32,7 +32,8 @@ jobs:
             const {level, reason} = classify(files);
             const live = await github.rest.pulls.get({...context.repo,pull_number:pr.number});
             if (live.data.head.sha !== pr.head.sha) return;
-            const desired = new Set(['风险：' + level]);
+            const levelNames = {low: '低', medium: '中', high: '高'};
+            const desired = new Set(['风险：' + (levelNames[level] ?? level)]);
             if (isInternalCiOnly(files, live.data.changed_files)) desired.add('内部变更');
             const current = live.data.labels.map(x => x.name);
             for (const name of ['风险：低','风险：中','风险：高','内部变更']) {
