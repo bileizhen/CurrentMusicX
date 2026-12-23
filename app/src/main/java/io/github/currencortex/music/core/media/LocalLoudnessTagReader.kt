@@ -134,7 +134,8 @@ internal class LocalLoudnessTagReader(private val context: Context) {
                         val last = header and 0x80 != 0
                         val type = header and 0x7F
                         val length = (raf.read() shl 16) or (raf.read() shl 8) or raf.read()
-                        if (length < 0 || length > MAX_VORBIS_COMMENT_BYTES) break
+                        // Only the comment block is read into memory; a larger cover before it is skipped.
+                        if (length < 0 || type == 4 && length > MAX_VORBIS_COMMENT_BYTES) break
                         if (type == 4) {
                             val data = ByteArray(length)
                             raf.readFully(data)

@@ -110,7 +110,8 @@ internal fun flacEmbeddedLyricsCandidates(file: java.io.File): List<String> {
                 val last = header and 0x80 != 0
                 val type = header and 0x7F
                 val length = (raf.read() shl 16) or (raf.read() shl 8) or raf.read()
-                if (length < 0 || length > LyricsFileCodec.MAX_BYTES) break
+                // Only the comment block is read into memory; a larger cover before it is skipped.
+                if (length < 0 || type == 4 && length > LyricsFileCodec.MAX_BYTES) break
                 if (type == 4) {
                     val data = ByteArray(length)
                     raf.readFully(data)
