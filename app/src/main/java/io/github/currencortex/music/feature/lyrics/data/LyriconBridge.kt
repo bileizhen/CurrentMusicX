@@ -11,6 +11,8 @@ import io.github.currencortex.music.feature.lyrics.timeline.LyricsPlaybackClock
 import io.github.currencortex.music.feature.lyrics.timeline.PlaybackAnchor
 import io.github.proify.lyricon.lyric.model.LyricWord
 import io.github.proify.lyricon.lyric.model.RichLyricLine
+import io.github.proify.lyricon.provider.ConnectionListener
+import io.github.proify.lyricon.provider.ConnectionStatus
 import io.github.proify.lyricon.provider.LyriconFactory
 import io.github.proify.lyricon.provider.LyriconProvider
 import kotlinx.coroutines.CancellationException
@@ -37,8 +39,7 @@ import io.github.proify.lyricon.lyric.model.Song as LyriconSong
  * renders them in the system status bar through its LSPosed module.
  *
  * The player supplies the clock itself: Lyricon reads the position from shared memory at display
- * frequency, so [startTicker] writes the interpolated position roughly every frame while a song is
- * loaded. Lyrics keep this app's own offsets, so every surface stays in sync with the player page.
+ * frequency, so [startTicker] writes interpolated positions only during connected playback. Lyrics keep this app's own offsets, so every surface stays in sync with the player page.
  * All provider calls are serialized on a single background thread; binder calls and lyric
  * serialization never run on the main thread.
  */
@@ -63,6 +64,13 @@ internal class LyriconBridge(
         data object Seeked : Command
     }
 
+    private val connection = object : ConnectionListener {
+        override fun onConnected(provider: LyriconProvider) = refresh()
+        override fun onReconnected(provider: LyriconProvider) = refresh()
+        override fun onDisconnected(provider: LyriconProvider) = refresh()
+        override fun onConnectTimeout(provider: LyriconProvider) = refresh()
+        private fun refresh() { commands.trySend(Command.PlaybackChanged) }
+    }
     private val commands = Channel<Command>(Channel.UNLIMITED)
     private val dispatcher = Dispatchers.Default.limitedParallelism(1)
     private val workerScope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -117,7 +125,7 @@ internal class LyriconBridge(
             }
         }
         scope.launch {
-            playback.map { it.playing && !it.loading }.distinctUntilChanged()
+            playback.map { it.playing && !it.loading && it.song != null }.distinctUntilChanged()
                 .collect { commands.trySend(Command.PlaybackChanged) }
         }
         scope.launch {
@@ -133,6 +141,7 @@ internal class LyriconBridge(
             stopTicker()
             activeProvider?.let { provider ->
                 runCatching { provider.player.setSong(null) }
+                runCatching { provider.service.removeConnectionListener(connection) }
                 runCatching { provider.unregister() }
                 runCatching { provider.destroy() }
             }
@@ -189,7 +198,10 @@ internal class LyriconBridge(
     private fun syncPlayback() {
         val provider = activeProvider ?: return
         val state = playback.value
-        provider.player.setPlaybackState(state.playing && !state.loading)
+        val playing = state.playing && !state.loading
+        if (playing && state.song != null && provider.service.connectionStatus == ConnectionStatus.CONNECTED) startTicker()
+        else stopTicker()
+        provider.player.setPlaybackState(playing)
         provider.player.setPosition(state.positionMs.coerceAtLeast(0))
     }
 
@@ -197,14 +209,15 @@ internal class LyriconBridge(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
         val created = runCatching { LyriconFactory.createProvider(context.applicationContext) }.getOrNull() ?: return null
         created.autoSync = true
+        created.service.addConnectionListener(connection)
         if (!runCatching { created.register() }.getOrDefault(false)) {
+            runCatching { created.service.removeConnectionListener(connection) }
             runCatching { created.destroy() }
             return null
         }
         activeProvider = created
         forgetContent()
         syncPlayback()
-        startTicker()
         return created
     }
 
@@ -223,24 +236,17 @@ internal class LyriconBridge(
             val clock = LyricsPlaybackClock()
             var identitySong: Song? = null
             var identity: String? = null
-            var writtenPosition = Long.MIN_VALUE
             while (isActive) {
                 val provider = activeProvider ?: break
                 val state = playback.value
-                val song = state.song
-                if (song == null) {
-                    identitySong = null
-                    identity = null
-                    writtenPosition = Long.MIN_VALUE
-                    delay(250)
-                    continue
-                }
+                val song = state.song ?: break
                 if (song !== identitySong) {
                     identitySong = song
                     identity = SongLyricsStore.identity(song)
                 }
                 val now = SystemClock.elapsedRealtime()
                 val playing = state.playing && !state.loading
+                if (!playing) break
                 clock.update(
                     identity,
                     PlaybackAnchor(state.positionMs, state.anchorRealtimeMs.takeIf { it > 0 } ?: now,
@@ -248,11 +254,8 @@ internal class LyriconBridge(
                     now,
                 )
                 val position = clock.positionAt(now)
-                if (playing || position != writtenPosition) {
-                    provider.player.setPosition(position)
-                    writtenPosition = position
-                }
-                delay(if (playing) POSITION_INTERVAL_MS else 250)
+                provider.player.setPosition(position)
+                delay(POSITION_INTERVAL_MS)
             }
             ticker = null
         }
@@ -271,6 +274,7 @@ internal class LyriconBridge(
                 stopTicker()
                 activeProvider?.let { provider ->
                     runCatching { provider.player.setSong(null) }
+                    runCatching { provider.service.removeConnectionListener(connection) }
                     runCatching { provider.unregister() }
                     runCatching { provider.destroy() }
                 }
