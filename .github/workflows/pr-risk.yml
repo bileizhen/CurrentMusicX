@@ -32,10 +32,10 @@ jobs:
             const {level, reason} = classify(files);
             const live = await github.rest.pulls.get({...context.repo,pull_number:pr.number});
             if (live.data.head.sha !== pr.head.sha) return;
-            const desired = new Set(['risk: ' + level]);
-            if (isInternalCiOnly(files, live.data.changed_files)) desired.add('ci-internal');
+            const desired = new Set(['风险：' + level]);
+            if (isInternalCiOnly(files, live.data.changed_files)) desired.add('内部变更');
             const current = live.data.labels.map(x => x.name);
-            for (const name of ['risk: low','risk: medium','risk: high','ci-internal']) {
+            for (const name of ['风险：低','风险：中','风险：高','内部变更']) {
               if (desired.has(name) === current.includes(name)) continue;
               if (!desired.has(name)) {
                 await github.rest.issues.removeLabel({...context.repo,issue_number:pr.number,name});
@@ -48,7 +48,7 @@ jobs:
                 try {
                   await github.rest.issues.createLabel({
                     ...context.repo,name,color:labelColor(name),
-                    description:name === 'ci-internal' ? 'Internal CI changes excluded from release notes' : 'Automated PR change risk classification'
+                    description:name === '内部变更' ? 'Internal CI changes excluded from release notes' : 'Automated PR change risk classification'
                   });
                 } catch (creationError) {
                   if (!creationError.response?.data?.errors?.some(e => e.code === 'already_exists')) throw creationError;

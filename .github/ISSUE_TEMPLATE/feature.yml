@@ -2,12 +2,12 @@ name: "✨ 功能建议"
 description: "提出新功能、体验优化或现有能力的改进建议"
 title: "[Feature] "
 labels:
-  - enhancement
+  - 功能请求
 body:
   - type: markdown
     attributes:
       value: |
-        欢迎提出建议！提交前请先[搜索已有建议](https://github.com/bileizhen/CurrentMusicX/issues?q=is%3Aissue+label%3Aenhancement)。
+        欢迎提出建议！提交前请先[搜索已有建议](https://github.com/bileizhen/CurrentMusicX/issues?q=is%3Aissue+label%3A%E5%8A%9F%E8%83%BD%E8%AF%B7%E6%B1%82)。
 
         请尽量说明**遇到什么问题、在哪种场景下使用、希望达到什么效果**。一个 Issue 聚焦一个需求；提出建议不代表功能一定会实现。
   - type: dropdown
