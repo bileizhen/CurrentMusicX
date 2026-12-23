@@ -22,6 +22,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicCover
@@ -36,14 +37,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable internal fun MusicArtworkCard(cover: String, title: String, subtitle: String,
     onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, pixels: Int = 320,
     onLongClick: ((Rect) -> Unit)? = null, longClickLabel: String = "预览歌曲与操作",
-    playlistTransition: Boolean = false) {
+    playlistTransition: Boolean = false, poster: Boolean = false, sceneIcon: Boolean = false) {
     val motion = if (playlistTransition && LocalPageContainerSource.current != null)
-        remember(cover, title) { PlaylistContainerMotion(cover, title) } else null
+        remember(cover, title, sceneIcon) { PlaylistContainerMotion(if (sceneIcon) "" else cover, title) } else null
     val source = if (motion != null) rememberPageNavigationSource(title, playlistMotion = motion) else null
     val open = { if (source != null) source.open(onClick) else onClick() }
     var coverBounds by remember { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
-    val coverInset = with(density) { 10.dp.toPx() }
+    val coverInset = with(density) { if (poster) 0f else 10.dp.toPx() }
     // Font fallback (notably Japanese) can change measured text height despite minLines.
     // Reserve the same scaled line boxes for every card, including short/empty labels.
     // Include fallback-font top/bottom extents so a two-line Japanese title is not
@@ -66,10 +67,34 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         coverBounds = Rect(
             coordinates.localToWindow(Offset(coverInset, coverInset)),
             coordinates.localToWindow(Offset(coordinates.size.width - coverInset,
-                coordinates.size.width - coverInset)),
+                (if (poster) coordinates.size.height else coordinates.size.width) - coverInset)),
         )
     }, enabled = enabled) {
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.cardBackground)
+        if (poster) {
+            val white = androidx.compose.ui.graphics.Color.White
+            Box(Modifier.fillMaxWidth().aspectRatio(.75f).clip(RoundedCornerShape(20.dp))
+                .background(androidx.compose.ui.graphics.Color(0xFF282B30))) {
+                if (sceneIcon) {
+                    val hue = Math.floorMod(title.hashCode(), 360).toFloat()
+                    Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(
+                        androidx.compose.ui.graphics.Color.hsv(hue, .57f, .89f),
+                        androidx.compose.ui.graphics.Color.hsv((hue + 48f) % 360f, .8f, .5f)))))
+                    MusicCover(cover, Modifier.align(androidx.compose.ui.Alignment.TopCenter)
+                        .padding(top = 24.dp).size(68.dp), pixels = 192, cornerRadius = 0.dp, contentDescription = title)
+                } else MusicCover(cover, Modifier.matchParentSize(), pixels = 900, cornerRadius = 20.dp, contentDescription = title)
+                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+                    0f to androidx.compose.ui.graphics.Color.Transparent,
+                    .36f to androidx.compose.ui.graphics.Color.Transparent,
+                    1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = .86f))))
+                Column(Modifier.align(androidx.compose.ui.Alignment.BottomStart).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(title, color = white, fontSize = 19.sp, lineHeight = 24.sp,
+                        fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, color = white.copy(alpha = .83f), fontSize = 12.sp, lineHeight = 16.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        } else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.cardBackground)
             .padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             MusicCover(cover, Modifier.fillMaxWidth().aspectRatio(1f).then(playlistMotionElement(motion, 0)), pixels = pixels, cornerRadius = 12.dp)
             Text(title, Modifier.height(titleHeight).then(playlistMotionElement(motion, 1)), style = labelStyle,
@@ -81,3 +106,6 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     }
 }
+
+internal fun homePosterWidth(contentWidth: Dp): Dp =
+    (contentWidth * .50f).coerceIn(152.dp, 216.dp)

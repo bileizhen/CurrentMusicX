@@ -52,68 +52,6 @@ private fun albumDate(album: Album): String = if (album.publishTime > 0)
 private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size > 0) "${album.size} 首" else "")
     .filter(String::isNotBlank).joinToString(" · ")
 
-@Composable internal fun ArtistHero(artist: Artist?, fans: ArtistFans?, onAbout: (() -> Unit)?) {
-    Box(Modifier.fillMaxWidth().height(288.dp).clip(RoundedCornerShape(28.dp)).testTag("artist_hero")) {
-        if (artist == null) MusicPlaceholder(Modifier.matchParentSize()) else {
-            MusicCover(artist.cover, Modifier.matchParentSize(), 900, cornerRadius = 28.dp)
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .86f)))))
-            Column(Modifier.align(Alignment.BottomStart).padding(22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(artist.name, Modifier.testTag("artist_name"), fontSize = 30.sp, fontWeight = FontWeight.SemiBold,
-                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (artist.description.isNotBlank()) Text(artist.description, fontSize = 13.sp,
-                    color = Color.White.copy(alpha = .8f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(
-                    "${artist.songTotal} 首歌曲",
-                    artist.albumTotal.takeIf { it > 0 }?.let { "$it 张专辑" },
-                    artist.mvTotal.takeIf { it > 0 }?.let { "$it 支 MV" },
-                ).joinToString(" · "),
-                    fontSize = 12.sp, color = Color.White.copy(alpha = .85f))
-                fans?.let { Text("${artistCount(it.fans)} 粉丝", fontSize = 13.sp, color = Color.White.copy(alpha = .85f)) }
-                onAbout?.let { openAbout ->
-                    Text("艺人百科 ›", Modifier.clip(RoundedCornerShape(20.dp))
-                        .background(Color.White.copy(alpha = .16f)).clickable(role = Role.Button, onClick = openAbout)
-                        .testTag("artist_open_about").padding(horizontal = 16.dp, vertical = 12.dp),
-                        fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White)
-                }
-            }
-        }
-    }
-}
-
-@Composable internal fun MusicArtistHeader(state: ArtistUiState, defaultTitle: String) {
-    val artist = state.displayArtist
-    val colors = COUITheme.colorScheme
-    val avatarSize = 100.dp
-    val avatarRadius = 24.dp
-    Row(
-        Modifier.fillMaxWidth().testTag("artist_hero").padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (artist == null && state.profileLoading) {
-            MusicPlaceholder(Modifier.size(avatarSize), shape = RoundedCornerShape(avatarRadius))
-        } else {
-            MusicCover(artist?.cover.orEmpty(), Modifier.size(avatarSize), pixels = 320,
-                cornerRadius = avatarRadius, contentDescription = "音乐人头像")
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(artist?.name ?: defaultTitle, Modifier.testTag("artist_name"),
-                fontSize = 26.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold,
-                color = colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val count = artist?.songTotal?.takeIf { it > 0 }
-            val subtitle = when {
-                count != null && defaultTitle == "UP 主" -> "$count 个投稿"
-                count != null -> "$count 首歌曲"
-                state.songs.isNotEmpty() && state.moreSongs -> "已加载 ${state.songs.size} 首"
-                state.songs.isNotEmpty() -> "${state.songs.size} 首歌曲"
-                else -> null
-            }
-            subtitle?.let { Text(it, fontSize = 13.sp, color = colors.labelSecondaryVariant) }
-            state.fans?.fans?.takeIf { it > 0 }?.let { Text("$it 粉丝", fontSize = 13.sp, color = colors.labelSecondaryVariant) }
-        }
-    }
-}
-
 @Composable internal fun ArtistSectionTitle(title: String, action: String? = null, onClick: () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -141,11 +79,12 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
 @Composable internal fun ArtistAlbumCard(album: Album, modifier: Modifier, navigate: (String) -> Unit, kugou: Boolean = false) {
     MusicArtworkCard(album.cover, album.name, albumDate(album),
         { navigate(if (kugou) "kugou/album/${album.id}" else "lib/album/${album.id}") },
-        modifier.testTag("catalog_entry_${album.id}"), enabled = album.id > 0, pixels = 480)
+        modifier.testTag("catalog_entry_${album.id}"), enabled = album.id > 0, pixels = 480, playlistTransition = true)
 }
 @Composable internal fun ArtistAlbumRow(album: Album, navigate: (String) -> Unit, kugou: Boolean = false) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) {
-        navigate(if (kugou) "kugou/album/${album.id}" else "lib/album/${album.id}")
+    val source = io.github.currencortex.music.ui.component.rememberAlbumSource(album.cover, album.name)
+    Row(Modifier.fillMaxWidth().then(source.modifier).clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) {
+        source.open { navigate(if (kugou) "kugou/album/${album.id}" else "lib/album/${album.id}") }
     }
         .testTag("catalog_entry_${album.id}").padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {

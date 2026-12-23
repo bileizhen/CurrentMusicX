@@ -217,7 +217,8 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
 @Composable fun LibraryDetailScreen(vm: LibraryDetailViewModel, library: LibraryViewModel, onBack: () -> Unit,
     navigate: (String) -> Unit, play: (List<Song>, Int) -> Unit, playMv: (MvDto) -> Unit, deleted: () -> Unit,
     onDialogActive: (Boolean) -> Unit = {}) {
-    val state by vm.state.collectAsPageState()
+    // Render results that arrive during push instead of waiting for RESUMED.
+    val state by vm.state.collectAsStateWithLifecycle(minActiveState = Lifecycle.State.STARTED)
     val account by vm.container.accountRepository.state.collectAsStateWithLifecycle()
     val busy by library.busy.collectAsStateWithLifecycle()
     val playbackMode by vm.playbackMode.collectAsStateWithLifecycle()

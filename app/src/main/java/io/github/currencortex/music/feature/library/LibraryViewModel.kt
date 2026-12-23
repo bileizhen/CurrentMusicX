@@ -479,7 +479,25 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         }) }
     }
 
-    val state = MutableStateFlow(LibraryDetailState())
+    private fun firstFrame(): LibraryDetailState {
+        val empty = LibraryDetailState()
+        if (!container.sessionRestored.isCompleted) return empty
+        if (route == "lib/daily" || route == "lib/foryou") {
+            val daily = container.libraryRepository.cachedDaily() ?: return empty
+            val today = route == "lib/daily"
+            return LibraryDetailState(loading = false, loaded = true, title = if (today) "每日推荐" else "猜你喜欢",
+                songs = if (today) daily.songs else daily.forYou)
+        }
+        val key = route.substringAfterLast('/').toLongOrNull() ?: return empty
+        val playlist = when (route) {
+            "lib/playlist/$key" -> container.libraryRepository.cachedPlaylist(key)
+            "lib/ncmplaylist/$key" -> container.neteaseLibrary.cachedPlaylist(key)
+            else -> null
+        } ?: return empty
+        return LibraryDetailState(loading = false, loaded = true, title = playlist.name, description = playlist.description,
+            cover = playlist.cover, songs = playlist.songs, playlist = playlist)
+    }
+    val state = MutableStateFlow(firstFrame())
     val playbackMode = container.playerController.state.map { it.mode }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), container.playerController.state.value.mode)
     private var task: Job? = null
@@ -651,7 +669,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                         task?.cancel()
                         kugouUserPlaylistPage = 0
                         kugouPagedOffset = 0
-                        state.value = LibraryDetailState()
+                        state.value = firstFrame()
                         recentFeed.reset()
                     }
                     identity = nextIdentity

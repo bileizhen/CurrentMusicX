@@ -36,6 +36,8 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
         retryConnection = retryConnection, callTimeoutMillis = callTimeoutMillis))
     private suspend fun <T : Any> backgroundRead(key: String, fresh: Boolean = false, load: suspend (RequestSession) -> T): T =
         withContext(Dispatchers.Default) { reads.read(key, fresh, load) }
+    internal fun cachedDaily() = reads.peek("daily") as? Daily
+    internal fun cachedPlaylist(id: Long) = reads.peek("playlist/$id") as? Playlist
     suspend fun daily(fresh: Boolean = false): Daily = backgroundRead("daily", fresh) { expected ->
         val native = api.netease
         val d = if (native != null && (api.nativeMediaEnabled || api.hasLocalNeteaseLogin || expected.token == null)) {
