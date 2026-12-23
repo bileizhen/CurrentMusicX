@@ -44,7 +44,7 @@ object LyricsParser {
         val translations = lrc(raw(obj["ytlrc"]).ifBlank { raw(obj["tlyric"]) }).lines.associateBy { it.startTimeMs }
         val romanizations = lrc(raw(obj["yromalrc"]).ifBlank { raw(obj["romalrc"]) }).lines.associateBy { it.startTimeMs }
         val merged = lines.map { it.copy(
-            translation = it.translation.ifBlank { translations[it.startTimeMs]?.text.orEmpty() },
+            translation = it.translation.ifBlank { translations[it.startTimeMs]?.text.orEmpty().withoutTranslationPlaceholder() },
             romanization = it.romanization.ifBlank { romanizations[it.startTimeMs]?.text.orEmpty() }) }
         // Preserve an explicit provider verdict; an empty lyric alone never means instrumental.
         val pure = (listOf(obj) + listOf("lrc", "yrc", "ytlrc", "tlyric").mapNotNull { obj[it] as? JsonObject })
