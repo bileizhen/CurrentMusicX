@@ -916,13 +916,23 @@ class KugouMusicRepository(
             val item = kmrTrackRows(listOf(ref), dev, creds, ts, priority).firstOrNull()
             return if (item != null) KugouParsing.kmrSongDetail(song, item).first else song
         }
+        // A lookup that failed still answers with what the row carries, but only a finished one may be
+        // cached: a dropped request must not hide the song's tiers for the rest of the session.
+        var complete = true
         val kmrSong = if (requireMetadata) {
             loadMetadata().takeIf { it.name.isNotBlank() } ?: throw ApiException(ErrorKind.NotFound)
-        } else runCatching { loadMetadata() }.getOrDefault(song)
+        } else try {
+            loadMetadata()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            complete = false
+            song
+        }
 
         val kmrRef = kmrSong.kugou ?: ref
         val result = if (kmrRef.hash.isNotBlank() || kmrRef.albumAudioId > 0) {
-            runCatching {
+            try {
                 val privBody = buildJsonObject {
                     put("appid", KugouProtocol.APP_ID.toInt())
                     put("area_code", "1")
@@ -955,12 +965,17 @@ class KugouMusicRepository(
                     priority = priority,
                 )
                 KugouParsing.applyPrivilege(kmrSong, privRoot.array("data"))
-            }.getOrElse { kmrSong to KugouParsing.availableQualities(kmrRef) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                complete = false
+                kmrSong to KugouParsing.availableQualities(kmrRef)
+            }
         } else {
             kmrSong to KugouParsing.availableQualities(kmrRef)
         }
 
-        synchronized(this) {
+        if (complete) synchronized(this) {
             if (detailCache.size > 128) detailCache.clear()
             detailCache[cacheKey] = result
         }
