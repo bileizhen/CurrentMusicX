@@ -43,6 +43,9 @@ data class LyricWord(val text: String, val startTimeMs: Long, val endTimeMs: Lon
 data class LyricRuby(val text: String, val startOffset: Int, val endOffset: Int,
     val startTimeMs: Long? = null, val endTimeMs: Long? = null)
 
+/** QQ Music and Kugou send "//" for a line that has no translation; it is a placeholder, never lyric text. */
+internal fun String.withoutTranslationPlaceholder(): String = if (trim() == "//") "" else this
+
 @Immutable @Serializable
 data class LyricAuxiliary(val text: String, val language: String? = null)
 
