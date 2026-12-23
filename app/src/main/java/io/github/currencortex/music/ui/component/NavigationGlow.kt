@@ -85,6 +85,7 @@ private val glowPalettes = LruCache<String, ArtworkGlowPalette>(16)
         if (!active || !resumed || !motionEnabled) { energy.floatValue = 0f; bass.floatValue = 0f; return@LaunchedEffect }
         var previous = 0L
         while (playing || energy.floatValue > .001f || bass.floatValue > .001f) {
+            if (previous != 0L) kotlinx.coroutines.delay(64)
             withInfiniteAnimationFrameNanos { now ->
                 val seconds = if (previous == 0L) 0f else ((now - previous) / 1e9f).coerceAtMost(.1f)
                 previous = now

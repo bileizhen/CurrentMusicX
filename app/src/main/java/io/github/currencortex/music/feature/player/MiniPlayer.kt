@@ -79,20 +79,21 @@ private fun PlayerState.miniTransport() =
     MiniTransport(song, mode, canControlPlayback, playing, loading || resolving, showPause, listenTogether)
 
 /** One low-frequency playback subscription and one angle for mini, full and moving artwork. */
-@Composable internal fun rememberPlayerArtworkRotation(vm: PlayerViewModel): State<Float> {
+@Composable internal fun rememberPlayerArtworkRotation(vm: PlayerViewModel, expanded: Boolean): State<Float> {
     val song by vm.currentSong.collectAsStateWithLifecycle()
     val playback = remember(vm) { vm.state.map { it.song?.id to it.playing }.distinctUntilChanged() }
     val status by playback.collectAsStateWithLifecycle(initialValue = null to false)
-    return rememberCoverRotation(song?.id, status.second && status.first == song?.id && song?.video != true)
+    return rememberCoverRotation(song?.id, status.second && status.first == song?.id && song?.video != true, compact = !expanded)
 }
 
 /** Frame clock animation retains its angle while paused, and resets on a new track. */
-@Composable internal fun rememberCoverRotation(songId: Long?, playing: Boolean): State<Float> {
+@Composable internal fun rememberCoverRotation(songId: Long?, playing: Boolean, compact: Boolean = false): State<Float> {
     val angle = remember(songId) { mutableFloatStateOf(0f) }
-    LaunchedEffect(songId, playing) {
+    LaunchedEffect(songId, playing, compact) {
         if (playing && songId != null) {
             var last = withInfiniteAnimationFrameNanos { it }
             while (true) {
+                if (compact) kotlinx.coroutines.delay(64)
                 val frame = withInfiniteAnimationFrameNanos { it }
                 angle.floatValue = (angle.floatValue + (frame - last).coerceAtMost(250_000_000L) / 1_000_000_000f * 30f) % 360f
                 last = frame
