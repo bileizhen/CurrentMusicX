@@ -12,6 +12,12 @@ class SessionReadCache(private val session: () -> RequestSession, private val re
     private val locks = Array(16) { Mutex() }
     private val epoch = java.util.concurrent.atomic.AtomicLong()
     fun clear() { epoch.incrementAndGet(); entries.clear() }
+    /** Synchronous first frame only. Never wait for a network read or extend its TTL. */
+    internal fun peek(key: String): Any? {
+        val entry = entries[key] ?: return null
+        return entry.value.takeIf { entry.session == session() && entry.revision == revision() &&
+            entry.epoch == epoch.get() && entry.expires > now() }
+    }
     suspend fun <T : Any> read(key: String, fresh: Boolean = false, load: suspend (RequestSession) -> T): T {
         val expected = session(); val version = revision(); val generation = epoch.get()
         return locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {

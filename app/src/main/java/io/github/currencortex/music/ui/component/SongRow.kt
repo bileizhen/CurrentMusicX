@@ -1,6 +1,9 @@
 package io.github.currencortex.music.ui.component
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -26,7 +29,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.squircle.squircleClip
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = listOf(song.artists, song.album).filter { it.isNotBlank() }.joinToString(" · "))
+data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = listOf(song.artists, song.album).filter { it.isNotBlank() }.joinToString(" · "), val compact: Boolean = false)
 fun coverRequestUrl(url: String, pixels: Int): String {
     val parsed = url.toHttpUrlOrNull() ?: return url
     qishuiCoverAtSize(parsed, pixels)?.let { return it }
@@ -92,20 +95,24 @@ fun coverRequestUrl(url: String, pixels: Int): String {
     }
     val pending = request?.pending?.invoke(row.song.id) == true
     Row(Modifier.fillMaxWidth().testTag("song_row_${row.song.id}").combinedClickable(enabled = !pending, onClick = primary,
-        onLongClickLabel = "预览歌曲与操作", onLongClick = { if (!coverBounds.isEmpty) openMenu(coverBounds) }).padding(vertical = 8.dp),
+        onLongClickLabel = "预览歌曲与操作", onLongClick = { if (!coverBounds.isEmpty) openMenu(coverBounds) }).padding(vertical = if (row.compact) 6.dp else 8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             leading?.invoke()
-            MusicCover(row.song.cover, Modifier.size(52.dp).onGloballyPositioned { coordinates ->
+            MusicCover(row.song.cover, Modifier.size(if (row.compact) 48.dp else 52.dp).onGloballyPositioned { coordinates ->
                 coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                     coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
-            })
+            }, cornerRadius = if (row.compact) 8.dp else 22.dp)
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(row.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (pending) "正在提交点歌…" else row.subtitle,
                     fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (row.song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
+                if (!row.compact && row.song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
             }
-            MusicTextAction("⋯", onClick = { openMenu(null) }, modifier = Modifier.testTag("song_menu_${row.song.id}"), enabled = !pending)
+            if (row.compact) Box(Modifier.size(48.dp).testTag("song_menu_${row.song.id}")
+                .clickable(enabled = !pending, role = Role.Button) { openMenu(null) },
+                contentAlignment = androidx.compose.ui.Alignment.Center) {
+                Icon(MusicIcons.More, "歌曲操作", Modifier.size(21.dp).rotate(90f), tint = COUITheme.colorScheme.labelPrimary)
+            } else MusicTextAction("⋯", onClick = { openMenu(null) }, modifier = Modifier.testTag("song_menu_${row.song.id}"), enabled = !pending)
     }
     menu?.let { SongActionsSheet(it) { menu = null } }
 }

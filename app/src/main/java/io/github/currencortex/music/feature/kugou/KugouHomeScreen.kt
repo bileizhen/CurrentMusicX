@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.kugou
 
+import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
@@ -62,7 +63,7 @@ import io.github.currencortex.music.ui.component.SongRowUi
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.nativeui.ElasticLazyRow
 import io.github.currencortex.music.ui.component.nativeui.MusicArtworkCard
-import io.github.currencortex.music.ui.component.nativeui.SettingsListHeader
+import io.github.currencortex.music.ui.component.nativeui.homePosterWidth
 import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
@@ -312,7 +313,7 @@ fun KugouHomeScreen(
                         }
                         if (state.recommendedPlaylists.isNotEmpty() || state.loading) {
                             item(key = "recommended-playlists-header") {
-                                SettingsListHeader("推荐歌单")
+                                HomeSectionHeader("推荐歌单")
                             }
                             if (state.loading && state.recommendedPlaylists.isEmpty()) {
                                 item(key = "recommended-playlists-loading") { LoadingArtworkCards(cardWidth) }
@@ -325,11 +326,17 @@ fun KugouHomeScreen(
                                             playlist.name,
                                             playlist.description.ifBlank { if (playlist.count > 0) "${playlist.count} 首" else "酷狗推荐" },
                                             { navigate(kugouRoute("playlist", playlist.remoteId.ifBlank { playlist.id.toString() })) },
-                                            Modifier.width(cardWidth).testTag("kugou_home_playlist_${playlist.id}"),
+                                            Modifier.width(homePosterWidth(contentWidth)).testTag("kugou_home_playlist_${playlist.id}"),
+                                            playlistTransition = true, poster = true,
                                         )
                                     }
                                 }
                             }
+                        }
+                        item(key = "for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("kugou/daily") } }
+                        if (state.loading && state.forYou.isEmpty()) item(key = "for-you-loading") { io.github.currencortex.music.ui.component.LoadingSongList(3) }
+                        if (state.forYou.isNotEmpty()) item(key = "for-you") {
+                            RecommendationPager(state.forYou, contentWidth, horizontalPad, libraryVm, play, navigate, "kugou_")
                         }
                         if (state.userPlaylists.isNotEmpty()) {
                             item(key = "user-playlists-header") { HomeSectionHeader("我的酷狗歌单", "全部") { navigate("kugou/playlists") } }
@@ -344,7 +351,7 @@ fun KugouHomeScreen(
                                                 if (playlist.nativeLiked) navigate("kugou/likes")
                                                 else navigate("kugou/user-playlist/${playlist.id}")
                                             },
-                                            Modifier.width(cardWidth).testTag("kugou_home_user_playlist_${playlist.id}"),
+                                            Modifier.width(cardWidth).testTag("kugou_home_user_playlist_${playlist.id}"), playlistTransition = true,
                                         )
                                     }
                                 }
@@ -382,16 +389,6 @@ fun KugouHomeScreen(
                                         { navigate(kugouRoute("rank", rank.id)) },
                                         Modifier.width(cardWidth).testTag("kugou_home_rank_${rank.id}"),
                                     )
-                                }
-                            }
-                        }
-                        item(key = "for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("kugou/daily") } }
-                        if (state.loading && state.forYou.isEmpty()) item(key = "for-you-loading") { LoadingArtworkCards(cardWidth) }
-                        if (state.forYou.isNotEmpty()) item(key = "for-you") {
-                            ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
-                                itemsIndexed(state.forYou.take(if (isExpanded) 16 else 10), key = { _, song -> song.id }) { index, song ->
-                                    MusicArtworkCard(song.cover, song.name, song.artists, { play(state.forYou, index) },
-                                        Modifier.width(cardWidth).testTag("kugou_home_recommendation_${song.id}"))
                                 }
                             }
                         }
