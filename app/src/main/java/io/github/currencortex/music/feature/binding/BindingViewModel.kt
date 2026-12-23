@@ -35,9 +35,13 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
     private var qrOwner: RequestSession? = null
     private var qrGeneration = 0L
     private var qrTerminal = false
-    private fun session() = RequestSession(container.accountRepository.server, container.accountRepository.token)
-    val canLoginNetease get() = container.accountRepository.state.value.account != null && !container.accountRepository.token.isNullOrBlank()
-    private fun requireCurrentMusicAccount() {
+    private fun session() = RequestSession(
+        container.accountRepository.server.ifBlank { container.musicSettings.state.value.server },
+        container.accountRepository.token,
+    )
+    val hasProjectAccount get() = container.accountRepository.state.value.account != null && !container.accountRepository.token.isNullOrBlank()
+    val canLoginNetease get() = container.nativeNetease != null || hasProjectAccount
+    private fun requireNeteaseLoginAccess() {
         if (!canLoginNetease) throw ApiException(ErrorKind.CurrentMusicAccountRequired)
     }
     init {
@@ -124,7 +128,7 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
     private fun failureMessage(failure: AppResult.Failure, stage: String): String {
         val status = if (failure.status > 0) "（HTTP ${failure.status}）" else ""
         if (stage == "备用验证码发送" && failure.kind in listOf(ErrorKind.Forbidden, ErrorKind.NotFound))
-            return "当前服务器未开放备用验证码接口，请使用扫码登录。"
+            return "当前接口暂不支持备用验证码，请使用扫码登录。"
         if (stage.endsWith("验证码发送") && failure.kind in listOf(ErrorKind.Server, ErrorKind.Timeout, ErrorKind.Network))
             return "网易云验证码发送结果未确认$status。若已收到短信，可直接填写；未收到可稍后重试或改用扫码登录。"
         if (failure.kind == ErrorKind.Server) return "网易云${stage}暂时失败$status，请稍后重试" +
@@ -145,7 +149,9 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
     }
     fun live() = action {
         val status = container.bindingRepository.live()
-        if (status.ok) "网易云登录态正常" else if (!status.bound) "尚未绑定网易云" else "网易云登录态已失效，请重新登录"
+        if (status.ok) "网易云登录态正常"
+        else if (!status.bound) if (hasProjectAccount) "尚未绑定网易云" else "尚未登录网易云"
+        else "网易云登录态已失效，请重新登录"
     }
     fun refresh() = action { expected -> container.bindingRepository.refresh(expected); "网易云登录态已刷新" }
     fun syncProjectBinding() { viewModelScope.launch { container.bindingRepository.syncProjectBinding() } }
@@ -158,31 +164,39 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
         "音乐库已更新"
     }
     private suspend fun afterBinding(expected: RequestSession): String {
-        container.importNeteaseProfileAfterLogin(expected)
+        val hasProject = !expected.token.isNullOrBlank() && container.accountRepository.state.value.account != null
+        if (hasProject) container.importNeteaseProfileAfterLogin(expected)
+        val actionWord = if (hasProject) "绑定" else "登录"
         if (container.musicSettings.snapshot().neteaseMainLibrary || container.apiClient.hasLocalNeteaseLogin) {
             val status = appResult { container.bindingRepository.status() }
             container.neteaseLibrary.invalidate()
             container.libraryRepository.invalidate()
             return if (status is AppResult.Success) {
-                if (container.apiClient.hasLocalNeteaseLogin) "绑定成功，网易云直连已就绪" else "绑定成功，已使用网易云音乐库"
+                if (container.apiClient.hasLocalNeteaseLogin) "${actionWord}成功，网易云直连已就绪" else "${actionWord}成功，已使用网易云音乐库"
             }
-                else "绑定成功；暂时无法读取音乐库，请刷新重试"
+                else "${actionWord}成功；暂时无法读取音乐库，请刷新重试"
         }
         return when (val result = appResult { container.bindingRepository.sync(expected) }) {
-            is AppResult.Success -> "绑定成功；${result.value.message()}"
-            is AppResult.Failure -> "绑定成功；${failureMessage(result, "歌单同步")}，可再次同步"
+            is AppResult.Success -> "${actionWord}成功；${result.value.message()}"
+            is AppResult.Failure -> "${actionWord}成功；${failureMessage(result, "歌单同步")}，可再次同步"
         }
     }
     fun unbind() = action { expected ->
         val local = container.apiClient.hasLocalNeteaseLogin
+        val hadProject = !expected.token.isNullOrBlank() && container.accountRepository.state.value.account != null
         container.bindingRepository.unbind(expected)
         state.update { it.copy(binding = null) }
         clearQr()
-        if (local) "本机网易云账号已退出，云端绑定保留" else "网易云已解绑，已导入歌单保留为快照" }
+        when {
+            local && hadProject -> "本机网易云账号已退出，云端绑定保留"
+            local -> "本机网易云账号已退出"
+            else -> "网易云已解绑，已导入歌单保留为快照"
+        }
+    }
     fun code(phone: String, country: String, alternate: Boolean = false) {
         if (SystemClock.elapsedRealtime() < state.value.codeUntil) return
         action(if (alternate) "备用验证码发送" else "验证码发送") { expected ->
-            requireCurrentMusicAccount()
+            requireNeteaseLoginAccess()
             // A gateway timeout does not prove that the SMS was not delivered.
             state.update { it.copy(codeUntil = SystemClock.elapsedRealtime() + 60_000, codeFailed = false) }
             when (val result = appResult { container.bindingRepository.sendCode(phone, country, alternate, expected) }) {
@@ -195,7 +209,7 @@ class BindingViewModel(val container: AppContainer) : ViewModel() {
         }
     }
     fun phone(phone: String, captcha: String, country: String) = action("手机验证码登录") { expected ->
-        requireCurrentMusicAccount()
+        requireNeteaseLoginAccess()
         container.bindingRepository.bindPhone(phone, captcha, country, expected)
         if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
         state.update { it.copy(loginRevision = it.loginRevision + 1) }

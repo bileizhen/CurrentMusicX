@@ -30,6 +30,7 @@ class ProjectBindingSync(
         }
     }
     suspend fun syncAutomatically(expected: RequestSession, retryDelays: List<Long> = listOf(0L, 5_000L, 30_000L, 120_000L)) {
+        if (expected.token.isNullOrBlank()) return
         for (wait in retryDelays) {
             if (expected != session()) return
             if (wait > 0) delay(wait)
@@ -38,13 +39,19 @@ class ProjectBindingSync(
         }
     }
     suspend fun sync(expected: RequestSession = session()) = mutex.withLock {
-        if (expected != session() || (owner == expected && state.value.synced)) return@withLock
+        if (expected != session()) return@withLock
+        if (expected.token.isNullOrBlank()) {
+            generation.incrementAndGet()
+            owner = null
+            state.value = ProjectBindingSyncState()
+            return@withLock
+        }
+        if (owner == expected && state.value.synced) return@withLock
         val version = generation.incrementAndGet()
         owner = expected
         fun current() = version == generation.get() && expected == session()
         state.value = ProjectBindingSyncState(syncing = true)
         try {
-            check(!expected.token.isNullOrBlank())
             // Never transmit a NetEase login over a clear-text or credential-bearing URL.
             val uri = URI(expected.server)
             check(uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.rawUserInfo == null)

@@ -9,6 +9,7 @@ import io.github.currencortex.music.data.settings.AudioSourceAccess
 import io.github.currencortex.music.data.settings.LyricsSource
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.TimeUnit
 
 class MusicRepository(private val api: ApiClient,
     private val audioAccess: () -> AudioSourceAccess = { AudioSourceAccess(AudioProvider.NETEASE) },
@@ -19,7 +20,10 @@ class MusicRepository(private val api: ApiClient,
     private val kugou: io.github.currencortex.music.data.kugou.KugouMusicRepository? = null,
     private val qishui: io.github.currencortex.music.data.qishui.QishuiMusicRepository? = null,
     private val bilibili: io.github.currencortex.music.data.bilibili.BilibiliRepository? = null,
-    private val serverAudioSources: ServerAudioSources = ServerAudioSources(api)) {
+    private val serverAudioSources: ServerAudioSources = ServerAudioSources(api),
+    private val clock: () -> Long = System::nanoTime) {
+    @Volatile private var projectSearchBlockedServer: String? = null
+    @Volatile private var projectSearchRetryAtNanos: Long = 0L
     val insights = SongInsightsRepository(api)
     suspend fun previewClip(song: Song, source: AudioSource? = null): SongPreviewClip {
         if (source?.preview == true) return SongPreviewClip(0,
@@ -253,11 +257,17 @@ class MusicRepository(private val api: ApiClient,
         val owner = api.publicSession()
         val revision = api.netease?.sessions?.state?.value?.revision
         val query = mapOf("keywords" to keyword, "offset" to "$offset", "limit" to "30", "type" to type)
-        suspend fun read(source: SearchBackend): SearchPage {
+        suspend fun read(source: SearchBackend, probeProject: Boolean = false): SearchPage {
             val raw = if (source == SearchBackend.NATIVE) requireNotNull(api.netease).request("GET", "ncm/search", query, null,
                 expectedRevision = revision)
             else api.request("GET", "ncm/search", query, expectedSession = owner, projectOnly = true,
-                callTimeoutMillis = if (type == "lyric") 20_000 else 8_000)
+                retryConnection = !probeProject,
+                callTimeoutMillis = when {
+                    probeProject && type == "lyric" -> PROJECT_LYRIC_SEARCH_PROBE_TIMEOUT_MS
+                    probeProject -> PROJECT_SONG_SEARCH_PROBE_TIMEOUT_MS
+                    type == "lyric" -> 20_000L
+                    else -> 8_000L
+                })
             if (owner != api.publicSession()) throw ApiException(ErrorKind.Unauthorized)
             val code = (raw as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
             if (code != null && code != 200) throw ApiException(ErrorKind.Server, code)
@@ -288,11 +298,28 @@ class MusicRepository(private val api: ApiClient,
             } ?: emptyList()
         }
         // Pin the transport after the first page: offsets from two search indexes cannot be mixed.
-        val page = if (backend != null) read(backend) else when (val result = appResult { read(SearchBackend.PROJECT) }) {
-            is AppResult.Success -> result.value
-            is AppResult.Failure -> if (offset == 0 && api.netease != null && result.kind in setOf(
-                    ErrorKind.NotFound, ErrorKind.Network, ErrorKind.Timeout, ErrorKind.Server)) read(SearchBackend.NATIVE)
-                else throw ApiException(result.kind, result.status, result.message)
+        val canFallbackNative = offset == 0 && api.netease != null
+        val page = when {
+            backend != null -> read(backend)
+            canFallbackNative && projectSearchBlockedServer == owner.server && clock() < projectSearchRetryAtNanos ->
+                read(SearchBackend.NATIVE)
+            else -> when (val result = appResult { read(SearchBackend.PROJECT, probeProject = canFallbackNative) }) {
+                is AppResult.Success -> {
+                    if (projectSearchBlockedServer == owner.server) {
+                        projectSearchBlockedServer = null
+                        projectSearchRetryAtNanos = 0L
+                    }
+                    result.value
+                }
+                is AppResult.Failure -> {
+                    if (owner != api.publicSession()) throw ApiException(ErrorKind.Unauthorized)
+                    if (canFallbackNative) {
+                        projectSearchBlockedServer = owner.server
+                        projectSearchRetryAtNanos = clock() + PROJECT_SEARCH_COOLDOWN_NANOS
+                        read(SearchBackend.NATIVE)
+                    } else throw ApiException(result.kind, result.status, result.message)
+                }
+            }
         }
         val enriched = if (page.backend == SearchBackend.PROJECT && type == "song" && api.hasLocalNeteaseLogin)
             page.copy(songs = mergeNativeSearchNames(page.songs, readNativeNames(keyword))) else page
@@ -477,6 +504,9 @@ class MusicRepository(private val api: ApiClient,
 }
 
 private const val SEARCH_NAME_ENRICHMENT_TIMEOUT_MS = 1_000L
+private const val PROJECT_SONG_SEARCH_PROBE_TIMEOUT_MS = 3_000L
+private const val PROJECT_LYRIC_SEARCH_PROBE_TIMEOUT_MS = 4_000L
+private val PROJECT_SEARCH_COOLDOWN_NANOS = TimeUnit.MINUTES.toNanos(3)
 private const val LYRICS_MATCH_SEARCH_TIMEOUT_MS = 3_500L
 private const val LYRICS_MATCH_LOAD_TIMEOUT_MS = 5_000L
 private const val SERVER_KUGOU_DETAIL_TIMEOUT_MS = 3_000L
