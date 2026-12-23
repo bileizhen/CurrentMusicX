@@ -38,7 +38,7 @@ import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
-internal data class DetailBarStyle(val darkStatus: Boolean, val darkNavigation: Boolean)
+internal data class DetailBarStyle(val darkStatus: Boolean, val darkNavigation: Boolean, val widePosterBackground: Color?)
 internal val LocalDetailBarStyle = compositionLocalOf<((DetailBarStyle?) -> Unit)?> { null }
 
 /** The cover spans the system bars and hero, then fades into the actual list background. */
@@ -63,10 +63,13 @@ internal val LocalDetailBarStyle = compositionLocalOf<((DetailBarStyle?) -> Unit
         derivedStateOf { !pinnedBackdrop && progress.value < .8f }
     }.value
     // Artist subpages can replace the poster without changing the navigation route.
+    val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
+    // Use the target color so the outer scene does not recompose on each tint animation frame.
+    val widePosterBackground = if (poster && windowLayout.isWide) posterInk(posterTint?.value) else null
     val publishStyle = LocalDetailBarStyle.current
     if (LocalMusicPageActive.current && publishStyle != null) {
-        DisposableEffect(publishStyle, darkStatusBackground, darkNavigation) {
-            publishStyle(DetailBarStyle(darkStatusBackground, darkNavigation))
+        DisposableEffect(publishStyle, darkStatusBackground, darkNavigation, widePosterBackground) {
+            publishStyle(DetailBarStyle(darkStatusBackground, darkNavigation, widePosterBackground))
             onDispose { publishStyle(null) }
         }
     }
@@ -79,7 +82,6 @@ internal val LocalDetailBarStyle = compositionLocalOf<((DetailBarStyle?) -> Unit
     val rowsUnderToolbar = !pinnedBackdrop && list.canScrollBackward
     val headerBackdrop = if (rowsUnderToolbar && base != null && body != null) rememberCombinedBackdrop(base, body) else base
     val scene = LocalPageGlassScene.current
-    val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
     // Keep text and controls inside a readable, cutout-safe column while the cover fills the window.
     val contentColumn = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
         .widthIn(max = windowLayout.contentMaxWidth).fillMaxWidth()

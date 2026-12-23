@@ -356,8 +356,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         darkStatusBars = if (forceDarkBars) true else pageBars?.darkStatus,
         // A side system bar can span both dark artwork and the light song list.
         // Let Android protect its icons without narrowing the full-bleed cover.
-        enforceNavigationBarContrast = playlistPage && sideSystemNavigation &&
-            !settings.playlistDepthRibbon && !settings.playlistRecordShelf) {
+        enforceNavigationBarContrast = sideSystemNavigation && (artistPage ||
+            (playlistPage && !settings.playlistDepthRibbon && !settings.playlistRecordShelf))) {
         CompositionLocalProvider(LocalDocumentRequests provides documentRequests,
             io.github.currencortex.music.feature.lyrics.ui.LocalLyricsFont provides lyricsFont,
             io.github.currencortex.music.feature.library.LocalDetailBarStyle provides publishDetailBars,
@@ -1731,7 +1731,13 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 val pageEndInset = if (wideLayout && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font") && !ribbonScene) SideNavigationSpace else 0.dp
                 MusicNavigationPage(
                     route = page.route,
-                    background = if (ribbonScene) androidx.compose.ui.graphics.Color(0xFF0A0A0A) else COUITheme.colorScheme.background,
+                    background = when {
+                        ribbonScene -> androidx.compose.ui.graphics.Color(0xFF0A0A0A)
+                        // The scene paints behind both the side rail and horizontal system insets.
+                        pageEndInset > 0.dp && page.route == backStack.last() ->
+                            pageBars?.widePosterBackground ?: COUITheme.colorScheme.background
+                        else -> COUITheme.colorScheme.background
+                    },
                     active = !playerPresented && !searchCoversScene && page == pageStack.last(),
                     bottomInset = miniSpace,
                     moving = pageTransitionRunning,
