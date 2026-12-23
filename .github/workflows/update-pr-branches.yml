@@ -14,8 +14,8 @@ jobs:
     if: >-
       github.repository == 'bileizhen/CurrentMusicX' && github.ref == 'refs/heads/main' &&
       (github.event_name != 'pull_request_target' ||
-       (!github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, 'bot: skip'))) &&
-      (github.event.action != 'unlabeled' || github.event.label.name == 'bot: skip') &&
+       (!github.event.pull_request.draft && !contains(github.event.pull_request.labels.*.name, '机器人跳过'))) &&
+      (github.event.action != 'unlabeled' || github.event.label.name == '机器人跳过') &&
       (github.event.action != 'edited' || github.event.changes.base != null)
     concurrency:
       group: update-pr-branches-${{ github.event.pull_request.number || 'main' }}
