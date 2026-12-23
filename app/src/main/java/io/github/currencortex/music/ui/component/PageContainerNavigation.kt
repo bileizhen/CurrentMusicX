@@ -44,7 +44,7 @@ internal class PageNavigationSource(val modifier: Modifier, val open: (() -> Uni
     val currentColor=rememberUpdatedState(color)
     // Keep the card's background and subtitle in the container crossfade too. Its
     // shared cover/title suppress their own drawing while the overlay owns them.
-    val layer=if(capture!=null)rememberGraphicsLayer()else null
+    val layer=if(capture!=null && playlistMotion==null)rememberGraphicsLayer()else null
     val modifier=Modifier.onGloballyPositioned {coordinates.value=it}.then(if(layer==null)Modifier else Modifier.drawWithContent {
         layer.record {this@drawWithContent.drawContent()}
         drawLayer(layer)
@@ -94,4 +94,9 @@ internal fun MusicNavigationPage(
             LocalPageGlassScene provides glass,
         ) { content() }
     }
+}
+
+@Composable internal fun rememberAlbumSource(cover: String, title: String): PageNavigationSource {
+    val motion = remember(cover, title) { PlaylistContainerMotion(cover, title) }
+    return rememberPageNavigationSource(title, playlistMotion = motion)
 }
