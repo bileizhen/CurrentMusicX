@@ -38,6 +38,7 @@ class PlayerController(private val context: Context, override val queue: Playbac
     internal val commandRevision: Long get() = transportGeneration
     private var sessionTransportUsed = false
     private var launchAutoplayRequest: LaunchAutoplayRequest? = null
+    internal var needsFrequentProgress: () -> Boolean = { true }
     internal var onRadioBoundary: (() -> Unit)? = null
     private var commandIntent: Boolean? = null
     fun queueForPersistence() = beforeExternal ?: beforeVideo ?: queue.state.value
@@ -125,7 +126,14 @@ class PlayerController(private val context: Context, override val queue: Playbac
                     }
                     override fun onEvents(player: Player, events: Player.Events) { publish(player) }
                 })
-                scope.launch { while (isActive && controller === it) { publish(it); delay(300) } }
+                scope.launch {
+                    while (isActive && controller === it) {
+                        publish(it)
+                        // Transport, seek and track changes are still pushed immediately by Player.Listener.
+                        val frequent = state.value.mode != PlayerMode.LOCAL || needsFrequentProgress()
+                        delay(if (frequent) 300L else if (it.isPlaying) 1_000L else 2_000L)
+                    }
+                }
             }
         }.also { connecting = it }
         return try { pending.await() } finally { connecting = null }

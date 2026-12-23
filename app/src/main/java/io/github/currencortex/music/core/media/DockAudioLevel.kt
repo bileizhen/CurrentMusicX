@@ -1,6 +1,8 @@
 package io.github.currencortex.music.core.media
 
 import kotlin.math.exp
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -8,9 +10,19 @@ import java.util.concurrent.atomic.AtomicInteger
 class DockAudioLevel {
     @Volatile private var directlyEnabled = false
     private val consumers = AtomicInteger()
+    private val demand = MutableStateFlow(false)
+    internal val requested = demand.asStateFlow()
+    @Synchronized private fun updateDemand() {
+        demand.value = enabled
+        if (!enabled) reset()
+    }
     var enabled: Boolean
         get() = directlyEnabled || consumers.get() > 0
-        set(value) { directlyEnabled = value; if (!enabled) reset() }
+        set(value) {
+            if (directlyEnabled == value) return
+            directlyEnabled = value
+            updateDemand()
+        }
     @Volatile var sample = Sample()
         private set
     data class Sample(val energy: Float = 0f, val bass: Float = 0f, val timestampNanos: Long = 0L,
@@ -18,11 +30,12 @@ class DockAudioLevel {
     /** Dock and player/preview can subscribe together without disabling each other. */
     fun acquire(): java.io.Closeable {
         consumers.incrementAndGet()
+        updateDemand()
         val closed = AtomicBoolean()
         return java.io.Closeable {
             if (closed.compareAndSet(false, true)) {
                 consumers.decrementAndGet()
-                if (!enabled) reset()
+                updateDemand()
             }
         }
     }
