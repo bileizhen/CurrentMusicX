@@ -259,21 +259,31 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
 /** Bound accounts can use the live NetEase library without importing CurrentMusic snapshots. */
 class PrimaryMusicLibrary(private val current: LibraryRepository, private val netease: NeteaseLibraryRepository,
     private val binding: BindingRepository, private val settings: MusicSettingsRepository, scope: CoroutineScope) {
-    val identity = combine(binding.state, settings.state.map { it.neteaseMainLibrary }.distinctUntilChanged()) { bound, preferred ->
-        Triple(preferred && bound?.bound == true, bound?.profile?.uid ?: 0, bound?.stale == true)
+    val identity = combine(
+        binding.state,
+        settings.state.map { it.neteaseMainLibrary }.distinctUntilChanged(),
+        current.revision,
+    ) { bound, preferred, _ ->
+        Triple((preferred || !current.hasCurrentMusicAccount) && bound?.bound == true, bound?.profile?.uid ?: 0, bound?.stale == true)
     }.stateIn(scope, SharingStarted.Eagerly, Triple(false, 0L, false))
     val usesNetease = identity.map { it.first }.stateIn(scope, SharingStarted.Eagerly, false)
-    suspend fun resolveNetease(): Boolean = settings.snapshot().neteaseMainLibrary && binding.cachedStatus().bound
+    suspend fun resolveNetease(fresh: Boolean = false): Boolean =
+        (settings.snapshot().neteaseMainLibrary || !current.hasCurrentMusicAccount) &&
+            binding.cachedStatus(refreshOutage = fresh).bound
     val likesUseNetease = binding.state.map { it?.let { value -> value.bound && !value.stale } == true }
         .stateIn(scope, SharingStarted.Eagerly, false)
-    suspend fun resolveLikeNetease(): Boolean = binding.cachedStatus().let { it.bound && !it.stale }
+    suspend fun resolveLikeNetease(fresh: Boolean = false): Boolean =
+        binding.cachedStatus(refreshOutage = fresh).let { it.bound && !it.stale }
     suspend fun playlists(fresh: Boolean = false): List<Playlist> = coroutineScope {
-        if (fresh) current.clearReads()
+        if (fresh) {
+            current.clearReads()
+            binding.clearOutageFallback()
+        }
         // Imported NetEase playlists are snapshots with CurrentMusic IDs. Once the live
         // library succeeds it owns membership; stale snapshots must not resurrect removals.
         // Keep CurrentMusic playlists even when their numeric IDs match native playlists.
         val cloud = async { appResult { if (current.hasCurrentMusicAccount) current.playlists() else emptyList() } }
-        val native = appResult { if (resolveNetease()) netease.playlists(fresh) else null }
+        val native = appResult { if (resolveNetease(fresh)) netease.playlists(fresh) else null }
         val saved = cloud.await()
         if (saved is AppResult.Failure && native is AppResult.Failure) throw ApiException(saved.kind, saved.status)
         val live = (native as? AppResult.Success)?.value
@@ -287,5 +297,6 @@ class PrimaryMusicLibrary(private val current: LibraryRepository, private val ne
         }
         combined.distinctBy { it.source to it.id }
     }
-    suspend fun likedPlaylist(fresh: Boolean = false): Playlist? = if (resolveLikeNetease()) netease.likedPlaylist(fresh) else null
+    suspend fun likedPlaylist(fresh: Boolean = false): Playlist? =
+        if (resolveLikeNetease(fresh)) netease.likedPlaylist(fresh) else null
 }

@@ -56,7 +56,8 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
     val tasksEnabled by vm.container.neteaseTasksEnabled.collectAsStateWithLifecycle()
     val taskScope = rememberCoroutineScope()
     val sessionRevision by vm.container.accountRepository.sessionRevision.collectAsStateWithLifecycle()
-    val canLoginNetease = account.account != null && vm.canLoginNetease
+    val hasProjectAccount = account.account != null && vm.hasProjectAccount
+    val canLoginNetease = vm.container.nativeNetease != null || hasProjectAccount
     var qr by rememberSaveable(account.account?.id, musicSettings.server, sessionRevision) { mutableStateOf(true) }
     var generation by remember { mutableIntStateOf(0) }
     var phone by rememberSaveable(account.account?.id, musicSettings.server, sessionRevision) { mutableStateOf("") }
@@ -122,7 +123,8 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MusicPlaceholder(Modifier.fillMaxWidth(.65f).height(24.dp))
                     MusicPlaceholder(Modifier.fillMaxWidth(.9f).height(14.dp))
-                    Text("正在检查绑定…", fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                    Text(if (hasProjectAccount) "正在检查绑定…" else "正在检查登录状态…", fontSize = 12.sp,
+                        color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                 }
             }
         }
@@ -174,7 +176,7 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
         }
         if (busy) item { AccountNotice("正在处理，请稍候…") }
         message?.let { value -> item { AccountNotice(value, Modifier.testTag("binding_result")) } }
-        if (canLoginNetease) item {
+        if (hasProjectAccount) item {
             SettingsGroup(Modifier.testTag("binding_project_sync")) {
                 SettingsPreference("同步至 CurrentMusic", "网易云登录态会通过 HTTPS 同步至当前服务器，供同一账号的网页端和 App 使用。")
                 if (local) {
@@ -218,14 +220,22 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
                     }
                 }
             }
-            if (vm.container.nativeNetease != null && binding?.bound == true) {
-                SettingsHint(if (local) "本机登录信息已加密保存，云端资产独立同步。"
-                    else "当前仅使用云端绑定，平台直连播放 VIP 歌曲和原版音效需在本机重新登录。",
-                    modifier = Modifier.testTag("netease_direct_notice"))
+            if (vm.container.nativeNetease != null) {
+                val notice = when {
+                    binding?.bound == true && local && hasProjectAccount -> "本机登录信息已加密保存，云端资产独立同步。"
+                    binding?.bound == true && local -> "直连网易云音乐，本机登录信息已加密保存，无需 CurrentMusic 账号。"
+                    binding?.bound == true -> "当前仅使用云端绑定，平台直连播放 VIP 歌曲和原版音效需在本机重新登录。"
+                    else -> stringResource(R.string.music_account_netease_hint)
+                }
+                SettingsHint(notice, modifier = Modifier.testTag("netease_direct_notice"))
             }
         }
     }
     if (unbind) AccountLogoutDialog(platform, { unbind = false }, vm::unbind,
-        message = stringResource(if (local) R.string.music_account_local_exit else R.string.music_account_cloud_unlink),
+        message = when {
+            local && hasProjectAccount -> stringResource(R.string.music_account_local_exit)
+            local -> stringResource(R.string.music_account_logout_message, platform.label)
+            else -> stringResource(R.string.music_account_cloud_unlink)
+        },
         unlink = !local, confirmTag = "confirm_unbind")
 }

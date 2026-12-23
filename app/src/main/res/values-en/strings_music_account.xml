@@ -56,6 +56,7 @@
     <string name="music_account_qishui_quality_hires">Hi-Res / Spatial / Lossless unlocked</string>
     <string name="music_account_qishui_quality_lossless">Lossless unlocked</string>
     <string name="music_account_qishui_quality_highest">Extreme quality unlocked</string>
+    <string name="music_account_netease_hint">Sign-in, search and playback connect directly to NetEase Cloud Music. Credentials are encrypted on this device without a CurrentMusic account.</string>
     <string name="music_account_qq_hint">Sign-in, search and playback connect directly to QQ Music. Sign-in information stays on this device.</string>
     <string name="music_account_kugou_hint">Sign in to access your KuGou playlists, favorites and member catalog.</string>
     <string name="music_account_bili_hint">Connects directly to Bilibili. Sign-in credentials stay on this device for high-quality playback, favorite folders, subtitles, and comments.</string>

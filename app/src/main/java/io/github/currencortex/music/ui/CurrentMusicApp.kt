@@ -289,11 +289,20 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     val account by container.accountRepository.state.collectAsStateWithLifecycle()
     val sessionRevision by container.accountRepository.sessionRevision.collectAsStateWithLifecycle()
     val settingsProfileUser = myProfile.profile?.user?.takeIf { it.id == account.account?.id }
+    val platformAccounts = io.github.currencortex.music.feature.account.musicAccounts(container)
+    val activePlatformAccount = platformAccounts.firstOrNull {
+        it.platform == lyricsFontSettings.musicPlatform &&
+            it.status == io.github.currencortex.music.feature.account.AccountStatus.SignedIn
+    } ?: platformAccounts.firstOrNull {
+        it.status == io.github.currencortex.music.feature.account.AccountStatus.SignedIn
+    }
     val settingsAccountName = settingsProfileUser?.nickname?.trim()?.takeIf { it.isNotBlank() }
         ?: account.account?.nickname?.trim()?.takeIf { it.isNotBlank() }
         ?: account.account?.username?.trim()?.takeIf { it.isNotBlank() }
+        ?: activePlatformAccount?.let { it.nickname.trim().ifBlank { it.platform.label } }
     val settingsAvatar = settingsProfileUser?.avatar?.takeIf { it.isNotBlank() }
-        ?: account.account?.avatar.orEmpty()
+        ?: account.account?.avatar?.takeIf { it.isNotBlank() }
+        ?: activePlatformAccount?.avatar.orEmpty()
     val settingsAvatarUrl = remember(lyricsFontSettings.server, settingsAvatar, settingsAvatarVersions) {
         container.profileRepository.avatarUrl(lyricsFontSettings.server, settingsAvatar, settingsAvatarVersions)
     }
@@ -737,7 +746,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             }
             selectTab(index)
         }
-        androidx.activity.compose.BackHandler(enabled = backStack.size == 1 && (selected == SETTINGS_TAB || (selected == ME_TAB && account.account != null)) && !announcementVisible) {
+        androidx.activity.compose.BackHandler(enabled = backStack.size == 1 && (selected == SETTINGS_TAB || selected == ME_TAB) && !announcementVisible) {
             selectTab(HOME_TAB)
         }
 
@@ -1494,7 +1503,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 })
                             "qq/community-profile" -> MeScreen(profileVm, authVm, ::navigateLibrary, { selectTab(SETTINGS_TAB) },
                                 play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
-                                platform = io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC)
+                                platform = io.github.currencortex.music.data.settings.MusicPlatform.QQ_MUSIC,
+                                requireProjectAccount = true)
                             else if (route.startsWith("qq/playlist/") || route.startsWith("qq/chart/") ||
                                 route.startsWith("qq/mv/") ||
                                 route in setOf("qq/daily", "qq/foryou", "qq/likes", "qq/recent", "qq/recently-played")) -> {

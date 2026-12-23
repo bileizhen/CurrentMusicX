@@ -26,7 +26,7 @@ class NeteaseGateway(val transport: NeteaseTransport) {
         if (path == "ncmbind" || path.startsWith("ncmbind/")) return true
         if (!path.startsWith("ncm/")) return false
         return nativeMedia || (!path.startsWith("ncm/song/url") && path !in setOf(
-            "ncm/mv/url", "ncm/video/url", "ncm/song/cloud/download", "ncm/voice/detail"))
+            "ncm/video/url", "ncm/song/cloud/download", "ncm/voice/detail"))
     }
     private fun JsonObject.text(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
     private fun JsonObject.long(key: String) = (get(key) as? JsonPrimitive)?.longOrNull ?: 0L

@@ -3,6 +3,7 @@ package io.github.currencortex.music.data.song
 import io.github.currencortex.music.core.network.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import java.io.IOException
 
 enum class CommentSort(val value: String, val label: String) {
     RECOMMENDED("recommended", "推荐"), HOT("hot", "最热"), LATEST("latest", "最新")
@@ -21,13 +22,34 @@ enum class CommentSort(val value: String, val label: String) {
 data class SongCommentsPage(val comments: List<NeteaseComment>, val total: Long, val more: Boolean,
     val nextCursor: String?, val meUid: Long)
 
-/** Local NetEase credentials stay on-device; otherwise the project uses its saved binding. */
+/** Local NetEase credentials and anonymous reads go directly to NetEase; project bindings fall back on outage. */
 class SongCommentsRepository(private val api: ApiClient, private val session: () -> RequestSession) {
     private suspend fun call(method: String, path: String, query: Map<String, String> = emptyMap(), body: JsonObject? = null): JsonElement {
         val owner = session()
-        val native = api.hasLocalNeteaseLogin || api.nativeMediaEnabled
-        val result = api.request(method, path, query, body, authenticated = method != "GET" || owner.token != null,
-            expectedSession = owner, projectOnly = !native, retryConnection = method == "GET", callTimeoutMillis = 15_000)
+        val nativeAvailable = api.netease != null
+        val preferNative = nativeAvailable && (api.hasLocalNeteaseLogin || api.nativeMediaEnabled || owner.token.isNullOrBlank())
+        val requestSession = if (preferNative && method == "GET" && owner.token == null)
+            RequestSession(owner.server, null, owner.neteaseRevision) else owner
+        val result = if (preferNative) {
+            api.request(method, path, query, body, authenticated = method != "GET" || owner.token != null,
+                expectedSession = requestSession, projectOnly = false, retryConnection = method == "GET", callTimeoutMillis = 15_000)
+        } else {
+            try {
+                api.request(method, path, query, body, authenticated = method != "GET" || owner.token != null,
+                    expectedSession = owner, projectOnly = true, retryConnection = method == "GET" && !nativeAvailable,
+                    callTimeoutMillis = if (method == "GET" && nativeAvailable) 5_000 else 15_000)
+            } catch (error: ApiException) {
+                if (method == "GET" && nativeAvailable &&
+                    error.kind !in setOf(ErrorKind.Unauthorized, ErrorKind.NeteaseSessionChanged) &&
+                    owner == session()) {
+                    requireNotNull(api.netease).request(method, path, query, body, expectedRevision = owner.neteaseRevision)
+                } else throw error
+            } catch (error: IOException) {
+                if (method == "GET" && nativeAvailable && owner == session()) {
+                    requireNotNull(api.netease).request(method, path, query, body, expectedRevision = owner.neteaseRevision)
+                } else throw error
+            }
+        }
         if (owner != session()) throw ApiException(ErrorKind.NeteaseSessionChanged)
         val code = (result as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
         if (method == "POST" && code == null) throw ApiException(ErrorKind.Parse)
