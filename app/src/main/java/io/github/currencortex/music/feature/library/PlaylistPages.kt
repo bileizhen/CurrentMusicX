@@ -570,7 +570,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     LaunchedEffect(searching && query.isNotBlank(), isDualPane) {
         if (searching && query.isNotBlank()) list.animateScrollToItem(if (isDualPane) 0 else 1)
     }
-    val poster = !isDualPane && localMusic == null && maxHeight >= 520.dp &&
+    // The window is measured before imePadding. Switching PosterTheme would recreate the search field and reopen the IME.
+    val poster = !isDualPane && localMusic == null && windowLayout.height >= 520.dp &&
         (albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
             vm.route.startsWith("bili/season/") || vm.route.startsWith("qishui/scene/") || vm.route.endsWith("/daily") || vm.route.endsWith("/foryou") || "/playlist/" in vm.route ||
             "/ncmplaylist/" in vm.route || "/user-playlist/" in vm.route || vm.route.endsWith("/likes"))
