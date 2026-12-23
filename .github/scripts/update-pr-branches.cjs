@@ -3,7 +3,7 @@ function eligible(pr) {
   // hold subsequent pull_request workflow runs for manual approval.
   if (pr.user?.login === 'dependabot[bot]' && pr.user?.id === 49699333) return false;
   return pr.state === 'open' && pr.base.ref === 'main' && !pr.draft && pr.head?.repo && pr.head.sha &&
-    !pr.labels.some(label => label.name === 'bot: skip');
+    !pr.labels.some(label => label.name === '机器人跳过');
 }
 
 // All write operations use GitHub metadata and scripts from trusted main.

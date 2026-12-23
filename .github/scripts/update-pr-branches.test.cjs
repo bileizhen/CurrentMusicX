@@ -30,7 +30,7 @@ test('draft, closed, other-base and bot: skip PRs remain excluded', () => {
   assert.equal(eligible(makePr({draft:true})), false);
   assert.equal(eligible(makePr({state:'closed'})), false);
   assert.equal(eligible(makePr({base:{ref:'develop'}})), false);
-  assert.equal(eligible(makePr({labels:[{name:'bot: skip'}]})), false);
+  assert.equal(eligible(makePr({labels:[{name:'机器人跳过'}]})), false);
 });
 
 test('run() filters out Dependabot PRs before attempting updates', async () => {
