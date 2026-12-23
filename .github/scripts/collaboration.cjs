@@ -1,23 +1,23 @@
 // Repository metadata only. Never load or execute files from a pull request head.
 const {STATUS_LABELS,labelColor}=require('./label-palette.cjs');
 const types = {
-  feat: 'enhancement', fix: 'bug', perf: 'performance', docs: 'documentation',
-  deps: 'dependencies', chore: 'maintenance', ci: 'maintenance', build: 'maintenance',
-  refactor: 'maintenance', test: 'maintenance', release: 'maintenance',
+  feat: '功能请求', fix: '缺陷', perf: '性能优化', docs: '优化改进',
+  deps: '依赖更新', chore: '维护', ci: '维护', build: '维护',
+  refactor: '维护', test: '维护', release: '维护',
 };
 const modules = {
-  '播放与音效': 'module: playback', '歌词': 'module: lyrics',
-  '音源与网络': 'module: network', '界面与外观': 'module: appearance',
-  '下载与缓存': 'module: storage', '其他': 'module: general',
+  '播放与音效': '模块：播放', '歌词': '模块：歌词', '音频输出': '模块：播放',
+  '音源与网络': '模块：音源与网络', '界面与外观': '模块：界面与外观',
+  '下载与缓存': '模块：下载与缓存', '其他': '模块：其他',
 };
 const managedLabels = {
   ...Object.fromEntries([...new Set(Object.values(types))].map(name => [name, '发布分类'])),
   ...Object.fromEntries(Object.values(modules).map(name => [name, '问题所属模块'])),
-  'breaking-change': '不兼容变更', 'needs-info': '等待作者补充信息',
-  stale: '长期没有活动', 'bot: skip': '跳过自动分流与过期处理',
-  'bot: auto-closed': '自动关闭，等待补充信息后可由维护者重开',
-  'scope too large': '建议拆分过大的 PR', 'announcement': '维护公告',
-  'needs follow-up': '需要继续跟进，不自动关闭',
+  '不兼容变更': '不兼容变更', '等待补充信息': '等待作者补充信息',
+  '长期未活动': '长期没有活动', '机器人跳过': '跳过自动分流与过期处理',
+  '自动关闭待补充': '自动关闭，等待补充信息后可由维护者重开',
+  '范围过大': '建议拆分过大的 PR', '维护公告': '维护公告',
+  '需要跟进': '需要继续跟进，不自动关闭',
 };
 const names = issue => issue.labels.map(label => typeof label === 'string' ? label : label.name);
 const maintainer = item => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(item.author_association);
@@ -34,11 +34,11 @@ function prLabels(title, body = '') {
   const match = /^(\w+)(?:\([^)]*\))?(!)?:\s*\S/.exec(title.trim());
   return [...new Set([
     match && types[match[1].toLowerCase()],
-    (match?.[2] || /^BREAKING CHANGE:/m.test(body)) && 'breaking-change',
+    (match?.[2] || /^BREAKING CHANGE:/m.test(body)) && '不兼容变更',
   ].filter(Boolean))];
 }
 function obsoleteBotLabels(labels, desired, events) {
-  const typeLabels = new Set([...Object.values(types), 'breaking-change']);
+  const typeLabels = new Set([...Object.values(types), '不兼容变更']);
   return labels.filter(label => {
     if (!typeLabels.has(label) || desired.includes(label)) return false;
     const last = events.filter(e => ['labeled','unlabeled'].includes(e.event) && e.label?.name === label).at(-1);
@@ -47,30 +47,30 @@ function obsoleteBotLabels(labels, desired, events) {
 }
 function issuePlan(issue) {
   const labels = names(issue);
-  if (issue.state !== 'open' || labels.includes('bot: skip') || labels.includes('announcement')) return null;
+  if (issue.state !== 'open' || labels.includes('机器人跳过') || labels.includes('维护公告')) return null;
   const module = modules[section(issue.body, '问题模块')];
   // Free-form issues are allowed: do not claim their information is missing merely
   // because headings differ from the form. Maintainer reports need no questionnaire.
-  const form = labels.includes('bug') && String(issue.body).includes('### 应用版本');
+  const form = labels.includes('缺陷') && String(issue.body).includes('### 应用版本');
   const missing = form && !maintainer(issue)
     ? ['应用版本', '设备与 Android 版本', '复现步骤', '实际与预期结果'].filter(h => !section(issue.body, h)) : [];
-  return { module: labels.some(l => l.startsWith('module: ')) ? null : module, missing, form };
+  return { module: labels.some(l => l.startsWith('模块：')) ? null : module, missing, form };
 }
 function staleDecision(issue, comments, events, now = Date.now()) {
   const labels = names(issue);
   if (labels.some(label => Object.hasOwn(STATUS_LABELS,label))) return null;
   if (issue.state !== 'open' || issue.locked || issue.assignees?.length || issue.milestone || maintainer(issue) ||
-      labels.some(l => ['bot: skip', 'announcement', 'needs follow-up', 'help wanted', 'priority: high', 'provider-request'].includes(l))) return null;
+      labels.some(l => ['机器人跳过', '维护公告', '需要跟进', '求协助', '优先级：高', '待平台支持'].includes(l))) return null;
   const activity = Math.max(Date.parse(issue.created_at), ...comments.filter(human).map(c => Date.parse(c.updated_at ?? c.created_at)));
   const labelAt = label => events.filter(e => e.event === 'labeled' && e.label?.name === label).at(-1)?.created_at;
   const age = timestamp => (now - Date.parse(timestamp)) / 86400000;
   const reopened = events.some(e => e.event === 'reopened');
-  const mayClose = !issue.pull_request && !labels.includes('enhancement') && !reopened &&
-    !labels.includes('bot: auto-closed') && labels.some(l => ['bug', 'question'].includes(l));
-  const infoAt = labelAt('needs-info');
-  if (labels.includes('needs-info') && infoAt && age(infoAt) >= 14 && activity <= Date.parse(infoAt) && mayClose) return 'close-info';
-  const staleAt = labelAt('stale');
-  if (labels.includes('stale')) {
+  const mayClose = !issue.pull_request && !labels.includes('功能请求') && !reopened &&
+    !labels.includes('自动关闭待补充') && labels.some(l => ['缺陷', '疑问'].includes(l));
+  const infoAt = labelAt('等待补充信息');
+  if (labels.includes('等待补充信息') && infoAt && age(infoAt) >= 14 && activity <= Date.parse(infoAt) && mayClose) return 'close-info';
+  const staleAt = labelAt('长期未活动');
+  if (labels.includes('长期未活动')) {
     if (!staleAt) return null;
     if (activity > Date.parse(staleAt)) return 'revive';
     return mayClose && age(staleAt) >= 30 ? 'close-stale' : null;
@@ -115,16 +115,16 @@ async function run({ github, context, core }, mode = 'event') {
       const comments = await commentsFor(issue.number);
       const events = await github.paginate(github.rest.issues.listEventsForTimeline, { ...repo, issue_number: issue.number, per_page: 100 });
       const action = staleDecision(issue, comments, events);
-      if (action === 'revive') await remove(issue.number, 'stale');
+      if (action === 'revive') await remove(issue.number, '长期未活动');
       if (action === 'mark-stale') {
         await comment(issue.number, '此条目已 60 天没有讨论活动。如仍可复现或仍有需求，请补充信息。功能建议与 PR 不因长期无活动自动关闭；符合条件的 Bug／问题将在标记后 30 天关闭。', 'stale');
-        await add(issue.number, ['stale']);
+        await add(issue.number, ['长期未活动']);
       }
       if (action?.startsWith('close-') && closed < 2) {
         await comment(issue.number, action === 'close-info'
           ? '等待补充信息已超过 14 天，暂时关闭；这不代表问题已经修复。补充后可请维护者重开。'
           : '标记长期无活动后已超过 30 天，暂时关闭；这不代表问题已经修复。仍有问题请补充信息，请维护者重开。', 'closed');
-        await add(issue.number, ['bot: auto-closed']);
+        await add(issue.number, ['自动关闭待补充']);
         await mutate(`Close #${issue.number}`, () => github.rest.issues.update({ ...repo, issue_number: issue.number, state: 'closed', state_reason: 'not_planned' }));
         closed++;
       }
@@ -135,7 +135,7 @@ async function run({ github, context, core }, mode = 'event') {
   const number = context.payload.pull_request?.number ?? context.payload.issue?.number;
   if (!number) return;
   const issue = (await github.rest.issues.get({ ...repo, issue_number: number })).data;
-  if (names(issue).includes('bot: skip')) return;
+  if (names(issue).includes('机器人跳过')) return;
   if (issue.pull_request) {
     // issue_comment events must never process PRs with the issue questionnaire.
     if (context.eventName !== 'pull_request_target' || issue.state !== 'open') return;
@@ -145,30 +145,30 @@ async function run({ github, context, core }, mode = 'event') {
     await add(number, desired);
     const pr = (await github.rest.pulls.get({ ...repo, pull_number: number })).data;
     if (!maintainer(issue) && (pr.changed_files > 40 || pr.additions + pr.deletions > 3000)) {
-      await add(number, ['scope too large']);
+      await add(number, ['范围过大']);
       await comment(number, '此 PR 改动较多，请核对是否可以按独立功能拆分，并补充验证范围。此提示不表示代码审查已通过。', 'scope');
     }
     return;
   }
   if (context.eventName === 'issue_comment' && issue.state === 'open') {
-    if (names(issue).includes('stale')) await remove(number, 'stale');
-    if (context.payload.comment?.user.login === issue.user.login && names(issue).includes('needs-info')) {
-      await remove(number, 'needs-info');
-      await add(number, ['needs follow-up']);
+    if (names(issue).includes('长期未活动')) await remove(number, '长期未活动');
+    if (context.payload.comment?.user.login === issue.user.login && names(issue).includes('等待补充信息')) {
+      await remove(number, '等待补充信息');
+      await add(number, ['需要跟进']);
     }
     return;
   }
   const plan = issuePlan(issue);
   if (!plan) return;
-  if (context.payload.action === 'edited' && names(issue).includes('stale')) await remove(number, 'stale');
+  if (context.payload.action === 'edited' && names(issue).includes('长期未活动')) await remove(number, '长期未活动');
   if (plan.module) await add(number, [plan.module]);
   if (plan.missing.length) {
     await comment(number, `请补充：${plan.missing.join('、')}。请勿公开凭据或未脱敏日志。14 天未补充且无人跟进时会暂时关闭，之后可由维护者重开。`, 'info');
-    if (names(issue).includes('needs-info') && context.payload.action === 'edited') await remove(number, 'needs-info');
-    if (!names(issue).includes('needs-info') || context.payload.action === 'edited') await add(number, ['needs-info']);
-  } else if (plan.form && names(issue).includes('needs-info')) {
-    await remove(number, 'needs-info');
-    await add(number, ['needs follow-up']);
+    if (names(issue).includes('等待补充信息') && context.payload.action === 'edited') await remove(number, '等待补充信息');
+    if (!names(issue).includes('等待补充信息') || context.payload.action === 'edited') await add(number, ['等待补充信息']);
+  } else if (plan.form && names(issue).includes('等待补充信息')) {
+    await remove(number, '等待补充信息');
+    await add(number, ['需要跟进']);
     await comment(number, '已补充模板所需信息，等待维护者进一步检查。', 'info');
   }
 }

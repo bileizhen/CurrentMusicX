@@ -2,7 +2,7 @@ name: "🐛 报告问题"
 description: "反馈崩溃、播放、歌词、界面或其他功能异常"
 title: "[Bug] "
 labels:
-  - bug
+  - 缺陷
 body:
   - type: markdown
     attributes:
