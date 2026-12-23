@@ -241,8 +241,21 @@ fun QqArtistScreen(
         }
     }
     PreloadMusicCovers(covers)
-    MusicSubpage(detail?.name?.ifBlank { "QQ 歌手" } ?: "QQ 歌手", "qq_artist_page", onBack,
-        backTag = "qq_artist_back") { topInset ->
+    val summary = detail?.let {
+        listOfNotNull(if (it.fans > 0) "${qqCount(it.fans)} 粉丝" else null,
+            "${it.totalSong} 首歌曲", "${it.totalAlbum} 张专辑", "${it.totalMv} 支 MV").joinToString(" · ")
+    }.orEmpty()
+    val release = detail?.albums?.firstOrNull { it.id.isNotBlank() }?.let {
+        io.github.currencortex.music.feature.artist.ArtistRelease(readableText(it.name), it.cover, qqRoute("album", it.id))
+    }
+    io.github.currencortex.music.feature.artist.ArtistStage(tab == "home",
+        detail?.name.orEmpty().ifBlank { "QQ 歌手" }, detail?.cover.orEmpty(), summary, scroll, onBack, vm::reload,
+        { briefOpen = true }, canPlay && playingSongs.isNotEmpty(), { shuffle ->
+            if (playingSongs.isNotEmpty()) {
+                vm.container.playerController.setMode(if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.LIST)
+                play(playingSongs, if (shuffle) playingSongs.indices.random() else 0)
+            }
+        }, release, navigate, "qq_artist") { topInset, hero ->
         MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize().padding(top = topInset)) {
             SpringLazyColumn(
                 Modifier.fillMaxSize().testTag("qq_artist_home"),
@@ -250,9 +263,7 @@ fun QqArtistScreen(
                 contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                item("hero") {
-                    QqArtistHero(detail) { if (detail != null) briefOpen = true }
-                }
+                if (tab == "home") item("hero") { hero() }
                 stickyHeader("tabs") {
                     MusicCategoryTabs(
                         listOf("home" to "音乐", "songs" to "歌曲", "albums" to "专辑", "mvs" to "MV"),
@@ -269,7 +280,7 @@ fun QqArtistScreen(
                 }
                 if (state.loading && detail == null) item("loading") { LoadingSongList(5) }
                 if (detail != null && (tab == "home" || tab == "songs")) {
-                    if (playingSongs.isNotEmpty()) item("play_header") {
+                    if (tab != "home" && playingSongs.isNotEmpty()) item("play_header") {
                         QqArtistPlayHeader(
                             if (tab == "home") "播放热门歌曲" else "播放已加载歌曲",
                             playingSongs.size,
@@ -338,7 +349,7 @@ fun QqArtistScreen(
                                             readableText(album.subtitle),
                                             { navigate(qqRoute("album", album.id)) },
                                             Modifier.width(152.dp).testTag("qq_artist_album_${album.id}"),
-                                            enabled = album.id.isNotBlank(),
+                                            enabled = album.id.isNotBlank(), playlistTransition = true,
                                             pixels = 480,
                                         )
                                     }
@@ -450,75 +461,6 @@ fun QqArtistScreen(
 }
 
 @Composable
-private fun QqArtistHero(detail: QqArtistDetail?, onOpenBrief: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().height(288.dp).clip(RoundedCornerShape(28.dp)).testTag("qq_artist_hero"),
-    ) {
-        if (detail == null) {
-            MusicPlaceholder(Modifier.matchParentSize())
-            return@Box
-        }
-        MusicCover(detail.cover, Modifier.matchParentSize(), 900, cornerRadius = 28.dp)
-        Box(
-            Modifier.matchParentSize().background(
-                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .88f))),
-            ),
-        )
-        Column(
-            Modifier.align(Alignment.BottomStart).padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                detail.name.ifBlank { "QQ 歌手" },
-                Modifier.testTag("qq_artist_name"),
-                fontSize = 30.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            detail.alias.takeIf(String::isNotBlank)?.let {
-                Text(it, fontSize = 13.sp, color = Color.White.copy(alpha = .8f), maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            detail.brief.takeIf(String::isNotBlank)?.let {
-                Text(
-                    readableText(it),
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    color = Color.White.copy(alpha = .76f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Text(
-                "${detail.totalSong} 首歌曲 · ${detail.totalAlbum} 张专辑 · ${detail.totalMv} 支 MV",
-                fontSize = 12.sp,
-                color = Color.White.copy(alpha = .85f),
-            )
-            if (detail.fans > 0) Text(
-                "${qqCount(detail.fans)} 粉丝",
-                fontSize = 13.sp,
-                color = Color.White.copy(alpha = .85f),
-            )
-            if (detail.brief.isNotBlank()) {
-                Text(
-                    "查看简介 ›",
-                    Modifier.clip(RoundedCornerShape(20.dp))
-                        .background(Color.White.copy(alpha = .16f))
-                        .clickable(role = Role.Button, onClick = onOpenBrief)
-                        .testTag("qq_artist_open_brief")
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun QqArtistPlayHeader(title: String, count: Int, enabled: Boolean, onPlay: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("qq_artist_play_all"),
@@ -545,9 +487,10 @@ private fun QqArtistSectionTitle(title: String, action: String? = null, onClick:
 
 @Composable
 private fun QqArtistAlbumRow(album: QqCatalogEntry, onClick: () -> Unit) {
+    val source = io.github.currencortex.music.ui.component.rememberAlbumSource(album.cover, readableText(album.name))
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .clickable(enabled = album.id.isNotBlank(), role = Role.Button, onClick = onClick)
+        Modifier.fillMaxWidth().then(source.modifier).clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = album.id.isNotBlank(), role = Role.Button) { source.open(onClick) }
             .testTag("qq_artist_album_row_${album.id}")
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,

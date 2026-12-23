@@ -1,6 +1,13 @@
 package io.github.currencortex.music.feature.qqmusic
 
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material.icons.filled.Star
+import io.github.currencortex.music.feature.library.PosterControls
+import io.github.currencortex.music.feature.library.posterInk
+import io.github.currencortex.music.feature.library.rememberPlaylistPullMotion
+import io.github.currencortex.music.feature.style.rememberStyleTint
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -249,7 +256,8 @@ fun QqAlbumScreen(
     var menuOpen by rememberSaveable(vm.mid) { mutableStateOf(false) }
     var infoOpen by rememberSaveable(vm.mid) { mutableStateOf(false) }
     var accountRevision by rememberSaveable(vm.mid) { mutableLongStateOf(account.revision) }
-    val cover = detail?.cover.orEmpty()
+    val origin = LocalPlaylistContainerMotion.current
+    val cover = detail?.cover.orEmpty().ifBlank { origin?.cover.orEmpty() }
         .ifBlank { detail?.songs?.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty() }
     val songs = remember(detail?.songs, query) {
         val source = detail?.songs.orEmpty()
@@ -294,9 +302,15 @@ fun QqAlbumScreen(
         state.subscribed == true -> "已收藏"
         else -> "收藏专辑"
     }
-    PlaylistPageLayout(cover, list, heroHeightPx, "qq_album_page", toolbar = { progress ->
+    val pull = rememberPlaylistPullMotion(state.loading, vm::reload)
+    val tint = rememberStyleTint(cover)
+    val title = detail?.title.orEmpty().ifBlank { origin?.title.orEmpty() }.ifBlank { "QQ 专辑" }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val space = (maxHeight * .30f).coerceIn(60.dp, 300.dp)
+    PlaylistPageLayout(cover, list, heroHeightPx, "qq_album_page", poster = true, posterPull = pull,
+        posterTint = tint, initialHeroHeight = space + 178.dp, toolbar = { progress ->
         GlassSearchToolbar(
-            detail?.title?.ifBlank { "QQ 专辑" } ?: "QQ 专辑",
+            title,
             ((progress - .35f) / .65f).coerceIn(0f, 1f),
             onBack,
             searching,
@@ -314,66 +328,39 @@ fun QqAlbumScreen(
             placeholder = "搜索专辑歌曲",
         )
     }) { topInset ->
-        MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize(), showIndicator = false) {
-            SpringLazyColumn(
-                Modifier.fillMaxSize().testTag("qq_album_tracks"),
-                state = list,
-                contentPadding = musicScrollPadding(
-                    PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottom),
-                ),
-            ) {
-                item("hero") {
-                    QqAlbumHero(
-                        detail = detail,
-                        accountLoggedIn = account.loggedIn,
-                        subscriptionLabel = subscriptionLabel,
-                        subscriptionEnabled = !state.subscriptionLoading && !state.writeLoading && !state.loading,
-                        canPlay = canPlay,
-                        songs = songs,
-                        onSubscription = ::subscriptionAction,
-                        onShuffle = { start(true) },
-                        onInfo = { infoOpen = true },
-                        onArtist = { mid ->
-                            if (mid.isNotBlank()) navigate(qqRoute("artist", mid))
-                        },
-                        onDescription = { if (detail?.description?.isNotBlank() == true) infoOpen = true },
-                        onHeight = { heroHeightPx = it },
-                    )
-                }
-                item("playback") {
-                    Row(
-                        Modifier.fillMaxWidth().background(COUITheme.colorScheme.background)
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("qq_album_playback_panel"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MusicTransportButton(
-                            "播放全部",
-                            { start(false) },
-                            Modifier.size(48.dp).testTag("qq_album_play_all"),
-                            prominent = true,
-                            enabled = canPlay && songs.isNotEmpty(),
-                        )
-                        Column(
-                            Modifier.weight(1f).clickable(
-                                enabled = canPlay && songs.isNotEmpty(),
-                                role = Role.Button,
-                            ) { start(false) }.padding(horizontal = 14.dp),
-                        ) {
-                            Text("播放全部", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                when {
-                                    query.isNotBlank() -> "找到 ${songs.size} 首 / 已加载 ${detail?.songs?.size ?: 0} 首"
-                                    detail == null -> "正在加载专辑"
-                                    else -> "${detail.songs.size} 首 · ${qqAlbumDurationLabel(detail.songs)}"
-                                },
-                                Modifier.padding(top = 3.dp),
-                                fontSize = 12.sp,
-                                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f),
-                            )
-                        }
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(pull).testTag("qq_album_tracks"),
+            state = list, overscrollEffect = null,
+            contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottom))) {
+            item("hero") {
+                Column(Modifier.fillMaxWidth().onSizeChanged { heroHeightPx = it.height }
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp).testTag("qq_album_hero"),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Spacer(Modifier.height(space))
+                    Text(title, Modifier.clickable(enabled = detail != null) { infoOpen = true }.testTag("qq_album_info"),
+                        fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    val mid = detail?.singerMids?.firstOrNull().orEmpty()
+                    Text(detail?.singerNames.orEmpty().ifBlank { "QQ 音乐" },
+                        Modifier.padding(top = 6.dp).clickable(enabled = mid.isNotBlank()) { navigate(qqRoute("artist", mid)) },
+                        fontSize = 14.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    qqAlbumMeta(detail).takeIf(String::isNotBlank)?.let {
+                        Text(it, Modifier.clickable { infoOpen = true }, color = Color.White.copy(alpha = .82f),
+                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    PosterControls(canPlay && songs.isNotEmpty(), { start(false) }, { start(true) }, posterInk(tint.value),
+                        if (state.subscribed == true) Icons.Default.Star else MusicIcons.Add, subscriptionLabel,
+                        !account.loggedIn || (!state.subscriptionLoading && !state.writeLoading && !state.loading),
+                        ::subscriptionAction, "qq_album_subscribe", tagPrefix = "qq_album")
                 }
+            }
+            item("playback") {
+                Text(when {
+                    query.isNotBlank() -> "找到 ${songs.size} 首 / 已加载 ${detail?.songs?.size ?: 0} 首"
+                    detail == null -> ""
+                    else -> "${detail.songs.size} 首 · ${qqAlbumDurationLabel(detail.songs)}"
+                }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                    fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .64f))
+            }
                 if (state.loading && detail == null) item("loading") {
                     Box(Modifier.fillMaxWidth().padding(20.dp)) { LoadingSongList(5) }
                 }
@@ -493,97 +480,6 @@ fun QqAlbumScreen(
             lineHeight = 22.sp,
         )
         MusicDialogButton("关闭", onClick = { infoOpen = false })
-    }
-}
-
-@Composable
-private fun QqAlbumHero(
-    detail: QqAlbumDetail?,
-    accountLoggedIn: Boolean,
-    subscriptionLabel: String,
-    subscriptionEnabled: Boolean,
-    canPlay: Boolean,
-    songs: List<Song>,
-    onSubscription: () -> Unit,
-    onShuffle: () -> Unit,
-    onInfo: () -> Unit,
-    onArtist: (String) -> Unit,
-    onDescription: () -> Unit,
-    onHeight: (Int) -> Unit,
-) {
-    Column(
-        Modifier.fillMaxWidth().onSizeChanged { onHeight(it.height) }
-            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp)
-            .testTag("qq_album_hero"),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-            MusicCover(
-                detail?.cover.orEmpty(),
-                Modifier.size(128.dp).clip(RoundedCornerShape(16.dp)).testTag("qq_album_cover"),
-                420,
-                cornerRadius = 16.dp,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    detail?.title?.ifBlank { "QQ 专辑" } ?: "正在加载专辑",
-                    fontSize = 22.sp,
-                    lineHeight = 28.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                detail?.singerNames?.takeIf(String::isNotBlank)?.let { names ->
-                    val mid = detail.singerMids.firstOrNull().orEmpty()
-                    Text(
-                        names,
-                        Modifier.clickable(enabled = mid.isNotBlank(), role = Role.Button) { onArtist(mid) },
-                        fontSize = 13.sp,
-                        color = Color.White.copy(alpha = .82f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                qqAlbumMeta(detail).takeIf(String::isNotBlank)?.let {
-                    Text(it, fontSize = 12.sp, color = Color.White.copy(alpha = .68f),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                detail?.description?.takeIf(String::isNotBlank)?.let {
-                    Text(
-                        readableText(it),
-                        Modifier.clickable(role = Role.Button, onClick = onDescription),
-                        fontSize = 12.sp,
-                        color = Color.White.copy(alpha = .7f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 18.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            GlassActionButton(
-                subscriptionLabel,
-                onSubscription,
-                Modifier.weight(1f).testTag("qq_album_subscribe"),
-                enabled = subscriptionEnabled || !accountLoggedIn,
-            )
-            GlassActionButton(
-                "随机播放",
-                onShuffle,
-                Modifier.weight(1f).testTag("qq_album_shuffle"),
-                primary = true,
-                enabled = canPlay && songs.isNotEmpty(),
-            )
-            GlassActionButton(
-                "专辑信息",
-                onInfo,
-                Modifier.weight(1f).testTag("qq_album_info"),
-                enabled = detail != null,
-            )
-        }
     }
 }
 

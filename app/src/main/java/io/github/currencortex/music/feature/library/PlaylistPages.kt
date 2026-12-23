@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
@@ -230,9 +231,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 cells += playlists.size
                 itemsIndexed(playlists, key = { _, playlist -> "${playlist.source}-${playlist.id}" }) { index, playlist ->
                     var coverBounds by remember { mutableStateOf(Rect.Zero) }
-                    Box(Modifier.springChainItem(chain, (firstPlaylistCell + index) / gridColumns)) {
+                    val motion = remember(playlist.name, playlist.cover) { PlaylistContainerMotion(playlist.cover, playlist.name) }
+                    val source = rememberPageNavigationSource(playlist.name, playlistMotion = motion)
+                    Box(Modifier.springChainItem(chain, (firstPlaylistCell + index) / gridColumns).then(source.modifier)) {
                         Column(Modifier.testTag("playlist_card_${playlist.id}").combinedClickable(role = Role.Button,
-                            onClick = { openPlaylist(playlist) },
+                            onClick = { source.open { openPlaylist(playlist) } },
                             onLongClickLabel = "预览歌单与操作",
                             onLongClick = { if (!coverBounds.isEmpty) playlistPreview = playlist to coverBounds })) {
                             MusicCover(playlist.cover.ifBlank { playlist.songs.firstOrNull()?.cover.orEmpty() },
@@ -349,7 +352,6 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             .ifBlank { state.songs.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty() }
     }
     val tint = rememberStyleTint(cover)
-    val surface = COUITheme.colorScheme.background
     val list = rememberLazyListState()
     var heroHeightPx by remember { mutableIntStateOf(0) }
     val pullMotion = rememberPlaylistPullMotion(state.loading || state.refreshing, ::refresh)
@@ -462,11 +464,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     } else null
     val albumPage = vm.route.startsWith("lib/album/") || vm.route.startsWith("kugou/album/")
     val collectionKind = if (albumPage) "专辑" else "歌单"
-    val title = state.title.ifBlank { sharedMotion?.title.orEmpty() }
+    val title = (if (vm.route.startsWith("qishui/scene/")) sharedMotion?.title.orEmpty() else "")
+        .ifBlank { state.title }.ifBlank { sharedMotion?.title.orEmpty() }
         .ifBlank {
             when {
                 qishuiFavorites -> "我喜欢"
-                state.loading -> "正在加载$collectionKind"
+                vm.route.endsWith("/daily") -> "每日推荐"
+                vm.route.endsWith("/foryou") -> "猜你喜欢"
                 else -> collectionKind
             }
         }
@@ -566,6 +570,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     LaunchedEffect(searching && query.isNotBlank(), isDualPane) {
         if (searching && query.isNotBlank()) list.animateScrollToItem(if (isDualPane) 0 else 1)
     }
+    // The window is measured before imePadding. Switching PosterTheme would recreate the search field and reopen the IME.
+    val poster = !isDualPane && localMusic == null && windowLayout.height >= 520.dp &&
+        (albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
+            vm.route.startsWith("bili/season/") || vm.route.startsWith("qishui/scene/") || vm.route.endsWith("/daily") || vm.route.endsWith("/foryou") || "/playlist/" in vm.route ||
+            "/ncmplaylist/" in vm.route || "/user-playlist/" in vm.route || vm.route.endsWith("/likes"))
+    val posterSpace = (maxHeight * .30f).coerceIn(132.dp, 300.dp)
     PlaylistPageLayout(cover, list, heroHeightPx,
         if (localMusic != null) "local_music_screen" else "library_detail", toolbar = { progress ->
             GlassSearchToolbar(title, if (isDualPane) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
@@ -577,9 +587,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 trailing = GlassToolbarAction(Icons.Default.MoreVert, "歌单操作", { menuOpen = true }, "playlist_more"),
                 modifier = Modifier.testTag("playlist_top_bar"), inputTag = "playlist_query", searchTag = "playlist_search_toggle",
                 placeholder = "搜索$collectionKind")
-        }, pinnedBackdrop = isDualPane) { topInset ->
+        }, pinnedBackdrop = isDualPane, poster = poster, posterPull = pullMotion, posterTint = tint, initialHeroHeight = if (poster) posterSpace + 164.dp else 240.dp) { topInset ->
         // Track rows start below the artwork even while the hero itself is visible.
         // The hero and toolbar keep their own live sources.
+        val surface = COUITheme.colorScheme.background
         val trackBackdrop = rememberSolidGlassBackdrop(LocalGlassBackdrop.current, surface)
         val bottomClearance = LocalMusicBottomInset.current
         val durationSummary = remember(songs) { playlistDurationLabel(songs) }
@@ -587,7 +598,19 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (includeHero) item(key = "hero") {
                 Column(Modifier.fillMaxWidth().onSizeChanged { heroHeightPx = it.height }
                     .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp).testTag("playlist_hero")) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+                    if (poster) {
+                        Spacer(Modifier.height(posterSpace))
+                        Column(Modifier.fillMaxWidth().clickable { infoOpen = true },
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(title, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold,
+                                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            Spacer(Modifier.height(6.dp))
+                            Text(heroOrigin,
+                                fontSize = 13.sp, color = Color.White.copy(alpha = .88f), maxLines = 1,
+                                overflow = TextOverflow.Ellipsis)
+                        }
+                    } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         StyleArtwork(cover, Modifier.size(128.dp).then(playlistMotionElement(sharedMotion, 0, destination = true))
                             .clip(RoundedCornerShape(16.dp)).testTag("playlist_cover"), tint,
                             pixels = 420, pending = state.loading && cover.isBlank(), contentDescription = "歌单封面",
@@ -602,7 +625,15 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (poster) PosterControls(
+                        enabled = canPlay && songs.isNotEmpty(), play = { start(false) }, shuffle = { start(true) },
+                        ink = posterInk(tint.value),
+                        actionIcon = when { !subscribable -> Icons.Default.Share; subscribed -> Icons.Default.Star; else -> MusicIcons.Add },
+                        actionLabel = when { !subscribable -> "分享"; qqUnknownSubscription -> "管理歌单收藏"; subscribed -> "已收藏"; else -> "收藏歌单" },
+                        actionEnabled = if (subscribable) !busy && !state.loading && !state.refreshing else state.title.isNotBlank(),
+                        action = { when { !subscribable -> share(); qqUnknownSubscription -> menuOpen = true; subscribed -> onDelete(); else -> subscribe() } },
+                        actionTag = if (subscribable) "playlist_subscribe" else "playlist_share",
+                    ) else Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (localMusic != null) PlaylistPill("扫描范围", Icons.Default.Search,
                             localMusic.chooseScope, Modifier.weight(1f).testTag("local_music_scope"))
                         else if (subscribable && qqUnknownSubscription) PlaylistPill("管理歌单收藏", MusicIcons.Star,
@@ -624,7 +655,15 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     }
                 }
             }
-            if (!inWideCard) item(key = "playback") {
+            if (poster) item(key = "playback") {
+                Row(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface)
+                    .padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (query.isBlank()) durationSummary else "找到 ${songs.size} 首 / 共 ${state.songs.size} 首",
+                        Modifier.weight(1f), fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .64f))
+                    PlaylistIconAction(MusicIcons.Sort, "歌曲排序", { sortOpen = true }, Modifier.testTag("playlist_sort"),
+                        ink = COUITheme.colorScheme.labelPrimary)
+                }
+            } else if (!inWideCard) item(key = "playback") {
                 Column(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface)
                     .testTag("playlist_playback_panel")) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -672,7 +711,11 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     Text("继续播放：${resume.name}", Modifier.padding(start = 10.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (state.loading && state.songs.isEmpty()) item { Box(Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(20.dp)) { LoadingSongList(4) } }
+            if (state.loading && state.songs.isEmpty()) item(key = "pending-tracks") {
+                var show by remember(vm.route) { mutableStateOf(false) }
+                LaunchedEffect(vm.route) { kotlinx.coroutines.delay(330); show = true }
+                if (show) Box(Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(20.dp)) { LoadingSongList(4) }
+            }
             if (localMusic != null && !localMusic.allowed) item {
                 Column(Modifier.fillMaxWidth().then(itemBg).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -952,9 +995,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     }
                 }
             } else {
-                SpringLazyColumn(Modifier.fillMaxSize().clipToBounds().nestedScroll(pullMotion).testTag("playlist_tracks"),
-                    state = list, overscrollEffect = null,
-                    contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + searchClearance))) {
+                val tracksModifier = Modifier.fillMaxSize().clipToBounds().nestedScroll(pullMotion).testTag("playlist_tracks")
+                val padding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + searchClearance))
+                // The poster owns the stretch. A second spring would move white labels off the gradient.
+                if (poster) LazyColumn(tracksModifier, state = list, overscrollEffect = null, contentPadding = padding) {
+                    trackListContent(true, false, false)
+                } else SpringLazyColumn(tracksModifier, state = list, overscrollEffect = null, contentPadding = padding) {
                     trackListContent(true, false, false)
                 }
             }
@@ -977,6 +1023,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             )
             FavoriteAlbumAction(vm.container, album, onSuccess = { menuOpen = false })
         }
+        if (subscribable) MusicDestinationRow("分享歌单", { menuOpen = false; share() },
+            modifier = Modifier.testTag("playlist_share"), enabled = state.title.isNotBlank(), chevron = false)
         MusicDestinationRow("CD 唱片架", {
             menuOpen = false
             scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
@@ -1105,7 +1153,8 @@ private fun formatTrackDuration(durationMs: Long): String {
     val colors = COUITheme.colorScheme
     val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
     val rowShape = remember { RoundedCornerShape(14.dp) }
-    val rowHighlight = if (inWideCard && selected) {
+    val onPoster = LocalPosterSurface.current != null
+    val rowHighlight = if ((inWideCard || onPoster) && selected) {
         colors.primary.copy(alpha = if (dark) .14f else .09f)
     } else Color.Transparent
     Row(Modifier.fillMaxWidth()
@@ -1161,7 +1210,7 @@ private fun formatTrackDuration(durationMs: Long): String {
                 val subtitle = if (pending) "正在提交点歌…"
                 else if (showAlbumColumn) song.artists.ifBlank { song.album }
                 else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
-                Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .5f))
+                Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = if (onPoster) .78f else .5f))
             }
         }
         if (showAlbumColumn) {
@@ -1188,7 +1237,12 @@ private fun formatTrackDuration(durationMs: Long): String {
             }
         }
         if (!selectionMode) {
-            if (inWideCard) {
+            if (onPoster) {
+                Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !pending, role = Role.Button) { openMenu(false) }
+                    .testTag("song_menu_${song.id}"), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.MoreVert, "歌曲操作", Modifier.size(20.dp).rotate(90f), tint = Color.White.copy(alpha = .85f))
+                }
+            } else if (inWideCard) {
                 Box(
                     Modifier.padding(start = 4.dp)
                         .size(36.dp)

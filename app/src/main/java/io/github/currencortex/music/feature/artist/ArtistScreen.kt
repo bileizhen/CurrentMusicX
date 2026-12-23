@@ -63,9 +63,30 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         return
     }
     val defaultTitle = if (vm.biliId != null) "UP 主" else if (vm.qishui) "汽水音乐人" else "艺人主页"
-    val showArtistTitle = !vm.songsOnly || tab != "home" || scroll.firstVisibleItemIndex > 0
-    val pageTitle = state.displayArtist?.name?.takeIf { showArtistTitle && it.isNotBlank() } ?: defaultTitle
-    MusicSubpage(pageTitle, "artist_page", onBack, backTag = "artist_back") { topInset ->
+    val artist = state.displayArtist
+    val title = artist?.name.orEmpty().ifBlank { defaultTitle }
+    var info by remember { mutableStateOf(false) }
+    val summary = listOfNotNull(
+        state.fans?.fans?.takeIf { it > 0 }?.let { "${artistCount(it)} 粉丝" },
+        maxOf(artist?.songTotal ?: 0, state.songs.size).takeIf { it > 0 }?.let { if (vm.biliId == null) "$it 首歌曲" else "$it 个投稿" },
+        artist?.albumTotal?.takeIf { it > 0 }?.let { "$it 张专辑" },
+        artist?.mvTotal?.takeIf { it > 0 }?.let { "$it 支 MV" },
+    ).joinToString(" · ")
+    if (info) MusicDialog(title, { info = false }) {
+        Text(artist?.description.orEmpty().ifBlank { artist?.briefDesc.orEmpty() }.ifBlank { summary.ifBlank { "暂无简介" } })
+        MusicDialogButton("关闭", onClick = { info = false })
+    }
+    val release = previewAlbums.firstOrNull { it.id > 0 }?.takeUnless { vm.songsOnly }?.let {
+        ArtistRelease(it.name, it.cover, if (vm.kugou) "kugou/album/${it.id}" else "lib/album/${it.id}")
+    }
+    ArtistStage(tab == "home", title, artist?.cover.orEmpty(), summary, scroll, onBack, vm::reload,
+        { if (vm.songsOnly) info = true else encyclopedia = true },
+        room == null && playback.mode == PlayerMode.LOCAL && playingSongs.isNotEmpty(), { shuffle ->
+            if (playingSongs.isNotEmpty()) {
+                vm.container.playerController.setMode(if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.LIST)
+                play(playingSongs, if (shuffle) playingSongs.indices.random() else 0)
+            }
+        }, release, navigate) { topInset, hero ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(top = topInset)) {
             val wideColumns = if (maxWidth >= 980.dp) 3 else if (maxWidth >= 680.dp) 2 else 1
             val albumRows = remember(albums, wideColumns) { albums.chunked(wideColumns) }
@@ -74,10 +95,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 SpringLazyColumn(Modifier.fillMaxSize().testTag("artist_home"), state = scroll,
                     contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
                     verticalArrangement = Arrangement.spacedBy(if (vm.songsOnly) 6.dp else 16.dp)) {
-                if (tab == "home") item("hero") {
-                    if (vm.songsOnly) MusicArtistHeader(state, defaultTitle)
-                    else ArtistHero(state.displayArtist, state.fans) { encyclopedia = true }
-                }
+                if (tab == "home") item("hero") { hero() }
                 stickyHeader("tabs") {
                     MusicCategoryTabs(
                         if (vm.songsOnly) listOf("home" to "主页", "songs" to "歌曲")
@@ -94,7 +112,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     item("loading") { LoadingSongList(4) }
                 }
                 if (tab == "home" || tab == "songs") {
-                    if (playingSongs.isNotEmpty()) item("play") {
+                    if (tab != "home" && playingSongs.isNotEmpty()) item("play") {
                         ArtistPlayHeader(if (vm.biliId != null) "播放已加载歌曲" else if (tab == "home") "播放热门歌曲" else "播放已加载歌曲", playingSongs.size,
                             room == null && playback.mode == PlayerMode.LOCAL) {
                             vm.container.playerController.setMode(PlaybackMode.LIST); play(playingSongs, 0)
