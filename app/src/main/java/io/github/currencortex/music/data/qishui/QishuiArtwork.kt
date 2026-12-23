@@ -13,15 +13,25 @@ private const val RESIZE = "~tplv-b829550vbb-resize:"
 private const val DEFAULT_SIZE = 720
 private val resizedSuffix = Regex("""${RESIZE}(\d{2,4}):\1\.webp$""")
 
-internal fun qishuiCoverAtSize(url: HttpUrl, pixels: Int): String? {
+private fun qishuiCoverBase(url: HttpUrl): String? {
     if (url.host != "p3-luna.douyinpic.com" && url.host != "p6-luna.douyinpic.com") return null
     val path = url.encodedPath
     if (!url.isHttps || url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
         url.encodedQuery != null || !path.startsWith("/img/")
     ) return null
     val suffix = if (path.endsWith(ORIGINAL)) ORIGINAL else resizedSuffix.find(path)?.value ?: return null
+    return path.removeSuffix(suffix)
+}
+
+internal fun qishuiOriginalCover(url: HttpUrl): String? {
+    val base = qishuiCoverBase(url) ?: return null
+    return url.newBuilder().encodedPath(base + ORIGINAL).build().toString()
+}
+
+internal fun qishuiCoverAtSize(url: HttpUrl, pixels: Int): String? {
+    val base = qishuiCoverBase(url) ?: return null
     val displaySize = pixels.coerceIn(32, DEFAULT_SIZE)
-    return url.newBuilder().encodedPath(path.removeSuffix(suffix) + "${RESIZE}$displaySize:$displaySize.webp").build().toString()
+    return url.newBuilder().encodedPath(base + "${RESIZE}$displaySize:$displaySize.webp").build().toString()
 }
 
 internal fun qishuiArtwork(raw: JsonElement?): String {
