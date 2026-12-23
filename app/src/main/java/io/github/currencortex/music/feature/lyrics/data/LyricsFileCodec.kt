@@ -273,10 +273,14 @@ object LyricsFileCodec {
                 if (token.isEmpty() || length <= 0) null else LyricWord(token, safeAdd(start, at), safeAdd(safeAdd(start, at), length), offset, text.length)
             }.toList()
             if (words.isEmpty()) LyricLine(start, safeAdd(start, duration), body.trim())
-            else dropInvalidWordTiming(LyricLine(start, safeAdd(start, duration), text.toString(), words))
+            else LyricLine(start, safeAdd(start, duration), text.toString(), words)
         }.filter { it.text.isNotBlank() }.toList().sortedBy { it.startTimeMs }
-        return LyricsDocument(rows.mapIndexed { index, row -> row.copy(translation = tracks[1]?.getOrNull(index).orEmpty(),
-            romanization = tracks[0]?.getOrNull(index).orEmpty()) }, LyricsMetadata(source = "KRC", format = "KRC"))
+        return LyricsDocument(rows.mapIndexed { index, row ->
+            dropInvalidWordTiming(row.copy(
+                translation = tracks[1]?.getOrNull(index).orEmpty(),
+                romanization = tracks[0]?.getOrNull(index).orEmpty(),
+            ).withInlineTranslationBlocks())
+        }, LyricsMetadata(source = "KRC", format = "KRC"))
     }
 
     private fun parseQrc(source: String): LyricsDocument {
