@@ -1084,15 +1084,20 @@ class KugouMusicRepository(
     /**
      * Members' tiers follow the account's status, which is read once per login before playback
      * depends on it. A failed lookup leaves the status unknown ([vipStatusUnverified]) rather than
-     * reporting a member as a non-member.
+     * reporting a member as a non-member. A cancelled one decided nothing, so the next playback asks again.
      */
     private suspend fun syncVip() {
         val currentRev = state.value.revision
         if (synchronized(this) { credentials == null || vipSyncedRevision == currentRev }) return
         synchronized(this) { vipStatusUnverified = true }
-        runCatching { vipInfo(priority = true) }
-            .onFailure { synchronized(this) { vipSyncedRevision = currentRev } }
-            .onSuccess { synchronized(this) { vipStatusUnverified = false } }
+        try {
+            vipInfo(priority = true)
+            synchronized(this) { vipStatusUnverified = false }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            synchronized(this) { vipSyncedRevision = currentRev }
+        }
     }
 
     /** One tracker answer; [level] is the tier actually served, which may be lower than the one named. */
