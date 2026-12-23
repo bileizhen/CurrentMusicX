@@ -38,7 +38,7 @@ fun AccountHubScreen(container: AppContainer, navigate: (String) -> Unit, onBack
     LaunchedEffect(account.account?.id) {
         if (services.any { it.status == AccountStatus.Unknown }) appResult { container.bindingRepository.cachedStatus() }
     }
-    val native = account.account == null && container.nativeNetease != null
+    val native = account.account == null
     // A failed startup refresh leaves the cached account's role intact and the admin page
     // reports its own errors, so being offline must not hide the entry.
     val administrator = !account.loading &&

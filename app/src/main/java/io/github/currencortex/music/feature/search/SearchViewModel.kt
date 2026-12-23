@@ -256,7 +256,11 @@ class SearchViewModel(private val container: AppContainer) : ViewModel() {
                 emptyList<HotSearchWord>()
             } else appResult {
                 val expected = container.musicSession()
-                val data = container.apiClient.request("GET", "ncm/search/hot/detail", authenticated = expected.token != null, expectedSession = expected).jsonObject
+                val data = container.apiClient.request(
+                    "GET", "ncm/search/hot/detail",
+                    authenticated = false,
+                    expectedSession = RequestSession(expected.server, null, expected.neteaseRevision),
+                ).jsonObject
                 if (data["code"]?.jsonPrimitive?.intOrNull?.let { it != 200 } == true) throw ApiException(ErrorKind.Server)
                 (data["data"] as? JsonArray ?: throw ApiException(ErrorKind.Unknown)).mapNotNull { item ->
                     val word = item.jsonObject["searchWord"]?.jsonPrimitive?.contentOrNull.orEmpty()

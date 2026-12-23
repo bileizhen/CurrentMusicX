@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.*
+import java.io.IOException
 
 @Serializable data class NeteaseCommentUser(val nickname: String = "", val avatarUrl: String = "")
 @Serializable data class NeteaseCommentReply(val content: String? = null, val user: NeteaseCommentUser? = null)
@@ -34,8 +35,10 @@ class NeteaseSongActionsRepository(private val api: ApiClient, private val now: 
     private data class WriteKey(val session: RequestSession, val uid: Long, val id: Long)
     private data class ConfirmedLike(val liked: Boolean, val until: Long)
     private val confirmedLikes = java.util.concurrent.ConcurrentHashMap<WriteKey, ConfirmedLike>()
-    private suspend fun request(path: String, query: Map<String, String>, expected: RequestSession): JsonElement {
-        val value = api.request("GET", "ncm/$path", query, authenticated = expected.token != null, expectedSession = expected)
+    private suspend fun request(path: String, query: Map<String, String>, expected: RequestSession, public: Boolean = false): JsonElement {
+        val authenticated = if (public && api.netease != null) false else expected.token != null
+        val requestSession = if (authenticated) expected else RequestSession(expected.server, null, expected.neteaseRevision)
+        val value = api.request("GET", "ncm/$path", query, authenticated = authenticated, expectedSession = requestSession)
         if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
         val code = (value as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
         if (code != null && code != 200) throw ApiException(when {
@@ -51,7 +54,18 @@ class NeteaseSongActionsRepository(private val api: ApiClient, private val now: 
     }
     private suspend fun binding(expected: RequestSession): BindingState {
         if (expected.token == null && api.netease == null) throw ApiException(ErrorKind.Unauthorized)
-        val value = api.decode<BindingState>(api.request("GET", "ncmbind", authenticated = true, expectedSession = expected))
+        val cloudProbe = api.netease != null && !api.hasLocalNeteaseLogin && !expected.token.isNullOrBlank()
+        val value = try {
+            api.decode<BindingState>(api.request("GET", "ncmbind", authenticated = true, expectedSession = expected,
+                retryConnection = !cloudProbe, callTimeoutMillis = if (cloudProbe) 5_000L else null))
+        } catch (error: ApiException) {
+            if (cloudProbe && error.kind !in setOf(ErrorKind.Unauthorized, ErrorKind.NeteaseSessionChanged))
+                throw ApiException(ErrorKind.NeteaseBindingRequired)
+            throw error
+        } catch (_: IOException) {
+            if (cloudProbe) throw ApiException(ErrorKind.NeteaseBindingRequired)
+            throw ApiException(ErrorKind.Network)
+        }
         if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
         if (!value.bound || value.stale || value.profile?.uid == null || value.profile.uid <= 0)
             throw ApiException(ErrorKind.NeteaseBindingRequired)
@@ -59,14 +73,14 @@ class NeteaseSongActionsRepository(private val api: ApiClient, private val now: 
     }
     suspend fun likeCount(id: Long, fresh: Boolean = false): Long? = withContext(Dispatchers.Default) {
         reads.read("red/$id", fresh) { expected ->
-            val data = request("song/red/count", mapOf("id" to "$id"), expected) as? JsonObject
+            val data = request("song/red/count", mapOf("id" to "$id"), expected, public = true) as? JsonObject
             // Unknown counts remain unknown, never substitute popularity or CurrentMusic likes.
             ((data?.get("data") as? JsonObject)?.get("count") as? JsonPrimitive)?.longOrNull?.takeIf { it >= 0 }?.let(::Count) ?: Count(null)
         }.value
     }
     suspend fun comments(id: Long, offset: Int = 0, limit: Int = 20, fresh: Boolean = false): NeteaseCommentsPage = withContext(Dispatchers.Default) {
         reads.read("comments/$id/$offset/$limit", fresh) { expected ->
-            api.decode<NeteaseCommentsPage>(request("comment/music", mapOf("id" to "$id", "offset" to "$offset", "limit" to "$limit"), expected))
+            api.decode<NeteaseCommentsPage>(request("comment/music", mapOf("id" to "$id", "offset" to "$offset", "limit" to "$limit"), expected, public = true))
         }
     }
     suspend fun sendComment(id: Long, content: String, replyTo: Long? = null) {

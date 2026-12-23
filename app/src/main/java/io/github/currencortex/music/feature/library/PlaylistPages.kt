@@ -192,7 +192,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn -> "登录哔哩哔哩后查看你的歌单"
                                     externalPlatform == "qishui" && !qishuiAccount.hasAccountSession -> "登录汽水音乐后查看你的歌单"
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "登录 QQ 音乐后查看你的歌单"
-                                    qqPlaylists == null && account.account == null -> "登录后查看你的歌单"
+                                    qqPlaylists == null && account.account == null && !nativeAccount.loggedIn -> "登录网易云音乐后查看你的歌单"
                                     else -> "为喜欢的音乐建一个歌单"
                                 }, Modifier.padding(top = 16.dp), fontSize = 17.sp)
                                 Text(when {
@@ -200,12 +200,22 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn -> "同步自建收藏夹和收藏歌单"
                                     externalPlatform == "qishui" && !qishuiAccount.hasAccountSession -> "登录汽水音乐后同步自建与收藏歌单"
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "同步 QQ 音乐的自建与收藏歌单"
-                                    qqPlaylists == null && account.account == null -> "绑定网易云账号后也可同步收藏"
+                                    qqPlaylists == null && account.account == null && !nativeAccount.loggedIn -> "支持扫码与手机号验证码直连登录"
                                     else -> "点右上角 + 开始收藏"
                                 }, Modifier.padding(top = 8.dp),
                                     fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
-                                if (externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn)
-                                    TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
+                                when {
+                                    externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn ->
+                                        TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
+                                    externalPlatform == "kugou" && !kugouAccount.loggedIn ->
+                                        TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
+                                    externalPlatform == "qishui" && !qishuiAccount.hasAccountSession ->
+                                        TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
+                                    qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn ->
+                                        TextButton("登录 QQ 音乐", onClick = { navigate("qq/account") })
+                                    qqPlaylists == null && account.account == null && !nativeAccount.loggedIn ->
+                                        TextButton("登录网易云音乐", onClick = { navigate("user/binding") })
+                                }
                             }
                         }
                     }

@@ -71,8 +71,10 @@ class ApiClient(
         require(extraHeaders.keys.all { it.equals("X-QQ-Session", ignoreCase = true) } &&
             (extraHeaders.isEmpty() || path.startsWith("qqmusic/")))
         val session = RequestSession(server(), if (authenticated) token() else null)
+        val nativePath = !projectOnly && useNative(path, authenticated, session.token)
         val serverAudioSource = path == "audio-sources" || path.startsWith("audio-sources/")
-        val requiresAccount = serverAudioSource || path == "ncmbind/import" || path.startsWith("ncmbind/qr/") || path.startsWith("ncmbind/phone/") || path == "ncm/captcha/sent/v1" ||
+        val requiresAccount = serverAudioSource || path == "ncmbind/import" ||
+            (!nativePath && (path.startsWith("ncmbind/qr/") || path.startsWith("ncmbind/phone/") || path == "ncm/captcha/sent/v1")) ||
             (authenticated && path.startsWith("qqmusic/"))
         val loginOwner = RequestSession(server(), token())
         val loginRevision = currentMusicSessionRevision()
@@ -82,12 +84,12 @@ class ApiClient(
                 throw if (serverAudioSource) ApiException(ErrorKind.Unauthorized, userMessage = "请登录当前 CurrentMusic 服务器后重试")
                 else ApiException(ErrorKind.CurrentMusicAccountRequired)
         }
-        // Native routes bypass project HTTP authentication, so login needs its own prerequisite.
+        // Only project-backed routes require a CurrentMusic session; native NetEase login runs directly on-device.
         checkLoginOwner()
         if (expectedSession != null && (expectedSession.server != session.server || expectedSession.token != session.token)) throw ApiException(ErrorKind.Unauthorized)
         if ((netease?.handles(path) == true || path == "ncmbind/import") && expectedSession?.neteaseRevision != null &&
             expectedSession.neteaseRevision != netease?.sessions?.state?.value?.revision) throw ApiException(ErrorKind.NeteaseSessionChanged)
-        if (!projectOnly && useNative(path, authenticated, session.token)) {
+        if (nativePath) {
             val netease = requireNotNull(netease)
             if (expectedSession?.neteaseRevision != null && expectedSession.neteaseRevision != netease.sessions.state.value.revision)
                 throw ApiException(ErrorKind.NeteaseSessionChanged)

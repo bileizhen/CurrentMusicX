@@ -56,6 +56,7 @@
     <string name="music_account_qishui_quality_hires">已解锁 Hi-Res / 空间音频 / 无损</string>
     <string name="music_account_qishui_quality_lossless">已解锁无损音质</string>
     <string name="music_account_qishui_quality_highest">已解锁极高音质</string>
+    <string name="music_account_netease_hint">直连网易云音乐，登录信息加密保存在本机，无需登录 CurrentMusic 账号。</string>
     <string name="music_account_qq_hint">直连 QQ 音乐，登录信息仅保存在本机。</string>
     <string name="music_account_kugou_hint">登录后可使用酷狗云歌单、我喜欢和会员曲库。</string>
     <string name="music_account_bili_hint">直连哔哩哔哩，登录凭据仅保存在本机，用于高音质播放、收藏夹、字幕与评论。</string>

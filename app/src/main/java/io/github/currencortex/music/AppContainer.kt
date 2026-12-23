@@ -707,8 +707,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         context.applicationContext, storageSuffix, apiClient, ::projectSession,
         { accountRepository.state.value.account?.id })
     internal val postsRepository = io.github.currencortex.music.data.profile.PostsRepository(apiClient, ::projectSession)
-    val bindingRepository: io.github.currencortex.music.data.binding.BindingRepository = io.github.currencortex.music.data.binding.BindingRepository(apiClient,
-        { musicSession() }) { libraryRepository.invalidate(); neteaseLibrary.invalidate() }
+    val bindingRepository: io.github.currencortex.music.data.binding.BindingRepository = io.github.currencortex.music.data.binding.BindingRepository(
+        apiClient, { musicSession() }, syncScope = appScope) { libraryRepository.invalidate(); neteaseLibrary.invalidate() }
     private val remoteProfileImage by lazy { io.github.currencortex.music.data.profile.RemoteAvatarImage() }
     private val neteaseAvatarImporter by lazy {
         io.github.currencortex.music.data.profile.NeteaseAvatarImporter(accountRepository, authRepository,
@@ -1283,8 +1283,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         }
         appScope.launch {
             sessionRestored.await()
+            var resumed = false
             appForeground.filter { it }.collect {
+                val returningToForeground = resumed
+                resumed = true
                 if (nativeNetease != null) neteaseSessions.ensureLoaded()
+                if (returningToForeground && accountRepository.token != null &&
+                    bindingRepository.state.value == null && !apiClient.hasLocalNeteaseLogin) {
+                    appScope.launch { appResult { bindingRepository.cachedStatus(refreshOutage = true) } }
+                }
                 if (qqMusic.state.value.loggedIn) appResult { qqMusic.ensureFreshSession() }
                 if (qishui.state.value.loggedIn) appResult { qishui.loginStatus() }
                 if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }

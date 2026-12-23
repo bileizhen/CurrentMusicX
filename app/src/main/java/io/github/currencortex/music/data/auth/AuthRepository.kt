@@ -289,7 +289,7 @@ class AuthRepository(private val api: ApiClient, val accounts: AccountRepository
         loginChallenge = null
         try {
             notifySessionLeave()
-            api.request("POST", "auth/logout", authenticated = true)
+            api.request("POST", "auth/logout", authenticated = true, retryConnection = false, callTimeoutMillis = 5_000)
         } finally { accounts.clear(); persistAccount(0, "") }
     }
 }
