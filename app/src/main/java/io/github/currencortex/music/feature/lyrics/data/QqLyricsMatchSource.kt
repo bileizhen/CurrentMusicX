@@ -4,6 +4,7 @@ package io.github.currencortex.music.feature.lyrics.data
 
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import io.github.currencortex.music.feature.lyrics.model.LyricLine
+import io.github.currencortex.music.feature.lyrics.model.withoutTranslationPlaceholder
 import io.github.currencortex.music.feature.lyrics.parser.LyricsParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -127,7 +128,7 @@ class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String
         val merged = document.copy(lines = document.lines.map { line ->
             line.copy(
                 translation = line.translation.ifBlank {
-                    nearestLine(translation, line.startTimeMs)?.text.orEmpty()
+                    nearestLine(translation, line.startTimeMs)?.text.orEmpty().withoutTranslationPlaceholder()
                 },
                 romanization = line.romanization.ifBlank {
                     nearestLine(romanization, line.startTimeMs)?.text.orEmpty()

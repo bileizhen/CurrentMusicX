@@ -255,6 +255,7 @@ object LyricsFileCodec {
                     val type = track["type"]?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
                     type to (track["lyricContent"] as? JsonArray).orEmpty().map { row ->
                         (row as? JsonArray)?.joinToString("") { (it as? JsonPrimitive)?.contentOrNull.orEmpty() }.orEmpty().trim()
+                            .withoutTranslationPlaceholder()
                     }
                 }.toMap()
             }.getOrNull()
