@@ -822,7 +822,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val playbackQueue = PlaybackQueue()
     val dockAudioLevel = DockAudioLevel()
     val autoSkip = AutoSkipPolicy { musicSettings.state.value.autoSkipShortOrFailed }
-    val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope, autoSkip)
+    val playerController = PlayerController(context.applicationContext, playbackQueue, playerScope, autoSkip).apply {
+        needsFrequentProgress = {
+            appForeground.value || desktopLyrics.state.value.enabled || musicSettings.state.value.bluetoothLyrics
+        }
+    }
     /** Owned here so the media notification and the home-screen widget read one favorite state. */
     internal var notificationFavoriteChanged: (() -> Unit)? = null
     internal val notificationFavorite by lazy {
