@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.currentStateAsState
@@ -72,9 +73,9 @@ private val glowPalettes = LruCache<String, ArtworkGlowPalette>(16)
     val motionEnabled = (rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
     val lifecycle by owner.lifecycle.currentStateAsState()
     val resumed = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    DisposableEffect(meter, active, resumed, motionEnabled) {
-        val subscription = if (active && resumed && motionEnabled) meter.acquire() else null
-        onDispose { subscription?.close() }
+    LifecycleResumeEffect(meter, active && motionEnabled && playing) {
+        val subscription = if (active && motionEnabled && playing) meter.acquire() else null
+        onPauseOrDispose { subscription?.close() }
     }
     val primary = animateColorAsState(Color(palette.primary), tween(900), label = "dock primary colour")
     val secondary = animateColorAsState(Color(palette.secondary), tween(900), label = "dock secondary colour")
