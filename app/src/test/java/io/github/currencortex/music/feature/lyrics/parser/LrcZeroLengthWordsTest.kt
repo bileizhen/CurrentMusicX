@@ -118,4 +118,18 @@ class LrcZeroLengthWordsTest {
             assertEquals(source, listOf(Triple("“你", 1_500L, 2_000L)), line.cues())
         }
     }
+
+    @Test fun manyAdjacentZeroLengthWordsMergeInLinearTime() {
+        val count = 20_000
+        val source = buildString(count * 12 + 32) {
+            append("[00:01.000]<00:01.000>a<00:01.500>")
+            repeat(count) { append("b<00:01.500>") }
+        }
+        val line = line(source)
+        val expected = "a" + "b".repeat(count)
+        assertEquals(expected, line.text)
+        assertEquals(listOf(Triple(expected, 1_000L, 1_500L)), line.cues())
+        assertEquals(0, line.words.single().startOffset)
+        assertEquals(expected.length, line.words.single().endOffset)
+    }
 }

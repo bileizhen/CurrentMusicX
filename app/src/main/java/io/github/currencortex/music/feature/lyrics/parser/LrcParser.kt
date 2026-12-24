@@ -215,30 +215,39 @@ internal object LrcParser {
         var cursor = 0
         var previousTime = line.startTimeMs
         var pendingFrom: Int? = null
+        var active: LyricWord? = null
+        var activeStart = 0
+        var activeEnd = 0
+        fun flushActive() {
+            val word = active ?: return
+            merged += if (activeStart == word.startOffset && activeEnd == word.endOffset) word
+            else word.copy(text = line.text.substring(activeStart, activeEnd), startOffset = activeStart, endOffset = activeEnd)
+            active = null
+        }
         for (word in line.words) {
             if (word.startOffset < cursor || word.endOffset > line.text.length || word.endOffset <= word.startOffset ||
                 word.startTimeMs < previousTime || word.endTimeMs < word.startTimeMs || word.endTimeMs > MAX_TIME ||
-                line.text.substring(word.startOffset, word.endOffset) != word.text ||
-                line.text.substring(cursor, word.startOffset).any { !it.isWhitespace() }) return emptyList()
+                word.endOffset - word.startOffset != word.text.length ||
+                !line.text.regionMatches(word.startOffset, word.text, 0, word.text.length) ||
+                hasNonWhitespace(line.text, cursor, word.startOffset)) return emptyList()
             cursor = word.endOffset
             previousTime = word.startTimeMs
             // Stripping `[tr]...[/tr]` can leave a whitespace-only token; never let it supply timing to primary text.
             if (word.text.isBlank()) continue
             if (word.endTimeMs == word.startTimeMs) {
                 // A word without duration cannot animate alone: it joins the word it touches, else the next.
-                val last = merged.lastOrNull()?.takeIf { it.endOffset == word.startOffset }
-                if (last == null) pendingFrom = pendingFrom ?: word.startOffset
-                else merged[merged.lastIndex] = last.copy(
-                    text = line.text.substring(last.startOffset, word.endOffset),
-                    endOffset = word.endOffset,
-                )
+                if (active != null && activeEnd == word.startOffset) activeEnd = word.endOffset
+                else pendingFrom = pendingFrom ?: word.startOffset
             } else {
-                val wordStart = pendingFrom ?: word.startOffset
-                merged += word.copy(text = line.text.substring(wordStart, word.endOffset), startOffset = wordStart)
+                flushActive()
+                active = word
+                activeStart = pendingFrom ?: word.startOffset
+                activeEnd = word.endOffset
                 pendingFrom = null
             }
         }
-        return if (pendingFrom != null || line.text.substring(cursor).any { !it.isWhitespace() }) emptyList() else merged
+        flushActive()
+        return if (pendingFrom != null || hasNonWhitespace(line.text, cursor, line.text.length)) emptyList() else merged
     }
 
     private fun shift(document: LyricsDocument, offset: Long): LyricsDocument {
@@ -258,6 +267,11 @@ internal object LrcParser {
                 ruby = value.ruby.map { it.copy(startTimeMs = it.startTimeMs?.let(::time), endTimeMs = it.endTimeMs?.let(::time)) })
         }
         return document.copy(lines = document.lines.map(::line))
+    }
+
+    private fun hasNonWhitespace(text: String, from: Int, until: Int): Boolean {
+        for (index in from until until) if (!text[index].isWhitespace()) return true
+        return false
     }
 
     private inline fun String.indexOfFirstFrom(start: Int, predicate: (Char) -> Boolean): Int {
