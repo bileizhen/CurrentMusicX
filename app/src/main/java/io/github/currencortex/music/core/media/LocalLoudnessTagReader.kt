@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.lyrics.data.embeddedAudioExtension
+import io.github.currencortex.music.feature.lyrics.data.readOpusComments
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -51,8 +52,11 @@ internal class LocalLoudnessTagReader(private val context: Context) {
                     }
                     embeddedAudioExtension(header.copyOf(length))
                 } ?: return@use null
+                val opusPairs = if (container in OGG_EXTENSIONS) readOpusTagPairs(file) else null
                 if (container == "flac") {
                     parseTagPairs(readFlacVorbisTagPairs(file))
+                } else if (opusPairs != null) {
+                    parseTagPairs(opusPairs)
                 } else {
                     val audio = AudioFileIO.readAs(file, container)
                     readFromJaudiotaggerTag(audio.tag)
@@ -92,7 +96,13 @@ internal class LocalLoudnessTagReader(private val context: Context) {
             "audio/aiff" to "aiff",
             "audio/x-aiff" to "aiff",
         )
+        private val OGG_EXTENSIONS = setOf("opus", "ogg", "oga")
         private const val MAX_VORBIS_COMMENT_BYTES = 2 * 1024 * 1024
+        private const val MAX_LOUDNESS_COMMENT_BYTES = 1024
+        private val VORBIS_LOUDNESS_KEYS = setOf(
+            "REPLAYGAIN_TRACK_GAIN", "REPLAYGAIN_ALBUM_GAIN", "REPLAYGAIN_TRACK_PEAK", "REPLAYGAIN_ALBUM_PEAK",
+            "R128_TRACK_GAIN", "R128_ALBUM_GAIN", "ITUNNORM",
+        )
 
         internal fun readFromJaudiotaggerTag(audioTag: Tag?): TrackLoudnessMetadata? {
             val tag = (audioTag as? WavTag)?.getID3Tag() ?: audioTag ?: return null
@@ -151,6 +161,16 @@ internal class LocalLoudnessTagReader(private val context: Context) {
                 return pairs
             }
             return pairs
+        }
+
+        /** Loudness comments of an Ogg Opus file, which jaudiotagger cannot open; null for other files. */
+        internal fun readOpusTagPairs(file: File): List<Pair<String, String>>? {
+            val pairs = mutableListOf<Pair<String, String>>()
+            val isOpus = readOpusComments(file, VORBIS_LOUDNESS_KEYS, MAX_LOUDNESS_COMMENT_BYTES) { key, value ->
+                pairs += key to value
+                pairs.size < 64
+            }
+            return if (isOpus) pairs else null
         }
 
         internal fun parseVorbisCommentsBlock(data: ByteArray, out: MutableList<Pair<String, String>>) {
