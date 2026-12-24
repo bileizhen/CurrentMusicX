@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import io.github.currencortex.music.core.media.DockAudioLevel
@@ -36,9 +37,9 @@ import io.github.currencortex.music.ui.component.rememberArtworkGlowPalette
     val energy = remember { mutableFloatStateOf(0f) }
     val beat = remember { mutableFloatStateOf(0f) }
     val rate by rememberUpdatedState(playbackRate)
-    DisposableEffect(meter, running, playing) {
+    LifecycleStartEffect(meter, running && playing) {
         val subscription = if (running && playing) meter.acquire() else null
-        onDispose { subscription?.close() }
+        onStopOrDispose { subscription?.close() }
     }
     val dynamics = remember(meter, songKey, running) { DesktopIslandGlowMotion() }
     LaunchedEffect(meter, dynamics, running, playing) {

@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import io.github.currencortex.music.core.media.DockAudioLevel
@@ -23,9 +24,9 @@ import io.github.suqi8.coui.kmp.shader.isRuntimeShaderSupported
     val speed = remember { mutableFloatStateOf(.35f) }
     val rate by rememberUpdatedState(playbackRate)
     val isPlaying by rememberUpdatedState(playing)
-    DisposableEffect(meter, enabled, playing) {
+    LifecycleResumeEffect(meter, enabled && playing) {
         val subscription = if (enabled && playing) meter.acquire() else null
-        onDispose { subscription?.close() }
+        onPauseOrDispose { subscription?.close() }
     }
     LaunchedEffect(meter, enabled, song?.id, song?.musicSource, song?.privateIdentity, song?.localUri) {
         speed.floatValue = .35f
