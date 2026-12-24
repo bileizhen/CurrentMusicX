@@ -260,27 +260,32 @@ object LyricsFileCodec {
                 }.toMap()
             }.getOrNull()
         }.orEmpty()
+        // Kugou's translation track has one entry per timed row, blank rows included; its romanization track skips them.
+        var timedRows = 0
+        var sungRows = 0
         val rows = source.lineSequence().mapNotNull { line ->
             val match = timedRow.matchEntire(line.trim()) ?: return@mapNotNull null
             val start = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
             val duration = match.groupValues[2].toLongOrNull() ?: return@mapNotNull null
             val body = match.groupValues[3]
             val text = StringBuilder()
-            val words = krcWord.findAll(body).mapNotNull { tag ->
+            val tags = krcWord.findAll(body).toList()
+            val words = tags.mapNotNull { tag ->
                 val token = tag.groupValues[3]; val offset = text.length; text.append(token)
                 val at = tag.groupValues[1].toLongOrNull() ?: return@mapNotNull null
                 val length = tag.groupValues[2].toLongOrNull() ?: return@mapNotNull null
                 if (token.isEmpty() || length <= 0) null else LyricWord(token, safeAdd(start, at), safeAdd(safeAdd(start, at), length), offset, text.length)
-            }.toList()
-            if (words.isEmpty()) LyricLine(start, safeAdd(start, duration), body.trim())
-            else LyricLine(start, safeAdd(start, duration), text.toString(), words)
-        }.filter { it.text.isNotBlank() }.toList().sortedBy { it.startTimeMs }
-        return LyricsDocument(rows.mapIndexed { index, row ->
-            dropInvalidWordTiming(row.copy(
-                translation = tracks[1]?.getOrNull(index).orEmpty(),
-                romanization = tracks[0]?.getOrNull(index).orEmpty(),
-            ).withInlineTranslationBlocks())
-        }, LyricsMetadata(source = "KRC", format = "KRC"))
+            }
+            if (tags.isEmpty()) text.append(body.trim())
+            val translationIndex = timedRows++
+            val end = safeAdd(start, duration)
+            if (text.isBlank()) return@mapNotNull null
+            LyricLine(start, end, text.toString(), words,
+                translation = tracks[1]?.getOrNull(translationIndex).orEmpty(),
+                romanization = tracks[0]?.getOrNull(sungRows++).orEmpty())
+        }.toList().sortedBy { it.startTimeMs }
+        return LyricsDocument(rows.map { dropInvalidWordTiming(it.withInlineTranslationBlocks()) },
+            LyricsMetadata(source = "KRC", format = "KRC"))
     }
 
     private fun parseQrc(source: String): LyricsDocument {
