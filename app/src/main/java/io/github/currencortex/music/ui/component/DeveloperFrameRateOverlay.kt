@@ -2,14 +2,19 @@
 // Adapted from the COUI example app's FPSMonitor (github.com/suqi8/coui, Apache-2.0).
 package io.github.currencortex.music.ui.component
 
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,36 +26,50 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Developer frame-rate pill: average FPS and the 1% low over a rolling 5-second window,
- * refreshed twice a second. Colors compare against the best average seen in the last 30
- * seconds, so a change of display rate or thermal throttling moves the reference too.
- * Foreground stalls count as slow frames; only a pause/resume gap restarts the window.
- * The pill can be dragged anywhere inside its bounds.
+ * Developer frame-rate & power pill: average FPS and the 1% low over a rolling 5-second window,
+ * plus live battery power draw (or charging power when plugged in), refreshed twice a second.
+ * FPS colors compare against the best average seen in the last 30 seconds, so a change of display
+ * rate or thermal throttling moves the reference too. Foreground stalls count as slow frames;
+ * only a pause/resume gap restarts the window. Power sampling runs off the main thread while
+ * resumed so Binder reads never jitter the frame-rate readout. The pill can be dragged anywhere
+ * inside its bounds.
  */
 @Composable
 fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
     var stats by remember { mutableStateOf(FpsStats.Empty) }
     var referenceFps by remember { mutableIntStateOf(0) }
+    var power by remember { mutableStateOf<PowerReading?>(null) }
     var parentSize by remember { mutableStateOf(IntSize.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     val avgColor by animateColorAsState(healthColor(stats.avg, referenceFps), label = "fps avg color")
     val lowColor by animateColorAsState(healthColor(stats.low, referenceFps), label = "fps low color")
+    val powerColor by animateColorAsState(powerHealthColor(power), label = "power color")
 
     fun clamp(raw: Offset): Offset {
         val xRange = ((parentSize.width - pillSize.width) / 2f).coerceAtLeast(0f)
@@ -74,19 +93,30 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val secondary = COUITheme.colorScheme.labelSecondary
-            if (stats.avg == 0) {
-                Text("--", style = COUITheme.textStyles.bodyM, color = secondary)
-            } else {
-                Text(buildAnnotatedString {
-                    withStyle(SpanStyle(color = secondary)) { append("AVG ") }
-                    withStyle(SpanStyle(color = avgColor)) { append(stats.avg.toString()) }
-                }, style = COUITheme.textStyles.bodyM)
-                Text("·", style = COUITheme.textStyles.bodyM, color = secondary)
-                Text(buildAnnotatedString {
-                    withStyle(SpanStyle(color = secondary)) { append("LOW ") }
-                    withStyle(SpanStyle(color = lowColor)) { append(stats.low.toString()) }
-                }, style = COUITheme.textStyles.bodyM)
-            }
+            val pillTextStyle = COUITheme.textStyles.bodyM.copy(fontFeatureSettings = "tnum")
+            val currentPower = power
+            Text(buildAnnotatedString {
+                withStyle(SpanStyle(color = secondary)) { append("AVG ") }
+                withStyle(SpanStyle(color = if (stats.avg == 0) secondary else avgColor)) {
+                    append(if (stats.avg == 0) "--" else stats.avg.toString())
+                }
+            }, style = pillTextStyle, maxLines = 1, softWrap = false)
+            Text("·", style = pillTextStyle, color = secondary, maxLines = 1, softWrap = false)
+            Text(buildAnnotatedString {
+                withStyle(SpanStyle(color = secondary)) { append("LOW ") }
+                withStyle(SpanStyle(color = if (stats.avg == 0) secondary else lowColor)) {
+                    append(if (stats.avg == 0) "--" else stats.low.toString())
+                }
+            }, style = pillTextStyle, maxLines = 1, softWrap = false)
+            Text("·", style = pillTextStyle, color = secondary, maxLines = 1, softWrap = false)
+            Text(buildAnnotatedString {
+                withStyle(SpanStyle(color = secondary)) {
+                    append(if (currentPower?.charging == true) "CHG " else "PWR ")
+                }
+                withStyle(SpanStyle(color = if (currentPower == null) secondary else powerColor)) {
+                    append(currentPower?.let { formatPowerWatts(it.watts) } ?: "--")
+                }
+            }, style = pillTextStyle, maxLines = 1, softWrap = false)
         }
     }
 
@@ -100,6 +130,59 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val appContext = LocalContext.current.applicationContext
+    val powerEstimator = remember { BatteryPowerEstimator() }
+    LaunchedEffect(lifecycleOwner, appContext) {
+        val batteryManager = appContext.getSystemService(BatteryManager::class.java) ?: return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            val batterySnapshot = AtomicReference<BatteryIntentSnapshot?>(null)
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    batterySnapshot.set(intent.toBatterySnapshot())
+                }
+            }
+            var registered = false
+            val initial = runCatching {
+                ContextCompat.registerReceiver(
+                    appContext,
+                    receiver,
+                    IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED,
+                ).also { registered = true }
+            }.getOrNull()
+            batterySnapshot.set(initial?.toBatterySnapshot())
+            try {
+                while (isActive) {
+                    val snapshot = batterySnapshot.get()
+                    power = if (snapshot != null) {
+                        withContext(Dispatchers.IO) {
+                            val currentNow = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+                            val needAvg = !isSupportedCurrent(currentNow) || currentNow == 0 ||
+                                (!powerEstimator.hasObservedSample && abs(currentNow.toLong()) < MICROAMP_THRESHOLD)
+                            val currentAvg = if (needAvg) {
+                                batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
+                            } else {
+                                Int.MIN_VALUE
+                            }
+                            powerEstimator.estimate(
+                                currentNow = currentNow,
+                                currentAvg = currentAvg,
+                                voltageRaw = snapshot.voltageRaw,
+                                status = snapshot.status,
+                                plugged = snapshot.plugged,
+                            )
+                        }
+                    } else {
+                        null
+                    }
+                    delay(POWER_REFRESH_MS)
+                }
+            } finally {
+                if (registered) runCatching { appContext.unregisterReceiver(receiver) }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -153,6 +236,106 @@ private data class FpsStats(val avg: Int, val low: Int) {
 
 private data class AverageTick(val nanos: Long, val avg: Int)
 
+private data class BatteryIntentSnapshot(val voltageRaw: Int, val status: Int, val plugged: Int)
+
+private fun Intent.toBatterySnapshot() = BatteryIntentSnapshot(
+    voltageRaw = getIntExtra(BatteryManager.EXTRA_VOLTAGE, -1),
+    status = getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN),
+    plugged = getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
+)
+
+internal data class PowerReading(val watts: Double, val charging: Boolean)
+
+/**
+ * Estimates real-time battery power in watts from [BatteryManager] properties while absorbing
+ * OEM unit (µA vs mA) and sign (AOSP vs inverted vs unsigned) differences across devices.
+ */
+internal class BatteryPowerEstimator {
+    private var microampConfirmed = false
+    private var dischargeSign = 0
+
+    var hasObservedSample = false
+        private set
+
+    fun estimate(
+        currentNow: Int,
+        currentAvg: Int = Int.MIN_VALUE,
+        voltageRaw: Int,
+        status: Int,
+        plugged: Int,
+    ): PowerReading? {
+        val voltageVolts = normalizeVoltageVolts(voltageRaw) ?: return null
+        val nowSupported = isSupportedCurrent(currentNow)
+        val avgSupported = isSupportedCurrent(currentAvg)
+        if (nowSupported && abs(currentNow.toLong()) >= MICROAMP_THRESHOLD) microampConfirmed = true
+        if (avgSupported && abs(currentAvg.toLong()) >= MICROAMP_THRESHOLD) microampConfirmed = true
+
+        val unplugged = plugged == 0 || status == BatteryManager.BATTERY_STATUS_DISCHARGING
+        val rawCurrent = when {
+            nowSupported && currentNow != 0 -> currentNow
+            nowSupported && currentNow == 0 -> when {
+                unplugged -> currentAvg.takeIf { avgSupported && it != 0 } ?: return null
+                status == BatteryManager.BATTERY_STATUS_CHARGING ->
+                    currentAvg.takeIf { avgSupported && it != 0 } ?: 0
+                else -> 0
+            }
+            avgSupported && currentAvg != 0 -> currentAvg
+            avgSupported && currentAvg == 0 && !unplugged -> 0
+            else -> return null
+        }
+
+        hasObservedSample = true
+        if (plugged == 0 && rawCurrent != 0) {
+            dischargeSign = if (rawCurrent > 0) 1 else -1
+        }
+
+        val absRaw = abs(rawCurrent.toLong())
+        val inMicroamps = when {
+            microampConfirmed -> true
+            absRaw >= MICROAMP_THRESHOLD -> true
+            !unplugged && status == BatteryManager.BATTERY_STATUS_FULL &&
+                absRaw >= FULL_TRICKLE_MICROAMP_THRESHOLD -> true
+            else -> false
+        }
+        val amps = absRaw / if (inMicroamps) 1_000_000.0 else 1_000.0
+        val watts = voltageVolts * amps
+        if (!watts.isFinite() || watts < 0.0 || watts > MAX_PLAUSIBLE_WATTS) return null
+
+        val charging = when {
+            unplugged -> false
+            watts < ZERO_POWER_THRESHOLD_WATTS -> false
+            // Negative current when unplugged proves AOSP signed convention, so a still-negative
+            // reading while plugged in indicates net discharge on a weak charger.
+            dischargeSign < 0 && rawCurrent < 0 -> false
+            dischargeSign != 0 && rawCurrent != 0 && (rawCurrent > 0) != (dischargeSign > 0) -> true
+            status == BatteryManager.BATTERY_STATUS_CHARGING -> true
+            status == BatteryManager.BATTERY_STATUS_FULL || status == BatteryManager.BATTERY_STATUS_NOT_CHARGING ->
+                if (dischargeSign != 0) false else rawCurrent > 0
+            else -> false
+        }
+        return PowerReading(watts = watts, charging = charging)
+    }
+}
+
+private fun isSupportedCurrent(raw: Int): Boolean =
+    raw != Int.MIN_VALUE && abs(raw.toLong()) <= MAX_PLAUSIBLE_MICROAMPS
+
+internal fun normalizeVoltageVolts(rawVoltage: Int): Double? = when {
+    rawVoltage <= 0 -> null
+    rawVoltage < 100 -> rawVoltage.toDouble()
+    rawVoltage >= 1_000_000 -> rawVoltage / 1_000_000.0
+    else -> rawVoltage / 1_000.0
+}
+
+internal fun formatPowerWatts(watts: Double): String {
+    val clamped = watts.coerceAtLeast(0.0)
+    return when {
+        clamped < 9.995 -> String.format(Locale.ROOT, "%.2fW", clamped)
+        clamped < 99.95 -> String.format(Locale.ROOT, "%.1fW", clamped)
+        else -> String.format(Locale.ROOT, "%.0fW", clamped)
+    }
+}
+
 private fun computeStats(samples: ArrayDeque<Long>, sumNanos: Long): FpsStats {
     val count = samples.size
     val averageNanos = sumNanos.toDouble() / count
@@ -175,9 +358,31 @@ private fun healthColor(value: Int, reference: Int): Color {
     }
 }
 
-private val HealthGreen = Color(0xFF36D167)
-private val HealthYellow = Color(0xFFFFB21D)
-private val HealthRed = Color(0xFFFF5B29)
+/** Diagnostic color for battery power: cool blue while charging, green-to-red ramp while discharging. */
+internal fun powerHealthColor(reading: PowerReading?): Color {
+    if (reading == null) return Color.Gray
+    if (reading.charging) return ChargingBlue
+    val watts = reading.watts.toFloat()
+    return when {
+        watts <= POWER_GOOD_WATTS -> HealthGreen
+        watts <= POWER_WARN_WATTS -> lerp(
+            HealthGreen,
+            HealthYellow,
+            (watts - POWER_GOOD_WATTS) / (POWER_WARN_WATTS - POWER_GOOD_WATTS),
+        )
+        watts <= POWER_HIGH_WATTS -> lerp(
+            HealthYellow,
+            HealthRed,
+            (watts - POWER_WARN_WATTS) / (POWER_HIGH_WATTS - POWER_WARN_WATTS),
+        )
+        else -> HealthRed
+    }
+}
+
+internal val HealthGreen = Color(0xFF36D167)
+internal val HealthYellow = Color(0xFFFFB21D)
+internal val HealthRed = Color(0xFFFF5B29)
+internal val ChargingBlue = Color(0xFF38A5FF)
 
 private const val SECOND_NANOS = 1_000_000_000.0
 private const val WINDOW_NANOS = 5L * 1_000_000_000L
@@ -186,3 +391,12 @@ private const val MIN_SAMPLES = 30
 private const val REFRESH_NANOS = 500_000_000L
 private const val REFERENCE_NANOS = 30L * 1_000_000_000L
 private const val REFERENCE_HISTORY_CAP = 120
+private const val POWER_REFRESH_MS = 500L
+private const val MICROAMP_THRESHOLD = 30_000L
+private const val FULL_TRICKLE_MICROAMP_THRESHOLD = 1_000L
+private const val MAX_PLAUSIBLE_MICROAMPS = 100_000_000L
+private const val MAX_PLAUSIBLE_WATTS = 500.0
+private const val ZERO_POWER_THRESHOLD_WATTS = 0.005
+private const val POWER_GOOD_WATTS = 2.0f
+private const val POWER_WARN_WATTS = 4.0f
+private const val POWER_HIGH_WATTS = 6.5f
