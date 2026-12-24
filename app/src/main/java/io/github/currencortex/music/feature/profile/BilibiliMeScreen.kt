@@ -64,6 +64,7 @@ internal fun BilibiliMeScreen(container: AppContainer, navigate: (String) -> Uni
             item("services") {
                 ProfileCardGroup("音乐服务") {
                     androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()) {
+                        CachedPlaylistDestination(navigate)
                         ProfileDestination(if (account == null) "登录哔哩哔哩" else "哔哩哔哩账号",
                             if (account == null) "支持扫码、手机验证码与密码登录，解锁高音质、收藏夹与字幕"
                             else if (expired) "登录已失效，请重新登录"

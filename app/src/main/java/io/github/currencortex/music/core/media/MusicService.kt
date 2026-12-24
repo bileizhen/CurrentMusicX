@@ -336,6 +336,26 @@ class MusicService : MediaSessionService() {
             else -> Unit
         }
     }
+    private var indexedItem: MediaItem? = null
+
+    private fun indexPlayingItem(song: Song) {
+        val item = player.currentMediaItem ?: return
+        if (item === indexedItem || item.mediaId != song.id.toString() || song.video ||
+            container.playerController.state.value.mode != PlayerMode.LOCAL) return
+        val key = item.localConfiguration?.customCacheKey ?: return
+        indexedItem = item
+        scope.launch {
+            try {
+                container.audioCache.recordCachedPlay(key, song)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (indexedItem === item) indexedItem = null
+                container.logger.warn("Player", "Cache playlist update failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
     private fun updateListening(isPlaying: Boolean) {
         val song = trackedSong
         val owner = currentSession(song)
@@ -345,6 +365,7 @@ class MusicService : MediaSessionService() {
             recorded = false
         }
         listening.update(SystemClock.elapsedRealtime(), isPlaying)
+        if (isPlaying && song != null) indexPlayingItem(song)
         recentPlayback.onPlaybackUpdate(song, owner, isPlaying)
         if (isPlaying && !recorded && song != null && !song.video &&
             (if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) false

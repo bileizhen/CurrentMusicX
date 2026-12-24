@@ -202,6 +202,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
 }
 
+@Composable internal fun CachedPlaylistDestination(navigate: (String) -> Unit) {
+    ProfileDestination("缓存歌单", "全部音源 · 最近缓存的 200 首", COUIIcons.Playlist,
+        "open_cached_playlist", iconColor = COUITheme.colorScheme.violet) { navigate("lib/cached") }
+}
+
 @Composable internal fun ProfileLibrarySection(navigate: (String) -> Unit, platform: MusicPlatform = MusicPlatform.NETEASE,
     showLikes: Boolean = true) {
     val qq = platform == MusicPlatform.QQ_MUSIC
@@ -260,6 +265,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 },
                     COUIIcons.Stopwatch, "open_listening", iconColor = colors.azure) { navigate("user/listening") }
             }
+            item { CachedPlaylistDestination(navigate) }
             item {
                 ProfileDestination("本地音乐", "手机上的歌曲", COUIIcons.Phone, "open_local_music", iconColor = colors.azure) { navigate("lib/local") }
             }

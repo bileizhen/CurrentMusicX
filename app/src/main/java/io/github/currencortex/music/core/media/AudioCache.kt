@@ -9,9 +9,11 @@ import androidx.media3.datasource.*
 import androidx.media3.datasource.cache.*
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import io.github.currencortex.music.core.network.ApiJson
+import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.AudioSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.decodeFromString
@@ -45,7 +47,9 @@ class AudioCache(context: Context, directory: File,
     // This is reclaimable playback cache, never the user's explicit downloads directory.
     // Defer accounting until outside SimpleCache's lock to avoid lock inversion on eviction.
     private val evicted = AtomicBoolean(false)
-    private val evictor = DynamicLruCacheEvictor(initialMaxBytes) { evicted.set(true) }
+    private val evictor = DynamicLruCacheEvictor(initialMaxBytes, { evicted.set(true) }) {
+        playlistRevision.update { it + 1 }
+    }
     private val cacheDelegate = lazy { SimpleCache(directory, evictor, StandaloneDatabaseProvider(context.applicationContext)) }
     private val cache get() = cacheDelegate.value
     private val mediaClient = client.newBuilder().addNetworkInterceptor { chain ->
@@ -150,6 +154,72 @@ class AudioCache(context: Context, directory: File,
             }; activeKey = null
         } }
     } }
+
+    private val playIndex = CachePlayIndex(directory)
+    internal val playlistRevision = MutableStateFlow(0L)
+
+    // Mark actual playback before the last span arrives. A preload has no play marker.
+    internal suspend fun recordCachedPlay(key: String, song: Song) = withContext(Dispatchers.IO) {
+        capacityReady.await()
+        if (!key.startsWith(PREFIX) || song.video) return@withContext
+        if (clearing.value) return@withContext
+        val prefix = key.substringBefore(":${song.id}:") + ":${song.id}:"
+        if (!key.startsWith(prefix)) return@withContext
+        val time = System.currentTimeMillis()
+        synchronized(playIndex) {
+            if (clearing.value) return@withContext
+            runCatching { playIndex.record(prefix, song, time) }
+        }
+        synchronized(cache) {
+            if (clearing.value) return@withContext
+            cache.applyContentMetadataMutations(key, ContentMetadataMutations()
+                .set("cm.audio.song", ApiJson.encodeToString(song))
+                .set("cm.audio.playedAt", time))
+        }
+        playlistRevision.update { it + 1 }
+    }
+
+    internal suspend fun playlist(history: List<Song> = emptyList(), queue: List<Song> = emptyList(),
+        listening: Map<String, ListeningHistorySong> = emptyMap(),
+        prefix: (Song) -> String): List<CachedPlay> = withContext(Dispatchers.IO) {
+        capacityReady.await()
+        val indexed = playIndex.snapshot()
+        val recent = history.groupBy { it.id }
+        val queued = queue.groupBy { it.id }
+        recentCachedPlays(cache.keys.asSequence().mapNotNull { key ->
+            if (!key.startsWith(PREFIX)) return@mapNotNull null
+            val spans = cache.getCachedSpans(key)
+            if (spans.isEmpty()) return@mapNotNull null
+            val id = key.removePrefix(PREFIX).substringAfter(':').substringBefore(':').toLongOrNull()
+                ?: return@mapNotNull null
+            val metadata = cache.getContentMetadata(key)
+            val source = cachedSource(key)
+            val preview = source?.preview == true || ":preview:" in key
+            val length = ContentMetadata.getContentLength(metadata)
+            val complete = !preview && source != null && length > 0 && cache.isCached(key, 0, length)
+            val encoded = metadata.get("cm.audio.song", "").orEmpty()
+            val saved = if (encoded.isEmpty()) null else runCatching { ApiJson.decodeFromString<Song>(encoded) }.getOrNull()
+            fun matches(song: Song) = song.id == id && !song.video &&
+                runCatching { key.startsWith(prefix(song)) }.getOrDefault(false)
+            // Recover old unlabelled cache entries without listing arbitrary queue preloads.
+            val played = indexed[key.substringBefore(":$id:") + ":$id:"]
+            val song = played?.song?.takeIf(::matches) ?: saved?.takeIf(::matches)
+                ?: recent[id]?.firstOrNull(::matches)
+                ?: queued[id]?.firstOrNull { (complete || spans.sumOf { span -> span.length } > PRELOAD_BYTES) && matches(it) }
+                ?: if (listening.isNotEmpty() && id > 0) {
+                    // Legacy NetEase plays have no RecentPlaybackStore. Match the local history
+                    // by its stable identity and still verify the account-scoped cache prefix.
+                    val candidate = Song(id, "")
+                    listening[listeningHistorySong(candidate).key]?.let { old ->
+                        candidate.copy(name = old.name, artists = old.artists, album = old.album, cover = old.cover)
+                    }?.takeIf(::matches)
+                } else null
+            if (song == null) return@mapNotNull null
+            val time = played?.time ?: metadata.get("cm.audio.playedAt", 0L).takeIf { it > 0L }
+                ?: spans.maxOf { it.lastTouchTimestamp }
+            CachedPlay(song, time, complete, preview)
+        })
+    }
 
     fun refreshUsage() {
         awaitCapacityReady()
@@ -329,6 +399,24 @@ class AudioCache(context: Context, directory: File,
         } finally { writers -= writer; runCatching { forgetRedirect(key) }; updateUsage(key) }
     }
 
+    // Releasing the only hole can drop all metadata before the first span arrives.
+    private fun releaseProbe(key: String, probe: CacheSpan, source: AudioSource) {
+        synchronized(cache) {
+            val before = cache.getContentMetadata(key)
+            cache.releaseHoleSpan(probe)
+            if (clearing.value || !cache.getContentMetadata(key).get(SOURCE, "").isNullOrEmpty()) return
+            val restored = ContentMetadataMutations().set(SOURCE,
+                ApiJson.encodeToString(source.copy(url = "cache://audio/${key.substringAfter(PREFIX)}")))
+            val length = ContentMetadata.getContentLength(before)
+            if (length > 0) ContentMetadataMutations.setContentLength(restored, length)
+            cache.applyContentMetadataMutations(key, restored)
+            before.get("cm.audio.song", "")?.takeIf { it.isNotEmpty() }?.let { song ->
+                cache.applyContentMetadataMutations(key, ContentMetadataMutations()
+                    .set("cm.audio.song", song).set("cm.audio.playedAt", before.get("cm.audio.playedAt", 0L)))
+            }
+        }
+    }
+
     /** Fill uncached ranges of the actively playing track so offline/replay playback works seamlessly. */
     suspend fun cacheFullTrack(key: String, source: AudioSource): Boolean {
         capacityReady.await()
@@ -354,7 +442,7 @@ class AudioCache(context: Context, directory: File,
                 if (contentLength <= 0L) {
                     val probe = runCatching { cache.startReadWriteNonBlocking(key, 0L, 1L) }.getOrNull()
                         ?: return@withContext false
-                    if (!probe.isCached) runCatching { cache.releaseHoleSpan(probe) }
+                    if (!probe.isCached) releaseProbe(key, probe, source)
                     runCacheWriter(key, source.url, 0L, C.LENGTH_UNSET.toLong())
                     return@withContext completeSource(key) != null
                 }
@@ -385,7 +473,7 @@ class AudioCache(context: Context, directory: File,
                             pos += probe.length.coerceAtLeast(1L)
                             continue
                         }
-                        runCatching { cache.releaseHoleSpan(probe) }
+                        releaseProbe(key, probe, source)
                         val writeLen = if (holeEnd == contentLength) C.LENGTH_UNSET.toLong() else holeEnd - pos
                         runCacheWriter(key, source.url, pos, writeLen)
                         val refreshedLen = ContentMetadata.getContentLength(cache.getContentMetadata(key))
@@ -420,6 +508,7 @@ class AudioCache(context: Context, directory: File,
             cacheTrackLock.withLock {
                 writeLock.withLock {
                     withContext(Dispatchers.IO) {
+                        playIndex.clear()
                         cache.keys.toList().forEach(cache::removeResource)
                         refreshUsage()
                     }
@@ -497,7 +586,7 @@ class AudioCache(context: Context, directory: File,
 
 @androidx.annotation.OptIn(UnstableApi::class)
 private class DynamicLruCacheEvictor(initialMaxBytes: Long,
-    private val onSpanRemoved: () -> Unit) : CacheEvictor {
+    private val onSpanRemoved: () -> Unit, private val changed: () -> Unit) : CacheEvictor {
     @Volatile private var maxBytes = initialMaxBytes
     private val leastRecentlyUsed = java.util.TreeSet<CacheSpan> { left, right ->
         val delta = left.lastTouchTimestamp.compareTo(right.lastTouchTimestamp)
@@ -520,15 +609,17 @@ private class DynamicLruCacheEvictor(initialMaxBytes: Long,
         leastRecentlyUsed.add(span)
         currentSize += span.length
         evictCache(cache, 0L)
+        changed()
     }
     override fun onSpanRemoved(cache: Cache, span: CacheSpan) {
         leastRecentlyUsed.remove(span)
         currentSize -= span.length
         onSpanRemoved()
+        changed()
     }
     override fun onSpanTouched(cache: Cache, oldSpan: CacheSpan, newSpan: CacheSpan) {
-        onSpanRemoved(cache, oldSpan)
-        onSpanAdded(cache, newSpan)
+        leastRecentlyUsed.remove(oldSpan)
+        leastRecentlyUsed.add(newSpan)
     }
     private fun evictCache(cache: Cache, requiredSpace: Long) {
         while (exceedsLimit(requiredSpace) && leastRecentlyUsed.isNotEmpty()) {

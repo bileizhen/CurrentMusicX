@@ -149,7 +149,7 @@ import io.github.currencortex.music.feature.account.MusicAccountScreen
 import io.github.currencortex.music.feature.account.musicAccountRoutes
 import io.github.currencortex.music.feature.room.*
 
-private fun isPlaylistRoute(route: String) = route == "lib/local" ||
+private fun isPlaylistRoute(route: String) = route == "lib/local" || route == "lib/cached" ||
     route.startsWith("lib/playlist/") || route.startsWith("lib/ncmplaylist/") ||
     route.startsWith("lib/album/") || route.startsWith("qq/playlist/") ||
     route.startsWith("qq/chart/") || route.startsWith("qq/album/") ||
@@ -1656,6 +1656,12 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     ::navigateBack, ::navigateLibrary) { songs, index ->
                                     playWithPermission { container.playerController.playList(songs, index) }
                                 }
+                            route == "lib/cached" -> {
+                                val detailVm: LibraryDetailViewModel = viewModel(key = route, factory = viewModelFactory { LibraryDetailViewModel(container, route) })
+                                CachedPlaylistScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary) { songs, index ->
+                                    playWithPermission { container.playerController.playList(songs, index) }
+                                }
+                            }
                             route == "lib/local" -> {
                                 val detailVm: LibraryDetailViewModel = viewModel(key = route, factory = viewModelFactory { LibraryDetailViewModel(container, route) })
                                 LocalMusicScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary) { songs, index ->

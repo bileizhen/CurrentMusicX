@@ -28,9 +28,9 @@ import io.github.suqi8.coui.kmp.basic.*
         verticalAlignment = Alignment.CenterVertically) {
         SideControl(MusicIcons.Shuffle, "随机播放", enabled, "${tagPrefix}_shuffle", shuffle)
         Row(Modifier.widthIn(max = 176.dp).weight(1f, fill = false).width(164.dp).heightIn(min = 50.dp)
-            .clip(CircleShape).background(Color.White.copy(alpha = if (enabled) 1f else .65f))
+            .playbackPill(Color.White.copy(alpha = if (enabled) 1f else .65f), enabled, play)
             .testTag(if (tagPrefix == "playlist") "play_library_all" else "${tagPrefix}_play_all").semantics { contentDescription = "播放全部" }
-            .clickable(enabled, role = Role.Button, onClick = play).padding(horizontal = 8.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             Icon(MusicIcons.Play, null, Modifier.size(26.dp), tint = ink)
             Text("播放", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
@@ -45,5 +45,21 @@ import io.github.suqi8.coui.kmp.basic.*
         .testTag(tag).clickable(enabled, role = Role.Button, onClick = action),
         contentAlignment = Alignment.Center) {
         Icon(icon, label, Modifier.size(23.dp), tint = Color.White.copy(alpha = if (enabled) 1f else .5f))
+    }
+}
+
+private fun Modifier.playbackPill(background: Color, enabled: Boolean, play: () -> Unit) =
+    clip(CircleShape).background(background).clickable(enabled, role = Role.Button, onClick = play)
+
+@Composable internal fun CachedPlaybackButton(count: Int, enabled: Boolean, ink: Color, play: () -> Unit) {
+    val foreground = ink.copy(alpha = if (enabled) 1f else .5f)
+    Row(Modifier.heightIn(min = 44.dp).testTag("play_cached_only")
+        .playbackPill(ink.copy(alpha = if (enabled) .13f else .07f), enabled, play)
+        .padding(start = 13.dp, end = 18.dp, top = 9.dp, bottom = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Icon(MusicIcons.Play, null, Modifier.size(22.dp), tint = foreground)
+        Text("只播放完整缓存", color = foreground, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        Text("$count 首", color = foreground.copy(alpha = foreground.alpha * .72f), fontSize = 13.sp)
     }
 }
