@@ -435,16 +435,18 @@ internal class LoudnessNormalizationDsp(val sampleRate: Int, val channels: Int) 
             return (target - ref.lufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         }
 
+        // Like the startup hint below, a partial measurement may attenuate but never boost.
+        val partial = spec.partialCachedLufs?.toDouble()?.coerceAtLeast(target)
         if (!settings.adaptive) {
-            activeSourceLabel = if (ref != null) ref.sourceLabel else ""
-            val fallbackLufs = ref?.lufs ?: return 0.0
+            activeSourceLabel = ref?.sourceLabel ?: if (partial != null) PARTIAL_LABEL else ""
+            val fallbackLufs = ref?.lufs?.toDouble() ?: partial ?: return 0.0
             return (target - fallbackLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         }
 
         // A quiet intro is not evidence that the whole song needs a boost. Use the
         // measured prefix for attenuation only, then let live integration take over.
         val startup = spec.startupLufs?.takeIf { it.isFinite() }?.toDouble()?.coerceAtLeast(target)
-        val hintLufs = startup ?: ref?.lufs?.toDouble()
+        val hintLufs = startup ?: ref?.lufs?.toDouble() ?: partial
         val activeBlocks = meter.activeSignalBlocks
         val desiredRaw: Double = if (hintLufs != null) {
             val integrated = meter.integratedLufs
@@ -453,7 +455,7 @@ internal class LoudnessNormalizationDsp(val sampleRate: Int, val channels: Int) 
             activeSourceLabel = when {
                 blend >= 0.8 -> "实时测算"
                 startup != null -> "预分析响度"
-                else -> ref?.sourceLabel.orEmpty()
+                else -> ref?.sourceLabel ?: PARTIAL_LABEL
             }
             (target - lufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
         } else {
@@ -492,5 +494,6 @@ internal class LoudnessNormalizationDsp(val sampleRate: Int, val channels: Int) 
         const val MIN_GAIN_DB = -18.0
         const val MAX_GAIN_DB = 9.0
         const val LIMITER_CEILING = 0.95
+        private const val PARTIAL_LABEL = "部分测量响度"
     }
 }
