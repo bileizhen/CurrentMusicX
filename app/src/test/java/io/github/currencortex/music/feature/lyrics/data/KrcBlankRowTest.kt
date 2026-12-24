@@ -14,6 +14,9 @@ class KrcBlankRowTest {
 
     @Test fun taggedBlankRowIsHiddenAndKeepsAuxiliaryTracksAligned() = assertAligned("[2000,500]<0,500,0>")
 
+    @Test fun whitespaceTaggedBlankRowIsHiddenAndKeepsAuxiliaryTracksAligned() =
+        assertAligned("[2000,500]<0,250,0> <250,250,0>")
+
     @Test fun zeroLengthWordsDoNotLeakTimingTags() {
         val lines = LyricsFileCodec.decode(
             "[1000,500]<0,0,0>你<0,0,0>好\n[3000,500]<0,500,0>世界".toByteArray(), "song.krc").document.lines

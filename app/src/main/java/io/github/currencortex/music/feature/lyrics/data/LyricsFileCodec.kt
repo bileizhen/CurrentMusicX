@@ -277,10 +277,13 @@ object LyricsFileCodec {
                 if (token.isEmpty() || length <= 0) null else LyricWord(token, safeAdd(start, at), safeAdd(safeAdd(start, at), length), offset, text.length)
             }
             if (tags.isEmpty()) text.append(body.trim())
-            val translation = tracks[1]?.getOrNull(timedRows++).orEmpty()
-            val romanization = if (text.isEmpty()) "" else tracks[0]?.getOrNull(sungRows++).orEmpty()
-            LyricLine(start, safeAdd(start, duration), text.toString(), words, translation = translation, romanization = romanization)
-        }.filter { it.text.isNotBlank() }.toList().sortedBy { it.startTimeMs }
+            val translationIndex = timedRows++
+            val end = safeAdd(start, duration)
+            if (text.isBlank()) return@mapNotNull null
+            LyricLine(start, end, text.toString(), words,
+                translation = tracks[1]?.getOrNull(translationIndex).orEmpty(),
+                romanization = tracks[0]?.getOrNull(sungRows++).orEmpty())
+        }.toList().sortedBy { it.startTimeMs }
         return LyricsDocument(rows.map { dropInvalidWordTiming(it.withInlineTranslationBlocks()) },
             LyricsMetadata(source = "KRC", format = "KRC"))
     }
