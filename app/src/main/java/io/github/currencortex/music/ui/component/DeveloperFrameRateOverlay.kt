@@ -163,7 +163,8 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
                     power = if (snapshot != null) {
                         withContext(Dispatchers.IO) {
                             val currentNow = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
-                            val needAvg = !isSupportedCurrent(currentNow) || currentNow == 0 ||
+                            val needAvg = !isSupportedCurrent(currentNow) ||
+                                (currentNow == 0 && snapshot.plugged == 0) ||
                                 (!powerEstimator.isUnitConfirmed && abs(currentNow.toLong()) < MICROAMP_THRESHOLD)
                             val currentAvg = if (needAvg) {
                                 batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
@@ -290,8 +291,6 @@ internal class BatteryPowerEstimator {
             nowSupported && currentNow != 0 -> currentNow
             nowSupported && currentNow == 0 -> when {
                 physicallyUnplugged -> currentAvg.takeIf { avgSupported && it != 0 } ?: return null
-                status == BatteryManager.BATTERY_STATUS_CHARGING ->
-                    currentAvg.takeIf { avgSupported && it != 0 } ?: 0
                 else -> 0
             }
             avgSupported && currentAvg != 0 -> currentAvg
