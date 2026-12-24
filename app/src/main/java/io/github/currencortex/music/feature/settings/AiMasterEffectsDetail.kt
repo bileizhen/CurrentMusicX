@@ -10,10 +10,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -84,11 +80,11 @@ private val masterDiyOptions = listOf(
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 MasterDetailIcon("返回音效", "sound_ai_master_back", onBack) {
-                    Icon(Icons.Default.ArrowBack, null, tint = Color.White, modifier = Modifier.size(21.dp))
+                    Icon(MusicIcons.Back, null, tint = Color.White, modifier = Modifier.size(21.dp))
                 }
                 Spacer(Modifier.weight(1f))
                 MasterDetailIcon("AI调音大师说明", "sound_ai_master_info", { information = true }) {
-                    Icon(Icons.Default.Info, null, tint = Color.White.copy(alpha = .6f), modifier = Modifier.size(21.dp))
+                    Icon(MusicIcons.Info, null, tint = Color.White.copy(alpha = .6f), modifier = Modifier.size(21.dp))
                 }
             }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
@@ -122,7 +118,7 @@ private val masterDiyOptions = listOf(
                                 onClick = if (previewing) onPreviewStop else onPlayback).testTag("sound_ai_master_song_playback")) {
                             if (song != null && song.cover.isNotBlank()) EffectsArtwork(song.cover, Modifier.fillMaxSize(), "当前歌曲封面")
                             if (song != null && (using || previewing)) Icon(
-                                if ((using && playing) || previewing) MusicIcons.Pause else Icons.Default.PlayArrow,
+                                if ((using && playing) || previewing) MusicIcons.Pause else MusicIcons.Play,
                                 null, tint = Color.White, modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).size(20.dp))
                         }
                     }
@@ -186,7 +182,7 @@ private val masterDiyOptions = listOf(
     Row(modifier.height(38.dp).clip(CircleShape).background(Color.White.copy(alpha = .06f))
         .clickable(role = Role.Button, onClick = onClick).testTag(tag),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (active) MusicIcons.Pause else Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(17.dp))
+        Icon(if (active) MusicIcons.Pause else MusicIcons.Play, null, tint = Color.White, modifier = Modifier.size(17.dp))
         Text(label, color = Color.White, fontSize = 12.sp)
     }
 }

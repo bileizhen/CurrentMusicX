@@ -13,10 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -44,6 +40,7 @@ import io.github.currencortex.music.core.media.OriginalMoodState
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.LocalMusicBottomInset
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
+import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import kotlin.math.cos
@@ -107,14 +104,14 @@ import kotlinx.serialization.json.*
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(bottom = LocalMusicBottomInset.current)) {
             Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                MoodDetailIcon("返回", onBack) { Icon(Icons.Default.ArrowBack, null, tint = Color.White, modifier = Modifier.size(21.dp)) }
+                MoodDetailIcon("返回", onBack) { Icon(MusicIcons.Back, null, tint = Color.White, modifier = Modifier.size(21.dp)) }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("AI情绪调音师", color = Color.White.copy(alpha = .88f), fontSize = 14.sp)
                     Spacer(Modifier.width(5.dp)); EffectsMembership(4)
                 }
                 MoodDetailIcon("AI情绪调音师说明", { information = true }) {
-                    Icon(Icons.Default.Info, null, tint = Color.White.copy(alpha = .65f), modifier = Modifier.size(19.dp))
+                    Icon(MusicIcons.Info, null, tint = Color.White.copy(alpha = .65f), modifier = Modifier.size(19.dp))
                 }
             }
             val scroll = rememberScrollState()
@@ -150,7 +147,7 @@ import kotlinx.serialization.json.*
                         verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(3.dp, 14.dp).background(Color.White))
                         Spacer(Modifier.width(4.dp)); Box(Modifier.size(3.dp, 14.dp).background(Color.White))
-                    } else Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(30.dp))
+                    } else Icon(MusicIcons.Play, null, tint = Color.White, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.height(29.dp))
                 Text("当前歌曲 · 调节说明", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)

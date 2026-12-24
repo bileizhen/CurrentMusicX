@@ -19,16 +19,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Star
-
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.onSizeChanged
@@ -125,15 +115,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
     MusicSubpage("我的歌单", "playlist_index_page", onBack, actions = {
         if (externalPlatform == "kugou") {
-            if (kugouAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            if (kugouAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
         } else if (externalPlatform == "bilibili") {
-            if (vm.container.biliSession.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            if (vm.container.biliSession.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
         } else if (externalPlatform == "qishui") {
             Unit
         } else if (qqPlaylists != null) {
-            if (qqAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            if (qqAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
         } else if (account.account != null || (nativeAccount.loggedIn && !nativeAccount.stale))
-            GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
     }) { topInset ->
     MusicPullToRefresh(loading, refresh, Modifier.fillMaxSize(), showIndicator = false) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -171,7 +161,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 sourceErrors["我的歌单"]?.let { error ->
                     val errorRow = fullSpanRow()
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.springChainItem(chain, errorRow)) { Column { Text(error); TextButton("重试", onClick = refresh) } }
+                        Box(Modifier.springChainItem(chain, errorRow)) { Column { Text(error); TextButton("重试", onClick = refresh, material = ButtonMaterial.None) } }
                     }
                 }
                 if (loading && sourcePlaylists.isEmpty()) {
@@ -207,15 +197,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
                                 when {
                                     externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn ->
-                                        TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
+                                        TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") }, material = ButtonMaterial.None)
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn ->
-                                        TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
+                                        TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") }, material = ButtonMaterial.None)
                                     externalPlatform == "qishui" && !qishuiAccount.hasAccountSession ->
-                                        TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
+                                        TextButton("登录汽水音乐", onClick = { navigate("qishui/account") }, material = ButtonMaterial.None)
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn ->
-                                        TextButton("登录 QQ 音乐", onClick = { navigate("qq/account") })
+                                        TextButton("登录 QQ 音乐", onClick = { navigate("qq/account") }, material = ButtonMaterial.None)
                                     qqPlaylists == null && account.account == null && !nativeAccount.loggedIn ->
-                                        TextButton("登录网易云音乐", onClick = { navigate("user/binding") })
+                                        TextButton("登录网易云音乐", onClick = { navigate("user/binding") }, material = ButtonMaterial.None)
                                 }
                             }
                         }
@@ -584,7 +574,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 action = GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
                     scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
                 }, "playlist_record_shelf_toggle"),
-                trailing = GlassToolbarAction(Icons.Default.MoreVert, "歌单操作", { menuOpen = true }, "playlist_more"),
+                trailing = GlassToolbarAction(MusicIcons.More, "歌单操作", { menuOpen = true }, "playlist_more"),
                 modifier = Modifier.testTag("playlist_top_bar"), inputTag = "playlist_query", searchTag = "playlist_search_toggle",
                 placeholder = "搜索$collectionKind")
         }, pinnedBackdrop = isDualPane, poster = poster, posterPull = pullMotion, posterTint = tint, initialHeroHeight = if (poster) posterSpace + 164.dp else 240.dp) { topInset ->
@@ -628,30 +618,30 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     if (poster) PosterControls(
                         enabled = canPlay && songs.isNotEmpty(), play = { start(false) }, shuffle = { start(true) },
                         ink = posterInk(tint.value),
-                        actionIcon = when { !subscribable -> Icons.Default.Share; subscribed -> Icons.Default.Star; else -> MusicIcons.Add },
+                        actionIcon = when { !subscribable -> MusicIcons.Share; subscribed -> MusicIcons.StarFilled; else -> MusicIcons.Add },
                         actionLabel = when { !subscribable -> "分享"; qqUnknownSubscription -> "管理歌单收藏"; subscribed -> "已收藏"; else -> "收藏歌单" },
                         actionEnabled = if (subscribable) !busy && !state.loading && !state.refreshing else state.title.isNotBlank(),
                         action = { when { !subscribable -> share(); qqUnknownSubscription -> menuOpen = true; subscribed -> onDelete(); else -> subscribe() } },
                         actionTag = if (subscribable) "playlist_subscribe" else "playlist_share",
                     ) else Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (localMusic != null) PlaylistPill("扫描范围", Icons.Default.Search,
+                        if (localMusic != null) PlaylistPill("扫描范围", MusicIcons.Search,
                             localMusic.chooseScope, Modifier.weight(1f).testTag("local_music_scope"))
                         else if (subscribable && qqUnknownSubscription) PlaylistPill("管理歌单收藏", MusicIcons.Star,
                             { menuOpen = true }, Modifier.weight(1f).testTag("playlist_subscribe"),
                             enabled = !busy && !state.loading && !state.refreshing)
                         else if (subscribable) PlaylistPill(if (subscribed) "已收藏" else "收藏歌单",
-                            if (subscribed) Icons.Default.Star else MusicIcons.Star,
+                            if (subscribed) MusicIcons.StarFilled else MusicIcons.Star,
                             { if (subscribed) onDelete() else subscribe() },
                             Modifier.weight(1f).testTag("playlist_subscribe"),
                             enabled = !busy && !state.loading && !state.refreshing)
-                        else PlaylistPill("分享", Icons.Default.Share, ::share, Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                        PlaylistPill("随机播放", Icons.Default.PlayArrow, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = canPlay && songs.isNotEmpty(), emphasized = true)
-                        if (localMusic != null) PlaylistPill(if (localMusic.allowed) "扫描音乐" else "选择范围", Icons.Default.Refresh,
+                        else PlaylistPill("分享", MusicIcons.Share, ::share, Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
+                        PlaylistPill("随机播放", MusicIcons.Play, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = canPlay && songs.isNotEmpty(), emphasized = true)
+                        if (localMusic != null) PlaylistPill(if (localMusic.allowed) "扫描音乐" else "选择范围", MusicIcons.Update,
                             ::refresh, Modifier.weight(1f).testTag(if (localMusic.allowed) "local_music_refresh" else "local_music_permission"),
                             enabled = !state.loading && !state.refreshing)
-                        else if (subscribable) PlaylistPill("分享", Icons.Default.Share, ::share,
+                        else if (subscribable) PlaylistPill("分享", MusicIcons.Share, ::share,
                             Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                        else PlaylistPill("${collectionKind}信息", Icons.Default.Info, { infoOpen = true }, Modifier.weight(1f).testTag("playlist_info"))
+                        else PlaylistPill("${collectionKind}信息", MusicIcons.Info, { infoOpen = true }, Modifier.weight(1f).testTag("playlist_info"))
                     }
                 }
             }
@@ -707,7 +697,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (resume != null) item(key = "resume") {
                 Row(Modifier.fillMaxWidth().then(itemBg).clickable(role = Role.Button) { vm.container.playerController.toggle() }
                     .padding(horizontal = if (inWideCard) 12.dp else 20.dp, vertical = 12.dp).testTag("playlist_resume"), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.primary)
+                    Icon(MusicIcons.Play, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.primary)
                     Text("继续播放：${resume.name}", Modifier.padding(start = 10.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -720,25 +710,26 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 Column(Modifier.fillMaxWidth().then(itemBg).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(localMusic.permissionMessage ?: "选择音乐文件夹，只导入该目录及子目录中的歌曲；也可选择扫描全机音乐。", fontSize = 14.sp)
-                    TextButton("选择扫描范围", onClick = localMusic.requestPermission, modifier = Modifier.testTag("local_music_grant"))
+                    TextButton("选择扫描范围", onClick = localMusic.requestPermission, modifier = Modifier.testTag("local_music_grant"),
+                        material = ButtonMaterial.None)
                     if (localMusic.permissionMessage != null) TextButton("打开系统设置", onClick = localMusic.openSettings,
-                        modifier = Modifier.testTag("local_music_open_app_settings"))
+                        modifier = Modifier.testTag("local_music_open_app_settings"), material = ButtonMaterial.None)
                 }
             }
             state.error?.let { error -> item { Column(Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(20.dp)) {
                 Text(error)
                 if (vm.route in setOf("lib/cloud", "lib/likes") &&
                     error == io.github.currencortex.music.core.network.ErrorKind.NeteaseBindingRequired.message)
-                    TextButton("登录网易云", onClick = { navigate("user/binding") })
+                    TextButton("登录网易云", onClick = { navigate("user/binding") }, material = ButtonMaterial.None)
                 else if (vm.route.startsWith("kugou/") && !kugouAccount.loggedIn &&
                     (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
-                    TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
+                    TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") }, material = ButtonMaterial.None)
                 else if (vm.route.startsWith("bili/") && !vm.container.biliSession.loggedIn &&
                     (vm.route == "bili/later" || vm.route.startsWith("bili/folder/") || vm.route.startsWith("bili/season/")))
-                    TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
+                    TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") }, material = ButtonMaterial.None)
                 else if (qishuiFavorites && !qishuiAccount.hasAccountSession)
-                    TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
-                else TextButton("重试", onClick = ::refresh)
+                    TextButton("登录汽水音乐", onClick = { navigate("qishui/account") }, material = ButtonMaterial.None)
+                else TextButton("重试", onClick = ::refresh, material = ButtonMaterial.None)
             } } }
             if (room != null && localMusic == null) item { Text("点击歌曲，为当前房间点歌", Modifier.then(itemSurfaceOnly).padding(horizontal = 20.dp, vertical = 8.dp), fontSize = 13.sp) }
             if (!state.loading && songs.isEmpty() && state.error == null && localMusic?.allowed != false) item {
@@ -914,12 +905,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (localMusic != null) {
-                                        WidePlaylistSecondaryPill("扫描范围", Icons.Default.Search, localMusic.chooseScope,
+                                        WidePlaylistSecondaryPill("扫描范围", MusicIcons.Search, localMusic.chooseScope,
                                             Modifier.weight(1f).testTag("local_music_scope"))
                                     } else {
-                                        WidePlaylistSecondaryPill("分享", Icons.Default.Share, ::share,
+                                        WidePlaylistSecondaryPill("分享", MusicIcons.Share, ::share,
                                             Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                                        WidePlaylistSecondaryPill("${collectionKind}信息", Icons.Default.Info, { infoOpen = true },
+                                        WidePlaylistSecondaryPill("${collectionKind}信息", MusicIcons.Info, { infoOpen = true },
                                             Modifier.weight(1f).testTag("playlist_info"))
                                     }
                                 }
@@ -1240,7 +1231,7 @@ private fun formatTrackDuration(durationMs: Long): String {
             if (onPoster) {
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !pending, role = Role.Button) { openMenu(false) }
                     .testTag("song_menu_${song.id}"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.MoreVert, "歌曲操作", Modifier.size(20.dp).rotate(90f), tint = Color.White.copy(alpha = .85f))
+                    Icon(MusicIcons.More, "歌曲操作", Modifier.size(20.dp).rotate(90f), tint = Color.White.copy(alpha = .85f))
                 }
             } else if (inWideCard) {
                 Box(
@@ -1252,10 +1243,10 @@ private fun formatTrackDuration(durationMs: Long): String {
                         .semantics { contentDescription = "歌曲操作" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Default.MoreVert, null, Modifier.size(19.dp), tint = colors.labelPrimary.copy(alpha = .46f))
+                    Icon(MusicIcons.More, null, Modifier.size(19.dp), tint = colors.labelPrimary.copy(alpha = .46f))
                 }
             } else {
-                PlaylistIconAction(Icons.Default.MoreVert, "歌曲操作", {
+                PlaylistIconAction(MusicIcons.More, "歌曲操作", {
                     openMenu(preview = false)
                 }, Modifier.testTag("song_menu_${song.id}"), ink = colors.labelPrimary.copy(alpha = .4f),
                     background = Color.Transparent, enabled = !pending)

@@ -203,7 +203,8 @@ private fun ReleaseNoteImage(url: String, alt: String, compact: Boolean = false)
             }, onError = { failed = true })
         if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("图片暂时无法加载", fontSize = 13.sp, modifier = Modifier.testTag("update_note_image_error"))
-            TextButton("重新加载图片", onClick = { attempt++ })
+            TextButton("重新加载图片", onClick = { attempt++ },
+                material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
         } else if (!loaded) Text("图片加载中…", fontSize = 13.sp,
             color = COUITheme.colorScheme.labelSecondaryVariant)
     }

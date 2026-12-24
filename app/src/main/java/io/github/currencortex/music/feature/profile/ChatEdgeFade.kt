@@ -13,9 +13,20 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 internal fun ChatEdgeFade(atTop: Boolean, modifier: Modifier = Modifier) {
     val surface = COUITheme.colorScheme.background
     Box(modifier.clearAndSetSemantics {}.drawWithCache {
-        val colors = if (atTop) listOf(surface, surface.copy(alpha = 0f))
-            else listOf(surface.copy(alpha = 0f), surface)
-        val fade = Brush.verticalGradient(colors)
+        val fade = if (atTop) {
+            Brush.verticalGradient(
+                0f to surface,
+                0.62f to surface.copy(alpha = 0.94f),
+                0.85f to surface.copy(alpha = 0.52f),
+                1f to surface.copy(alpha = 0f),
+            )
+        } else {
+            Brush.verticalGradient(
+                0f to surface.copy(alpha = 0f),
+                0.35f to surface.copy(alpha = 0.72f),
+                1f to surface,
+            )
+        }
         onDrawBehind { drawRect(fade) }
     })
 }

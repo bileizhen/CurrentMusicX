@@ -9,10 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -189,7 +185,7 @@ import io.github.suqi8.coui.kmp.basic.TextField
             .padding(horizontal = screenWidth * .04f, vertical = 14.dp),
             verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ShelfCircle(glassBackdrop, "搜索歌曲", "record_shelf_search", { searchOpen = true }) {
-                Icon(Icons.Default.Search, null, Modifier.size(20.dp), tint = Color.White)
+                Icon(MusicIcons.Search, null, Modifier.size(20.dp), tint = Color.White)
             }
             Column(Modifier.weight(1f).padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(selected?.name ?: "没有匹配的歌曲", fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
@@ -212,7 +208,7 @@ import io.github.suqi8.coui.kmp.basic.TextField
             }, enabled = selected != null && !selected.video && onSave != null && saveEnabled && !replacingResults, size = footerSize,
                 onLongClick = onSaveLongClick?.let { longClick -> { selected?.let(longClick) } },
                 onLongClickLabel = if (selected?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) "选择收藏夹" else "收藏到歌单") {
-                Icon(if (selected?.let(isSaved) == true) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                Icon(if (selected?.let(isSaved) == true) MusicIcons.HeartFilled else MusicIcons.Heart,
                     null, Modifier.size(24.dp), tint = Color(0xFFFF4D6D))
             }
             RecordShelfPickButton(Modifier.width(footerWidth * .432f).height(footerSize),

@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +30,7 @@ import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogActions
 import io.github.currencortex.music.ui.component.MusicDialogButton
+import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.SongRow
 import io.github.currencortex.music.ui.component.SongRowUi
 import io.github.currencortex.music.ui.component.musicScrollPadding
@@ -94,7 +93,7 @@ private fun FavoriteAlbumControl(
     if (compact) {
         GlassIconButton(onClick, "移出本机收藏：${album.title}",
             Modifier.testTag("favorite_album_remove"), enabled = !busy) {
-            Icon(Icons.Default.Delete, null, Modifier.size(20.dp))
+            Icon(MusicIcons.Trash, null, Modifier.size(20.dp))
         }
     } else {
         MusicDestinationRow(if (remove == null) addLabel else "移出本机收藏", onClick,

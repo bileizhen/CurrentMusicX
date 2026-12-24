@@ -2,14 +2,15 @@ package io.github.currencortex.music.feature.profile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.currencortex.music.ui.component.*
@@ -18,6 +19,9 @@ import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.currencortex.music.ui.util.viewModelFactory
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable fun DiscoverScreen(vm: DiscoverViewModel, navigate: (String) -> Unit) {
     DiscoverScreen(vm, rememberPagerState { 4 }, navigate)
@@ -35,6 +39,19 @@ import io.github.suqi8.coui.kmp.basic.*
         scope.launch { pager.animateScrollToPage(0) }
     }
     val windowLayout = LocalMusicWindowLayout.current
+    val rootBgActive = LocalRootBackgroundActive.current
+    val bgColor = COUITheme.colorScheme.background
+    val glowBackdrop = rememberCouiGlowBackdrop(bgColor, enabled = !rootBgActive)
+    val popupMaterialBlur = rememberCouiPopupMaterialBlur(glowBackdrop)
+    val scrollBehavior = COUIScrollBehavior()
+    val glow = rememberCouiTopBarGlow(
+        backdrop = glowBackdrop,
+        scrollOffsetPx = { scrollBehavior.glowScrollOffsetPx() },
+        baseColor = bgColor,
+        isDark = COUITheme.isDark,
+        rootBackgroundActive = rootBgActive,
+    )
+    val barColor = if (glow != null || rootBgActive) Color.Transparent else bgColor
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 660.dp
         val isExpanded = maxWidth >= 820.dp
@@ -43,29 +60,61 @@ import io.github.suqi8.coui.kmp.basic.*
                 { index -> scope.launch { pager.animateScrollToPage(index) } },
                 mod, tag = "discover_tabs")
         }
-        SettingsScrollLayout(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(androidx.compose.ui.Alignment.TopCenter).testTag("discover_screen"),
-            topBar = {
-                SettingsRootTopBar("发现", Modifier.testTag("discover_root_toolbar"),
-                    centerContent = if (isWide) {
-                        {
-                            Box(Modifier.weight(1f), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                                tabsControl(Modifier.widthIn(max = 460.dp).fillMaxWidth())
-                            }
+        CompositionLocalProvider(LocalPopupMaterialBlur provides popupMaterialBlur) {
+            Scaffold(
+                modifier = Modifier
+                    .widthIn(max = windowLayout.contentMaxWidth)
+                    .fillMaxSize()
+                    .align(Alignment.TopCenter)
+                    .testTag("discover_screen"),
+                containerColor = if (rootBgActive) Color.Transparent else bgColor,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    val barModifier = Modifier.testTag("discover_root_toolbar").then(LocalRootTabSwipe.current)
+                    if (isWide) {
+                        SmallTopAppBar(
+                            title = "发现",
+                            modifier = barModifier,
+                            color = barColor,
+                            scrollBehavior = scrollBehavior,
+                            glow = glow,
+                            showDivider = false,
+                            actions = {
+                                Box(Modifier.widthIn(max = 420.dp)) {
+                                    tabsControl(Modifier.fillMaxWidth())
+                                }
+                            },
+                        )
+                    } else {
+                        TopAppBar(
+                            title = "发现",
+                            modifier = barModifier,
+                            color = barColor,
+                            scrollBehavior = scrollBehavior,
+                            glow = glow,
+                            showDivider = false,
+                            bottomContent = {
+                                tabsControl(Modifier.elasticRootComponent().padding(horizontal = 16.dp).padding(bottom = 10.dp))
+                            },
+                        )
+                    }
+                },
+            ) { inner ->
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .then(if (glowBackdrop != null) Modifier.layerBackdrop(glowBackdrop) else Modifier)
+                        .nestedScroll(scrollBehavior.nestedScrollConnection)
+                        .padding(top = inner.calculateTopPadding()),
+                ) {
+                    HorizontalPager(pager, Modifier.fillMaxSize().clipToBounds()
+                        .testTag("discover_pager")) { page ->
+                        when (page) {
+                            0 -> if (musicPage == null) DiscoverMusicPage(vm, navigate, isExpanded = isExpanded) else musicPage()
+                            1 -> DiscoverUsersPage(vm, navigate, pager.settledPage == 1)
+                            2 -> PostsScreen(posts, navigate)
+                            3 -> ChatScreen(chat, navigate, pager.settledPage == 3 && LocalMusicPageActive.current)
                         }
-                    } else null)
-            }) { topInset ->
-            // Tabs own a fixed row on narrow screens; on wide screens they live inline in the top bar.
-            Column(Modifier.fillMaxSize().padding(top = topInset)) {
-                if (!isWide) {
-                    tabsControl(Modifier.elasticRootComponent().padding(horizontal = 16.dp).padding(bottom = 12.dp))
-                }
-                HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                    .testTag("discover_pager")) { page ->
-                    when (page) {
-                        0 -> if (musicPage == null) DiscoverMusicPage(vm, navigate, isExpanded = isExpanded) else musicPage()
-                        1 -> DiscoverUsersPage(vm, navigate, pager.settledPage == 1)
-                        2 -> PostsScreen(posts, navigate)
-                        3 -> ChatScreen(chat, navigate, pager.settledPage == 3 && LocalMusicPageActive.current)
                     }
                 }
             }
@@ -78,24 +127,29 @@ import io.github.suqi8.coui.kmp.basic.*
     val bottom = LocalMusicBottomInset.current
     val horizontalPad = if (isExpanded) 20.dp else 16.dp
     SpringLazyColumn(Modifier.fillMaxSize().testTag("discover_music"),
-        contentPadding = PaddingValues(start = horizontalPad, top = if (isExpanded) 12.dp else 24.dp, end = horizontalPad, bottom = 20.dp + bottom),
+        contentPadding = PaddingValues(start = horizontalPad, top = if (isExpanded) 12.dp else 16.dp, end = horizontalPad, bottom = 20.dp + bottom),
         verticalArrangement = Arrangement.spacedBy(if (isExpanded) 16.dp else 0.dp)) {
         rootMotionItems(skipKeys = setOf("styles")) {
         item {
             if (isExpanded) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    SettingsGroup(Modifier.weight(1f)) {
-                        ProfileDestination("每日推荐", "今天的专属歌单", MusicIcons.Play, "discover_daily") { navigate("lib/daily") }
+                    Card(Modifier.weight(1f)) {
+                        CardListGroup {
+                            item { ProfileDestination("每日推荐", "今天的专属歌单", MusicIcons.Play, "discover_daily") { navigate("lib/daily") } }
+                        }
                     }
-                    SettingsGroup(Modifier.weight(1f)) {
-                        ProfileDestination("猜你喜欢", "沿着喜欢的旋律继续探索", MusicIcons.Heart, "discover_foryou") { navigate("lib/foryou") }
+                    Card(Modifier.weight(1f)) {
+                        CardListGroup {
+                            item { ProfileDestination("猜你喜欢", "沿着喜欢的旋律继续探索", MusicIcons.Heart, "discover_foryou") { navigate("lib/foryou") } }
+                        }
                     }
                 }
             } else {
-                SettingsGroup {
-                    ProfileDestination("每日推荐", "今天的专属歌单", MusicIcons.Play, "discover_daily") { navigate("lib/daily") }
-                    SettingsDivider(52.dp)
-                    ProfileDestination("猜你喜欢", "沿着喜欢的旋律继续探索", MusicIcons.Heart, "discover_foryou") { navigate("lib/foryou") }
+                Card(Modifier.fillMaxWidth()) {
+                    CardListGroup {
+                        item { ProfileDestination("每日推荐", "今天的专属歌单", MusicIcons.Play, "discover_daily") { navigate("lib/daily") } }
+                        item { ProfileDestination("猜你喜欢", "沿着喜欢的旋律继续探索", MusicIcons.Heart, "discover_foryou") { navigate("lib/foryou") } }
+                    }
                 }
             }
         }

@@ -80,7 +80,7 @@ import io.github.suqi8.coui.kmp.theme.*
             } }
             onDispose { }
         }
-        COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true) }) {
+        COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkStyle = DarkStyle.Enhanced) }) {
             Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().testTag("avatar_preview")) {
                 Box(Modifier.padding(start = 12.dp, top = 8.dp).size(48.dp)
                     .clickable(role = Role.Button, onClick = onDismiss)
@@ -101,7 +101,8 @@ import io.github.suqi8.coui.kmp.theme.*
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Icon(MusicIcons.Account, null, Modifier.size(72.dp), tint = Color.White.copy(alpha = .6f))
                         Text(if (url == null) "还没有设置头像" else "头像加载失败", color = Color.White.copy(alpha = .6f))
-                        if (failed) TextButton("重新加载", onClick = { attempt++ })
+                        if (failed) TextButton("重新加载", onClick = { attempt++ },
+                            material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
                     } else if (image == null) CircularProgressIndicator()
                 }
                 Column(Modifier.fillMaxWidth().heightIn(max = 240.dp).verticalScroll(rememberScrollState())

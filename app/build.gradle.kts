@@ -239,14 +239,14 @@ dependencies {
         exclude(group = "androidx.core", module = "core-ktx")
     }
 
-    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.1.0")
-    implementation("io.github.suqi8.coui.kmp:coui-squircle-android:2.1.0")
-    implementation("com.materialkolor:material-color-utilities:4.1.1")
+    implementation("io.github.suqi8.coui.kmp:coui-ui-android:2.2.0")
+    implementation("io.github.suqi8.coui.kmp:coui-blur-android:2.2.0")
+    implementation("io.github.suqi8.coui.kmp:coui-icons-android:2.2.0")
+    implementation("io.github.suqi8.coui.kmp:coui-preference-android:2.2.0")
+    implementation("io.github.suqi8.coui.kmp:coui-squircle-android:2.2.0")
+    implementation("com.materialkolor:material-color-utilities:6.1.0")
 
-    implementation("io.github.suqi8.coui.kmp:coui-nav-android:2.1.0")
+    implementation("io.github.suqi8.coui.kmp:coui-nav-android:2.2.0")
     implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     implementation("androidx.datastore:datastore-preferences:1.3.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0")

@@ -28,6 +28,7 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -85,7 +86,7 @@ fun LegalDocumentScreen(document: LegalDocument, onBack: () -> Unit, onOpenDocum
                     modifier = Modifier.padding(vertical = 8.dp),
                     fontSize = if (heading) 20.sp else 14.sp,
                     fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal,
-                    fontFamily = if (document == LegalDocument.LICENSE || document == LegalDocument.APACHE) FontFamily.Monospace else FontFamily.Default)
+                    fontFamily = if (document == LegalDocument.LICENSE || document == LegalDocument.APACHE) FontFamily.Monospace else COUITheme.fontFamily)
             }
         }
     }

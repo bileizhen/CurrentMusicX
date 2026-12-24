@@ -42,7 +42,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -213,7 +212,7 @@ private fun FontPreviewPage(
             Text(
                 text = "绿野仙踪",
                 style = COUITheme.textStyles.headlineL.copy(
-                    fontFamily = previewFont ?: FontFamily.Default,
+                    fontFamily = previewFont ?: COUITheme.fontFamily,
                     fontSize = (22 * draftScale).sp,
                     lineHeight = (30 * draftScale).sp,
                     fontWeight = FontWeight.SemiBold,
@@ -224,7 +223,7 @@ private fun FontPreviewPage(
             Text(
                 text = "尽管有绿色眼镜保护着眼睛，桃乐丝和她的朋友们在刚看到这座奇妙的城市时，还是被它耀眼的光芒照得眼花缭乱。街道两旁耸立着绿色大理石砌成的美丽房屋，到处镶嵌着闪闪发光的翡翠。",
                 style = COUITheme.textStyles.bodyL.copy(
-                    fontFamily = previewFont ?: FontFamily.Default,
+                    fontFamily = previewFont ?: COUITheme.fontFamily,
                     fontSize = (14 * draftScale).sp,
                     lineHeight = (24 * draftScale).sp,
                 ),
@@ -347,6 +346,7 @@ private fun FontPanel(
                 .testTag("font_apply"),
             enabled = changed,
             colors = ButtonDefaults.buttonColorsPrimary(),
+            material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None,
             insideMargin = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         ) {
             Text(
@@ -392,7 +392,7 @@ private fun FontTypeCard(
             Text(
                 text = "Aa",
                 style = COUITheme.textStyles.headlineL.copy(
-                    fontFamily = preview ?: FontFamily.Default,
+                    fontFamily = preview ?: COUITheme.fontFamily,
                     fontSize = 24.sp,
                     lineHeight = 30.sp,
                     fontWeight = FontWeight.Normal,

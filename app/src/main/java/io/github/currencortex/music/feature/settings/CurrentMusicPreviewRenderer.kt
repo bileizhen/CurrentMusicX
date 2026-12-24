@@ -4,11 +4,6 @@ import android.graphics.Paint as AndroidPaint
 import android.graphics.Typeface
 import android.text.TextPaint
 import android.text.TextUtils
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.*
@@ -24,12 +19,14 @@ import io.github.suqi8.coui.kmp.theme.Colors
 @Composable internal fun rememberCurrentMusicPreviewRenderer(): CurrentMusicPreviewRenderer {
     val font = LocalCustomTypeface.current
     val fontScale = LocalDensity.current.fontScale
-    val vectors = linkedMapOf("home" to Icons.Default.Home, "discover" to Icons.Default.Star,
-        "me" to Icons.Default.Person, "avatar" to Icons.Default.Person, "settings" to Icons.Default.Settings,
+    val vectors = linkedMapOf("home" to MusicIcons.Home, "home_filled" to MusicIcons.HomeFilled,
+        "discover" to MusicIcons.Star, "discover_filled" to MusicIcons.StarFilled,
+        "me" to MusicIcons.Account, "me_filled" to MusicIcons.AccountFilled,
+        "avatar" to MusicIcons.Account, "settings" to MusicIcons.Settings, "settings_filled" to MusicIcons.SettingsFilled,
         "play" to MusicIcons.Play, "heart" to MusicIcons.Heart, "list" to MusicIcons.List, "mic" to MusicIcons.Microphone,
         "headphones" to MusicIcons.Headphones, "download" to MusicIcons.Download,
         "appearance" to MusicIcons.Image, "lyrics" to MusicIcons.BottomBar, "device" to MusicIcons.Device,
-        "recent" to MusicIcons.Update, "storage" to MusicIcons.Storage, "file" to MusicIcons.File, "info" to MusicIcons.Info)
+        "recent" to MusicIcons.Recent, "storage" to MusicIcons.Storage, "file" to MusicIcons.File, "info" to MusicIcons.Info)
     val painters = vectors.mapValues { rememberVectorPainter(it.value) }
     return remember(font, fontScale, painters) { CurrentMusicPreviewRenderer(font, fontScale, painters) }
 }
@@ -135,17 +132,20 @@ internal class CurrentMusicPreviewRenderer(font: Typeface?, private val fontScal
             art(105f, 200f, 150f, 0, 20f)
             text("今日精选", 180f, 381f, 18f, strong = true, align = AndroidPaint.Align.CENTER)
             text("CurrentMusic · 每日推荐", 180f, 402f, 12f, muted, align = AndroidPaint.Align.CENTER)
-            panel(20f, 424f, 320f, 64f)
-            text("私人漫游", 36f, 450f, 16f)
-            text("按你的喜好，连续听点好音乐", 36f, 470f, 12f, muted, maxWidth = 235f)
-            drawCircle(accent, 19f, Offset(305f, 456f)); play(300f, 448f, 16f, c.labelOnColor)
-            panel(20f, 502f, 320f, 76f)
+            val tonal = ink.copy(alpha = .06f)
             val shortcutIcons = listOf("heart", "list", "mic", "headphones")
             listOf("我喜欢", "歌单", "听歌识曲", "一起听").forEachIndexed { index, title ->
                 val center = 60f + index * 80
-                icon(shortcutIcons[index], center - 11.5f, 516f, 23f)
-                text(title, center, 560f, 12f, align = AndroidPaint.Align.CENTER, maxWidth = 76f)
+                panel(center - 23f, 424f, 46f, 46f, tonal, 15f)
+                icon(shortcutIcons[index], center - 11f, 436f, 22f, ink)
+                text(title, center, 488f, 12f, align = AndroidPaint.Align.CENTER, maxWidth = 76f)
             }
+            panel(20f, 506f, 320f, 58f, tonal, 18f)
+            panel(32f, 517f, 36f, 36f, card, 11f)
+            icon("headphones", 40f, 525f, 20f, ink)
+            text("私人漫游", 80f, 531f, 15f)
+            text("按你的喜好，连续听点好音乐", 80f, 550f, 12f, muted, maxWidth = 195f)
+            drawCircle(card, 16f, Offset(312f, 535f)); play(308f, 529f, 12f, ink)
             text("猜你喜欢", 32f, 613f, 17f, muted, true)
             text("更多 ›", 338f, 611f, 12f, accent, align = AndroidPaint.Align.RIGHT)
             clipRect(20f, 626f, 340f, 810f) {
@@ -272,7 +272,7 @@ internal class CurrentMusicPreviewRenderer(font: Typeface?, private val fontScal
                 val navTop = top + DockHeight - NavHeight
                 if (i == selected) panel(center - cell * .46f, navTop + 4, cell * .92f, 54f, ink.copy(alpha = .06f), 26f)
                 val color = if (i == selected) accent else ink
-                icon(glyph, center - 12, navTop + 11, 24f, color)
+                icon(if (i == selected) "${glyph}_filled" else glyph, center - 12, navTop + 11, 24f, color)
                 text(labels[i], center, navTop + 49, 11f, color, align = AndroidPaint.Align.CENTER, maxWidth = cell - 4)
             }
         }

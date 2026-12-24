@@ -246,7 +246,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
             onRefresh = { vm.reload(force = true) }, onDialogActive = onDialogActive)
     } else if (vm.route.startsWith("bili/") || vm.route.startsWith("qishui/") || vm.route.split('/').getOrNull(1) in setOf(
         "playlist", "ncmplaylist", "user-playlist", "rank", "chart", "new",
-        "album", "likes", "daily", "foryou", "recent", "cloud",
+        "album", "likes", "daily", "foryou", "recent", "recently-played", "cloud",
     )) {
         PlaylistDetailBody(state, vm, library, onBack, navigate, play,
             onRename = { name = state.title; rename = true }, onDelete = { delete = true })
@@ -257,24 +257,24 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
         SpringLazyColumn(Modifier.fillMaxSize().testTag("library_detail"),
             contentPadding = musicScrollPadding(PaddingValues(20.dp, 20.dp, 20.dp, 20.dp + bottomNavInset)),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { TextButton("返回", onClick = onBack); Text(state.title, fontSize = 28.sp) }
+            item { TextButton("返回", onClick = onBack, material = ButtonMaterial.None); Text(state.title, fontSize = 28.sp) }
             if (state.loading && state.songs.isEmpty() && state.mv == null) item { LoadingSongList(4) }
             if (state.cover.isNotBlank()) item { MusicCover(state.cover, Modifier.size(180.dp), 500) }
             if (state.description.isNotBlank()) item { Text(state.description) }
             if (state.playlist?.source == "ncm") item { Text("网易云音乐 · 同步歌单只读") }
-            state.mv?.let { mv -> item { TextButton("播放 MV", onClick = { playMv(mv) }, modifier = Modifier.testTag("play_mv")) } }
+            state.mv?.let { mv -> item { TextButton("播放 MV", onClick = { playMv(mv) }, modifier = Modifier.testTag("play_mv"), material = ButtonMaterial.None) } }
             if (state.songs.isNotEmpty()) item {
                 LazyRow {
                     item { TextButton("播放全部", enabled = roomRequest == null && playbackMode == io.github.currencortex.music.core.media.PlayerMode.LOCAL,
-                        onClick = { vm.container.playerController.setMode(io.github.currencortex.music.core.media.PlaybackMode.LIST); play(state.songs, 0) }, modifier = Modifier.testTag("play_library_all")) }
+                        onClick = { vm.container.playerController.setMode(io.github.currencortex.music.core.media.PlaybackMode.LIST); play(state.songs, 0) }, modifier = Modifier.testTag("play_library_all"), material = ButtonMaterial.None) }
                     item { MusicTextAction("随机播放", enabled = roomRequest == null && playbackMode == io.github.currencortex.music.core.media.PlayerMode.LOCAL,
                         onClick = { vm.container.playerController.setMode(io.github.currencortex.music.core.media.PlaybackMode.SHUFFLE); play(state.songs, state.songs.indices.random()) }) }
                 }
             }
             if (roomRequest != null) item { Text("点击歌曲，为当前房间点歌", fontSize = 13.sp) }
             if (editable) item { Row {
-                TextButton("重命名", onClick = { name = state.title; rename = true }, modifier = Modifier.testTag("rename_playlist"))
-                TextButton("删除歌单", onClick = { delete = true }, modifier = Modifier.testTag("delete_playlist"))
+                TextButton("重命名", onClick = { name = state.title; rename = true }, modifier = Modifier.testTag("rename_playlist"), material = ButtonMaterial.None)
+                TextButton("删除歌单", onClick = { delete = true }, modifier = Modifier.testTag("delete_playlist"), material = ButtonMaterial.None)
             } }
             if (!state.loading && state.songs.isEmpty() && state.mv == null && state.error == null) item { Text("这里还没有歌曲，可在搜索结果中加入歌单") }
             if (state.albums.isNotEmpty()) item { Text("专辑", fontSize = 22.sp) }
@@ -288,7 +288,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
                     }
                 }
             }
-            if (state.moreAlbums) item { TextButton("更多专辑", onClick = vm::moreAlbums, enabled = !state.loading) }
+            if (state.moreAlbums) item { TextButton("更多专辑", onClick = vm::moreAlbums, enabled = !state.loading, material = ButtonMaterial.None) }
             itemsIndexed(state.songs, key = { index, song -> "${song.id}-$index" }) { index, song ->
                 SongRow(SongRowUi(song), { play(state.songs, index) }, { vm.container.playerController.add(song, true) }, { vm.container.playerController.add(song) }) {
                     LibrarySongActions(library, song, navigate)
@@ -296,7 +296,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
                     if (editable) MusicDestinationRow("移出歌单", onClick = { dismiss(); library.action("已移出歌单") { vm.remove(song) } }, enabled = !busy, chevron = false)
                 }
             }
-            if (state.more) item { TextButton("加载更多歌曲", onClick = { vm.reload(true) }, enabled = !state.loading) }
+            if (state.more) item { TextButton("加载更多歌曲", onClick = { vm.reload(true) }, enabled = !state.loading, material = ButtonMaterial.None) }
         }
     }
     }

@@ -200,7 +200,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             if (state.loading && state.error == null) Text("正在缓冲…", Modifier.align(Alignment.TopCenter).padding(top = if (immersive) 60.dp else 12.dp),
                 color = Color.White.copy(alpha = .8f), fontSize = 12.sp)
             if (state.error != null) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                TextButton("重新加载", { interact(onRetry) }, Modifier.testTag("mv_retry"))
+                TextButton("重新加载", { interact(onRetry) }, Modifier.testTag("mv_retry"),
+                    material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
             }
         }
         if (!immersive) Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -208,8 +209,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Text(state.song?.artists.orEmpty(), fontSize = 15.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(downloadLabel, onDownload, Modifier.weight(1f).testTag("mv_download"),
-                    colors = ButtonDefaults.textButtonColors(color = COUITheme.colorScheme.primary, textColor = COUITheme.colorScheme.labelOnColor))
-                TextButton("全屏观看", onFullscreen, Modifier.weight(1f))
+                    colors = ButtonDefaults.textButtonColors(color = COUITheme.colorScheme.primary, textColor = COUITheme.colorScheme.labelOnColor),
+                    material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
+                TextButton("全屏观看", onFullscreen, Modifier.weight(1f),
+                    material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
             }
             Text("点按画面显示控制 · 双击播放或暂停", fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f))
         }

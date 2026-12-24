@@ -32,6 +32,7 @@ import io.github.suqi8.coui.kmp.icon.extended.VolumeOff
 import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
+import io.github.suqi8.coui.kmp.theme.DarkStyle
 import io.github.suqi8.coui.kmp.theme.ThemeController
 import okhttp3.OkHttpClient
 
@@ -63,7 +64,7 @@ internal fun ProfileBannerPreviewDialog(
                 }
             }
         }
-        COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true) }) {
+        COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkStyle = DarkStyle.Enhanced) }) {
             Column(
                 Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()
                     .testTag("profile_banner_preview").semantics { paneTitle = title },
@@ -119,7 +120,8 @@ internal fun ProfileBannerPreviewDialog(
                     if (failed) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(stringResource(R.string.profile_banner_preview_error))
-                            TextButton(stringResource(R.string.profile_banner_preview_retry), onClick = { attempt++ })
+                            TextButton(stringResource(R.string.profile_banner_preview_retry), onClick = { attempt++ },
+                                material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
                         }
                     } else if (loading) {
                         CircularProgressIndicator()
@@ -131,6 +133,7 @@ internal fun ProfileBannerPreviewDialog(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                             .widthIn(max = 360.dp).fillMaxWidth().heightIn(min = 48.dp)
                             .testTag("profile_banner_preview_change"),
+                        material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None,
                     ) {
                         Text(stringResource(R.string.profile_banner_preview_change))
                     }
