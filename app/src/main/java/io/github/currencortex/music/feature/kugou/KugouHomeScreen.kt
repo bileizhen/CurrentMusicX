@@ -281,7 +281,7 @@ fun KugouHomeScreen(
                                         playlistsRoute = "kugou/playlists",
                                         fourthTitle = "排行榜",
                                         fourthSubtitle = "酷狗热门榜单",
-                                        fourthIcon = MusicIcons.Play,
+                                        fourthIcon = MusicIcons.Ranking,
                                         fourthTag = "open_kugou_ranks",
                                         fourthRoute = "kugou/ranks",
                                     ),
@@ -292,9 +292,6 @@ fun KugouHomeScreen(
                             }
                         } else {
                             item(key = "daily") { dailyHero(false) }
-                            item(key = "personal-roaming") {
-                                HomePersonalRoamingEntry({ navigate("kugou/roaming") }, guessYouLike = true)
-                            }
                             item(key = "shortcuts") {
                                 HomeLibraryShortcuts(
                                     navigate = navigate,
@@ -302,10 +299,13 @@ fun KugouHomeScreen(
                                     likesRoute = "kugou/likes",
                                     playlistsRoute = "kugou/playlists",
                                     fourthTitle = "排行榜",
-                                    fourthIcon = MusicIcons.Play,
+                                    fourthIcon = MusicIcons.Ranking,
                                     fourthTag = "open_kugou_ranks",
                                     fourthRoute = "kugou/ranks",
                                 )
+                            }
+                            item(key = "personal-roaming") {
+                                HomePersonalRoamingEntry({ navigate("kugou/roaming") }, guessYouLike = true)
                             }
                             if (!kugouAccount.loggedIn) item(key = "kugou-login") {
                                 MusicTextAction("登录酷狗音乐，同步云歌单、我喜欢与 VIP 权益 ›", { navigate("kugou/account") })

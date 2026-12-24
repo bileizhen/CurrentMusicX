@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -112,7 +110,7 @@ import io.github.suqi8.coui.kmp.basic.Text
         actions = buildList {
             add(GlassMenuItem("play", "播放全部", MusicIcons.Play, enabled = canPlay, onClick = { onPlay(false) }))
             if (canSubscribe) add(GlassMenuItem("subscribe", if (subscribed) "已收藏" else "收藏",
-                if (subscribed) Icons.Default.Star else MusicIcons.Star,
+                if (subscribed) MusicIcons.StarFilled else MusicIcons.Star,
                 enabled = subscribeEnabled,
                 keepOpen = true, onClick = {
                     vm.action(if (subscribed) "已取消收藏歌单" else "已收藏歌单") {

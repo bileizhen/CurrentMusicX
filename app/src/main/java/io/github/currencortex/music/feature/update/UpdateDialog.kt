@@ -185,7 +185,7 @@ fun UpdateDialogContent(state: UpdateState, onDismiss: () -> Unit, onRetry: () -
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MusicDialogButton(if (downloading) "后台下载" else "关闭", onClick = onDismiss,
-                enabled = !transferState.installing, minHeight = 48.dp, cornerRadius = 16.dp,
+                enabled = !transferState.installing, minHeight = 48.dp,
                 insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 textStyle = COUITheme.textStyles.bodyXL.copy(fontSize = 15.sp),
                 modifier = Modifier.weight(1f).testTag("update_close"))
@@ -212,12 +212,14 @@ fun UpdateDialogContent(state: UpdateState, onDismiss: () -> Unit, onRetry: () -
                     else if (verifiedAsset && onDownload != null) onDownload(source)
                     else onOpenRelease(release.pageUrl)
                 }, enabled = !previewDownloading && !transferState.installing,
-                    minHeight = 48.dp, cornerRadius = 16.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                    colors = ButtonDefaults.buttonColorsPrimary(), modifier = Modifier.weight(1f).testTag("update_download")) {
+                    minHeight = 48.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.buttonColorsPrimary(), material = ButtonMaterial.None,
+                    modifier = Modifier.weight(1f).testTag("update_download")) {
                     Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
             } else if (state is UpdateState.Failed) Button(onClick = onRetry,
-                colors = ButtonDefaults.buttonColorsPrimary(), modifier = Modifier.weight(1f)) { Text("重试") }
+                colors = ButtonDefaults.buttonColorsPrimary(), material = ButtonMaterial.None,
+                modifier = Modifier.weight(1f)) { Text("重试") }
         }
         if (release != null && !downloading && !ready && !transferState.installing) Box(
             Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button, onClick = onIgnore)

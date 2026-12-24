@@ -4,13 +4,14 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -23,14 +24,23 @@ import io.github.currencortex.music.data.profile.listeningDuration
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.feature.account.MusicAccount
 import io.github.currencortex.music.feature.account.accountRoute
+import io.github.currencortex.music.ui.component.LocalRootBackgroundActive
 import io.github.currencortex.music.ui.component.rememberPageNavigationSource
 import io.github.currencortex.music.ui.component.LocalRootTabSwipe
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.basic.Scaffold
+import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.TopAppBar
+import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.PreferenceCategory
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -41,13 +51,29 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable internal fun ProfilePageTitle(navigate: (String) -> Unit, onSettings: (() -> Unit)?,
     public: Boolean = false, loading: Boolean = false, reload: () -> Unit = {}) {
     val actions: @Composable RowScope.() -> Unit = {
-        if (public) GlassIconButton(reload, "刷新", enabled = !loading) { Icon(COUIIcons.Refresh, null) }
-        else GlassIconButton({ navigate("user/announcements") }, "公告", Modifier.testTag("me_announcements")) {
-            Icon(COUIIcons.File, null)
+        if (public) IconButton(
+            onClick = reload,
+            enabled = !loading,
+            minWidth = 44.dp,
+            minHeight = 44.dp,
+            cornerRadius = 22.dp,
+        ) { Icon(COUIIcons.Refresh, contentDescription = "刷新") }
+        else IconButton(
+            onClick = { navigate("user/announcements") },
+            modifier = Modifier.testTag("me_announcements"),
+            minWidth = 44.dp,
+            minHeight = 44.dp,
+            cornerRadius = 22.dp,
+        ) { Icon(COUIIcons.File, contentDescription = "公告") }
+        onSettings?.let { action ->
+            IconButton(
+                onClick = action,
+                modifier = Modifier.testTag("me_settings"),
+                minWidth = 44.dp,
+                minHeight = 44.dp,
+                cornerRadius = 22.dp,
+            ) { Icon(COUIIcons.Settings, contentDescription = "设置") }
         }
-        onSettings?.let { action -> GlassIconButton(action, "设置", Modifier.testTag("me_settings")) {
-            Icon(COUIIcons.Settings, null)
-        } }
     }
     SettingsUiScope {
         if (public) Row(Modifier.fillMaxWidth().height(SettingsToolbarHeight).padding(horizontal = 16.dp),
@@ -63,13 +89,96 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable internal fun ProfilePageLayout(navigate: (String) -> Unit, onSettings: (() -> Unit)?,
     public: Boolean = false, loading: Boolean = false, reload: () -> Unit = {}, onBack: (() -> Unit)? = null, content: @Composable (Dp) -> Unit) {
     val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
-    if (public) MusicSubpage("用户主页", "public_profile", onBack, actions = {
-        GlassIconButton(reload, "刷新", enabled = !loading) { Icon(MusicIcons.Update, null) }
-    }, content = content)
-    else Box(Modifier.fillMaxSize()) {
-        SettingsScrollLayout(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter), topBar = {
-            ProfilePageTitle(navigate, onSettings, loading = loading, reload = reload)
+    if (public) {
+        MusicSubpage("用户主页", "public_profile", onBack, actions = {
+            IconButton(
+                onClick = reload,
+                enabled = !loading,
+                minWidth = 44.dp,
+                minHeight = 44.dp,
+                cornerRadius = 22.dp,
+            ) { Icon(COUIIcons.Refresh, contentDescription = "刷新") }
         }, content = content)
+        return
+    }
+    val rootBgActive = LocalRootBackgroundActive.current
+    val bgColor = COUITheme.colorScheme.background
+    val glowBackdrop = rememberCouiGlowBackdrop(bgColor, enabled = !rootBgActive)
+    val popupMaterialBlur = rememberCouiPopupMaterialBlur(glowBackdrop)
+    val scrollBehavior = COUIScrollBehavior()
+    val wide = isCouiWideWindow()
+    val glow = rememberCouiTopBarGlow(
+        backdrop = glowBackdrop,
+        scrollOffsetPx = { scrollBehavior.glowScrollOffsetPx() },
+        baseColor = bgColor,
+        isDark = COUITheme.isDark,
+        rootBackgroundActive = rootBgActive,
+    )
+    val barColor = if (glow != null || rootBgActive) Color.Transparent else bgColor
+    val actions: @Composable RowScope.() -> Unit = {
+        IconButton(
+            onClick = { navigate("user/announcements") },
+            modifier = Modifier.testTag("me_announcements"),
+            minWidth = 44.dp,
+            minHeight = 44.dp,
+            cornerRadius = 22.dp,
+        ) { Icon(COUIIcons.File, contentDescription = "公告") }
+        onSettings?.let { action ->
+            IconButton(
+                onClick = action,
+                modifier = Modifier.testTag("me_settings"),
+                minWidth = 44.dp,
+                minHeight = 44.dp,
+                cornerRadius = 22.dp,
+            ) { Icon(COUIIcons.Settings, contentDescription = "设置") }
+        }
+    }
+    SettingsUiScope(couiPage = true) {
+        CompositionLocalProvider(LocalPopupMaterialBlur provides popupMaterialBlur) {
+            Box(Modifier.fillMaxSize()) {
+                Scaffold(
+                    modifier = Modifier
+                        .widthIn(max = windowLayout.contentMaxWidth)
+                        .fillMaxSize()
+                        .align(Alignment.TopCenter),
+                    containerColor = if (rootBgActive) Color.Transparent else bgColor,
+                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                    topBar = {
+                        val barModifier = Modifier.testTag("me_root_toolbar").then(LocalRootTabSwipe.current)
+                        if (wide) {
+                            SmallTopAppBar(
+                                title = "我的",
+                                modifier = barModifier,
+                                actions = actions,
+                                color = barColor,
+                                scrollBehavior = scrollBehavior,
+                                glow = glow,
+                                showDivider = false,
+                            )
+                        } else {
+                            TopAppBar(
+                                title = "我的",
+                                modifier = barModifier,
+                                actions = actions,
+                                color = barColor,
+                                scrollBehavior = scrollBehavior,
+                                glow = glow,
+                                showDivider = false,
+                            )
+                        }
+                    },
+                ) { inner ->
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .then(if (glowBackdrop != null) Modifier.layerBackdrop(glowBackdrop) else Modifier)
+                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                    ) {
+                        content(inner.calculateTopPadding())
+                    }
+                }
+            }
+        }
     }
 }
 

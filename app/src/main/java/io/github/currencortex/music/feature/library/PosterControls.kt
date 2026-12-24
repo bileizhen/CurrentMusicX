@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +32,7 @@ import io.github.suqi8.coui.kmp.basic.*
             .testTag(if (tagPrefix == "playlist") "play_library_all" else "${tagPrefix}_play_all").semantics { contentDescription = "播放全部" }
             .clickable(enabled, role = Role.Button, onClick = play).padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-            Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = ink)
+            Icon(MusicIcons.Play, null, Modifier.size(26.dp), tint = ink)
             Text("播放", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
             Spacer(Modifier.width(5.dp))
         }

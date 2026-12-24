@@ -40,7 +40,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import io.github.suqi8.coui.kmp.basic.PageIndicator
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.currencortex.music.ui.component.MusicDialogButton as TextButton
+import io.github.currencortex.music.ui.component.MusicDialogActions
+import io.github.currencortex.music.ui.component.MusicDialogButton
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable
@@ -76,15 +77,15 @@ fun AnnouncementDialog(items: List<Announcement>, suppressByDefault: Boolean = f
                         .semantics { contentDescription = "第${pager.currentPage + 1}条公告，共${items.size}条" }
                         .testTag("announcement_indicator"))
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MusicDialogActions(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val style = TextStyle(fontSize = 15.sp)
-                    val margin = PaddingValues(horizontal = 8.dp, vertical = 12.dp)
-                    if (showSuppressionAction) TextButton("不再显示", onClick = { onDismiss(true) }, textStyle = style, insideMargin = margin,
-                        minHeight = 48.dp, modifier = Modifier.weight(1f).testTag("announcement_suppress"))
-                    TextButton("知道了", onClick = dismiss, textStyle = style, insideMargin = margin,
-                        minHeight = 48.dp, modifier = Modifier.weight(1f).testTag("announcement_dismiss"))
-                    if (detailUrl != null) TextButton("查看详情", onClick = { openDetails(detailUrl) },
-                        textStyle = style, insideMargin = margin, minHeight = 48.dp,
+                    val margin = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                    if (showSuppressionAction) MusicDialogButton("不再显示", onClick = { onDismiss(true) }, textStyle = style, insideMargin = margin,
+                        minHeight = 44.dp, modifier = Modifier.weight(1f).testTag("announcement_suppress"))
+                    MusicDialogButton("知道了", onClick = dismiss, textStyle = style, insideMargin = margin,
+                        minHeight = 44.dp, modifier = Modifier.weight(1f).testTag("announcement_dismiss"))
+                    if (detailUrl != null) MusicDialogButton("查看详情", onClick = { openDetails(detailUrl) },
+                        textStyle = style, insideMargin = margin, minHeight = 44.dp,
                         modifier = Modifier.weight(1f).testTag("announcement_details"))
                 }
             }

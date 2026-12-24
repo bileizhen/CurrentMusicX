@@ -1,44 +1,43 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Native port of upstream SearchField, CommonScaffold._buildDockedSearch, SearchQuery,
-// BottomInsetScope and GooSurface. See THIRD_PARTY_NOTICES.md for upstream blob IDs.
+// Native search capsule unified on COUI 17 material panel & button motion.
 package io.github.currencortex.music.ui.component.nativeui
 
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.geometry.*
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.shadow.Shadow
-import androidx.compose.ui.platform.*
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
+import androidx.compose.ui.zIndex
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.basic.IconButton
+import io.github.suqi8.coui.kmp.effect.COUIMaterialEffect.materialPanel
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.floor
-import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 internal const val DockedSearchHeight = 48
 internal const val DockedSearchMargin = 16
 internal const val DockedSearchInset = DockedSearchHeight + DockedSearchMargin
 internal val DockedSearchFrame = SemanticsPropertyKey<GlassPopupFrame>("DockedSearchFrame")
 internal val DockedSearchExpansion = SemanticsPropertyKey<Float>("DockedSearchExpansion")
+
+private val DockedSearchSpring = spring(dampingRatio = 1f, stiffness = 322.27f, visibilityThreshold = 0.001f)
 
 /** common/search.dart: every whitespace-separated term must occur, regardless of order/case. */
 internal class MusicSearchQuery(text: String) {
@@ -49,18 +48,14 @@ internal class MusicSearchQuery(text: String) {
     }
 }
 
-
-private val dockedSearchCurve = Easing { t ->
-    if (t == 0f || t == 1f) t else glassSpring(t * .45f, 390f, .75f)
-}
-
-/** The docked field stays visible; its cancel button grows out when focused or non-empty. */
+/** COUI 17 search capsule; its close button springs out when focused, non-empty, or sheet-driven. */
 @Composable internal fun GlassDockedSearch(value: String, onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier, inputTag: String = "settings_search",
     placeholder: String = "搜索", focusRequester: FocusRequester? = null,
     onInputFocus: (Boolean) -> Unit = {}, onSubmit: (() -> Unit)? = null,
     onActivate: (() -> Unit)? = null, submitTag: String? = null, clearTag: String = "${inputTag}_clear",
-    onCancel: () -> Unit = {}, leadingContent: (@Composable () -> Unit)? = null) {
+    onCancel: () -> Unit = {}, leadingContent: (@Composable () -> Unit)? = null,
+    expansionOverride: (() -> Float)? = null) {
     val colors = COUITheme.colorScheme
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -70,122 +65,152 @@ private val dockedSearchCurve = Easing { t ->
     val requester = focusRequester ?: ownedRequester
     var focused by remember { mutableStateOf(false) }
     val active = onActivate == null && (focused || value.isNotEmpty())
-    val motion = animateFloatAsState(if (active) 1f else 0f,
-        tween(450, easing = dockedSearchCurve), label = "Native UI docked search")
-    val expansion = motion.value
-    val fieldPress = rememberElasticPressState()
-    val cancelPress = rememberElasticPressState()
-    val growth = with(density) { 16.dp.toPx() }
-    val glass = LocalLiquidGlassEnabled.current && android.os.Build.VERSION.SDK_INT >= 33
-    val dark = colors.labelPrimary.luminance() > .5f
-    val backdrop = LocalGlassBackdrop.current
-    val currentActive by rememberUpdatedState(active)
+    val motion = if (expansionOverride == null) {
+        animateFloatAsState(
+            targetValue = if (active) 1f else 0f,
+            animationSpec = DockedSearchSpring,
+            label = "COUI docked search",
+        )
+    } else null
+    val readExpansion = rememberUpdatedState(expansionOverride ?: { motion?.value ?: 0f })
+    val cancelInteractive by remember(active, expansionOverride) {
+        derivedStateOf { if (expansionOverride != null) readExpansion.value() > 0.5f else active }
+    }
+    val capsuleSettled by remember(expansionOverride) {
+        derivedStateOf { readExpansion.value() >= 0.98f }
+    }
+    val pageBackground = colors.background
+    val fieldInteraction = remember { MutableInteractionSource() }
     val change by rememberUpdatedState(onValueChange)
     val cancelSearch by rememberUpdatedState<() -> Unit>({
         focus.clearFocus(); keyboard?.hide(); change(""); onCancel()
     })
-    BoxWithConstraints(modifier.fillMaxWidth().height(DockedSearchHeight.dp)
+    val heightPx = with(density) { DockedSearchHeight.dp.toPx() }
+    val gapPx = with(density) { 12.dp.toPx() }
+    var lastWidthPx by remember { mutableFloatStateOf(0f) }
+    Box(modifier.fillMaxWidth().height(DockedSearchHeight.dp)
         .then(if (onActivate != null && leadingContent == null) Modifier.semantics(mergeDescendants = true) {
             role = Role.Button
             onClick("搜索") { onActivate(); true }
         } else Modifier)
-        .testTag("${inputTag}_dock").semantics { this[DockedSearchExpansion] = expansion }
-        // Flutter's TextFieldTapRegion keeps this sibling button out of the editor's
-        // tap handling. Route its resting hit region before Android's text gestures.
-        .pointerInput(rtl) {
-            awaitEachGesture {
-                val down = awaitFirstDown(false, PointerEventPass.Initial)
-                fun inCancel(point: Offset) = point.y in 0f..size.height.toFloat() &&
-                    if (rtl) point.x in 0f..size.height.toFloat()
-                    else point.x in (size.width - size.height).toFloat()..size.width.toFloat()
-                if (currentActive && inCancel(down.position)) {
-                    down.consume(); cancelPress.press(down.position)
-                    var clicked = false
-                    var moved = false
-                    try {
-                        do {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
-                            if ((pointer.position - down.position).getDistance() > viewConfiguration.touchSlop) moved = true
-                            if (pointer.pressed) cancelPress.drag(pointer.position)
-                            event.changes.forEach { it.consume() }
-                            if (!pointer.pressed) { clicked = !moved && inCancel(pointer.position); break }
-                        } while (true)
-                    } finally { cancelPress.release() }
-                    if (clicked) cancelSearch()
+        .testTag("${inputTag}_dock")
+        .semantics { this[DockedSearchExpansion] = readExpansion.value().coerceIn(0f, 1.15f) }) {
+        // Keep the cancel button mounted while editable so opening the search sheet never compiles
+        // or allocates IconButton shaders mid-flight. Anchor it to the trailing edge, reveal it only
+        // after the capsule clears its space, and paint the page color inside its circle while the
+        // layer animates so COUI's ColorDodge+Luminosity materialPanel never turns dark gray offscreen.
+        if (onActivate == null) {
+            Box(
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .size(DockedSearchHeight.dp)
+                    .zIndex(0f)
+                    .graphicsLayer {
+                        val expansion = readExpansion.value().coerceIn(0f, 1.15f)
+                        val reveal = ((expansion - 0.25f) / 0.55f).coerceIn(0f, 1f)
+                        val scale = 0.62f + 0.38f * reveal
+                        transformOrigin = TransformOrigin(if (rtl) 0f else 1f, 0.5f)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = ((expansion - 0.30f) / 0.45f).coerceIn(0f, 1f)
+                    },
+            ) {
+                IconButton(
+                    onClick = cancelSearch,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            if (readExpansion.value() < 0.999f) {
+                                drawCircle(
+                                    color = pageBackground,
+                                    radius = (size.minDimension / 2f - 0.5.dp.toPx()).coerceAtLeast(0f),
+                                )
+                            }
+                        }
+                        .then(
+                            if (cancelInteractive) Modifier.testTag("${inputTag}_cancel").semantics { contentDescription = "取消搜索" }
+                            else Modifier.clearAndSetSemantics {},
+                        ),
+                    enabled = cancelInteractive,
+                    minWidth = DockedSearchHeight.dp,
+                    minHeight = DockedSearchHeight.dp,
+                    cornerRadius = (DockedSearchHeight / 2).dp,
+                ) {
+                    Icon(MusicIcons.Close, null, Modifier.size(22.dp), tint = colors.labelPrimary)
                 }
             }
-        }) {
-        val width = with(density) { maxWidth.toPx() }
-        val height = with(density) { DockedSearchHeight.dp.toPx() }
-        val gap = with(density) { 12.dp.toPx() }
-        val frame = remember(width, height, gap, rtl, fieldPress, cancelPress, motion) {
-            {
-                val t = motion.value
-                val grown = max(t, 0f)
-                fun painted(rect: Rect, press: ElasticPressState): Rect {
-                    val frame = press.frame(growth)
-                    return Rect(rect.center + frame.pull - Offset(rect.width * frame.scaleX, rect.height * frame.scaleY) / 2f,
-                        Size(rect.width * frame.scaleX, rect.height * frame.scaleY))
+        }
+        // Measure the capsule width directly in layout phase from readExpansion so the bar narrows
+        // and widens smoothly without recomposing GlassDockedSearch. Keep BasicTextField at a stable
+        // measure width while animating (clipped to the capsule) so CJK placeholder ellipsis never
+        // re-shapes text on every frame of the transition.
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .zIndex(1f)
+                .layout { measurable, constraints ->
+                    lastWidthPx = constraints.maxWidth.toFloat()
+                    val grown = max(readExpansion.value().coerceIn(0f, 1.15f), 0f)
+                    val endPx = (constraints.maxWidth - (heightPx + gapPx) * grown)
+                        .roundToInt()
+                        .coerceIn(1, constraints.maxWidth.coerceAtLeast(1))
+                    val placeable = measurable.measure(Constraints.fixed(endPx, constraints.maxHeight))
+                    layout(endPx, constraints.maxHeight) {
+                        placeable.place(0, 0)
+                    }
                 }
-                val end = (width - (height + gap) * grown).coerceAtLeast(1f)
-                val field = painted(if (rtl) Rect(width - end, 0f, width, height) else Rect(0f, 0f, end, height), fieldPress)
-                val start = if (rtl) height else width - height
-                val shift = (if (rtl) -1 else 1) * height / 2 * (1 - t)
-                val cancel = if (grown <= .001f) Rect.Zero else painted(
-                    if (rtl) Rect(start + shift - height * grown, height * (1 - grown) / 2,
-                        start + shift, height * (1 + grown) / 2)
-                    else Rect(start + shift, height * (1 - grown) / 2,
-                        start + shift + height * grown, height * (1 + grown) / 2), cancelPress)
-                GlassPopupFrame(field, field.height / 2, cancel, 1f, 1f, 1f,
-                    blend = with(density) { (8 + 8 * max(fieldPress.amount, cancelPress.amount)).dp.toPx() })
-            }
-        }
-        val currentFrame = frame()
-        // goo.dart: pills.reduce((a, b) => a.expandToInclude(b)). The render target
-        // follows the deformed panes, independently of their resting layout/hit box.
-        val pane = currentFrame.bounds
-        val drop = currentFrame.droplet
-        val paintLeft = floor(if (drop.isEmpty) pane.left else min(pane.left, drop.left)).toInt()
-        val paintTop = floor(if (drop.isEmpty) pane.top else min(pane.top, drop.top)).toInt()
-        val paintRight = ceil(if (drop.isEmpty) pane.right else max(pane.right, drop.right)).toInt()
-        val paintBottom = ceil(if (drop.isEmpty) pane.bottom else max(pane.bottom, drop.bottom)).toInt()
-        val paintOffset = Offset(-paintLeft.toFloat(), -paintTop.toFloat())
-        val paintFrame = currentFrame.copy(bounds = currentFrame.bounds.translate(paintOffset),
-            droplet = if (currentFrame.droplet.isEmpty) Rect.Zero else currentFrame.droplet.translate(paintOffset))
-        // Re-key the native backdrop's cached outline/effect when either pane moves.
-        val shape = remember(paintFrame) { glassGooShape { paintFrame } }
-        val surface = if (glass) Modifier.glassSurface(backdrop, shape, clipToShape = false,
-            glow = { max(fieldPress.amount, cancelPress.amount) })
-        else Modifier.dropShadow(shape, Shadow(24.dp, Color.Black.copy(alpha = if (dark) .24f else .08f), offset = DpOffset(0.dp, 8.dp)))
-            .dropShadow(shape, Shadow(3.dp, Color.Black.copy(alpha = if (dark) .12f else .04f), offset = DpOffset(0.dp, 1.dp)))
-            .drawBehind { drawOutline(shape.createOutline(size, layoutDirection, this), if (dark) colors.cardPressed else colors.cardBackground) }
-        Box(Modifier.matchParentSize().layout { measurable, constraints ->
-            val child = measurable.measure(androidx.compose.ui.unit.Constraints.fixed(
-                (paintRight - paintLeft).coerceAtLeast(1), (paintBottom - paintTop).coerceAtLeast(1)))
-            layout(constraints.maxWidth, constraints.maxHeight) { child.place(paintLeft, paintTop) }
-        }.then(surface).testTag("${inputTag}_surface").semantics { this[DockedSearchFrame] = frame() })
-        val fieldWidth = (maxWidth - (DockedSearchHeight + 12).dp * expansion.coerceAtLeast(0f)).coerceAtLeast(1.dp)
-        ElasticPress(Modifier.align(if (rtl) Alignment.CenterEnd else Alignment.CenterStart).width(fieldWidth).fillMaxHeight(), state = fieldPress) {
-            GlassSearchField(value, onValueChange, Modifier.fillMaxSize(), requester, inputTag,
-                placeholder, onInputFocus = { focused = it; onInputFocus(it) }, onSubmit = onSubmit,
-                submitTag = submitTag, clearTag = clearTag, onActivate = onActivate,
-                leadingContent = leadingContent)
-        }
-        Box(Modifier.align(if (rtl) Alignment.CenterStart else Alignment.CenterEnd).size(DockedSearchHeight.dp).zIndex(2f)
-            .graphicsLayer {
-                transformOrigin = TransformOrigin(if (rtl) 1f else 0f, .5f)
-                translationX = (if (rtl) -1 else 1) * height / 2 * (1 - expansion)
-                scaleX = max(expansion, 0f); scaleY = scaleX
-                alpha = ((expansion - .5f) / .4f).coerceIn(0f, 1f)
-            }) {
-            ElasticPress(Modifier.fillMaxSize().then(if (active) Modifier.testTag("${inputTag}_cancel")
-                    .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                        cancelSearch()
-                    }.semantics { contentDescription = "取消搜索" } else Modifier.clearAndSetSemantics {}),
-                state = cancelPress, enabled = active) {
-                Box(Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center) { Icon(MusicIcons.Close, null, Modifier.size(24.dp), tint = colors.labelPrimary) }
+                .materialPanel(
+                    interactionSource = fieldInteraction,
+                    cornerRadius = COUIRoundCorner.Full,
+                    motionEnabled = onActivate != null,
+                    spotLightSuppressed = { onActivate == null },
+                )
+                .testTag("${inputTag}_surface")
+                .semantics {
+                    val width = lastWidthPx
+                    val expansion = readExpansion.value().coerceIn(0f, 1.15f)
+                    val grown = max(expansion, 0f)
+                    val endPx = (width - (heightPx + gapPx) * grown).coerceAtLeast(1f)
+                    val fieldRect = if (rtl) Rect(width - endPx, 0f, width, heightPx) else Rect(0f, 0f, endPx, heightPx)
+                    val cancelRect = if (grown <= 0.001f) Rect.Zero else {
+                        val start = if (rtl) heightPx else width - heightPx
+                        val shift = (if (rtl) -1 else 1) * heightPx / 2f * (1f - expansion)
+                        if (rtl) Rect(start + shift - heightPx * grown, heightPx * (1f - grown) / 2f, start + shift, heightPx * (1f + grown) / 2f)
+                        else Rect(start + shift, heightPx * (1f - grown) / 2f, start + shift + heightPx * grown, heightPx * (1f + grown) / 2f)
+                    }
+                    this[DockedSearchFrame] = GlassPopupFrame(fieldRect, heightPx / 2f, cancelRect, 1f, 1f, 1f, 0f)
+                },
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .layout { measurable, constraints ->
+                        val childWidth = if (onActivate == null && !capsuleSettled && lastWidthPx > 0f) {
+                            maxOf(constraints.maxWidth, lastWidthPx.roundToInt())
+                        } else {
+                            constraints.maxWidth
+                        }
+                        val placeable = measurable.measure(Constraints.fixed(childWidth, constraints.maxHeight))
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.placeRelative(0, 0)
+                        }
+                    },
+            ) {
+                GlassSearchField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier.fillMaxSize(),
+                    requester = requester,
+                    inputTag = inputTag,
+                    placeholder = placeholder,
+                    onInputFocus = { focused = it; onInputFocus(it) },
+                    onSubmit = onSubmit,
+                    submitTag = submitTag,
+                    clearTag = clearTag,
+                    onActivate = onActivate,
+                    leadingContent = leadingContent,
+                )
             }
         }
     }

@@ -25,6 +25,7 @@ import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.layout.DialogButtonBarDefaults
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** The dialog previews choices; the embedded listening page applies them on tap. */
@@ -121,13 +122,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     else -> onDismiss()
                 }
             }, modifier.testTag(if (loggedIn) "roaming_start" else "roaming_login"),
-            enabled = state.ready && !state.loading && (!loggedIn || !shortcutUnavailable), cornerRadius = 14.dp,
-            colors = ButtonDefaults.textButtonColors(color = colors.primary, textColor = colors.labelOnColor))
+            enabled = state.ready && !state.loading && (!loggedIn || !shortcutUnavailable),
+            colors = DialogButtonBarDefaults.recommendedButtonColors())
         }
         if (state.active) MusicDialogActions {
             MusicDialogButton("结束漫游", { station.stop(); onDismiss() },
-                Modifier.weight(1f).testTag("roaming_stop"), cornerRadius = 14.dp,
-                colors = ButtonDefaults.textButtonColors(textColor = colors.error))
+                Modifier.weight(1f).testTag("roaming_stop"),
+                colors = DialogButtonBarDefaults.neutralButtonColors())
             primary(Modifier.weight(1f))
         } else primary(Modifier.fillMaxWidth())
     }

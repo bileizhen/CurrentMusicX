@@ -3,7 +3,6 @@
 // @ 7fd417fb9a9a277c6a9339a8ac87f907df7c25f7, hosted by the native sheet.
 package io.github.currencortex.music.feature.settings
 
-import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -21,7 +20,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -29,15 +27,15 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import io.github.currencortex.music.data.settings.AppearanceSettings
+import io.github.currencortex.music.ui.component.LocalMusicDialogBackdrop
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.rememberAppearanceColors
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
-import io.github.suqi8.coui.kmp.blur.layerBackdrop
-import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.layout.BottomSheetDefaults
 import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import io.github.suqi8.coui.kmp.squircle.squircleSurface
@@ -54,10 +52,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val colors = COUITheme.colorScheme
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    // Capture only the inert sheet color, excluding its controls, to avoid feedback.
-    val backdrop = if (Build.VERSION.SDK_INT >= 33 && LocalView.current.isHardwareAccelerated && isRuntimeShaderSupported()) {
-        rememberLayerBackdrop(onDraw = { drawRect(colors.cardBackground) })
-    } else null
+    val blur = rememberCouiPanelBlur(LocalMusicDialogBackdrop.current, MaterialBlurDefaults::bottomSheet)
     val preview = config.copy(monet = false, primaryColor = draft.toArgb().toLong() and 0xFFFFFFFF)
     val previewRenderer = rememberCurrentMusicPreviewRenderer()
     val light = rememberAppearanceColors(preview, false)
@@ -69,9 +64,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val currentDeleted by rememberUpdatedState(onDeleted)
     fun pick(color: Color) { draft = color; hex = hexDigits(color) }
     fun dismiss() { focus.clearFocus(); keyboard?.hide(); visible = false }
-    OverlayBottomSheet(show = visible, title = "自定义颜色", modifier = Modifier.height(height).then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier).testTag("appearance_color_sheet"),
-        backgroundColor = colors.cardBackground, cornerRadius = 32.dp,
+    OverlayBottomSheet(show = visible, title = "自定义颜色", modifier = Modifier.height(height).testTag("appearance_color_sheet"),
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: BottomSheetDefaults.backgroundColor(), cornerRadius = 32.dp,
         insideMargin = DpSize(16.dp, 0.dp), outsideMargin = DpSize(0.dp, 0.dp),
+        enablePullUp = true, materialStroke = blur != null,
         startAction = {
             IconButton(onClick = ::dismiss, modifier = Modifier.testTag("appearance_color_cancel")) {
                 Icon(MusicIcons.Close, contentDescription = "取消", modifier = Modifier.size(24.dp), tint = colors.labelPrimary)

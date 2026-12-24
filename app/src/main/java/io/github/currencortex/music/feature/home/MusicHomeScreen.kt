@@ -2,6 +2,7 @@ package io.github.currencortex.music.feature.home
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.pager.PageSize
@@ -9,11 +10,14 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -153,10 +157,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                 }
             } else {
                 item(key = "daily") { dailyHero(false) }
+                item(key = "shortcuts") { HomeLibraryShortcuts(navigate, request != null) }
                 item(key = "personal-roaming") {
                     HomePersonalRoamingEntry({ navigate(if (qqPlatform) "qq/roaming" else "lib/roaming") }, guessYouLike = qqPlatform)
                 }
-                item(key = "shortcuts") { HomeLibraryShortcuts(navigate, request != null) }
                 if (!direct && !account.loading && account.account == null) item(key = "login") {
                     MusicTextAction("登录后查看推荐与音乐库 ›", { navigate("user/login") })
                 }
@@ -260,17 +264,81 @@ import androidx.lifecycle.compose.LifecycleEventEffect
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, Modifier.weight(1f), fontSize = 17.sp,
             fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = COUITheme.colorScheme.labelPrimary)
-        if (action != null) GlassActionButton(action, onClick, fillWidth = false, minHeight = 36.dp)
+        if (action != null) GlassActionButton(action, onClick, fillWidth = false, minHeight = 30.dp)
     }
 }
 
 @Composable internal fun HomePersonalRoamingEntry(onOpen: () -> Unit, guessYouLike: Boolean = false) {
-    SettingsGroup {
-        SettingsPreference(if (guessYouLike) "猜你喜欢" else "私人漫游",
-            if (guessYouLike) "推荐歌曲" else "按你的喜好，连续听点好音乐",
-            Modifier.testTag("open_personal_roaming"), onClick = onOpen,
-            leading = { Icon(MusicIcons.Headphones, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.primary) },
-            trailing = { MusicTransportButton(if (guessYouLike) "播放推荐歌曲" else "打开私人漫游", onOpen) })
+    val colors = COUITheme.colorScheme
+    val dark = COUITheme.isDark
+    val rootBgActive = LocalRootBackgroundActive.current
+    val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val stripFill = if (rootBgActive) {
+        colors.cardBackground.copy(alpha = if (dark) 0.56f else 0.76f)
+    } else {
+        colors.labelPrimary.copy(alpha = if (dark) 0.085f else 0.055f)
+    }
+    val badgeFill = if (rootBgActive || dark) {
+        colors.labelPrimary.copy(alpha = if (dark) 0.10f else 0.06f)
+    } else {
+        colors.cardBackground
+    }
+    val ink = colors.labelPrimary.copy(alpha = 0.88f)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .couiPressScale(interaction)
+            .clip(io.github.suqi8.coui.kmp.squircle.SquircleShape(18.dp, io.github.suqi8.coui.kmp.squircle.SquircleDefaults.Weight))
+            .background(stripFill)
+            .testTag("open_personal_roaming")
+            .clickable(
+                role = androidx.compose.ui.semantics.Role.Button,
+                interactionSource = interaction,
+                indication = androidx.compose.foundation.LocalIndication.current,
+                onClick = onOpen,
+            )
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier
+                .size(36.dp)
+                .clip(io.github.suqi8.coui.kmp.squircle.SquircleShape(11.dp, io.github.suqi8.coui.kmp.squircle.SquircleDefaults.Weight))
+                .background(badgeFill),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(MusicIcons.Headphones, null, Modifier.size(20.dp), tint = ink)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                if (guessYouLike) "猜你喜欢" else "私人漫游",
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
+                color = colors.labelPrimary,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            Text(
+                if (guessYouLike) "推荐歌曲" else "按你的喜好，连续听点好音乐",
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = colors.labelSecondary,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier
+                .size(32.dp)
+                .clip(androidx.compose.foundation.shape.CircleShape)
+                .background(badgeFill)
+                .semantics { contentDescription = if (guessYouLike) "播放推荐歌曲" else "打开私人漫游" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(MusicIcons.Play, null, Modifier.size(16.dp), tint = ink)
+        }
     }
 }
 
