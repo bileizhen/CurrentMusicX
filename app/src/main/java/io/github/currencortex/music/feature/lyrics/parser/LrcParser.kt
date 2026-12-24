@@ -159,7 +159,6 @@ internal object LrcParser {
         val words = mutableListOf<LyricWord>()
         var begin: Long? = null
         var from = 0
-        var pendingFrom: Int? = null
         var closing: Long? = null
         var validTiming = true
         for (token in row.body) when (token) {
@@ -171,17 +170,8 @@ internal object LrcParser {
                     // Untimed text may be an inline translation removed in finish(); test
                     // coverage there, once offsets refer to the actual primary lyric.
                     if (at != null) {
-                        if (end == at && at >= start) {
-                            // A word without duration cannot animate alone: it joins the word it touches, else the next.
-                            val last = words.lastOrNull()?.takeIf { it.endOffset == from }
-                            if (last == null) pendingFrom = pendingFrom ?: from
-                            else words[words.lastIndex] = last.copy(text = text.substring(last.startOffset), endOffset = text.length)
-                        } else if (end == null || end < at || at < start) validTiming = false
-                        else {
-                            val wordStart = pendingFrom ?: from
-                            words += LyricWord(text.substring(wordStart), at, end, wordStart, text.length)
-                            pendingFrom = null
-                        }
+                        if (end == null || end < at || at < start) validTiming = false
+                        else words += LyricWord(text.substring(from), at, end, from, text.length)
                     }
                 }
                 // `<end><start>` may step back when the next word overlaps the one just closed;
@@ -221,17 +211,34 @@ internal object LrcParser {
 
     /** Incomplete/invalid word timing degrades this line only; real text and other lines survive. */
     private fun completeWords(line: LyricLine): List<LyricWord> {
+        val merged = mutableListOf<LyricWord>()
         var cursor = 0
         var previousTime = line.startTimeMs
+        var pendingFrom: Int? = null
         for (word in line.words) {
             if (word.startOffset < cursor || word.endOffset > line.text.length || word.endOffset <= word.startOffset ||
-                word.startTimeMs < previousTime || word.endTimeMs <= word.startTimeMs || word.endTimeMs > MAX_TIME ||
+                word.startTimeMs < previousTime || word.endTimeMs < word.startTimeMs || word.endTimeMs > MAX_TIME ||
                 line.text.substring(word.startOffset, word.endOffset) != word.text ||
                 line.text.substring(cursor, word.startOffset).any { !it.isWhitespace() }) return emptyList()
             cursor = word.endOffset
             previousTime = word.startTimeMs
+            // Stripping `[tr]...[/tr]` can leave a whitespace-only token; never let it supply timing to primary text.
+            if (word.text.isBlank()) continue
+            if (word.endTimeMs == word.startTimeMs) {
+                // A word without duration cannot animate alone: it joins the word it touches, else the next.
+                val last = merged.lastOrNull()?.takeIf { it.endOffset == word.startOffset }
+                if (last == null) pendingFrom = pendingFrom ?: word.startOffset
+                else merged[merged.lastIndex] = last.copy(
+                    text = line.text.substring(last.startOffset, word.endOffset),
+                    endOffset = word.endOffset,
+                )
+            } else {
+                val wordStart = pendingFrom ?: word.startOffset
+                merged += word.copy(text = line.text.substring(wordStart, word.endOffset), startOffset = wordStart)
+                pendingFrom = null
+            }
         }
-        return if (line.text.substring(cursor).any { !it.isWhitespace() }) emptyList() else line.words
+        return if (pendingFrom != null || line.text.substring(cursor).any { !it.isWhitespace() }) emptyList() else merged
     }
 
     private fun shift(document: LyricsDocument, offset: Long): LyricsDocument {

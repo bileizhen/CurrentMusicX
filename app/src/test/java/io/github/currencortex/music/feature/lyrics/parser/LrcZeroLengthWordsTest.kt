@@ -88,4 +88,34 @@ class LrcZeroLengthWordsTest {
         assertTrue(trailingDetached.words.isEmpty())
         assertEquals("hello !", trailingDetached.text)
     }
+
+    @Test fun timedInlineTranslationDoesNotGiveDurationToZeroLengthWords() {
+        listOf(
+            "[00:01.000]<00:01.000>你<00:01.000>[tr]hello[/tr]<00:02.000>" to "你",
+            "[00:01.000]<00:01.000>你<00:01.000>[tr]hel<00:01.500>lo[/tr]<00:02.000>" to "你",
+            "[00:01.000]<00:01.000>[tr]hello[/tr]<00:01.500>你<00:01.500>" to "你",
+            "[00:01.000]<00:01.000>你<00:01.000> [tr]hello[/tr]<00:01.500>好<00:01.500>" to "你 好",
+        ).forEach { (source, expectedText) ->
+            val doc = LrcParser.parse(source)
+            val line = doc.lines.single()
+            assertEquals(source, "LRC", doc.metadata.format)
+            assertEquals(source, expectedText, line.text)
+            assertEquals(source, "hello", line.translation)
+            assertTrue(source, line.words.isEmpty())
+        }
+    }
+
+    @Test fun zeroLengthWordSkipsTimedInlineTranslationToJoinRealWord() {
+        listOf(
+            "[00:01.000]<00:01.000>“<00:01.000>[tr]hello[/tr]<00:01.500>你<00:02.000>",
+            "[00:01.000]<00:01.000>[tr]hello[/tr]<00:01.500>“<00:01.500>你<00:02.000>",
+        ).forEach { source ->
+            val doc = LrcParser.parse(source)
+            val line = doc.lines.single()
+            assertEquals(source, "ELRC", doc.metadata.format)
+            assertEquals(source, "“你", line.text)
+            assertEquals(source, "hello", line.translation)
+            assertEquals(source, listOf(Triple("“你", 1_500L, 2_000L)), line.cues())
+        }
+    }
 }
