@@ -52,7 +52,7 @@ object LyricsFileCodec {
             extension == "vtt" || trimmed.startsWith("WEBVTT") || text.contains(" --> ") -> LyricsFileDocument(parseVtt(text))
             extension == "qrc" || trimmed.contains("LyricContent=") -> LyricsFileDocument(parseQrc(text))
             extension == "yrc" || Regex("^\\[\\d+,\\d+\\]\\(\\d+,\\d+,\\d+\\)", RegexOption.MULTILINE).containsMatchIn(text) ->
-                LyricsFileDocument(LyricsParser.yrc(text))
+                LyricsFileDocument(LyricsParser.yrc(text).let { yrc -> yrc.copy(lines = yrc.lines.map(::dropInvalidWordTiming)) })
             else -> LyricsFileDocument(LyricsParser.lrc(text).withBilingualLrcTranslations())
         }
         val clean = result.document.withoutEstimatedTiming()
@@ -260,23 +260,32 @@ object LyricsFileCodec {
                 }.toMap()
             }.getOrNull()
         }.orEmpty()
+        // Kugou's translation track has one entry per timed row, blank rows included; its romanization track skips them.
+        var timedRows = 0
+        var sungRows = 0
         val rows = source.lineSequence().mapNotNull { line ->
             val match = timedRow.matchEntire(line.trim()) ?: return@mapNotNull null
             val start = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
             val duration = match.groupValues[2].toLongOrNull() ?: return@mapNotNull null
             val body = match.groupValues[3]
             val text = StringBuilder()
-            val words = krcWord.findAll(body).mapNotNull { tag ->
+            val tags = krcWord.findAll(body).toList()
+            val words = tags.mapNotNull { tag ->
                 val token = tag.groupValues[3]; val offset = text.length; text.append(token)
                 val at = tag.groupValues[1].toLongOrNull() ?: return@mapNotNull null
                 val length = tag.groupValues[2].toLongOrNull() ?: return@mapNotNull null
                 if (token.isEmpty() || length <= 0) null else LyricWord(token, safeAdd(start, at), safeAdd(safeAdd(start, at), length), offset, text.length)
-            }.toList()
-            if (words.isEmpty()) LyricLine(start, safeAdd(start, duration), body.trim())
-            else LyricLine(start, safeAdd(start, duration), text.toString(), words)
-        }.filter { it.text.isNotBlank() }.toList().sortedBy { it.startTimeMs }
-        return LyricsDocument(rows.mapIndexed { index, row -> row.copy(translation = tracks[1]?.getOrNull(index).orEmpty(),
-            romanization = tracks[0]?.getOrNull(index).orEmpty()) }, LyricsMetadata(source = "KRC", format = "KRC"))
+            }
+            if (tags.isEmpty()) text.append(body.trim())
+            val translationIndex = timedRows++
+            val end = safeAdd(start, duration)
+            if (text.isBlank()) return@mapNotNull null
+            LyricLine(start, end, text.toString(), words,
+                translation = tracks[1]?.getOrNull(translationIndex).orEmpty(),
+                romanization = tracks[0]?.getOrNull(sungRows++).orEmpty())
+        }.toList().sortedBy { it.startTimeMs }
+        return LyricsDocument(rows.map { dropInvalidWordTiming(it.withInlineTranslationBlocks()) },
+            LyricsMetadata(source = "KRC", format = "KRC"))
     }
 
     private fun parseQrc(source: String): LyricsDocument {
@@ -308,6 +317,17 @@ object LyricsFileCodec {
                 if (validQrcWords(lineText, words, start, end)) words else emptyList())
         }.filter { it.text.isNotBlank() }.toList().sortedBy { it.startTimeMs }
         return LyricsDocument(rows, LyricsMetadata(source = "QRC", format = "QRC"))
+    }
+
+    /** One word outside its line degrades that line to line timing instead of rejecting the whole file. */
+    private fun dropInvalidWordTiming(line: LyricLine): LyricLine {
+        var previousStart = line.startTimeMs
+        for (word in line.words) {
+            if (word.startTimeMs !in previousStart..line.endTimeMs || word.endTimeMs !in word.startTimeMs..line.endTimeMs)
+                return line.copy(words = emptyList())
+            previousStart = word.startTimeMs
+        }
+        return line
     }
 
     private fun validQrcWords(text: String, words: List<LyricWord>, start: Long, end: Long): Boolean {
