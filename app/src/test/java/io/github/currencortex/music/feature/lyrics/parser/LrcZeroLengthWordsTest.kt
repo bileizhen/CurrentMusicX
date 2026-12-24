@@ -31,10 +31,24 @@ class LrcZeroLengthWordsTest {
         assertEquals(listOf(Triple("“你", 1_000L, 1_500L), Triple("好", 1_500L, 2_000L)), line.cues())
     }
 
+    @Test fun openingZeroLengthWordsCrossExplicitStartTags() {
+        val single = line("[00:01.000]<00:01.000>“<00:01.000><00:01.500>你<00:02.000>")
+        assertEquals("“你", single.text)
+        assertEquals(listOf(Triple("“你", 1_500L, 2_000L)), single.cues())
+
+        val multiple = line("[00:01.000]<00:01.000>（<00:01.000><00:01.200>“<00:01.200><00:01.500>你<00:02.000>")
+        assertEquals("（“你", multiple.text)
+        assertEquals(listOf(Triple("（“你", 1_500L, 2_000L)), multiple.cues())
+    }
+
     @Test fun wordAfterASpaceJoinsTheNextWord() {
         val line = line("[00:01.000]<00:01.000>hello<00:01.500> <00:01.500>(<00:01.500>world<00:02.000>")
         assertEquals("hello (world", line.text)
         assertEquals(listOf(Triple("hello", 1_000L, 1_500L), Triple("(world", 1_500L, 2_000L)), line.cues())
+
+        val withGap = line("[00:01.000]<00:01.000>hello<00:01.500> <00:01.500>(<00:01.500><00:01.800>world<00:02.000>")
+        assertEquals("hello (world", withGap.text)
+        assertEquals(listOf(Triple("hello", 1_000L, 1_500L), Triple("(world", 1_800L, 2_000L)), withGap.cues())
     }
 
     @Test fun exportedZeroLengthWordKeepsTheOtherWords() {
@@ -43,6 +57,11 @@ class LrcZeroLengthWordsTest {
         val source = LyricsFileCodec.encodeLrc(LyricsDocument(listOf(LyricLine(1_000, 2_000, "你，好", words))))
         val line = LyricsFileCodec.decode(source.toByteArray(), "song.lrc").document.lines.single()
         assertEquals(listOf(Triple("你，", 1_000L, 1_500L), Triple("好", 1_500L, 2_000L)), line.cues())
+
+        val leadingGapWords = listOf(LyricWord("“", 1_000, 1_000, 0, 1), LyricWord("你", 1_500, 2_000, 1, 2))
+        val leadingGapSource = LyricsFileCodec.encodeLrc(LyricsDocument(listOf(LyricLine(1_000, 2_000, "“你", leadingGapWords))))
+        val leadingGapLine = LyricsFileCodec.decode(leadingGapSource.toByteArray(), "song.lrc").document.lines.single()
+        assertEquals(listOf(Triple("“你", 1_500L, 2_000L)), leadingGapLine.cues())
     }
 
     @Test fun stillRejectsBackwardsOrUntimedWords() {
@@ -51,6 +70,12 @@ class LrcZeroLengthWordsTest {
             "[00:01.000]<00:01.500>你<00:01.200>好<00:02.000>",
             // Nothing in the line has a duration.
             "[00:01.000]<00:01.000>你<00:01.000>好<00:01.000>",
+            // Zero-length words at different start times must not gain fabricated durations.
+            "[00:01.000]<00:01.000>你<00:01.000><00:01.500>好<00:01.500>",
+            // A trailing closing stamp must not fabricate a duration for a zero-length word.
+            "[00:01.000]<00:01.000>你好<00:01.000><00:02.000>",
+            // A pending zero-length word cannot be followed by a backwards start stamp.
+            "[00:01.000]<00:01.500>你<00:01.500><00:01.200>好<00:02.000>",
             // The word starts before its line.
             "[00:01.000]<00:00.500>你<00:00.500>好<00:02.000>",
         ).forEach { source ->
@@ -58,5 +83,9 @@ class LrcZeroLengthWordsTest {
             assertTrue(source, line.words.isEmpty())
             assertEquals(source, "你好", line.text)
         }
+
+        val trailingDetached = line("[00:01.000]<00:01.000>hello<00:01.500> <00:01.500>!<00:01.500><00:02.000>")
+        assertTrue(trailingDetached.words.isEmpty())
+        assertEquals("hello !", trailingDetached.text)
     }
 }

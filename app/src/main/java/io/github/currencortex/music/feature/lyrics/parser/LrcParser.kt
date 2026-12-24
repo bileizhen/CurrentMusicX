@@ -159,13 +159,13 @@ internal object LrcParser {
         val words = mutableListOf<LyricWord>()
         var begin: Long? = null
         var from = 0
+        var pendingFrom: Int? = null
         var closing: Long? = null
         var validTiming = true
         for (token in row.body) when (token) {
             is Token.Text -> { text.append(token.value); if (token.value.isNotBlank()) closing = null }
             is Token.Time -> {
                 val end = token.ms
-                var carried = false
                 if (text.length > from && text.substring(from).isNotBlank()) {
                     val at = begin
                     // Untimed text may be an inline translation removed in finish(); test
@@ -174,10 +174,14 @@ internal object LrcParser {
                         if (end == at && at >= start) {
                             // A word without duration cannot animate alone: it joins the word it touches, else the next.
                             val last = words.lastOrNull()?.takeIf { it.endOffset == from }
-                            if (last == null) carried = true
+                            if (last == null) pendingFrom = pendingFrom ?: from
                             else words[words.lastIndex] = last.copy(text = text.substring(last.startOffset), endOffset = text.length)
                         } else if (end == null || end < at || at < start) validTiming = false
-                        else words += LyricWord(text.substring(from), at, end, from, text.length)
+                        else {
+                            val wordStart = pendingFrom ?: from
+                            words += LyricWord(text.substring(wordStart), at, end, wordStart, text.length)
+                            pendingFrom = null
+                        }
                     }
                 }
                 // `<end><start>` may step back when the next word overlaps the one just closed;
@@ -187,7 +191,7 @@ internal object LrcParser {
                 if (end == null || begin?.let { end < it } == true && !overlaps) validTiming = false
                 begin = end
                 closing = end
-                if (!carried) from = text.length
+                from = text.length
             }
         }
         if (text.isBlank()) return null
