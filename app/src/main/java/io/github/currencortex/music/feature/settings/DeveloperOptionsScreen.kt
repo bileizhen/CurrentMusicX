@@ -35,7 +35,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
                 DeveloperSection("开发者") {
                     SettingsSwitch("显示帧率", config.showFrameRate,
                         { on -> viewModel.edit { it.copy(showFrameRate = on) } },
-                        summary = "在屏幕上叠加当前帧率",
+                        summary = "在屏幕上叠加当前帧率与功耗",
                         modifier = Modifier.testTag("developer_show_frame_rate"))
                 }
             }
