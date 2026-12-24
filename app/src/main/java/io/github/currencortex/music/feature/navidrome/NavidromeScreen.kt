@@ -7,11 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -105,7 +100,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         val showSearch = !settings && (!songDetail || filterOpen)
         Column(Modifier.widthIn(max = if (settings) 840.dp else windowLayout.contentMaxWidth).fillMaxSize()) {
             if (root) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (configuration || vm.nested) NavIcon(Icons.AutoMirrored.Filled.ArrowBack, "返回曲库", ::back, "navidrome_back")
+                if (configuration || vm.nested) NavIcon(MusicIcons.Back, "返回曲库", ::back, "navidrome_back")
                 Column((if (compact && showSearch) Modifier.widthIn(max = 200.dp) else Modifier.weight(1f)).padding(horizontal = 8.dp)) {
                     Text(if (settings) "Navidrome 账号" else if (vm.nested) when (state.page.kind) {
                         "album" -> "专辑"; "artist" -> "艺术家"; "playlist" -> "歌单"; else -> state.page.title
@@ -113,10 +108,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     if (!settings && !vm.nested && !compact) NavHint("${account.username} · Navidrome")
                 }
                 if (compact && showSearch) searchBar(Modifier.weight(1f).padding(horizontal = 12.dp))
-                if (!settings && songDetail) NavIcon(Icons.Default.Search, "搜索当前列表", { filterOpen = !filterOpen; if (!filterOpen) filter = "" }, "navidrome_filter")
+                if (!settings && songDetail) NavIcon(MusicIcons.Search, "搜索当前列表", { filterOpen = !filterOpen; if (!filterOpen) filter = "" }, "navidrome_filter")
                 if (!settings) {
-                    NavIcon(Icons.Default.Settings, "曲库账号", { configuration = true; vm.clearError() }, "navidrome_account")
-                    NavIcon(Icons.Default.MoreVert, "曲库操作", { dialog = "menu"; vm.clearError() }, "navidrome_menu")
+                    NavIcon(MusicIcons.Settings, "曲库账号", { configuration = true; vm.clearError() }, "navidrome_account")
+                    NavIcon(MusicIcons.More, "曲库操作", { dialog = "menu"; vm.clearError() }, "navidrome_menu")
                 }
             }
             if (settings) {
@@ -270,7 +265,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             val moreRow = takeFullRow()
                             item("more", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.springChainItem(chain, moreRow)) {
-                                    TextButton(if (state.loading) "正在加载更多…" else "加载更多", { vm.refresh(true) }, enabled = !state.loading, modifier = Modifier.fillMaxWidth())
+                                    TextButton(if (state.loading) "正在加载更多…" else "加载更多", { vm.refresh(true) }, enabled = !state.loading,
+                                        modifier = Modifier.fillMaxWidth(), material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
                                 }
                             }
                         }
@@ -284,11 +280,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     else MusicSubpage(if (settings) "Navidrome 账号" else if (vm.nested) state.page.title else "我的曲库",
         "navidrome_screen", ::back, backTag = "navidrome_back", actions = {
             if (!settings) {
-                if (songDetail) NavIcon(Icons.Default.Search, "搜索当前列表", {
+                if (songDetail) NavIcon(MusicIcons.Search, "搜索当前列表", {
                     filterOpen = !filterOpen; if (!filterOpen) filter = ""
                 }, "navidrome_filter")
-                NavIcon(Icons.Default.Settings, "曲库账号", { configuration = true; vm.clearError() }, "navidrome_account")
-                NavIcon(Icons.Default.MoreVert, "曲库操作", { dialog = "menu"; vm.clearError() }, "navidrome_menu")
+                NavIcon(MusicIcons.Settings, "曲库账号", { configuration = true; vm.clearError() }, "navidrome_account")
+                NavIcon(MusicIcons.More, "曲库操作", { dialog = "menu"; vm.clearError() }, "navidrome_menu")
             }
         }) { topInset ->
         if (settings) NavidromeAccountPage(vm, onConnected = { configuration = false },

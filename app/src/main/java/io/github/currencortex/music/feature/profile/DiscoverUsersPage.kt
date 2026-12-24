@@ -1,30 +1,17 @@
 package io.github.currencortex.music.feature.profile
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -42,10 +29,14 @@ import io.github.currencortex.music.data.profile.ListeningPlatform
 import io.github.currencortex.music.data.profile.SquareUser
 import io.github.currencortex.music.data.profile.listeningDuration
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.component.nativeui.couiPressScale
 import io.github.currencortex.music.ui.util.collectAsPageState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
+import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun DiscoverUsersPage(vm: DiscoverViewModel, navigate: (String) -> Unit, active: Boolean) {
@@ -94,7 +85,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         placeholder = "搜索昵称或简介", inputTag = "discover_query", submitTag = "discover_submit",
                         clearTag = "discover_clear", onCancel = vm::clearQuery)
                     UserFilterChip(state.listening) { focus.clearFocus(); keyboard?.hide(); vm.filter(!state.listening) }
-                    Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
+                    Row(Modifier.heightIn(min = 44.dp).squircleClip(12.dp).clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = LocalIndication.current,
+                        role = Role.Button,
+                    ) {
                         focus.clearFocus(); keyboard?.hide(); sorting = true
                     }.padding(horizontal = 10.dp).testTag("discover_sort"),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -112,7 +107,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         UserFilterChip(state.listening) { focus.clearFocus(); keyboard?.hide(); vm.filter(!state.listening) }
                         Spacer(Modifier.weight(1f))
-                        Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
+                        Row(Modifier.heightIn(min = 44.dp).squircleClip(12.dp).clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = LocalIndication.current,
+                            role = Role.Button,
+                        ) {
                             focus.clearFocus(); keyboard?.hide(); sorting = true
                         }.padding(start = 12.dp, end = 4.dp).testTag("discover_sort"),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -156,7 +155,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             val platformLabel = state.platform?.let(ListeningPlatform::label)
                             Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .28f))
+                                Icon(io.github.currencortex.music.ui.component.MusicIcons.Account, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .28f))
                                 Text(when {
                                     platformLabel != null -> "当前没有正在使用 $platformLabel 听歌的用户"
                                     state.listening -> "当前没有正在听歌的用户"
@@ -214,26 +213,34 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 @Composable private fun UserFilterChip(selected: Boolean, click: () -> Unit) {
-    val colors = COUITheme.colorScheme
-    val background by animateColorAsState(if (selected) colors.primary.copy(alpha = .1f) else Color.Transparent, tween(180), label = "listener filter")
-    Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(background)
-        .toggleable(selected, role = Role.Checkbox, onValueChange = { click() }).padding(horizontal = 10.dp).testTag("discover_listening"),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(MusicIcons.Headphones, null, Modifier.size(16.dp), tint = if (selected) colors.primary else colors.labelPrimary.copy(alpha = .5f))
-        Text("正在听歌", Modifier.semantics { contentDescription = "仅显示正在听歌" }, fontSize = 12.sp,
-            color = if (selected) colors.primary else colors.labelPrimary.copy(alpha = .65f))
-        if (selected) Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = colors.primary)
-    }
+    Chip(
+        selected = selected,
+        onClick = click,
+        label = "正在听歌",
+        modifier = Modifier.testTag("discover_listening").semantics { contentDescription = "仅显示正在听歌" },
+        icon = { Icon(MusicIcons.Headphones, null, Modifier.size(16.dp)) },
+    )
 }
 
 @Composable private fun UserDirectoryRow(user: SquareUser, vm: DiscoverViewModel, open: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) .985f else 1f, tween(120), label = "user row press")
-    Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(18.dp))
-        .background(COUITheme.colorScheme.cardBackground).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = open)
-        .testTag("discover_user_${user.id}").heightIn(min = 84.dp).padding(horizontal = 14.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .couiPressScale(interaction)
+            .squircleSurface(
+                color = COUITheme.colorScheme.cardBackground,
+                cornerRadius = 20.dp,
+                weight = SquircleDefaults.Weight,
+            )
+            .squircleClip(20.dp)
+            .clickable(interactionSource = interaction, indication = LocalIndication.current, role = Role.Button, onClick = open)
+            .testTag("discover_user_${user.id}")
+            .heightIn(min = 84.dp)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         UserAvatar(user.profileUser(), vm.container, 44.dp, reserveOverlay = false)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -255,8 +262,18 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable private fun UserRowPlaceholder() {
     MusicPlaceholderScope {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(COUITheme.colorScheme.cardBackground).padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .squircleSurface(
+                    color = COUITheme.colorScheme.cardBackground,
+                    cornerRadius = 20.dp,
+                    weight = SquircleDefaults.Weight,
+                )
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             MusicPlaceholder(Modifier.size(44.dp), shape = CircleShape)
             Column(Modifier.weight(1f)) {
                 LoadingTextLine(.45f, 22.sp)

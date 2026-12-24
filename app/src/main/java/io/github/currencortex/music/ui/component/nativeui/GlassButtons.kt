@@ -4,6 +4,7 @@
 package io.github.currencortex.music.ui.component.nativeui
 
 import android.os.Build
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -15,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -32,12 +32,16 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.suqi8.coui.kmp.basic.Button
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.ButtonMaterial
+import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.*
+import io.github.suqi8.coui.kmp.effect.COUIMaterialEffect.materialPanel
+import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable fun rememberGlassBackdrop(): LayerBackdrop? {
@@ -96,21 +100,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     content(open,target)
 }
 
-/** Circular toolbar control. The opening press is carried into its popup without lifting a finger. */
+/** Circular COUI 17 toolbar control. The opening press is carried into its popup without lifting a finger. */
 @Composable fun GlassIconButton(onClick: () -> Unit, description: String, modifier: Modifier = Modifier,
     backdrop: Backdrop? = LocalGlassBackdrop.current, size: Dp = 44.dp, enabled: Boolean = true, opensMenu: Boolean = false,
     onBoundsChanged: ((Rect) -> Unit)? = null, surface: Boolean = true,
     onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, content: @Composable () -> Unit) {
-    // Settings pages use COUI's icon button, whose press feedback is already COUI's own.
-    if (LocalCouiSettingsPage.current && !opensMenu && onLongClick == null) {
-        io.github.suqi8.coui.kmp.basic.IconButton(
+    if (!opensMenu && onLongClick == null) {
+        val boundsMod = if (onBoundsChanged != null) {
+            Modifier.onGloballyPositioned { onBoundsChanged(it.boundsInWindow()) }
+        } else Modifier
+        IconButton(
             onClick = onClick,
-            modifier = modifier.size(size).semantics { contentDescription = description },
+            modifier = modifier.size(size).then(boundsMod).semantics { contentDescription = description },
             enabled = enabled,
+            material = surface,
+            minWidth = size,
+            minHeight = size,
+            cornerRadius = size / 2,
         ) { content() }
         return
     }
-    val press = rememberElasticPressState()
+    val interactionSource = remember { MutableInteractionSource() }
     val trigger = if (opensMenu) LocalGlassMenuTrigger.current else null
     val sourceLayer = if (trigger != null) rememberGraphicsLayer() else null
     val anchor = if (trigger == null) {
@@ -158,8 +168,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         Modifier.combinedClickable(
             enabled = enabled,
             role = Role.Button,
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
+            interactionSource = interactionSource,
+            indication = if (surface) null else LocalIndication.current,
             onClick = {
                 if (trigger != null) trigger.layer = sourceLayer
                 onClick()
@@ -171,81 +181,94 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         Modifier.clickable(
             enabled = enabled,
             role = Role.Button,
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
+            interactionSource = interactionSource,
+            indication = if (surface) null else LocalIndication.current,
             onClick = {
                 if (trigger != null) trigger.layer = sourceLayer
                 onClick()
             },
         )
     }
-    ElasticPress(modifier.size(size).then(anchor).semantics { contentDescription = description }
-        .then(clickModifier), enabled, press) {
-        val visibility = if (trigger == null) Modifier else Modifier.graphicsLayer {
-            alpha = if (trigger.hidden && trigger.layer === sourceLayer) 0f else 1f
+    val visibility = if (trigger == null) Modifier else Modifier.graphicsLayer {
+        alpha = if (trigger.hidden && trigger.layer === sourceLayer) 0f else 1f
+    }
+    val panelMod = if (surface) {
+        Modifier.materialPanel(interactionSource = interactionSource, cornerRadius = size / 2, motionEnabled = enabled)
+    } else {
+        Modifier.clip(CircleShape).couiPressScale(interactionSource, enabled = enabled)
+    }
+    Box(
+        modifier
+            .size(size)
+            .then(visibility)
+            .then(panelMod)
+            .then(anchor)
+            .semantics { contentDescription = description }
+            .then(clickModifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        val capture = if (sourceLayer == null) Modifier else Modifier.drawWithContent {
+            sourceLayer.record { this@drawWithContent.drawContent() }
+            sourceLayer.alpha = 1f
+            drawLayer(sourceLayer)
         }
-        Box(Modifier.size(size).then(visibility)
-            .then(if (surface) Modifier.glassSurface(backdrop, CircleShape, glow={press.amount}) else Modifier)
-            .drawBehind { if (press.amount > 0f) drawCircle(Color.White.copy(alpha = .06f * press.amount.coerceIn(0f, 1f))) }
-            , contentAlignment = Alignment.Center) {
-            val capture = if (sourceLayer == null) Modifier else Modifier.drawWithContent {
-                sourceLayer.record { this@drawWithContent.drawContent() }
-                sourceLayer.alpha = 1f
-                drawLayer(sourceLayer)
-            }
-            Box(capture) { content() }
-        }
+        Box(capture) { content() }
     }
 }
 
-/** Shared filled/tonal action; the full pill stretches, while its hit target stays fixed. */
+/** Shared COUI 17 filled/tonal capsule action button. */
 @Composable fun GlassActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     primary: Boolean = false, destructive: Boolean = false, enabled: Boolean = true,
-    minHeight: Dp = 44.dp, backdrop: Backdrop? = LocalGlassBackdrop.current, fillWidth:Boolean=true) {
-    // Settings pages draw COUI's native capsule button instead of the app's glass one.
-    if (LocalCouiSettingsPage.current) {
-        SettingsActionButton(label, onClick, modifier, primary, destructive, enabled, fillWidth)
-        return
-    }
+    minHeight: Dp = Dp.Unspecified, backdrop: Backdrop? = LocalGlassBackdrop.current, fillWidth: Boolean = true) {
     val colors = COUITheme.colorScheme
-    val press = rememberElasticPressState()
-    val fill = if (destructive) colors.error else colors.primary
-    val ink = if(destructive)Color.White else if(primary)colors.labelOnColor else colors.labelPrimary
-    ElasticPress(modifier.clickable(enabled=enabled,role=Role.Button,
-        interactionSource=remember{MutableInteractionSource()},indication=null,onClick=onClick), enabled, press) {
-        Box(Modifier.then(if(fillWidth)Modifier.fillMaxWidth()else Modifier).heightIn(min = minHeight).clip(CircleShape)
-            .then(if (primary || destructive) Modifier.glassSurface(backdrop, CircleShape, tint = fill,glow={press.amount})
-                else Modifier.glassSurface(backdrop, CircleShape,glow={press.amount}))
-            .drawBehind { drawRect(ink.copy(alpha = .06f * press.amount.coerceIn(0f, 1f))) }
-            .padding(horizontal = 16.dp, vertical = 11.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = ink.copy(alpha = if (enabled) 1f else .38f), fontSize = 15.sp,
-                lineHeight = 20.sp, fontWeight = FontWeight.Medium)
-        }
+    val resolvedHeight = if (minHeight != Dp.Unspecified) minHeight else if (fillWidth) ButtonDefaults.MinHeight else 30.dp
+    val compact = !fillWidth && resolvedHeight < 42.dp
+    val buttonColors = when {
+        destructive -> ButtonDefaults.buttonColors(color = colors.error, contentColor = colors.onError)
+        primary -> ButtonDefaults.buttonColorsPrimary()
+        else -> ButtonDefaults.buttonColors(
+            color = if (compact) colors.container8 else colors.secondaryButton,
+        )
+    }
+    Button(
+        onClick = onClick,
+        modifier = if (fillWidth) modifier.fillMaxWidth() else modifier,
+        enabled = enabled,
+        minWidth = if (fillWidth) ButtonDefaults.MinWidth else ButtonDefaults.MinWidthSmall,
+        minHeight = resolvedHeight,
+        colors = buttonColors,
+        insideMargin = if (compact) PaddingValues(horizontal = 14.dp, vertical = 4.dp) else PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        material = ButtonMaterial.None,
+    ) {
+        Text(label, style = if (compact) ButtonDefaults.textStyleSmall() else COUITheme.textStyles.buttonL)
     }
 }
 
-/** One elastic capsule for related actions; children keep independent click targets. */
+/** One COUI 17 material capsule for related toolbar actions; children keep independent click targets. */
 @Composable fun GlassButtonGroup(modifier: Modifier = Modifier,
     backdrop: Backdrop? = LocalGlassBackdrop.current, content: @Composable RowScope.() -> Unit) {
-    val press = rememberElasticPressState()
-    ElasticPress(modifier, state = press) {
-        Row(Modifier.glassSurface(backdrop, CircleShape, glow = { press.amount }),
-            verticalAlignment = Alignment.CenterVertically, content = content)
-    }
+    val interactionSource = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier.materialPanel(
+            interactionSource = interactionSource,
+            cornerRadius = COUIRoundCorner.Full,
+        ),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
 }
 
-/** An action inside GlassButtonGroup: feedback and semantics without another glass outline. */
+/** An action inside [GlassButtonGroup]: COUI press feedback and semantics without a second panel. */
 @Composable fun GlassGroupIconButton(onClick: () -> Unit, description: String, modifier: Modifier = Modifier,
     size: Dp = 44.dp, enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null, onLongClickLabel: String? = null, content: @Composable () -> Unit) {
-    val press = rememberElasticPressState()
-    val ink = COUITheme.colorScheme.labelPrimary
+    val interactionSource = remember { MutableInteractionSource() }
     val clickModifier = if (onLongClick != null) {
         Modifier.combinedClickable(
             enabled = enabled,
             role = Role.Button,
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
             onClick = onClick,
             onLongClick = onLongClick,
             onLongClickLabel = onLongClickLabel,
@@ -254,15 +277,18 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         Modifier.clickable(
             enabled = enabled,
             role = Role.Button,
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
+            interactionSource = interactionSource,
+            indication = LocalIndication.current,
             onClick = onClick,
         )
     }
-    ElasticPress(modifier.size(size).semantics { contentDescription = description }
-        .then(clickModifier), enabled, press) {
-        Box(Modifier.size(size).clip(CircleShape).drawBehind {
-            drawCircle(ink.copy(alpha = .06f * press.amount.coerceIn(0f, 1f)))
-        }, contentAlignment = Alignment.Center) { content() }
-    }
+    Box(
+        modifier
+            .size(size)
+            .couiPressScale(interactionSource, enabled = enabled)
+            .clip(CircleShape)
+            .semantics { contentDescription = description }
+            .then(clickModifier),
+        contentAlignment = Alignment.Center,
+    ) { content() }
 }

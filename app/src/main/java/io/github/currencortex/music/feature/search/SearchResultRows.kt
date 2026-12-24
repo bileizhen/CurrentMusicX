@@ -7,9 +7,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -233,7 +230,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         val pending = song.musicSource !in setOf(MusicSource.QQ_MUSIC, MusicSource.KUGOU,
             MusicSource.QISHUI, MusicSource.BILIBILI, MusicSource.NETEASE) &&
             statuses[song.id]?.pending == true
-        SearchResultIconAction(if (liked) Icons.Default.Favorite else MusicIcons.Heart,
+        SearchResultIconAction(if (liked) MusicIcons.HeartFilled else MusicIcons.Heart,
             if (liked) "取消喜欢：${song.name}" else "喜欢：${song.name}",
             Modifier.testTag("search_like_${song.id}").semantics {
                 stateDescription = when {
@@ -260,7 +257,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onPlayAll)
             .testTag("search_play_all"), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(Modifier.size(26.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.PlayArrow, null, Modifier.size(19.dp), tint = Color.White)
+                Icon(MusicIcons.Play, null, Modifier.size(18.dp), tint = Color.White)
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("播放全部", fontSize = 16.sp, fontWeight = FontWeight.Medium)

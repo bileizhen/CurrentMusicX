@@ -409,6 +409,7 @@ import kotlinx.coroutines.*
                             },
                             enabled = !busy,
                             colors = ButtonDefaults.buttonColorsPrimary(),
+                            material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None,
                             modifier = Modifier.weight(1f).testTag("root_background_choose"),
                         ) {
                             Text(if (file == null) "选择背景图" else "更换背景图", style = COUITheme.textStyles.buttonM)
@@ -417,6 +418,7 @@ import kotlinx.coroutines.*
                             onClick = { runAction { vm.clearRootBackground() } },
                             enabled = config.rootBackground.isNotBlank() && !busy,
                             colors = ButtonDefaults.buttonColors(),
+                            material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None,
                             modifier = Modifier.weight(1f).testTag("root_background_clear"),
                         ) {
                             Text("恢复默认", style = COUITheme.textStyles.buttonM)

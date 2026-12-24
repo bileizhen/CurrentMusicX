@@ -43,17 +43,30 @@ val LocalMusicPageActive = androidx.compose.runtime.compositionLocalOf { true }
 
 @Composable fun MusicTextAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
     destructive: Boolean = false) {
-    if(io.github.currencortex.music.ui.component.nativeui.LocalSettingsComponents.current) {
-        // GlassActionButton renders a COUI capsule on settings pages and the app's glass pill
-        // everywhere else, so product pages keep the action they were designed with.
-        io.github.currencortex.music.ui.component.nativeui.GlassActionButton(label,onClick,modifier,
-            destructive=destructive,enabled=enabled,fillWidth=false)
+    if (io.github.currencortex.music.ui.component.nativeui.LocalInTopAppBarActions.current) {
+        io.github.suqi8.coui.kmp.basic.ToolbarTextButton(
+            text = label,
+            onClick = onClick,
+            modifier = modifier,
+            enabled = enabled,
+            colors = if (destructive) {
+                io.github.suqi8.coui.kmp.basic.IconButtonDefaults.toolbarTextButtonColors(
+                    contentColor = COUITheme.colorScheme.error,
+                )
+            } else {
+                io.github.suqi8.coui.kmp.basic.IconButtonDefaults.toolbarTextButtonColors()
+            },
+        )
         return
     }
-    Text(label, modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp)
-        .padding(horizontal = if (LocalMusicDialogContent.current) 0.dp else 8.dp, vertical = 12.dp),
-        fontSize = 13.sp, fontWeight = FontWeight.Medium,
-        color = (if (destructive) COUITheme.colorScheme.error else COUITheme.colorScheme.primary).copy(alpha = if (enabled) 1f else .4f))
+    io.github.currencortex.music.ui.component.nativeui.SettingsActionButton(
+        label = label,
+        onClick = onClick,
+        modifier = modifier,
+        destructive = destructive,
+        enabled = enabled,
+        fillWidth = false,
+    )
 }
 
 @Composable fun MusicSectionHeader(title: String, action: String? = null, onClick: () -> Unit = {}) {
@@ -70,39 +83,16 @@ val LocalMusicPageActive = androidx.compose.runtime.compositionLocalOf { true }
 @Composable fun MusicDestinationRow(title: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     summary: String? = null, enabled: Boolean = true, chevron: Boolean = true) {
     val dialog = LocalMusicDialogContent.current
-    val press = rememberMusicDialogPress()
-    val clicks = remember { MutableInteractionSource() }
-    val ink = COUITheme.colorScheme.labelPrimary
-    val source=rememberPageNavigationSource(title,summary.orEmpty())
-    if(io.github.currencortex.music.ui.component.nativeui.LocalSettingsComponents.current&&!dialog) {
-        // Settings pages get COUI's native chevron; product pages keep the app's own "›" glyph
-        // (and suppress the row's built-in arrow when the caller asked for none).
-        val settingsPage = io.github.currencortex.music.ui.component.nativeui.LocalCouiSettingsPage.current
-        val trailing: (@Composable () -> Unit)? = when {
-            settingsPage -> if (chevron) null else ({})
-            else -> ({ if (chevron) Text("›", fontSize = 22.sp, color = ink.copy(alpha = .4f)) })
-        }
-        io.github.currencortex.music.ui.component.nativeui.SettingsPreference(title,summary,
-            modifier.then(if(chevron)source.modifier else Modifier),enabled,
-            onClick={if(chevron)source.open(onClick)else onClick()}, trailing = trailing)
-        return
-    }
-    Row(modifier.then(if(!dialog&&chevron)source.modifier else Modifier).fillMaxWidth().then(if (dialog) Modifier.drawBehind {
-        drawRect(ink.copy(alpha = .06f * press.amount.value))
-    }.then(if (enabled) Modifier.musicDialogRowPress(press) else Modifier) else Modifier)
-        .clickable(enabled = enabled, role = Role.Button, interactionSource = clicks,
-            indication = if (dialog) null else androidx.compose.foundation.LocalIndication.current,
-            onClick = {if(!dialog&&chevron)source.open(onClick)else onClick()})
-        .heightIn(min = if (dialog) 48.dp else 52.dp)
-        .padding(horizontal = if (!dialog) 16.dp else if (LocalMusicDialogEdgeToEdge.current) 24.dp else 0.dp,
-            vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = 16.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
-            summary?.let { Text(it, fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f),
-                maxLines = 2, overflow = TextOverflow.Ellipsis) }
-        }
-        if (chevron) Text("›", Modifier.padding(start = 12.dp), fontSize = 22.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f))
-    }
+    val source = rememberPageNavigationSource(title, summary.orEmpty())
+    val trailing: (@Composable () -> Unit)? = if (chevron) null else ({})
+    io.github.currencortex.music.ui.component.nativeui.SettingsPreference(
+        title = title,
+        summary = summary,
+        modifier = modifier.then(if (!dialog && chevron) source.modifier else Modifier),
+        enabled = enabled,
+        onClick = { if (!dialog && chevron) source.open(onClick) else onClick() },
+        trailing = trailing,
+    )
 }
 
 @Composable fun MusicTransportButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,

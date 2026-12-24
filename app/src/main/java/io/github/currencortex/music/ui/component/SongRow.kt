@@ -1,7 +1,10 @@
 package io.github.currencortex.music.ui.component
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.background
@@ -108,11 +111,26 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                     fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!row.compact && row.song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
             }
-            if (row.compact) Box(Modifier.size(48.dp).testTag("song_menu_${row.song.id}")
-                .clickable(enabled = !pending, role = Role.Button) { openMenu(null) },
-                contentAlignment = androidx.compose.ui.Alignment.Center) {
-                Icon(MusicIcons.More, "歌曲操作", Modifier.size(21.dp).rotate(90f), tint = COUITheme.colorScheme.labelPrimary)
-            } else MusicTextAction("⋯", onClick = { openMenu(null) }, modifier = Modifier.testTag("song_menu_${row.song.id}"), enabled = !pending)
+            Box(
+                Modifier
+                    .size(if (row.compact) 48.dp else 40.dp)
+                    .clip(CircleShape)
+                    .testTag("song_menu_${row.song.id}")
+                    .clickable(
+                        enabled = !pending,
+                        role = Role.Button,
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = LocalIndication.current,
+                    ) { openMenu(null) },
+                contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) {
+                Icon(
+                    MusicIcons.More,
+                    "歌曲操作",
+                    Modifier.size(if (row.compact) 21.dp else 20.dp).rotate(90f),
+                    tint = if (row.compact) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelSecondary,
+                )
+            }
     }
     menu?.let { SongActionsSheet(it) { menu = null } }
 }

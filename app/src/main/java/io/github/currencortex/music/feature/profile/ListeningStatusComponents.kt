@@ -36,12 +36,14 @@ import io.github.currencortex.music.ui.component.MusicCover
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.SongRow
 import io.github.currencortex.music.ui.component.SongRowUi
+import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Phone
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 
 internal fun listeningPlatformIconRes(platform: String): Int? = when (ListeningPlatform.canonicalize(platform)) {
     ListeningPlatform.NETEASE -> R.drawable.ic_platform_netease
@@ -178,7 +180,7 @@ internal fun ListeningPlatformFilterRow(
     val activeSelected = selectedPlatform?.let(ListeningPlatform::canonicalize)?.takeIf { it.isNotEmpty() }
     LazyRow(
         modifier = modifier.fillMaxWidth().testTag("discover_platform_filters"),
-        contentPadding = PaddingValues(horizontal = 20.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -217,45 +219,16 @@ private fun PlatformFilterPill(
     tag: String,
     onClick: () -> Unit,
 ) {
-    val colors = COUITheme.colorScheme
-    val background by animateColorAsState(
-        targetValue = if (selected) colors.primary.copy(alpha = 0.14f) else colors.cardBackground,
-        animationSpec = tween(180),
-        label = "platform filter background",
+    Chip(
+        selected = selected,
+        onClick = onClick,
+        label = label,
+        modifier = Modifier.testTag(tag),
+        icon = if (platform != null) {
+            { ListeningPlatformIcon(platform, size = 14.dp, tint = LocalContentColor.current) }
+        } else null,
+        count = count?.toString(),
     )
-    val contentColor = if (selected) colors.primary else colors.labelPrimary.copy(alpha = 0.72f)
-    val countColor = if (selected) colors.primary.copy(alpha = 0.8f) else colors.labelSecondaryVariant
-    Row(
-        modifier = Modifier
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(background)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        if (platform != null) {
-            ListeningPlatformIcon(platform, size = 14.dp, tint = contentColor)
-        }
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (count != null) {
-            Text(
-                text = count.toString(),
-                fontSize = 11.sp,
-                color = countColor,
-                maxLines = 1,
-            )
-        }
-    }
 }
 
 @Composable

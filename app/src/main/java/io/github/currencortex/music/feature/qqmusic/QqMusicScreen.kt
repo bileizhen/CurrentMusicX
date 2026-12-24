@@ -30,6 +30,7 @@ import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.util.viewModelFactory
 import kotlinx.coroutines.launch
+import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -243,11 +244,11 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
         )
         editName?.let { name -> MusicDialog("新建歌单", { editName = null }) {
             TextField(name, { editName = it.take(20) }, label = "歌单名称（最多 20 字）", singleLine = true)
-            MusicTextAction("保存", {
+            MusicDialogButton("保存", {
                 val title = editName.orEmpty().trim()
                 editName = null
                 action("歌单已保存") { repository.createPlaylist(title) }
-            }, enabled = name.isNotBlank() && !busy)
+            }, enabled = name.isNotBlank() && !busy, colors = ButtonDefaults.textButtonColorsPrimary())
         } }
         return
     }
@@ -484,7 +485,7 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
     } }
     editName?.let { name -> MusicDialog(if (page.playlist == null) "新建歌单" else "重命名歌单", { editName = null }) {
         TextField(name, { editName = it.take(20) }, label = "歌单名称（最多 20 字）", singleLine = true)
-        MusicTextAction("保存", {
+        MusicDialogButton("保存", {
             val title = editName.orEmpty().trim()
             editName = null
             action("歌单已保存") {
@@ -492,11 +493,11 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
                 if (playlist == null) repository.createPlaylist(title)
                 else repository.renamePlaylist(playlist.remoteId.ifBlank { routeId(route) }, title)
             }
-        }, enabled = name.isNotBlank() && !busy)
+        }, enabled = name.isNotBlank() && !busy, colors = ButtonDefaults.textButtonColorsPrimary())
     } }
     if (confirmDelete) MusicDialog("删除这个 QQ 音乐歌单？", { confirmDelete = false }) {
         Text("删除后无法恢复。")
-        MusicTextAction("删除歌单", {
+        MusicDialogButton("删除歌单", {
             confirmDelete = false
             action { repository.deletePlaylist(page.playlist?.remoteId?.ifBlank { routeId(route) } ?: routeId(route)); onBack?.invoke() }
         }, destructive = true, enabled = !busy)

@@ -1,11 +1,11 @@
 package io.github.currencortex.music.feature.home
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -25,12 +25,13 @@ import io.github.currencortex.music.ui.component.HomeBrandTitle
 import io.github.currencortex.music.ui.component.LocalSideRailAvatarDocked
 import io.github.currencortex.music.ui.component.LocalWideHeaderLyrics
 import io.github.currencortex.music.ui.component.MusicIcons
-import io.github.currencortex.music.ui.component.nativeui.ElasticPress
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
 import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
+import io.github.currencortex.music.ui.component.nativeui.couiPressScale
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
+import io.github.suqi8.coui.kmp.squircle.squircleClip
 import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -125,11 +126,11 @@ internal fun HomeWideHeroBento(
                     hero()
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    roaming()
                     HomeShortcutTileGrid(
                         items = shortcuts,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
                     )
+                    roaming()
                 }
             },
             modifier = Modifier.fillMaxWidth(),
@@ -188,50 +189,58 @@ internal fun HomeShortcutTileGrid(
 @Composable
 private fun HomeShortcutBentoTile(item: HomeShortcutItem, modifier: Modifier = Modifier) {
     val colors = COUITheme.colorScheme
-    ElasticPress(
-        modifier.testTag(item.tag).clickable(
-            role = Role.Button,
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = item.onClick,
-        ),
-    ) {
-        Row(
-            Modifier.fillMaxSize().squircleSurface(
+    val dark = COUITheme.isDark
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier
+            .couiPressScale(interaction)
+            .squircleSurface(
                 color = colors.cardBackground,
                 cornerRadius = 20.dp,
                 weight = SquircleDefaults.Weight,
-            ).padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            )
+            .squircleClip(20.dp)
+            .testTag(item.tag)
+            .clickable(
+                role = Role.Button,
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = item.onClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            Modifier.size(40.dp)
+                .squircleSurface(
+                    color = colors.labelPrimary.copy(alpha = if (dark) 0.10f else 0.055f),
+                    cornerRadius = 12.dp,
+                    weight = SquircleDefaults.Weight,
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                Modifier.size(40.dp).clip(CircleShape)
-                    .background(colors.primary.copy(alpha = .12f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(item.icon, null, Modifier.size(20.dp), tint = colors.primary)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Icon(item.icon, null, Modifier.size(21.dp), tint = colors.labelPrimary.copy(alpha = 0.88f))
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                item.title,
+                fontSize = 14.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = colors.labelPrimary,
+            )
+            if (item.subtitle.isNotBlank()) {
                 Text(
-                    item.title,
-                    fontSize = 14.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    item.subtitle,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = colors.labelPrimary,
+                    color = colors.labelSecondaryVariant,
                 )
-                if (item.subtitle.isNotBlank()) {
-                    Text(
-                        item.subtitle,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = colors.labelSecondaryVariant,
-                    )
-                }
             }
         }
     }
@@ -255,8 +264,11 @@ internal fun HomeMultiColumnSongGrid(
                 row.forEach { (index, song) ->
                     Box(
                         Modifier.weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(colors.cardBackground)
+                            .squircleSurface(
+                                color = colors.cardBackground,
+                                cornerRadius = 20.dp,
+                                weight = SquircleDefaults.Weight,
+                            )
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         rowContent(index, song)

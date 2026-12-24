@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -157,7 +154,8 @@ private fun Decoration.label() = name.ifBlank { id }.removePrefix("key-").ifBlan
                             modifier = Modifier.testTag("decoration_status")) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            MusicTextAction("还原", { preview(null) }, enabled = changed && !busy)
+                            GlassActionButton("还原", { preview(null) }, enabled = changed && !busy,
+                                fillWidth = false, minHeight = 44.dp)
                             GlassActionButton(if (busy) "正在保存…" else if (!changed) "当前装扮" else if (selectedId.isEmpty()) "取消佩戴"
                                 else if (!catalog.unlocked) "听歌后解锁" else "佩戴此挂件", { apply(selectedId) },
                                 Modifier.weight(1f).testTag("wear_decoration"), primary = true,

@@ -12,9 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -57,6 +54,7 @@ import io.github.suqi8.coui.kmp.icon.extended.Back
 import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.overlay.OverlayCascadingListPopup
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.DarkStyle
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.theme.darkColorScheme
 import io.github.suqi8.coui.kmp.blur.Backdrop
@@ -198,7 +196,7 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
     val buttonMaterialBackdrop = rememberCouiMaterialBackdrop(blurBackdrop)
     val colors = remember { darkColorScheme(primary = Color(0xFF0A84FF), labelPrimary = pageWhite,
         background = Color(0xFF100D29), surface = Color(0xFF201C35), surfaceContainerHighest = Color(0xFF29253F)) }
-    COUITheme(colors = colors) {
+    COUITheme(colors = colors, darkStyle = DarkStyle.Enhanced) {
     CompositionLocalProvider(
         LocalContentColor provides pageWhite,
         LocalGlassBackdrop provides glassBackdrop,
@@ -221,12 +219,12 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                 val fontScale = LocalDensity.current.fontScale
                 val compact = height < 400.dp
                 val targetHeight = when {
-                    transferState.download is UpdateDownloadState.Ready -> 246.dp
-                    busy -> 272.dp
-                    release != null -> 216.dp
-                    state is UpdateState.Failed -> 260.dp
-                    else -> 216.dp
-                } + (80 * (fontScale - 1).coerceAtLeast(0f)).dp
+                    transferState.download is UpdateDownloadState.Ready -> 256.dp
+                    busy -> 276.dp
+                    release != null -> 228.dp
+                    state is UpdateState.Failed -> 264.dp
+                    else -> 228.dp
+                } + (if (versionLabel == "CI 版") 42.dp else 0.dp) + (80 * (fontScale - 1).coerceAtLeast(0f)).dp
                 val summaryHeight by animateDpAsState(targetHeight
                     .coerceAtMost((height - 24.dp).coerceAtLeast(120.dp)), tween(480), label = "update_transfer_card_height")
                 val compactTop = (height - summaryHeight - 20.dp).coerceAtLeast(12.dp)
@@ -363,7 +361,7 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
             }
         }
         }
-        // The COUI menu closes on selection; it only opens two levels, so the old
+        // The COUI cascading menu only opens two levels, so the old
         // 更新设置 › 更新渠道 cascade is flattened into the channel row.
         val menuColors = DropdownDefaults.dropdownColors()
         val menuEntries = buildList {
@@ -373,25 +371,40 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                     summary = if (menuChannel.value == UpdateChannel.STABLE) "正式版" else "CI 版",
                     icon = { iconModifier -> Icon(MusicIcons.Update, null, iconModifier, tint = pageWhite) },
                     children = listOf(
-                        DropdownItem("正式版", selected = menuChannel.value == UpdateChannel.STABLE, onClick = {
-                            if (menuChannel.value != UpdateChannel.STABLE) {
-                                menuChannel.value = UpdateChannel.STABLE
-                                onChannel(UpdateChannel.STABLE)
-                            }
-                        }),
-                        DropdownItem("CI 版", selected = menuChannel.value == UpdateChannel.CI, onClick = {
-                            if (menuChannel.value != UpdateChannel.CI) {
-                                menuChannel.value = UpdateChannel.CI
-                                onChannel(UpdateChannel.CI)
-                            }
-                        }),
+                        DropdownItem(
+                            text = "正式版",
+                            summary = "稳定发布版本，经过完整测试验收",
+                            selected = menuChannel.value == UpdateChannel.STABLE,
+                            onClick = {
+                                if (menuChannel.value != UpdateChannel.STABLE) {
+                                    menuChannel.value = UpdateChannel.STABLE
+                                    onChannel(UpdateChannel.STABLE)
+                                }
+                            },
+                        ),
+                        DropdownItem(
+                            text = "CI 版",
+                            summary = "主线自动构建，抢先体验最新变更",
+                            selected = menuChannel.value == UpdateChannel.CI,
+                            onClick = {
+                                if (menuChannel.value != UpdateChannel.CI) {
+                                    menuChannel.value = UpdateChannel.CI
+                                    onChannel(UpdateChannel.CI)
+                                }
+                            },
+                        ),
                     ),
                 ),
-                DropdownItem("启动时自动检查", selected = menuAutoCheck.value, onClick = {
-                    val next = !menuAutoCheck.value
-                    menuAutoCheck.value = next
-                    onAutoCheck(next)
-                }),
+                DropdownItem(
+                    text = "启动时自动检查",
+                    selected = menuAutoCheck.value,
+                    dismissOnClick = false,
+                    onClick = {
+                        val next = !menuAutoCheck.value
+                        menuAutoCheck.value = next
+                        onAutoCheck(next)
+                    },
+                ),
             )))
             add(DropdownEntry(listOf(
                 DropdownItem(
@@ -404,17 +417,12 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                             text = candidate.menuLabel,
                             summary = health.status.fullLabel,
                             selected = candidate == source,
-                            // The probe result leads the row, like the icons of the other entries;
-                            // as a hint it would sit at the row's right edge instead.
+                            // Place the 16dp CompleteState animation inside the standard 20dp icon
+                            // cell with requiredSize(32dp) so its 8dp transparent padding overflows
+                            // cleanly instead of adding a second leadingContent indent column.
                             icon = { iconModifier ->
                                 Box(iconModifier, contentAlignment = Alignment.Center) {
-                                    // CompleteState carries 8dp padding on each side of its
-                                    // animation, so a 16dp glyph measures 32dp wide; requiredWidth
-                                    // keeps that box from being squeezed into the row's 20dp icon
-                                    // cell, and centring the two boxes puts the circle on the same
-                                    // axis as the 20dp icons of the other entries.
-                                    Box(Modifier.requiredWidth(UpdateSourceGlyphSize),
-                                        contentAlignment = Alignment.Center) {
+                                    Box(Modifier.requiredSize(UpdateSourceGlyphSize), contentAlignment = Alignment.Center) {
                                         UpdateSourceStateGlyph(health.status)
                                     }
                                 }
@@ -639,7 +647,7 @@ private fun rememberCouiMaterialBackdrop(backdrop: Backdrop?): MaterialBackdropP
         ) else ButtonDefaults.buttonColorsTransparent(
             contentColor = pageWhite,
         ),
-        material = if (primary) ButtonMaterial.Primary else ButtonMaterial.Transparent,
+        material = if (!enabled) ButtonMaterial.None else if (primary) ButtonMaterial.Primary else ButtonMaterial.Transparent,
         insideMargin = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
     ) {
         Text(label, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)

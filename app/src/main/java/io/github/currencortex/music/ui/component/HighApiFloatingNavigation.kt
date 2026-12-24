@@ -21,7 +21,7 @@ import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
 @Composable
 fun HighApiFloatingNavigation(selectedIndex: Int, labels: List<String>, icons: List<ImageVector>,
     onSelect: (Int) -> Unit, blur: Boolean, glass: Boolean, content: @Composable () -> Unit,
-    overlay: @Composable BoxScope.() -> Unit = {}) {
+    overlay: @Composable BoxScope.() -> Unit = {}, selectedIcons: List<ImageVector> = icons) {
     if (!isRuntimeShaderSupported()) {
         Box(Modifier.fillMaxSize()) { content(); overlay() }
         return
@@ -46,15 +46,16 @@ fun HighApiFloatingNavigation(selectedIndex: Int, labels: List<String>, icons: L
                 HighApiSideWaterDrop(backdrop, modifier, motion, glass, mirror, neutralTint = true)
             } else null,
             LocalMusicDockNavigation provides { modifier ->
-                if (!blur) PlainFloatingBar(selectedIndex, labels, icons, onSelect, modifier, embedded = true)
+                if (!blur) PlainFloatingBar(selectedIndex, labels, icons, onSelect, modifier, embedded = true, selectedIcons = selectedIcons)
                 else
                 FloatingBottomBar(modifier.testTag(if (glass && blur) "glass_floating_bar" else if (blur) "blur_floating_bar" else "solid_floating_bar"),
                     selectedIndex = { selectedIndex }, onSelected = onSelect, backdrop = backdrop,
                     tabsCount = labels.size, isBlurEnabled = blur, isGlassEnabled = glass && blur, embedded = true,
                     dockBackdrop = dockBackdrop) {
+                    val selectedLayer = LocalFloatingBottomBarSelectedLayer.current
                     labels.forEachIndexed { index, label ->
                         FloatingBottomBarItem({ onSelect(index) }, Modifier.testTag("tab_$index").semantics { selected = selectedIndex == index }) {
-                            Icon(icons[index], null)
+                            Icon(if (selectedLayer) selectedIcons[index] else icons[index], null)
                             Text(label, fontSize = 11.sp, lineHeight = 14.sp)
                         }
                     }

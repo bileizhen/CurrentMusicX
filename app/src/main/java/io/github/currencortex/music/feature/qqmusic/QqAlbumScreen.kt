@@ -3,7 +3,6 @@ package io.github.currencortex.music.feature.qqmusic
 import androidx.compose.foundation.background
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.material.icons.filled.Star
 import io.github.currencortex.music.feature.library.PosterControls
 import io.github.currencortex.music.feature.library.posterInk
 import io.github.currencortex.music.feature.library.rememberPlaylistPullMotion
@@ -16,9 +15,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -320,8 +316,8 @@ fun QqAlbumScreen(
             },
             query,
             { query = it },
-            GlassToolbarAction(Icons.Default.Refresh, "刷新专辑", vm::reload, "qq_album_refresh"),
-            GlassToolbarAction(Icons.Default.MoreVert, "专辑操作", { menuOpen = true }, "qq_album_more"),
+            GlassToolbarAction(MusicIcons.Update, "刷新专辑", vm::reload, "qq_album_refresh"),
+            GlassToolbarAction(MusicIcons.More, "专辑操作", { menuOpen = true }, "qq_album_more"),
             Modifier.testTag("qq_album_toolbar"),
             inputTag = "qq_album_query",
             searchTag = "qq_album_search",
@@ -348,7 +344,7 @@ fun QqAlbumScreen(
                             fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     PosterControls(canPlay && songs.isNotEmpty(), { start(false) }, { start(true) }, posterInk(tint.value),
-                        if (state.subscribed == true) Icons.Default.Star else MusicIcons.Add, subscriptionLabel,
+                        if (state.subscribed == true) MusicIcons.StarFilled else MusicIcons.Add, subscriptionLabel,
                         !account.loggedIn || (!state.subscriptionLoading && !state.writeLoading && !state.loading),
                         ::subscriptionAction, "qq_album_subscribe", tagPrefix = "qq_album")
                 }

@@ -360,9 +360,11 @@ private fun AboutHero(state: AboutUiState, updateState: UpdateState,
                     },
                     enabled = !checking,
                     modifier = Modifier.padding(top = 8.dp).testTag("about_check_updates"),
+                    minWidth = ButtonDefaults.MinWidthSmall,
                     minHeight = 40.dp,
-                    insideMargin = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    insideMargin = PaddingValues(horizontal = 18.dp, vertical = 8.dp),
                     colors = ButtonDefaults.textButtonColorsTransparent(textColor = Color.White),
+                    material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None,
                 )
             }
         }
