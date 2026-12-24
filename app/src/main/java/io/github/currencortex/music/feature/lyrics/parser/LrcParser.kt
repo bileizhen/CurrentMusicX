@@ -174,7 +174,11 @@ internal object LrcParser {
                         else words += LyricWord(text.substring(from), at, end, from, text.length)
                     }
                 }
-                if (end == null || begin?.let { end < it } == true) validTiming = false
+                // `<end><start>` may step back when the next word overlaps the one just closed;
+                // any other backwards timestamp still invalidates this line's word timing.
+                val closed = words.lastOrNull()?.takeIf { it.endOffset == from && it.endTimeMs == begin }
+                val overlaps = end != null && closed != null && text.substring(from).isBlank() && end >= closed.startTimeMs
+                if (end == null || begin?.let { end < it } == true && !overlaps) validTiming = false
                 begin = end
                 closing = end
                 from = text.length
