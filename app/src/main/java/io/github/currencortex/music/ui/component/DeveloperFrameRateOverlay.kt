@@ -69,7 +69,11 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
     var offset by remember { mutableStateOf(Offset.Zero) }
     val avgColor by animateColorAsState(healthColor(stats.avg, referenceFps), label = "fps avg color")
     val lowColor by animateColorAsState(healthColor(stats.low, referenceFps), label = "fps low color")
-    val powerColor by animateColorAsState(powerHealthColor(power), label = "power color")
+    val neutralPowerColor = COUITheme.colorScheme.labelPrimary
+    val powerColor by animateColorAsState(
+        powerHealthColor(power, neutral = neutralPowerColor),
+        label = "power color",
+    )
 
     fun clamp(raw: Offset): Offset {
         val xRange = ((parentSize.width - pillSize.width) / 2f).coerceAtLeast(0f)
@@ -111,7 +115,7 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
             Text("·", style = pillTextStyle, color = secondary, maxLines = 1, softWrap = false)
             Text(buildAnnotatedString {
                 withStyle(SpanStyle(color = secondary)) {
-                    append(if (currentPower?.charging == true) "CHG " else "PWR ")
+                    append(if (currentPower?.direction == PowerDirection.CHARGING) "CHG " else "PWR ")
                 }
                 withStyle(SpanStyle(color = if (currentPower == null) secondary else powerColor)) {
                     append(currentPower?.let { formatPowerWatts(it.watts) } ?: "--")
@@ -160,7 +164,7 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
                         withContext(Dispatchers.IO) {
                             val currentNow = batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
                             val needAvg = !isSupportedCurrent(currentNow) || currentNow == 0 ||
-                                (!powerEstimator.hasObservedSample && abs(currentNow.toLong()) < MICROAMP_THRESHOLD)
+                                (!powerEstimator.isUnitConfirmed && abs(currentNow.toLong()) < MICROAMP_THRESHOLD)
                             val currentAvg = if (needAvg) {
                                 batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_AVERAGE)
                             } else {
@@ -244,18 +248,28 @@ private fun Intent.toBatterySnapshot() = BatteryIntentSnapshot(
     plugged = getIntExtra(BatteryManager.EXTRA_PLUGGED, 0),
 )
 
-internal data class PowerReading(val watts: Double, val charging: Boolean)
+internal enum class PowerDirection { DISCHARGING, CHARGING, UNKNOWN }
+
+internal data class PowerReading(val watts: Double, val direction: PowerDirection)
 
 /**
  * Estimates real-time battery power in watts from [BatteryManager] properties while absorbing
  * OEM unit (µA vs mA) and sign (AOSP vs inverted vs unsigned) differences across devices.
+ *
+ * Units default to the documented Android µA contract and switch to mA only after reliable
+ * evidence from a physically unplugged reading. When plugged in before sign calibration,
+ * [PowerDirection.CHARGING] is reported only when both OS status and AOSP positive current
+ * agree; conflicting or ambiguous plugged-in samples use [PowerDirection.UNKNOWN].
  */
 internal class BatteryPowerEstimator {
-    private var microampConfirmed = false
-    private var dischargeSign = 0
+    private enum class CurrentUnit { UNKNOWN, MICROAMPS, MILLIAMPS }
 
-    var hasObservedSample = false
-        private set
+    private var unit = CurrentUnit.UNKNOWN
+    private var dischargeSign = 0
+    private var signedCurrentConfirmed = false
+
+    val isUnitConfirmed: Boolean
+        get() = unit != CurrentUnit.UNKNOWN
 
     fun estimate(
         currentNow: Int,
@@ -267,53 +281,60 @@ internal class BatteryPowerEstimator {
         val voltageVolts = normalizeVoltageVolts(voltageRaw) ?: return null
         val nowSupported = isSupportedCurrent(currentNow)
         val avgSupported = isSupportedCurrent(currentAvg)
-        if (nowSupported && abs(currentNow.toLong()) >= MICROAMP_THRESHOLD) microampConfirmed = true
-        if (avgSupported && abs(currentAvg.toLong()) >= MICROAMP_THRESHOLD) microampConfirmed = true
+        val nowAbs = if (nowSupported) abs(currentNow.toLong()) else 0L
+        val avgAbs = if (avgSupported) abs(currentAvg.toLong()) else 0L
 
-        val unplugged = plugged == 0 || status == BatteryManager.BATTERY_STATUS_DISCHARGING
+        val physicallyUnplugged = plugged == 0
+        val isDischargingStatus = physicallyUnplugged || status == BatteryManager.BATTERY_STATUS_DISCHARGING
         val rawCurrent = when {
             nowSupported && currentNow != 0 -> currentNow
             nowSupported && currentNow == 0 -> when {
-                unplugged -> currentAvg.takeIf { avgSupported && it != 0 } ?: return null
+                physicallyUnplugged -> currentAvg.takeIf { avgSupported && it != 0 } ?: return null
                 status == BatteryManager.BATTERY_STATUS_CHARGING ->
                     currentAvg.takeIf { avgSupported && it != 0 } ?: 0
                 else -> 0
             }
             avgSupported && currentAvg != 0 -> currentAvg
-            avgSupported && currentAvg == 0 && !unplugged -> 0
+            avgSupported && currentAvg == 0 && !physicallyUnplugged -> 0
             else -> return null
         }
 
-        hasObservedSample = true
-        if (plugged == 0 && rawCurrent != 0) {
+        val absRaw = abs(rawCurrent.toLong())
+        if (nowAbs >= MICROAMP_THRESHOLD || avgAbs >= MICROAMP_THRESHOLD) {
+            unit = CurrentUnit.MICROAMPS
+        } else if (
+            unit == CurrentUnit.UNKNOWN &&
+            physicallyUnplugged &&
+            absRaw in 1L..MAX_UNPLUGGED_MILLIAMP &&
+            nowAbs <= MAX_UNPLUGGED_MILLIAMP &&
+            avgAbs <= MAX_UNPLUGGED_MILLIAMP
+        ) {
+            unit = CurrentUnit.MILLIAMPS
+        }
+
+        if (rawCurrent < 0) signedCurrentConfirmed = true
+        if (physicallyUnplugged && rawCurrent != 0) {
             dischargeSign = if (rawCurrent > 0) 1 else -1
         }
 
-        val absRaw = abs(rawCurrent.toLong())
-        val inMicroamps = when {
-            microampConfirmed -> true
-            absRaw >= MICROAMP_THRESHOLD -> true
-            !unplugged && status == BatteryManager.BATTERY_STATUS_FULL &&
-                absRaw >= FULL_TRICKLE_MICROAMP_THRESHOLD -> true
-            else -> false
-        }
+        val inMicroamps = unit != CurrentUnit.MILLIAMPS
         val amps = absRaw / if (inMicroamps) 1_000_000.0 else 1_000.0
         val watts = voltageVolts * amps
         if (!watts.isFinite() || watts < 0.0 || watts > MAX_PLAUSIBLE_WATTS) return null
 
-        val charging = when {
-            unplugged -> false
-            watts < ZERO_POWER_THRESHOLD_WATTS -> false
-            // Negative current when unplugged proves AOSP signed convention, so a still-negative
-            // reading while plugged in indicates net discharge on a weak charger.
-            dischargeSign < 0 && rawCurrent < 0 -> false
-            dischargeSign != 0 && rawCurrent != 0 && (rawCurrent > 0) != (dischargeSign > 0) -> true
-            status == BatteryManager.BATTERY_STATUS_CHARGING -> true
-            status == BatteryManager.BATTERY_STATUS_FULL || status == BatteryManager.BATTERY_STATUS_NOT_CHARGING ->
-                if (dischargeSign != 0) false else rawCurrent > 0
-            else -> false
+        val direction = when {
+            isDischargingStatus -> PowerDirection.DISCHARGING
+            watts < ZERO_POWER_THRESHOLD_WATTS -> PowerDirection.DISCHARGING
+            dischargeSign < 0 -> if (rawCurrent < 0) PowerDirection.DISCHARGING else PowerDirection.CHARGING
+            dischargeSign > 0 -> when {
+                rawCurrent < 0 -> PowerDirection.CHARGING
+                signedCurrentConfirmed -> PowerDirection.DISCHARGING
+                else -> PowerDirection.UNKNOWN
+            }
+            status == BatteryManager.BATTERY_STATUS_CHARGING && rawCurrent > 0 -> PowerDirection.CHARGING
+            else -> PowerDirection.UNKNOWN
         }
-        return PowerReading(watts = watts, charging = charging)
+        return PowerReading(watts = watts, direction = direction)
     }
 }
 
@@ -358,24 +379,29 @@ private fun healthColor(value: Int, reference: Int): Color {
     }
 }
 
-/** Diagnostic color for battery power: cool blue while charging, green-to-red ramp while discharging. */
-internal fun powerHealthColor(reading: PowerReading?): Color {
+/** Diagnostic color for battery power: cool blue while charging, neutral when uncalibrated, green-to-red ramp while discharging. */
+internal fun powerHealthColor(reading: PowerReading?, neutral: Color = Color.Gray): Color {
     if (reading == null) return Color.Gray
-    if (reading.charging) return ChargingBlue
-    val watts = reading.watts.toFloat()
-    return when {
-        watts <= POWER_GOOD_WATTS -> HealthGreen
-        watts <= POWER_WARN_WATTS -> lerp(
-            HealthGreen,
-            HealthYellow,
-            (watts - POWER_GOOD_WATTS) / (POWER_WARN_WATTS - POWER_GOOD_WATTS),
-        )
-        watts <= POWER_HIGH_WATTS -> lerp(
-            HealthYellow,
-            HealthRed,
-            (watts - POWER_WARN_WATTS) / (POWER_HIGH_WATTS - POWER_WARN_WATTS),
-        )
-        else -> HealthRed
+    return when (reading.direction) {
+        PowerDirection.CHARGING -> ChargingBlue
+        PowerDirection.UNKNOWN -> neutral
+        PowerDirection.DISCHARGING -> {
+            val watts = reading.watts.toFloat()
+            when {
+                watts <= POWER_GOOD_WATTS -> HealthGreen
+                watts <= POWER_WARN_WATTS -> lerp(
+                    HealthGreen,
+                    HealthYellow,
+                    (watts - POWER_GOOD_WATTS) / (POWER_WARN_WATTS - POWER_GOOD_WATTS),
+                )
+                watts <= POWER_HIGH_WATTS -> lerp(
+                    HealthYellow,
+                    HealthRed,
+                    (watts - POWER_WARN_WATTS) / (POWER_HIGH_WATTS - POWER_WARN_WATTS),
+                )
+                else -> HealthRed
+            }
+        }
     }
 }
 
@@ -393,7 +419,7 @@ private const val REFERENCE_NANOS = 30L * 1_000_000_000L
 private const val REFERENCE_HISTORY_CAP = 120
 private const val POWER_REFRESH_MS = 500L
 private const val MICROAMP_THRESHOLD = 30_000L
-private const val FULL_TRICKLE_MICROAMP_THRESHOLD = 1_000L
+private const val MAX_UNPLUGGED_MILLIAMP = 15_000L
 private const val MAX_PLAUSIBLE_MICROAMPS = 100_000_000L
 private const val MAX_PLAUSIBLE_WATTS = 500.0
 private const val ZERO_POWER_THRESHOLD_WATTS = 0.005
