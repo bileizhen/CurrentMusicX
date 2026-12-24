@@ -66,7 +66,8 @@ internal class TrackLoudnessStore(private val file: File) : java.io.Closeable {
         val changed = synchronized(lock) {
             val existing = lru[trackKey]
             val shouldReplace = existing == null ||
-                (existing.gatedBlocks < 300 && gatedBlocks >= existing.gatedBlocks * 2) ||
+                gatedBlocks >= existing.gatedBlocks * 2 ||
+                (existing.gatedBlocks < TRUSTED_LOUDNESS_BLOCKS && gatedBlocks >= TRUSTED_LOUDNESS_BLOCKS) ||
                 (existing.gatedBlocks < 150 && gatedBlocks >= 150)
             if (!shouldReplace) {
                 false
