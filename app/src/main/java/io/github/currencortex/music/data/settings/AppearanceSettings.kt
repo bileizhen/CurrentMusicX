@@ -6,7 +6,7 @@ enum class ThemeColorStyle(val label: String) { VIVID("鲜明"), TINTED("染色"
 val DefaultThemeColors = listOf(0xFF007AFF, 0xFFCB30E0, 0xFFFF2D55, 0xFFFF383C, 0xFFFF8D28, 0xFFFFCC00, 0xFF34C759, 0xFF8E8E93)
 enum class RecordShelfPreviewMode { ONCE, LOOP, NEXT, RANDOM }
 enum class LaunchStyle(val label: String, val description: String) {
-    CLASSIC("经典", "原有文字与头像开屏动画"),
+    CLASSIC("经典", "两行标题像歌词一样依次亮起，合拢后与头像一起回到首页"),
     HALO("光环", "光环展开、星芒与蓝色粒子，展示当前用户名"),
     SIGNATURE("签名", "当前用户名连笔写出，柔光定格后进入应用"),
     NONE("无开屏动画", "启动后直接进入应用"),

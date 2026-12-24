@@ -33,27 +33,20 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         return
     }
     val font = LocalCustomTypeface.current
-    val label = remember(font) { Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val label = remember(font, style) { Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = font ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
         textAlign = Paint.Align.CENTER
-        textSize = 9f
+        textSize = if (style == LaunchStyle.CLASSIC) 15f else 9f
     } }
     Canvas(Modifier.width((30f * 96 / 66).dp).height(30.dp).clip(RoundedCornerShape(8.dp))) {
         withTransform({ scale(size.width / 96f, size.height / 66f, pivot = Offset.Zero) }) {
             val frame = Size(96f, 66f)
             if (style == LaunchStyle.CLASSIC) {
                 drawRect(colors.background, size = frame)
-                drawRect(Brush.radialGradient(listOf(colors.primary.copy(alpha = .25f), Color.Transparent),
-                    Offset(65f, 18f), 65f), size = frame)
-                drawCircle(colors.primary.copy(alpha = .15f), 15f, Offset(48f, 20f))
-                drawCircle(colors.primary, 10f, Offset(48f, 20f))
-                // Avatar/wordmark arrangement from the classic launch's opening scene.
-                drawCircle(colors.labelOnColor, 2.1f, Offset(46f, 23f))
-                drawLine(colors.labelOnColor, Offset(48f, 23f), Offset(48f, 14f), 1.8f)
-                drawLine(colors.labelOnColor, Offset(48f, 14f), Offset(52f, 15f), 1.8f)
+                label.color = colors.labelSecondary.toArgb()
+                drawContext.canvas.nativeCanvas.drawText("Current", 48f, 30f, label)
                 label.color = colors.labelPrimary.toArgb()
-                drawContext.canvas.nativeCanvas.drawText("Current Music", 48f, 43f, label)
-                drawRoundRect(colors.labelSecondaryVariant.copy(alpha = .45f), Offset(34f, 50f), Size(28f, 2.5f), CornerRadius(2f))
+                drawContext.canvas.nativeCanvas.drawText("Music", 48f, 47f, label)
             } else {
                 drawRect(Color.Black, size = frame)
                 drawRect(Brush.radialGradient(listOf(Color(0xFF123C53), Color.Black), Offset(44f, 25f), 62f), size = frame)
