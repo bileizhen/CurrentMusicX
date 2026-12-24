@@ -1616,7 +1616,10 @@ class MusicService : MediaSessionService() {
                     val request = audioRequest(song, AudioQuality.AUTO,
                         allowDolby = !retryWithoutDolby && !retryWithoutSpatial && updateDolbySupport(),
                         allowVivid = !retryWithoutVivid && !retryWithoutSpatial && supportsVividPlayback())
-                    val resolved = container.audioSources.resolveCompleteCache(request, playbackQuality(song))
+                    // Fixed spatial fallback must not select the failed rendition again.
+                    val preferredQuality = if (retryWithoutSpatial) AudioQuality.JYMASTER else playbackQuality(song)
+                    val resolved = container.audioSources.resolveCompleteCache(
+                        request, preferredQuality, excludeSpatial = retryWithoutSpatial)
                     Triple(resolved, request.selectedDolby(resolved.source), request.selectedVivid(resolved.source))
                 } else if (song.video) {
                     val url = container.resolveMvVideo(song)

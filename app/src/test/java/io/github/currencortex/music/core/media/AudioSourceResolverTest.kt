@@ -93,6 +93,40 @@ class AudioSourceResolverTest {
         Unit
     }
 
+    @Test fun completeCacheSpatialFallbackUsesOnlyNonSpatialRenditions() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session, song = song)
+        val sky = request.copy(quality = AudioQuality.SKY)
+        val master = request.copy(quality = AudioQuality.JYMASTER)
+        val standard = request.copy(quality = AudioQuality.STANDARD)
+        val source = AudioSource("https://example.invalid/audio", "standard", 44100, 2)
+        for (rendition in listOf(sky, master, standard,
+            request.copy(quality = AudioQuality.DOLBY), request.copy(quality = AudioQuality.VIVID))) {
+            cache.putComplete(rendition.key, source.copy(level = rendition.quality.value))
+        }
+        var remoteLoads = 0
+        val resolver = AudioSourceResolver(cache, { session }) { _, _, _ ->
+            remoteLoads++
+            error("Complete cache playback must not resolve a stream")
+        }
+        assertEquals(sky.key, resolver.resolveCompleteCache(request, AudioQuality.SKY).key)
+        assertEquals(master.key, resolver.resolveCompleteCache(request, AudioQuality.JYMASTER,
+            excludeSpatial = true).key)
+        cache.completeKeys.remove(master.key)
+        // Even if the previous preference is retained, a failed spatial stream cannot win.
+        assertEquals(standard.key, resolver.resolveCompleteCache(request, AudioQuality.SKY,
+            excludeSpatial = true).key)
+        cache.completeKeys.remove(standard.key)
+        try {
+            resolver.resolveCompleteCache(request, AudioQuality.JYMASTER, excludeSpatial = true)
+            fail("Expected cache-only retry to fail when only spatial data remains")
+        } catch (error: ApiException) {
+            assertEquals(ErrorKind.NotFound, error.kind)
+        }
+        assertEquals(0, remoteLoads)
+        Unit
+    }
+
     @Test fun bilibiliRetryAfterDisconnectUsesSameRequestWithoutForcedRefresh() = runBlocking {
         var online = false
         val api = BiliMediaApi { _, _, _ ->

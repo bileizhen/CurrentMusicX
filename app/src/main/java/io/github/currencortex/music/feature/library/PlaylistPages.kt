@@ -374,9 +374,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
     }
     val canPlay = room == null && playbackMode == PlayerMode.LOCAL
+    // Cache playlists must keep their status labels and cache-only playback controls.
+    // Leave the persisted appearance untouched for other playlists.
+    val allowAlternateLayout = cachedTracks == null
     // A shelf is another view of the current list, including its order and filter.
     // Keep the empty-result view reachable so its close action can return to that filter.
-    if (appearance.playlistRecordShelf && state.songs.isNotEmpty()) {
+    if (allowAlternateLayout && appearance.playlistRecordShelf && state.songs.isNotEmpty()) {
         DisposableEffect(vm.route) {
             PlaylistOverlayVisibility.visible[vm.route] = true
             onDispose { PlaylistOverlayVisibility.visible.remove(vm.route) }
@@ -427,7 +430,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             onClose = { scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = false) } } })
         return
     }
-    if (appearance.playlistDepthRibbon && songs.isNotEmpty()) {
+    if (allowAlternateLayout && appearance.playlistDepthRibbon && songs.isNotEmpty()) {
         DisposableEffect(vm.route) {
             PlaylistOverlayVisibility.visible[vm.route] = true
             onDispose { PlaylistOverlayVisibility.visible.remove(vm.route) }
@@ -575,7 +578,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             GlassSearchToolbar(title, if (isDualPane) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
                 { if (selecting) { if (!batch.running) exitSelection() } else onBack() },
                 searching, { searching = it }, query, { query = it },
-                action = GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
+                action = if (!allowAlternateLayout) GlassToolbarAction(MusicIcons.Update, "刷新缓存歌单",
+                    ::refresh, "playlist_cache_refresh") else GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
                     scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
                 }, "playlist_record_shelf_toggle"),
                 trailing = GlassToolbarAction(MusicIcons.More, "歌单操作", { menuOpen = true }, "playlist_more"),
@@ -1039,14 +1043,16 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
         if (subscribable) MusicDestinationRow("分享歌单", { menuOpen = false; share() },
             modifier = Modifier.testTag("playlist_share"), enabled = state.title.isNotBlank(), chevron = false)
-        MusicDestinationRow("CD 唱片架", {
-            menuOpen = false
-            scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
-        }, modifier = Modifier.testTag("playlist_record_shelf_menu"), chevron = false)
-        MusicDestinationRow("立体缎带", {
-            menuOpen = false
-            scope.launch { vm.container.settings.edit { it.copy(playlistDepthRibbon = true, playlistRecordShelf = false) } }
-        }, modifier = Modifier.testTag("playlist_depth_ribbon_toggle"), chevron = false)
+        if (allowAlternateLayout) {
+            MusicDestinationRow("CD 唱片架", {
+                menuOpen = false
+                scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
+            }, modifier = Modifier.testTag("playlist_record_shelf_menu"), chevron = false)
+            MusicDestinationRow("立体缎带", {
+                menuOpen = false
+                scope.launch { vm.container.settings.edit { it.copy(playlistDepthRibbon = true, playlistRecordShelf = false) } }
+            }, modifier = Modifier.testTag("playlist_depth_ribbon_toggle"), chevron = false)
+        }
         MusicDestinationRow("${collectionKind}信息", { menuOpen = false; infoOpen = true }, modifier = Modifier.testTag("playlist_menu_info"), chevron = false)
         MusicDestinationRow(if (localMusic != null) "重新扫描本地音乐" else "刷新歌单", { menuOpen = false; refresh() }, chevron = false)
         if (state.playlist?.editable(account.account?.id ?: 0) == true && state.playlist?.source !in setOf("qqmusic", "kugou", "qishui", "bilibili")) {

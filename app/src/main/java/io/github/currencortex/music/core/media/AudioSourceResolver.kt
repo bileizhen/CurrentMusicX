@@ -157,12 +157,14 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
     }
 
     /** Explicit complete-cache playback never resolves a fresh URL or falls back to a preview. */
-    suspend fun resolveCompleteCache(request: AudioRequest, preferredQuality: AudioQuality): ResolvedAudio =
+    suspend fun resolveCompleteCache(request: AudioRequest, preferredQuality: AudioQuality,
+        excludeSpatial: Boolean = false): ResolvedAudio =
         withContext(Dispatchers.IO) {
             val best = cache.completeSourcesForPrefix(request.songPrefix)
                 .filter { (key, source) ->
                     key.startsWith(request.songPrefix) && ":preview:" !in key &&
                         !source.preview && source.url.startsWith("cache://audio/") &&
+                        (!excludeSpatial || !isSpatialAudioLevel(source.level)) &&
                         request.accepts(source) &&
                         (request.supportsDolby || source.level != AudioQuality.DOLBY.value) &&
                         (request.supportsVivid || source.level != AudioQuality.VIVID.value)
