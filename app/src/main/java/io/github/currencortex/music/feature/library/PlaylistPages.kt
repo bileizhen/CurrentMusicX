@@ -275,7 +275,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     library: LibraryViewModel, onBack: () -> Unit, navigate: (String) -> Unit,
     play: (List<Song>, Int) -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
     localMusic: LocalMusicPlaylistActions? = null,
-    previewTracks: Set<Song> = emptySet(), cachedTracks: Set<Song>? = null, refreshCache: (() -> Unit)? = null) {
+    previewTracks: Set<Song> = emptySet(), cachedTracks: Set<Song>? = null, refreshCache: (() -> Unit)? = null,
+    playCompleteCache: ((List<Song>) -> Unit)? = null) {
     fun refresh() {
         if (refreshCache != null) refreshCache()
         else if (localMusic == null) vm.reload(force = true)
@@ -676,14 +677,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
             val itemBg = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion).background(surface)
             val itemSurfaceOnly = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion)
-            if (cachedTracks != null && cachedTracks.isNotEmpty() && cachedTracks.size < state.songs.size) {
+            if (cachedTracks != null && cachedTracks.isNotEmpty() && playCompleteCache != null) {
                 val offline = songs.filter { it in cachedTracks }
                 if (offline.isNotEmpty()) item(key = "cache_offline") {
                     Box(Modifier.fillMaxWidth().then(itemBg).padding(
                         horizontal = if (inWideCard) 8.dp else 20.dp, vertical = 8.dp)) {
                         CachedPlaybackButton(offline.size, canPlay, COUITheme.colorScheme.labelPrimary) {
-                            vm.container.playerController.setMode(PlaybackMode.LIST)
-                            play(offline, 0)
+                            playCompleteCache(offline)
                         }
                     }
                 }
@@ -766,7 +766,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     .then(itemBg)
                     .padding(horizontal = if (inWideCard) 6.dp else 16.dp)) {
                     CompositionLocalProvider(LocalGlassBackdrop provides trackBackdrop) {
-                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource,
+                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource &&
+                            currentSong?.neteaseCloud == song.neteaseCloud,
                             liked = localMusic == null && when (song.musicSource) {
                                 io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
                                 io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes

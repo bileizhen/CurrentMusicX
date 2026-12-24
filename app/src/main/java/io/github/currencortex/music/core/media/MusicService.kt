@@ -778,7 +778,7 @@ class MusicService : MediaSessionService() {
             .combine(container.emby.state) { data, _ -> data }
             .combine(dolbyAvailable) { data, _ -> data }
             .combine(container.playerController.state) { (settings, account), state ->
-                val next = if (settings.preloadAudio && state.song?.video != true && (account != null || container.nativeNetease != null || container.navidrome.state.value.configured || container.emby.state.value.configured) && state.mode == PlayerMode.LOCAL && state.playing &&
+                val next = if (!container.playbackQueue.state.value.completeCacheOnly && settings.preloadAudio && state.song?.video != true && (account != null || container.nativeNetease != null || container.navidrome.state.value.configured || container.emby.state.value.configured) && state.mode == PlayerMode.LOCAL && state.playing &&
                     !state.loading && !state.resolving &&
                     player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id?.toString()) container.playbackQueue.previewNext()?.takeUnless(container.autoSkip::skips) else null
                 if (next == null || next.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL) { preloadBudget.reset(); null } else {
@@ -1031,7 +1031,8 @@ class MusicService : MediaSessionService() {
                 }) return
                 if (retryFailedLxSource(source, error)) return
                 if (retryFromLocalOrRefreshStream(source, error)) return
-                if (AutoSkipPolicy.isTrackFailure(error.errorCode) && leaveFailedTrack()) return
+                if (!container.playbackQueue.state.value.completeCacheOnly &&
+                    AutoSkipPolicy.isTrackFailure(error.errorCode) && leaveFailedTrack()) return
                 if (container.audioOutput.state.value.mode.rawPcm)
                     CurrentMusicAudioDiagnostics.record("player.finalState=ERROR errorCode=${error.errorCode}")
                 if (container.audioOutput.state.value.mode.rawPcm &&
@@ -1082,7 +1083,8 @@ class MusicService : MediaSessionService() {
     private fun transitionOffer(): TransitionOffer? {
         val state = container.playerController.state.value
         val from = container.playbackQueue.state.value.current ?: return null
-        if (state.mode != PlayerMode.LOCAL || state.resolving || state.error != null || from.video ||
+        if (container.playbackQueue.state.value.completeCacheOnly || state.mode != PlayerMode.LOCAL ||
+            state.resolving || state.error != null || from.video ||
             container.sleepTimer.state.value.waitingForSongEnd || container.audioCache.clearing.value ||
             player.currentMediaItem?.mediaId != from.id.toString()) return null
         val next = container.playbackQueue.previewNext()?.takeUnless { it.video || container.autoSkip.skips(it) } ?: return null
@@ -1300,7 +1302,7 @@ class MusicService : MediaSessionService() {
         val owner = trackedSong
         val matchesQueue = song != null && item?.mediaId == song.id.toString() &&
             owner?.id == song.id && owner.musicSource == song.musicSource &&
-            owner.privateIdentity == song.privateIdentity && owner.video == song.video
+            owner.privateIdentity == song.privateIdentity && owner.neteaseCloud == song.neteaseCloud && owner.video == song.video
         val state = container.playerController.state
         if (song?.video == true) {
             if (matchesQueue && !state.value.resolving) source.pause()
@@ -1350,6 +1352,7 @@ class MusicService : MediaSessionService() {
             prepareSong(true, 0, direction = SKIP_BACKWARD)
     }
     private fun retryFailedLxSource(failedPlayer: ExoPlayer, error: PlaybackException): Boolean {
+        if (container.playbackQueue.state.value.completeCacheOnly) return false
         if (failedPlayer !== player || container.playerController.state.value.mode != PlayerMode.LOCAL) return false
         val access = container.audioSettings.access()
         if (access.provider != AudioProvider.LX || !access.lxSmartSwitch) return false
@@ -1426,6 +1429,7 @@ class MusicService : MediaSessionService() {
         return true
     }
     private fun retryFromLocalOrRefreshStream(failedPlayer: ExoPlayer, error: PlaybackException): Boolean {
+        if (container.playbackQueue.state.value.completeCacheOnly) return false
         if (failedPlayer !== player || container.playerController.state.value.mode != PlayerMode.LOCAL) return false
         if (streamRecoveryJob?.isActive == true) return true
         if (streamRecoveryLoadStartedAt == loadStartedAt) return false
@@ -1555,7 +1559,9 @@ class MusicService : MediaSessionService() {
         container.adaptiveAudioRuntime.value = AdaptiveAudioRuntime()
         container.volumeNormalizationRuntime.value = VolumeNormalizationRuntime()
         transitions.cancel()
-        val nextSong = container.playbackQueue.state.value.current
+        val snapshot = container.playbackQueue.state.value
+        val nextSong = snapshot.current
+        val completeCacheOnly = snapshot.completeCacheOnly
         preparingPlayback = play && nextSong?.video == false
         try {
             player.pause()
@@ -1569,6 +1575,7 @@ class MusicService : MediaSessionService() {
                 trackedSong?.id == song.id &&
                 trackedSong?.musicSource == song.musicSource &&
                 trackedSong?.privateIdentity == song.privateIdentity &&
+                trackedSong?.neteaseCloud == song.neteaseCloud &&
                 trackedSong?.video == song.video &&
                 previousItem?.mediaId == song.id.toString()
             val outgoingPreview = translatePreviewPosition && sameOutgoingTrack && previousItem.previewAudio
@@ -1576,14 +1583,15 @@ class MusicService : MediaSessionService() {
             val stagedFailure = failedStagedSpatial?.takeIf { newPlayback && it.offer.from == trackedSong && it.offer.next == song }
             failedStagedSpatial = null
             if (newPlayback || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
+                trackedSong?.neteaseCloud != song.neteaseCloud ||
                 trackedSong?.video != song.video || trackedSession != currentSession(song)) {
                 flushListening(); trackedSong = song; trackedSession = currentSession(); recorded = false
             }
             recentPlayback.onTrackPrepared(song, trackedSession, forceReset = newPlayback)
             container.playerController.state.value = PlayerState(song = song, loading = true, resolving = true,
                 playRequested = play, positionMs = position, durationMs = song.durationMs)
-            if (song.video && player.currentMediaItem != null) {
-                // A stopped MV must resolve the new rendition when resumed, even when its song ID matches.
+            if ((song.video || completeCacheOnly) && player.currentMediaItem != null) {
+                // A stopped MV or cache-only request must not resume an old stream with the same ID.
                 player.stop()
                 player.clearMediaItems()
             }
@@ -1602,7 +1610,15 @@ class MusicService : MediaSessionService() {
             container.sessionRestored.await()
             var resolvedRequest: AudioRequest? = null
             when (val result = appResult {
-                if (song.video) {
+                if (completeCacheOnly) {
+                    if (song.video || song.musicSource == MusicSource.LOCAL)
+                        throw ApiException(ErrorKind.NotFound, userMessage = "该歌曲没有完整的在线音频缓存")
+                    val request = audioRequest(song, AudioQuality.AUTO,
+                        allowDolby = !retryWithoutDolby && !retryWithoutSpatial && updateDolbySupport(),
+                        allowVivid = !retryWithoutVivid && !retryWithoutSpatial && supportsVividPlayback())
+                    val resolved = container.audioSources.resolveCompleteCache(request, playbackQuality(song))
+                    Triple(resolved, request.selectedDolby(resolved.source), request.selectedVivid(resolved.source))
+                } else if (song.video) {
                     val url = container.resolveMvVideo(song)
                     Triple(ResolvedAudio(io.github.currencortex.music.data.song.AudioSource(url, "video", 0, 0), ""), false, false)
                 } else {
@@ -1641,7 +1657,7 @@ class MusicService : MediaSessionService() {
                     }
                 }
             }) {
-                is AppResult.Failure -> if (failureBlamesTrack(result.kind) &&
+                is AppResult.Failure -> if (!completeCacheOnly && failureBlamesTrack(result.kind) &&
                     leaveFailedTrack(play = container.playerController.state.value.playRequested)) return@launch
                 else {
                     container.playerController.state.value = container.playerController.state.value.copy(playing = false,
@@ -1668,7 +1684,9 @@ class MusicService : MediaSessionService() {
                         container.mvCrop.framing(song.mvRendition(), item)
                     } else null
                     val current = container.playbackQueue.state.value.current
-                    if (!isActive || current?.id != song.id || (song.video &&
+                    if (!isActive || current?.id != song.id || current?.musicSource != song.musicSource ||
+                        current?.neteaseCloud != song.neteaseCloud ||
+                        completeCacheOnly != container.playbackQueue.state.value.completeCacheOnly || (song.video &&
                             (current?.video != true || current.mvRendition() != song.mvRendition()))) return@launch
                     val fullyLocal = source.url.startsWith("cache://audio/") ||
                         source.source == io.github.currencortex.music.core.download.DownloadedSongRecord.DOWNLOAD_SOURCE_TAG ||
@@ -2062,4 +2080,4 @@ private const val SESSION_LYRIC_MAX_BYTES = 240
 private const val SLOW_FAILURE_MS = 8_000L
 
 private fun sameTrack(a: Song?, b: Song?): Boolean = a != null && b != null && a.id == b.id &&
-    a.musicSource == b.musicSource && a.privateIdentity == b.privateIdentity
+    a.musicSource == b.musicSource && a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud

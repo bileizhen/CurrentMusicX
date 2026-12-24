@@ -1658,7 +1658,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                 }
                             route == "lib/cached" -> {
                                 val detailVm: LibraryDetailViewModel = viewModel(key = route, factory = viewModelFactory { LibraryDetailViewModel(container, route) })
-                                CachedPlaylistScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary) { songs, index ->
+                                CachedPlaylistScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
+                                    playComplete = { songs -> playWithPermission { container.playerController.playCompleteCache(songs) } }) { songs, index ->
                                     playWithPermission { container.playerController.playList(songs, index) }
                                 }
                             }

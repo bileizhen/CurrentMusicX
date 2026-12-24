@@ -180,18 +180,23 @@ class AudioCache(context: Context, directory: File,
     }
 
     internal suspend fun playlist(history: List<Song> = emptyList(), queue: List<Song> = emptyList(),
-        listening: Map<String, ListeningHistorySong> = emptyMap(),
+        lookupListening: suspend (Set<String>) -> Map<String, ListeningHistorySong> = { emptyMap() },
         prefix: (Song) -> String): List<CachedPlay> = withContext(Dispatchers.IO) {
         capacityReady.await()
         val indexed = playIndex.snapshot()
         val recent = history.groupBy { it.id }
         val queued = queue.groupBy { it.id }
-        recentCachedPlays(cache.keys.asSequence().mapNotNull { key ->
+        val keys = cache.keys.toList()
+        fun legacyId(key: String): Long? = key.takeIf { it.startsWith(PREFIX) }
+            ?.removePrefix(PREFIX)?.substringAfter(':')?.substringBefore(':')?.toLongOrNull()
+        val legacyKeys = keys.mapNotNull(::legacyId).filter { it > 0 }.distinct()
+            .associateWith { listeningHistorySong(Song(it, "")).key }
+        val listening = lookupListening(legacyKeys.values.toSet())
+        recentCachedPlays(keys.asSequence().mapNotNull { key ->
             if (!key.startsWith(PREFIX)) return@mapNotNull null
             val spans = cache.getCachedSpans(key)
             if (spans.isEmpty()) return@mapNotNull null
-            val id = key.removePrefix(PREFIX).substringAfter(':').substringBefore(':').toLongOrNull()
-                ?: return@mapNotNull null
+            val id = legacyId(key) ?: return@mapNotNull null
             val metadata = cache.getContentMetadata(key)
             val source = cachedSource(key)
             val preview = source?.preview == true || ":preview:" in key
@@ -206,14 +211,12 @@ class AudioCache(context: Context, directory: File,
             val song = played?.song?.takeIf(::matches) ?: saved?.takeIf(::matches)
                 ?: recent[id]?.firstOrNull(::matches)
                 ?: queued[id]?.firstOrNull { (complete || spans.sumOf { span -> span.length } > PRELOAD_BYTES) && matches(it) }
-                ?: if (listening.isNotEmpty() && id > 0) {
-                    // Legacy NetEase plays have no RecentPlaybackStore. Match the local history
-                    // by its stable identity and still verify the account-scoped cache prefix.
-                    val candidate = Song(id, "")
-                    listening[listeningHistorySong(candidate).key]?.let { old ->
-                        candidate.copy(name = old.name, artists = old.artists, album = old.album, cover = old.cover)
-                    }?.takeIf(::matches)
-                } else null
+                ?: legacyKeys[id]?.let { listening[it] }?.let { old ->
+                    // Old history uses the same stable NetEase ID for normal and cloud songs.
+                    // Recover the identity from the current, account-scoped cache prefix.
+                    val candidate = Song(id, old.name, old.artists, old.album, old.cover)
+                    sequenceOf(candidate, candidate.copy(neteaseCloud = true)).firstOrNull(::matches)
+                }
             if (song == null) return@mapNotNull null
             val time = played?.time ?: metadata.get("cm.audio.playedAt", 0L).takeIf { it > 0L }
                 ?: spans.maxOf { it.lastTouchTimestamp }

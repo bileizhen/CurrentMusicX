@@ -10,30 +10,21 @@ import kotlinx.coroutines.flow.*
 
 @Composable
 internal fun CachedPlaylistScreen(vm: LibraryDetailViewModel, library: LibraryViewModel,
-    onBack: () -> Unit, navigate: (String) -> Unit, play: (List<Song>, Int) -> Unit) {
+    onBack: () -> Unit, navigate: (String) -> Unit, playComplete: (List<Song>) -> Unit,
+    play: (List<Song>, Int) -> Unit) {
     val container = vm.container
     val refresh = remember { MutableStateFlow(0) }
     val playlist = remember(container) {
         val cache = container.audioCache
-        val listening = refresh.map {
-            val today = java.time.LocalDate.now()
-            try {
-                container.todayListening.history(today.minusDays(90), today).songs.associateBy { it.key }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                emptyMap()
-            }
-        }
         // Re-check ownership after account changes, even if no cache files changed.
         combine(listOf<Flow<Any?>>(
-            cache.playlistRevision, cache.entries,
+            refresh, cache.playlistRevision, cache.entries,
             container.kugouRecent.revision, container.qqRecent.revision, container.biliRecent.revision, container.qishuiRecent.revision,
             container.playbackQueue.state.map { it.songs }.distinctUntilChanged(), cache.clearing, cache.maxBytes,
             container.accountRepository.sessionRevision, container.neteaseSessions.state,
             container.audioSettings.state, container.qqMusic.state, container.kugou.state,
             container.qishui.state, container.biliSession.revision, container.navidrome.state, container.emby.state,
-        )) { Unit }.conflate().combine(listening) { _, previous ->
+        )) { Unit }.conflate().map {
             container.sessionRestored.await()
             if (cache.clearing.value) emptyList()
             else {
@@ -41,7 +32,15 @@ internal fun CachedPlaylistScreen(vm: LibraryDetailViewModel, library: LibraryVi
                     container.kugouRecent.loadSongs(container.kugou.state.value.userId.takeIf { it > 0 }?.toString().orEmpty()) +
                     container.qishuiRecent.loadSongs(container.qishui.state.value.effectiveUserId) +
                     container.biliRecent.loadSongs(container.biliSession.profile?.mid?.toString().orEmpty())
-                cache.playlist(history, container.playbackQueue.state.value.songs, previous) {
+                cache.playlist(history, container.playbackQueue.state.value.songs, lookupListening = { keys ->
+                    try {
+                        container.todayListening.cachedSongMetadata(keys)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
+                }) {
                     container.audioRequest(it, AudioQuality.AUTO).songPrefix
                 }
             }
@@ -56,7 +55,7 @@ internal fun CachedPlaylistScreen(vm: LibraryDetailViewModel, library: LibraryVi
             songs = tracks, loading = songs == null, loaded = songs != null),
         vm, library, onBack, navigate, play, onRename = {}, onDelete = {},
         previewTracks = remember(entries) { entries.filter { it.preview }.map { it.song }.toSet() },
-        cachedTracks = complete, refreshCache = { refresh.value++ })
+        cachedTracks = complete, refreshCache = { refresh.value++ }, playCompleteCache = playComplete)
 }
 
 internal fun cacheSubtitle(song: Song, status: String): String {

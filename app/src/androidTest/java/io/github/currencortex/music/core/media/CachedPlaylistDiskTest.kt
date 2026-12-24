@@ -50,6 +50,50 @@ class CachedPlaylistDiskTest {
         Unit
     }
 
+    @Test fun legacyHistoryLookupIsUnrankedAndRecoversAccountScopedCloudIdentity() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val suffix = "-legacy-cache-test-${System.nanoTime()}"
+        val dir = File(context.cacheDir, suffix)
+        val history = ListeningHistoryStore(context, suffix, emptyMap())
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(ByteArray(4096).toResponseBody()).build()
+        }.build()
+        val zone = java.time.ZoneOffset.UTC
+        val day = java.time.LocalDate.of(2025, 1, 1)
+        val time = day.atTime(12, 0).toInstant(zone).toEpochMilli()
+        val old = Song(1001, "legacy", artists = "artist")
+        val cloud = old.copy(neteaseCloud = true)
+        fun prefix(song: Song, account: Long) = AudioCache.songKeyPrefix("test", account, song.id,
+            if (song.neteaseCloud) "netease-cloud" else "netease")
+        val source = AudioSource("https://cache.invalid/legacy", "standard", 44100, 2, size = 4096L)
+        try {
+            (1L..105L).forEach { history.add(60_000, time, zone, listeningHistorySong(Song(it, "ranked"))) }
+            history.add(1_000, time, zone, listeningHistorySong(old))
+            val key = listeningHistorySong(old).key
+            assertEquals(100, history.read(day, day).songs.size)
+            assertFalse(history.read(day, day).songs.any { it.key == key })
+            assertEquals("legacy", history.songMetadata(setOf(key)).getValue(key).name)
+            AudioCache(context, dir, client).use { cache ->
+                for (song in listOf(old, cloud)) {
+                    val scopedKey = prefix(song, 1L) + "standard"
+                    cache.rememberSource(scopedKey, source)
+                    assertTrue(cache.cacheFullTrack(scopedKey, source))
+                }
+                val rows = cache.playlist(lookupListening = history::songMetadata) { prefix(it, 1L) }
+                assertEquals(setOf(false, true), rows.map { it.song.neteaseCloud }.toSet())
+                assertTrue(rows.all { it.complete && it.song.name == old.name && it.song.artists == old.artists })
+                assertTrue(cache.playlist(lookupListening = history::songMetadata) { prefix(it, 2L) }.isEmpty())
+            }
+        } finally {
+            history.close()
+            history.awaitClosed()
+            context.deleteDatabase("listening-history$suffix.db")
+            dir.deleteRecursively()
+        }
+        Unit
+    }
+
     @Test fun completePlaybackSurvivesRestartAndRespectsOwnerAndClear() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val dir = File(context.cacheDir, "playlist-test-${System.nanoTime()}")

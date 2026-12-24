@@ -61,6 +61,38 @@ class AudioSourceResolverTest {
     private val session = RequestSession("https://music.example.test", "token-1")
     private val song = Song(id = 471385043L, name = "暧昧", artists = "薛之谦")
 
+    @Test fun completeCachePlaybackNeverLoadsNetworkOrPreviewAfterEviction() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session, song = song)
+        val standard = request.copy(quality = AudioQuality.STANDARD)
+        val preview = request.copy(quality = AudioQuality.LOSSLESS)
+        val wrongOwner = standard.copy(accountId = 8L)
+        val source = AudioSource("https://example.invalid/audio", "standard", 44100, 2)
+        cache.putComplete(standard.key, source)
+        cache.putComplete(preview.key + ":preview:test", source.copy(level = "lossless", preview = true))
+        cache.putComplete(wrongOwner.key, source.copy(level = "lossless"))
+        var remoteLoads = 0
+        val resolver = AudioSourceResolver(cache, { session }, lookupDownload = {
+            fail("Complete cache playback must not substitute downloads")
+            null
+        }) { _, _, _ ->
+            remoteLoads++
+            error("Complete cache playback must not resolve a stream")
+        }
+        val resolved = resolver.resolveCompleteCache(request, AudioQuality.LOSSLESS)
+        assertEquals(standard.key, resolved.key)
+        assertTrue(resolved.source.url.startsWith("cache://audio/"))
+        cache.completeKeys.remove(standard.key)
+        try {
+            resolver.resolveCompleteCache(request, AudioQuality.LOSSLESS)
+            fail("Expected the missing complete cache to fail closed")
+        } catch (error: ApiException) {
+            assertEquals(ErrorKind.NotFound, error.kind)
+        }
+        assertEquals(0, remoteLoads)
+        Unit
+    }
+
     @Test fun bilibiliRetryAfterDisconnectUsesSameRequestWithoutForcedRefresh() = runBlocking {
         var online = false
         val api = BiliMediaApi { _, _, _ ->

@@ -10,7 +10,7 @@ import kotlin.random.Random
 @Serializable data class QueueSnapshot(val songs: List<Song> = emptyList(), val index: Int = -1,
     val positionMs: Long = 0, val mode: PlaybackMode = PlaybackMode.LIST, val quality: AudioQuality = AudioQuality.AUTO,
     val shuffleHistory: List<Int> = emptyList(), val shuffleHistoryIndex: Int = -1,
-    val heartPlaylistId: Long = 0, val radioSession: String? = null) {
+    val heartPlaylistId: Long = 0, val radioSession: String? = null, val completeCacheOnly: Boolean = false) {
     val current get() = songs.getOrNull(index)
 }
 class PlaybackQueue {
@@ -42,9 +42,10 @@ class PlaybackQueue {
         val s = state.value
         return s.songs.getOrNull(nextIndex(s, automatic = true, random = random))?.takeIf { it.id != s.current?.id && !it.video }
     }
-    fun replace(songs: List<Song>, index: Int) {
+    fun replace(songs: List<Song>, index: Int, completeCacheOnly: Boolean = false) {
         state.value = resetHistory(state.value.copy(songs = songs.toList(), index = if (songs.isEmpty()) -1 else index.coerceIn(songs.indices), positionMs = 0,
-            mode = if (state.value.mode == PlaybackMode.HEART) PlaybackMode.LIST else state.value.mode, heartPlaylistId = 0, radioSession = null))
+            mode = if (completeCacheOnly || state.value.mode == PlaybackMode.HEART) PlaybackMode.LIST else state.value.mode,
+            heartPlaylistId = 0, radioSession = null, completeCacheOnly = completeCacheOnly))
     }
     /** Drop tracks persisted by the removed external-service feature before they reach playback or song actions. */
     private fun QueueSnapshot.withoutRemovedServiceTracks(): QueueSnapshot {
@@ -169,10 +170,10 @@ class PlaybackQueue {
         val existing = current.songs.indexOfFirst { sameTrack(it, song) }
         val index = if (existing >= 0) existing else (current.index + 1).coerceIn(0, current.songs.size)
         val songs = if (existing >= 0) current.songs else current.songs.toMutableList().apply { add(index, song) }
-        state.value = resetHistory(current.copy(songs = songs, index = index, positionMs = 0, radioSession = null))
+        state.value = resetHistory(current.copy(songs = songs, index = index, positionMs = 0, radioSession = null, completeCacheOnly = false))
     }
     private fun sameTrack(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource && a.video == b.video &&
-        a.privateIdentity == b.privateIdentity
+        a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud
     fun setMode(mode: PlaybackMode) {
         if (state.value.mode != mode) state.value = resetHistory(state.value.copy(mode = mode, heartPlaylistId = 0, radioSession = null))
     }
@@ -180,7 +181,7 @@ class PlaybackQueue {
         val current = state.value.current ?: return
         require(playlistId > 0)
         state.value = resetHistory(state.value.copy(songs = (listOf(current) + songs).distinctBy { it.id },
-            index = 0, positionMs = positionMs.coerceAtLeast(0), mode = PlaybackMode.HEART, heartPlaylistId = playlistId, radioSession = null))
+            index = 0, positionMs = positionMs.coerceAtLeast(0), mode = PlaybackMode.HEART, heartPlaylistId = playlistId, radioSession = null, completeCacheOnly = false))
     }
     fun appendHeart(songs: List<Song>, playlistId: Long) {
         val s = state.value
@@ -249,7 +250,7 @@ class PlaybackQueue {
     fun startRadio(songs: List<Song>, session: String) {
         require(songs.isNotEmpty() && session.isNotBlank())
         state.value = resetHistory(state.value.copy(songs = songs.distinctBy { it.id }, index = 0,
-            positionMs = 0, mode = PlaybackMode.LIST, heartPlaylistId = 0, radioSession = session))
+            positionMs = 0, mode = PlaybackMode.LIST, heartPlaylistId = 0, radioSession = session, completeCacheOnly = false))
     }
     fun appendRadio(songs: List<Song>, session: String): Boolean {
         val current = state.value
@@ -261,5 +262,5 @@ class PlaybackQueue {
         state.value = current.copy(songs = current.songs.drop(trim) + additions, index = current.index - trim)
         return true
     }
-    fun clear() { state.value = resetHistory(state.value.copy(songs = emptyList(), index = -1, positionMs = 0, radioSession = null)) }
+    fun clear() { state.value = resetHistory(state.value.copy(songs = emptyList(), index = -1, positionMs = 0, radioSession = null, completeCacheOnly = false)) }
 }
