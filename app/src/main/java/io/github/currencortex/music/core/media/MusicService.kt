@@ -1156,9 +1156,12 @@ class MusicService : MediaSessionService() {
                 val lyric = sessionLyric
                 if (lyric != null && !state.timeline.isEmpty) {
                     val index = state.currentMediaItemIndex.takeIf { it in 0 until state.timeline.windowCount } ?: 0
-                    if (state.timeline.getWindow(index, sessionWindow).mediaItem.mediaId == lyric.songId.toString())
-                        builder.setPlaylist(state.timeline, state.currentTracks,
-                            state.currentMetadata.buildUpon().setTitle(lyric.title).build())
+                    if (state.timeline.getWindow(index, sessionWindow).mediaItem.mediaId == lyric.songId.toString()) {
+                        val metadata = state.currentMetadata
+                        builder.setPlaylist(state.timeline, state.currentTracks, metadata.buildUpon()
+                            .setTitle(lyric.title)
+                            .setArtist(sessionLyricArtist(metadata.title, metadata.artist)).build())
+                    }
                 }
                 return builder.build()
             }
@@ -1237,7 +1240,8 @@ class MusicService : MediaSessionService() {
 
     /**
      * Mirrors the mini-player caption into the session metadata. AVRCP has no lyric attribute, so
-     * the current line replaces the title that Bluetooth, the lockscreen and system media cards read.
+     * the current line replaces the title that Bluetooth, the lockscreen and system media cards read;
+     * the song name moves to the artist line meanwhile.
      */
     private fun startSessionLyrics() {
         scope.launch {
@@ -2066,6 +2070,11 @@ class MusicService : MediaSessionService() {
 /** Trims a caption and keeps it within the AVRCP element budget. */
 internal fun sessionLyricTitle(text: String?): String? =
     text?.trim()?.takeIf { it.isNotEmpty() }?.let(::truncateAvrcpTitle)
+
+/** While a lyric occupies the title, the artist line carries both the song name and the artist. */
+internal fun sessionLyricArtist(title: CharSequence?, artist: CharSequence?): String? =
+    listOfNotNull(title, artist).map { it.toString().trim() }.filter { it.isNotEmpty() }.distinct()
+        .joinToString(" - ").takeIf { it.isNotEmpty() }?.let(::truncateAvrcpTitle)
 
 /** AVRCP element values share the L2CAP MTU; stay within 240 UTF-8 bytes on a character boundary. */
 private fun truncateAvrcpTitle(text: String): String {
