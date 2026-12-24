@@ -165,12 +165,18 @@ internal object LrcParser {
             is Token.Text -> { text.append(token.value); if (token.value.isNotBlank()) closing = null }
             is Token.Time -> {
                 val end = token.ms
+                var carried = false
                 if (text.length > from && text.substring(from).isNotBlank()) {
                     val at = begin
                     // Untimed text may be an inline translation removed in finish(); test
                     // coverage there, once offsets refer to the actual primary lyric.
                     if (at != null) {
-                        if (end == null || end <= at || at < start) validTiming = false
+                        if (end == at && at >= start) {
+                            // A word without duration cannot animate alone: it joins the word it touches, else the next.
+                            val last = words.lastOrNull()?.takeIf { it.endOffset == from }
+                            if (last == null) carried = true
+                            else words[words.lastIndex] = last.copy(text = text.substring(last.startOffset), endOffset = text.length)
+                        } else if (end == null || end < at || at < start) validTiming = false
                         else words += LyricWord(text.substring(from), at, end, from, text.length)
                     }
                 }
@@ -181,7 +187,7 @@ internal object LrcParser {
                 if (end == null || begin?.let { end < it } == true && !overlaps) validTiming = false
                 begin = end
                 closing = end
-                from = text.length
+                if (!carried) from = text.length
             }
         }
         if (text.isBlank()) return null

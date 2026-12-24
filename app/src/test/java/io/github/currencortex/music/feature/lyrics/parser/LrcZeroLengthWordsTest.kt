@@ -1,0 +1,62 @@
+package io.github.currencortex.music.feature.lyrics.parser
+
+import io.github.currencortex.music.feature.lyrics.data.LyricsFileCodec
+import io.github.currencortex.music.feature.lyrics.model.LyricLine
+import io.github.currencortex.music.feature.lyrics.model.LyricWord
+import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** A word whose start equals its end, usually punctuation, must not cost the whole line its word timing. */
+class LrcZeroLengthWordsTest {
+    private fun line(source: String) = LrcParser.parse(source).lines.first()
+    private fun LyricLine.cues() = words.map { Triple(it.text, it.startTimeMs, it.endTimeMs) }
+
+    @Test fun punctuationJoinsThePreviousWord() {
+        val line = line("[00:01.000]<00:01.000>你<00:01.500>，<00:01.500>好<00:02.000>")
+        assertEquals("你，好", line.text)
+        assertEquals(listOf(Triple("你，", 1_000L, 1_500L), Triple("好", 1_500L, 2_000L)), line.cues())
+    }
+
+    @Test fun trailingPunctuationJoinsTheLastWord() {
+        val line = line("[00:01.000]<00:01.000>你<00:01.500><00:01.500>好<00:02.000><00:02.000>！<00:02.000>")
+        assertEquals("你好！", line.text)
+        assertEquals(listOf(Triple("你", 1_000L, 1_500L), Triple("好！", 1_500L, 2_000L)), line.cues())
+    }
+
+    @Test fun openingPunctuationJoinsTheNextWord() {
+        val line = line("[00:01.000]<00:01.000>“<00:01.000>你<00:01.500>好<00:02.000>")
+        assertEquals("“你好", line.text)
+        assertEquals(listOf(Triple("“你", 1_000L, 1_500L), Triple("好", 1_500L, 2_000L)), line.cues())
+    }
+
+    @Test fun wordAfterASpaceJoinsTheNextWord() {
+        val line = line("[00:01.000]<00:01.000>hello<00:01.500> <00:01.500>(<00:01.500>world<00:02.000>")
+        assertEquals("hello (world", line.text)
+        assertEquals(listOf(Triple("hello", 1_000L, 1_500L), Triple("(world", 1_500L, 2_000L)), line.cues())
+    }
+
+    @Test fun exportedZeroLengthWordKeepsTheOtherWords() {
+        val words = listOf(LyricWord("你", 1_000, 1_500, 0, 1), LyricWord("，", 1_500, 1_500, 1, 2),
+            LyricWord("好", 1_500, 2_000, 2, 3))
+        val source = LyricsFileCodec.encodeLrc(LyricsDocument(listOf(LyricLine(1_000, 2_000, "你，好", words))))
+        val line = LyricsFileCodec.decode(source.toByteArray(), "song.lrc").document.lines.single()
+        assertEquals(listOf(Triple("你，", 1_000L, 1_500L), Triple("好", 1_500L, 2_000L)), line.cues())
+    }
+
+    @Test fun stillRejectsBackwardsOrUntimedWords() {
+        listOf(
+            // A word ends before it starts.
+            "[00:01.000]<00:01.500>你<00:01.200>好<00:02.000>",
+            // Nothing in the line has a duration.
+            "[00:01.000]<00:01.000>你<00:01.000>好<00:01.000>",
+            // The word starts before its line.
+            "[00:01.000]<00:00.500>你<00:00.500>好<00:02.000>",
+        ).forEach { source ->
+            val line = line(source)
+            assertTrue(source, line.words.isEmpty())
+            assertEquals(source, "你好", line.text)
+        }
+    }
+}
