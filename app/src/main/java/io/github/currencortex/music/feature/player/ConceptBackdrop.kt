@@ -21,6 +21,7 @@ import io.github.currencortex.music.ui.component.blurBackgroundPixels
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.luminance
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
 import android.os.Build
@@ -166,9 +167,9 @@ internal fun ConceptBackdrop(cover: String, meter: DockAudioLevel, isPlaying: Bo
     var reactPulse by remember { mutableFloatStateOf(0f) }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val active = lifecycle.isAtLeast(Lifecycle.State.RESUMED)
-    DisposableEffect(meter, motion, active, isPlaying) {
+    LifecycleResumeEffect(meter, motion && active && isPlaying) {
         val subscription = if (motion && active && isPlaying) meter.acquire() else null
-        onDispose { subscription?.close() }
+        onPauseOrDispose { subscription?.close() }
     }
     val sceneChangedAt = scene.changedAt
     LaunchedEffect(motion, active, isPlaying, sceneChangedAt) {

@@ -1,6 +1,11 @@
 package io.github.currencortex.music.feature.lyrics.data
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import android.os.Build
 import android.os.SystemClock
 import io.github.currencortex.music.core.media.PlayerState
@@ -64,6 +69,12 @@ internal class LyriconBridge(
         data object Seeked : Command
     }
 
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            commands.trySend(Command.PlaybackChanged)
+        }
+    }
     private val connection = object : ConnectionListener {
         override fun onConnected(provider: LyriconProvider) = refresh()
         override fun onReconnected(provider: LyriconProvider) = refresh()
@@ -102,6 +113,10 @@ internal class LyriconBridge(
     private var lastOffsetMs = Long.MIN_VALUE
 
     init {
+        ContextCompat.registerReceiver(context, screen, IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }, ContextCompat.RECEIVER_NOT_EXPORTED)
         scope.launch {
             settings.map { it.lyriconStatusBar }.distinctUntilChanged()
                 .collect { commands.trySend(Command.Enabled(it)) }
@@ -199,7 +214,7 @@ internal class LyriconBridge(
         val provider = activeProvider ?: return
         val state = playback.value
         val playing = state.playing && !state.loading
-        if (playing && state.song != null && provider.service.connectionStatus == ConnectionStatus.CONNECTED) startTicker()
+        if (playing && power.isInteractive && state.song != null && provider.service.connectionStatus == ConnectionStatus.CONNECTED) startTicker()
         else stopTicker()
         provider.player.setPlaybackState(playing)
         provider.player.setPosition(state.positionMs.coerceAtLeast(0))
@@ -267,6 +282,7 @@ internal class LyriconBridge(
     }
 
     override fun close() {
+        context.unregisterReceiver(screen)
         commands.close()
         worker.cancel()
         runCatching {
