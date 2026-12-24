@@ -642,7 +642,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 recentFeed.reset()
                 reload()
             }
-        } else if (kind != "local" && !qishuiLikedSongs) viewModelScope.launch {
+        } else if (kind != "local" && kind != "cached" && !qishuiLikedSongs) viewModelScope.launch {
             container.sessionRestored.await()
             var identity: List<Any?>? = null
             combine(container.accountRepository.state.map { it.account?.id }.distinctUntilChanged(),

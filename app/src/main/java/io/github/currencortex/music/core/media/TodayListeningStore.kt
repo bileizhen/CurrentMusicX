@@ -20,6 +20,9 @@ class TodayListeningStore(context: Context, suffix: String) : AutoCloseable {
 
     suspend fun history(start: LocalDate, endInclusive: LocalDate): ListeningHistoryReport = history.read(start, endInclusive)
 
+    internal suspend fun cachedSongMetadata(keys: Set<String>): Map<String, ListeningHistorySong> =
+        history.songMetadata(keys)
+
     @Synchronized override fun close() {
         closed = true
         history.close()

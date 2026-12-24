@@ -214,6 +214,12 @@ class PlayerController(private val context: Context, override val queue: Playbac
         request.resumePosition(queue.state.value, state.value, commandRevision != 0L || sessionTransportUsed)
 
     fun playList(songs: List<Song>, index: Int) { if (!localOnly()) return; beforeVideo = null; queue.replace(songs, index); load() }
+    fun playCompleteCache(songs: List<Song>) {
+        if (!localOnly() || songs.isEmpty()) return
+        beforeVideo = null
+        queue.replace(songs, 0, completeCacheOnly = true)
+        load()
+    }
     fun playSong(song: Song) { if (!localOnly()) return; beforeVideo = null; queue.playSong(song); load() }
     fun toggle() = scope.launch(Dispatchers.Main.immediate) {
         if (!transportAllowed()) return@launch

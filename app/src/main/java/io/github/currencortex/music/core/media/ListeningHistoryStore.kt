@@ -22,6 +22,8 @@ internal class ListeningHistoryStore(context: Context, suffix: String, legacyDay
             val song: ListeningHistorySong?) : Command
         data class Read(val start: LocalDate, val end: LocalDate,
             val result: CompletableDeferred<ListeningHistoryReport>) : Command
+        data class ReadSongs(val keys: Set<String>,
+            val result: CompletableDeferred<Map<String, ListeningHistorySong>>) : Command
     }
     private val changes = MutableStateFlow(0L)
     val revision = changes.asStateFlow()
@@ -46,10 +48,15 @@ internal class ListeningHistoryStore(context: Context, suffix: String, legacyDay
                             recordingError?.let { throw it }
                             command.result.complete(read(helper.readableDatabase, command.start, command.end))
                         }
+                        is Command.ReadSongs -> {
+                            recordingError?.let { throw it }
+                            command.result.complete(readSongs(helper.readableDatabase, command.keys))
+                        }
                     }
                 } catch (error: Exception) {
                     when (command) {
                         is Command.Read -> command.result.completeExceptionally(error)
+                        is Command.ReadSongs -> command.result.completeExceptionally(error)
                         is Command.Add -> {
                             recordingError = error
                             DiagnosticEvents.failure("ListeningHistory", "persist history", error)
@@ -75,6 +82,31 @@ internal class ListeningHistoryStore(context: Context, suffix: String, legacyDay
         val result = CompletableDeferred<ListeningHistoryReport>()
         commands.send(Command.Read(start, endInclusive, result))
         return result.await()
+    }
+
+    /** Look up the actual cached identities, not the duration-ranked statistics report. */
+    suspend fun songMetadata(keys: Set<String>): Map<String, ListeningHistorySong> {
+        if (keys.isEmpty()) return emptyMap()
+        val result = CompletableDeferred<Map<String, ListeningHistorySong>>()
+        commands.send(Command.ReadSongs(keys.toSet(), result))
+        return result.await()
+    }
+
+    private fun readSongs(db: SQLiteDatabase, keys: Set<String>): Map<String, ListeningHistorySong> {
+        val songs = mutableMapOf<String, ListeningHistorySong>()
+        // Bound SQL parameters even if the disk holds more than the display limit.
+        keys.chunked(500).forEach { batch ->
+            val parameters = batch.joinToString(",") { "?" }
+            db.rawQuery("SELECT song_key, name, artists, album, cover FROM songs WHERE song_key IN ($parameters)",
+                batch.toTypedArray()).use {
+                while (it.moveToNext()) {
+                    val song = ListeningHistorySong(it.getString(0), it.getString(1), it.getString(2),
+                        it.getString(3), it.getString(4), 0)
+                    songs[song.key] = song
+                }
+            }
+        }
+        return songs
     }
 
     private fun reconcileLegacy(db: SQLiteDatabase, days: Map<String, Long>) = transaction(db) {

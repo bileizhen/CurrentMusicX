@@ -10,6 +10,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
@@ -25,7 +28,7 @@ import coil3.request.crossfade
 import io.github.currencortex.music.ui.component.*
 
 @Composable internal fun PlaylistPoster(cover: String, surface: Color, modifier: Modifier, visible: Boolean,
-    list: LazyListState, pull: PlaylistPullMotion?, tint: MutableState<Color?>?, portrait: Boolean) {
+    list: LazyListState, pull: PlaylistPullMotion?, tint: MutableState<Color?>?, portrait: Boolean, recordPlaceholder: Boolean = false) {
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         reveal.animateTo(1f, tween(780, easing = CubicBezierEasing(.18f,.68f,.26f,1f)))
@@ -51,6 +54,7 @@ import io.github.currencortex.music.ui.component.*
         }
     }
     Box(modifier.clipToBounds().background(Color(0xFF252831)).testTag("playlist_artwork_background")) {
+        if (recordPlaceholder && loaded == null) CacheRecordArtwork(Modifier.matchParentSize())
         if (cover.isNotBlank()) {
             // Leave room for the zoom and crop without decoding the full camera original.
             val pixels = (LocalWindowInfo.current.containerSize.width * 3 / 2).coerceIn(1200, 1920)
@@ -87,4 +91,30 @@ import io.github.currencortex.music.ui.component.*
             .42f to ink.copy(alpha = .06f), .61f to ink.copy(alpha = .84f),
             .76f to ink, 1f to ink)))
     }
+}
+
+// Offline, the audio may outlive its artwork in the separate image cache.
+@Composable private fun CacheRecordArtwork(modifier: Modifier) {
+    Box(modifier.drawWithCache {
+        val center = Offset(size.width * .5f, size.height * .39f)
+        val radius = minOf(size.width * .34f, size.height * .27f)
+        val backdrop = Brush.linearGradient(listOf(Color(0xFF165D66), Color(0xFF638792), Color(0xFFB09487)))
+        val vinyl = Brush.sweepGradient(listOf(Color(0xFF101721), Color(0xFF34465C),
+            Color(0xFF141E2C), Color(0xFF090E17), Color(0xFF4A5F73), Color(0xFF101721)), center)
+        val label = Brush.linearGradient(listOf(Color(0xFFFFDF94), Color(0xFFF27F51)),
+            center - Offset(radius * .3f, radius * .3f), center + Offset(radius * .3f, radius * .3f))
+        val groove = Stroke(width = radius * .003f)
+        onDrawBehind {
+            drawRect(backdrop)
+            drawCircle(Color.Black.copy(alpha = .2f), radius, center + Offset(0f, radius * .045f))
+            drawCircle(vinyl, radius, center)
+            repeat(38) { i ->
+                drawCircle(Color.White.copy(alpha = if (i % 9 == 0) .24f else .09f),
+                    radius * (.97f - .016f * i), center, style = groove)
+            }
+            drawCircle(label, radius * .32f, center)
+            drawCircle(Color.White.copy(alpha = .6f), radius * .29f, center, style = groove)
+            drawCircle(Color(0xFF182432), radius * .045f, center)
+        }
+    })
 }

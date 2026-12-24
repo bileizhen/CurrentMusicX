@@ -274,9 +274,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
 @Composable internal fun PlaylistDetailBody(state: LibraryDetailState, vm: LibraryDetailViewModel,
     library: LibraryViewModel, onBack: () -> Unit, navigate: (String) -> Unit,
     play: (List<Song>, Int) -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
-    localMusic: LocalMusicPlaylistActions? = null) {
+    localMusic: LocalMusicPlaylistActions? = null,
+    previewTracks: Set<Song> = emptySet(), cachedTracks: Set<Song>? = null, refreshCache: (() -> Unit)? = null,
+    playCompleteCache: ((List<Song>) -> Unit)? = null) {
     fun refresh() {
-        if (localMusic == null) vm.reload(force = true)
+        if (refreshCache != null) refreshCache()
+        else if (localMusic == null) vm.reload(force = true)
         else if (localMusic.allowed) localMusic.rescan() else localMusic.requestPermission()
     }
     val account by vm.container.accountRepository.state.collectAsStateWithLifecycle()
@@ -371,9 +374,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
     }
     val canPlay = room == null && playbackMode == PlayerMode.LOCAL
+    // Cache playlists must keep their status labels and cache-only playback controls.
+    // Leave the persisted appearance untouched for other playlists.
+    val allowAlternateLayout = cachedTracks == null
     // A shelf is another view of the current list, including its order and filter.
     // Keep the empty-result view reachable so its close action can return to that filter.
-    if (appearance.playlistRecordShelf && state.songs.isNotEmpty()) {
+    if (allowAlternateLayout && appearance.playlistRecordShelf && state.songs.isNotEmpty()) {
         DisposableEffect(vm.route) {
             PlaylistOverlayVisibility.visible[vm.route] = true
             onDispose { PlaylistOverlayVisibility.visible.remove(vm.route) }
@@ -424,7 +430,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             onClose = { scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = false) } } })
         return
     }
-    if (appearance.playlistDepthRibbon && songs.isNotEmpty()) {
+    if (allowAlternateLayout && appearance.playlistDepthRibbon && songs.isNotEmpty()) {
         DisposableEffect(vm.route) {
             PlaylistOverlayVisibility.visible[vm.route] = true
             onDispose { PlaylistOverlayVisibility.visible.remove(vm.route) }
@@ -465,6 +471,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
         }
     val origin = when {
+        cachedTracks != null -> "全部音源 · ${state.songs.size} 首 · ${cachedTracks.size} 首完整缓存"
         albumPage -> state.description.lineSequence().firstOrNull { it.isNotBlank() } ?: "专辑"
         localMusic != null -> "本地曲库 · ${state.songs.size} 首歌曲"
         state.playlist?.source == "kugou" && state.playlist.nativeLiked -> "酷狗音乐 · 我喜欢"
@@ -562,7 +569,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     }
     // The window is measured before imePadding. Switching PosterTheme would recreate the search field and reopen the IME.
     val poster = !isDualPane && localMusic == null && windowLayout.height >= 520.dp &&
-        (albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
+        (cachedTracks != null || albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
             vm.route.startsWith("bili/season/") || vm.route.startsWith("qishui/scene/") || vm.route.endsWith("/daily") || vm.route.endsWith("/foryou") || "/playlist/" in vm.route ||
             "/ncmplaylist/" in vm.route || "/user-playlist/" in vm.route || vm.route.endsWith("/likes"))
     val posterSpace = (maxHeight * .30f).coerceIn(132.dp, 300.dp)
@@ -571,13 +578,14 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             GlassSearchToolbar(title, if (isDualPane) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
                 { if (selecting) { if (!batch.running) exitSelection() } else onBack() },
                 searching, { searching = it }, query, { query = it },
-                action = GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
+                action = if (!allowAlternateLayout) GlassToolbarAction(MusicIcons.Update, "刷新缓存歌单",
+                    ::refresh, "playlist_cache_refresh") else GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
                     scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
                 }, "playlist_record_shelf_toggle"),
                 trailing = GlassToolbarAction(MusicIcons.More, "歌单操作", { menuOpen = true }, "playlist_more"),
                 modifier = Modifier.testTag("playlist_top_bar"), inputTag = "playlist_query", searchTag = "playlist_search_toggle",
                 placeholder = "搜索$collectionKind")
-        }, pinnedBackdrop = isDualPane, poster = poster, posterPull = pullMotion, posterTint = tint, initialHeroHeight = if (poster) posterSpace + 164.dp else 240.dp) { topInset ->
+        }, pinnedBackdrop = isDualPane, poster = poster, recordPlaceholder = cachedTracks != null, posterPull = pullMotion, posterTint = tint, initialHeroHeight = if (poster) posterSpace + 164.dp else 240.dp) { topInset ->
         // Track rows start below the artwork even while the hero itself is visible.
         // The hero and toolbar keep their own live sources.
         val surface = COUITheme.colorScheme.background
@@ -673,6 +681,17 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
             val itemBg = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion).background(surface)
             val itemSurfaceOnly = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion)
+            if (cachedTracks != null && cachedTracks.isNotEmpty() && playCompleteCache != null) {
+                val offline = songs.filter { it in cachedTracks }
+                if (offline.isNotEmpty()) item(key = "cache_offline") {
+                    Box(Modifier.fillMaxWidth().then(itemBg).padding(
+                        horizontal = if (inWideCard) 8.dp else 20.dp, vertical = 8.dp)) {
+                        CachedPlaybackButton(offline.size, canPlay, COUITheme.colorScheme.labelPrimary) {
+                            playCompleteCache(offline)
+                        }
+                    }
+                }
+            }
             if (selecting) item(key = "selection") {
                 Column(Modifier.fillMaxWidth().then(if (inWideCard) Modifier else Modifier.background(surface)).padding(16.dp).testTag("playlist_selection"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -734,6 +753,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (room != null && localMusic == null) item { Text("点击歌曲，为当前房间点歌", Modifier.then(itemSurfaceOnly).padding(horizontal = 20.dp, vertical = 8.dp), fontSize = 13.sp) }
             if (!state.loading && songs.isEmpty() && state.error == null && localMusic?.allowed != false) item {
                 Text(if (query.isNotBlank()) "没有找到匹配的歌曲" else if (localMusic != null) "未找到音乐文件，下拉重新扫描"
+                    else if (cachedTracks != null) "播放在线歌曲后，已写入缓存的歌曲会在这里显示"
                     else if (vm.route == "lib/cloud") "云盘里还没有歌曲，请先在网易云音乐上传音乐。"
                     else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
                     else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
@@ -750,7 +770,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     .then(itemBg)
                     .padding(horizontal = if (inWideCard) 6.dp else 16.dp)) {
                     CompositionLocalProvider(LocalGlassBackdrop provides trackBackdrop) {
-                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource,
+                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource &&
+                            currentSong?.neteaseCloud == song.neteaseCloud,
                             liked = localMusic == null && when (song.musicSource) {
                                 io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
                                 io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes
@@ -772,6 +793,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             selectionEnabled = !batch.running && supportsBatchFavorite(song), onSelect = {
                                 val key = favoriteSelectionKey(song)
                                 selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+                            },
+                            cacheStatus = when {
+                                cachedTracks == null -> null
+                                song in cachedTracks -> "已缓存"
+                                song in previewTracks -> "试听片段"
+                                else -> "部分缓存"
                             },
                             trackNumber = if (inWideCard) index + 1 else null,
                             inWideCard = inWideCard,
@@ -1016,14 +1043,16 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
         if (subscribable) MusicDestinationRow("分享歌单", { menuOpen = false; share() },
             modifier = Modifier.testTag("playlist_share"), enabled = state.title.isNotBlank(), chevron = false)
-        MusicDestinationRow("CD 唱片架", {
-            menuOpen = false
-            scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
-        }, modifier = Modifier.testTag("playlist_record_shelf_menu"), chevron = false)
-        MusicDestinationRow("立体缎带", {
-            menuOpen = false
-            scope.launch { vm.container.settings.edit { it.copy(playlistDepthRibbon = true, playlistRecordShelf = false) } }
-        }, modifier = Modifier.testTag("playlist_depth_ribbon_toggle"), chevron = false)
+        if (allowAlternateLayout) {
+            MusicDestinationRow("CD 唱片架", {
+                menuOpen = false
+                scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
+            }, modifier = Modifier.testTag("playlist_record_shelf_menu"), chevron = false)
+            MusicDestinationRow("立体缎带", {
+                menuOpen = false
+                scope.launch { vm.container.settings.edit { it.copy(playlistDepthRibbon = true, playlistRecordShelf = false) } }
+            }, modifier = Modifier.testTag("playlist_depth_ribbon_toggle"), chevron = false)
+        }
         MusicDestinationRow("${collectionKind}信息", { menuOpen = false; infoOpen = true }, modifier = Modifier.testTag("playlist_menu_info"), chevron = false)
         MusicDestinationRow(if (localMusic != null) "重新扫描本地音乐" else "刷新歌单", { menuOpen = false; refresh() }, chevron = false)
         if (state.playlist?.editable(account.account?.id ?: 0) == true && state.playlist?.source !in setOf("qqmusic", "kugou", "qishui", "bilibili")) {
@@ -1123,6 +1152,7 @@ private fun formatTrackDuration(durationMs: Long): String {
     trackNumber: Int? = null,
     inWideCard: Boolean = false,
     showAlbumColumn: Boolean = false,
+    cacheStatus: String? = null,
     extra: @Composable () -> Unit) {
     val host = LocalSongMenu.current
     var menu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
@@ -1199,6 +1229,7 @@ private fun formatTrackDuration(durationMs: Long): String {
                 if (liked) Image(painterResource(R.drawable.player_symbol_favorite_fill1), "已喜欢", Modifier.size(12.dp),
                     colorFilter = ColorFilter.tint(colors.primary))
                 val subtitle = if (pending) "正在提交点歌…"
+                else if (cacheStatus != null) cacheSubtitle(song, cacheStatus)
                 else if (showAlbumColumn) song.artists.ifBlank { song.album }
                 else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
                 Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = if (onPoster) .78f else .5f))
