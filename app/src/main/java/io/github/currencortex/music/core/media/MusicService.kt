@@ -1693,7 +1693,8 @@ class MusicService : MediaSessionService() {
                     val current = container.playbackQueue.state.value.current
                     if (!isActive || current?.id != song.id || current?.musicSource != song.musicSource ||
                         current?.neteaseCloud != song.neteaseCloud ||
-                        completeCacheOnly != container.playbackQueue.state.value.completeCacheOnly || (song.video &&
+                        // Queueing an online song can lift the restriction mid-load; a cached result stays valid.
+                        !completeCacheOnly && container.playbackQueue.state.value.completeCacheOnly || (song.video &&
                             (current?.video != true || current.mvRendition() != song.mvRendition()))) return@launch
                     val fullyLocal = source.url.startsWith("cache://audio/") ||
                         source.source == io.github.currencortex.music.core.download.DownloadedSongRecord.DOWNLOAD_SOURCE_TAG ||
