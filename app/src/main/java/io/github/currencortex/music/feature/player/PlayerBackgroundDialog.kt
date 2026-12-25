@@ -16,12 +16,12 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogActions
 import io.github.currencortex.music.ui.component.MusicDialogButton
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -72,7 +72,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Text(if (busy) "正在保存图片…" else if (file != null) "自定义背景 · 图片仅保存在本机"
                 else if (config.playerBackground.isNotBlank()) "图片不可用，请重新选择"
                 else if (config.playerDynamicBackground) "流动背景 · 随播放中的实时节奏变化"
-                else "封面毛玻璃 · 播放与歌词共用柔和背景", fontSize = 13.sp,
+                else "封面毛玻璃 · 播放与歌词共用柔和背景", style = MusicTheme.typography.bodyCompact,
                 color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogActions(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf(false to "封面毛玻璃", true to "流动背景").forEach { (dynamic, label) ->
@@ -85,7 +85,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         onClick = { scope.launch { container.settings.edit { it.copy(playerDynamicBackground = dynamic) } } })
                 }
             }
-            if (file != null) Text("恢复默认背景后可选择封面效果", fontSize = 13.sp,
+            if (file != null) Text("恢复默认背景后可选择封面效果", style = MusicTheme.typography.bodyCompact,
                 color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogActions(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MusicDialogButton(if (file == null) "选择图片" else "更换图片",
@@ -96,7 +96,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     modifier = Modifier.weight(1f).testTag("player_background_reset"),
                     onClick = { operation { container.playerBackgrounds.clear() } })
             }
-            Text("模糊度 ${blur.roundToInt()}%", fontSize = 15.sp)
+            Text("模糊度 ${blur.roundToInt()}%",
+                style = MusicTheme.typography.preferenceTitle.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                color = COUITheme.colorScheme.labelPrimary)
             Slider(value = blur, onValueChange = { blur = it }, onValueChangeFinished = ::saveBlur,
                 valueRange = 0f..100f, enabled = canAdjustBlur,
                 modifier = Modifier.fillMaxWidth().testTag("player_background_blur").semantics {

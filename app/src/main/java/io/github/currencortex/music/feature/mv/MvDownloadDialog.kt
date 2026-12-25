@@ -19,7 +19,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.work.WorkInfo
 import io.github.currencortex.music.ui.util.showMusicError
@@ -27,6 +26,9 @@ import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.MusicDialog
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.CancellationException
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -44,7 +46,8 @@ internal fun WorkInfo?.mvLabel(): String = when {
 
 @Composable internal fun MvQualityDialog(current: Int, onSelect: (Int) -> Unit, onDismiss: () -> Unit) {
     MusicChoiceDialog("清晰度", onDismiss) {
-        Text("优先使用所选清晰度，实际画质以视频源为准。", Modifier.padding(horizontal = 24.dp, vertical = 12.dp), fontSize = 13.sp)
+        Text("优先使用所选清晰度，实际画质以视频源为准。", Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+            style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
         listOf(1080, 720, 480, 240).forEach { value ->
             MusicDialogChoiceRow("${value}P", current == value, { onSelect(value); onDismiss() },
                 modifier = Modifier.testTag("mv_quality_$value"))
@@ -81,31 +84,39 @@ internal fun WorkInfo?.mvLabel(): String = when {
     else MusicDialog("下载 MV", onDismiss) {
         Column(Modifier.heightIn(max = 370.dp).verticalScroll(rememberScrollState()).testTag("mv_download_dialog"),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(song.name, fontSize = 20.sp)
-            Text(song.artists, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+            Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                Text(song.name, style = MusicTheme.typography.dialogTitle, color = COUITheme.colorScheme.labelPrimary)
+                Text(song.artists, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+            }
             MusicDestinationRow("下载清晰度", { choosing = true }, summary = "优先 ${quality}P", enabled = !active,
                 modifier = Modifier.testTag("mv_download_quality"))
             MusicDestinationRow("保存位置", { afterFolder = false; folder.launch(directory) }, enabled = !active,
                 summary = directory?.let { Uri.decode(it.lastPathSegment.orEmpty()).substringAfter(':') }
                     ?: if (Build.VERSION.SDK_INT >= 29) "Download/CurrentMusic" else "请选择文件夹")
-            Text("保存 MP4 视频，离开播放页后继续下载。", fontSize = 12.sp,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+            Text("保存 MP4 视频，离开播放页后继续下载。", style = MusicTheme.typography.bodyCompact,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
             if (active) {
                 val received = info?.progress?.getLong("received", 0) ?: 0
                 val total = info?.progress?.getLong("total", -1) ?: -1
-                Text(info?.progress?.getString("phase") ?: "等待网络…")
+                Text(info?.progress?.getString("phase") ?: "等待网络…", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelPrimary)
                 if (total > 0) LinearProgressIndicator(progress = (received.toDouble() / total).toFloat().coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth())
                 else LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (received > 0) Text("${mvSize(received)}${if (total > 0) " / ${mvSize(total)}" else ""}", fontSize = 12.sp)
+                if (received > 0) Text("${mvSize(received)}${if (total > 0) " / ${mvSize(total)}" else ""}",
+                    style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
             when (info?.state) {
                 WorkInfo.State.SUCCEEDED -> {
-                    Text("下载完成 · ${info.outputData.getInt("height", 0)}P", Modifier.testTag("mv_download_complete"))
-                    Text(info.outputData.getString("name").orEmpty(), fontSize = 12.sp)
+                    Text("下载完成 · ${info.outputData.getInt("height", 0)}P", Modifier.testTag("mv_download_complete"),
+                        style = MusicTheme.typography.bodySecondary.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                        color = COUITheme.colorScheme.labelPrimary)
+                    Text(info.outputData.getString("name").orEmpty(), style = MusicTheme.typography.codeInline,
+                        color = COUITheme.colorScheme.labelSecondaryVariant)
                     MusicDestinationRow("重新下载", ::start, summary = "按所选清晰度保存另一份", chevron = false)
                 }
-                WorkInfo.State.FAILED -> Text(info.outputData.getString("error") ?: "下载失败，请重试", Modifier.testTag("mv_download_error"))
-                WorkInfo.State.CANCELLED -> Text("已取消下载")
+                WorkInfo.State.FAILED -> Text(info.outputData.getString("error") ?: "下载失败，请重试",
+                    Modifier.testTag("mv_download_error"), style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.error)
+                WorkInfo.State.CANCELLED -> Text("已取消下载", style = MusicTheme.typography.bodySecondary,
+                    color = COUITheme.colorScheme.labelSecondaryVariant)
                 else -> Unit
             }
         }
@@ -127,4 +138,7 @@ internal fun WorkInfo?.mvLabel(): String = when {
     }
 }
 
-private fun mvSize(value: Long) = String.format(java.util.Locale.ROOT, "%.1f MB", value / 1048576.0)
+private fun mvSize(value: Long) = MusicTextFormat.valueWithUnit(
+    String.format(java.util.Locale.ROOT, "%.1f", value / 1048576.0),
+    "MB",
+)

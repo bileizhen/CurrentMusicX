@@ -45,13 +45,16 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.*
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
@@ -60,6 +63,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.Icon
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
 
 internal data class NativeQueueActions(val recommended: Boolean, val description: String,
@@ -425,13 +429,16 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                         else MusicCover(song.cover, Modifier.size(48.dp).testTag("queue_current_cover")
                             .onGloballyPositioned { miniTransfer?.cover = it }
                             .graphicsLayer { alpha = if (miniTransfer?.coverMoving == true) 0f else 1f }, cornerRadius = 8.dp)
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                        Column(Modifier.weight(1f).padding(start = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                             if (miniTransfer != null) {
                                 MiniQueueHeaderText(miniTransfer, song.name, Modifier.testTag("queue_current_title"))
                                 MiniQueueHeaderText(miniTransfer, song.queueSummary(), Modifier.testTag("queue_current_subtitle"), subtitle = true)
                             } else {
-                            PlayerSongText(song.name, Modifier.testTag("queue_current_title"), role = if (transfer != null) PlayerPagerArtworkRole.QUEUE else null, color = Color.White, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            PlayerSongText(song.queueSummary(), Modifier.testTag("queue_current_subtitle"), role = if (transfer != null) PlayerPagerArtworkRole.QUEUE else null, subtitle = true, color = Color.White.copy(alpha = .5f), fontSize = 13.sp,
+                            PlayerSongText(song.name, Modifier.testTag("queue_current_title"), role = if (transfer != null) PlayerPagerArtworkRole.QUEUE else null,
+                                color = MusicInk.MediaPrimary, style = MusicTheme.typography.sectionTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            PlayerSongText(song.queueSummary(), Modifier.testTag("queue_current_subtitle"), role = if (transfer != null) PlayerPagerArtworkRole.QUEUE else null,
+                                subtitle = true, color = MusicInk.MediaSecondary, style = MusicTheme.typography.playerHeaderArtist,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -443,8 +450,9 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                 Box(Modifier.fillMaxWidth().height(if (sideDrawer) 54.dp else 64.dp)) {
                     Text("${if (queue.index >= 0) queue.index + 1 else 0} / ${queue.songs.size}",
                         Modifier.align(Alignment.CenterStart).padding(start = 8.dp).testTag("queue_position"),
-                        fontSize = 13.sp, color = Color.White.copy(alpha = .4f))
-                    Text(if (shared) "一起听歌单" else "播放队列", Modifier.align(Alignment.Center), fontSize = 17.sp, fontWeight = FontWeight.Medium, color = Color.White)
+                        style = MusicTheme.typography.numericCounter, color = MusicInk.MediaTertiary)
+                    Text(if (shared) "一起听歌单" else "播放队列", Modifier.align(Alignment.Center),
+                        style = MusicTheme.typography.subsectionTitle, color = MusicInk.MediaPrimary)
                     QueueTextAction("清除", { confirmClear = true }, editable && queue.songs.isNotEmpty(),
                         Modifier.align(Alignment.CenterEnd).width(48.dp).testTag("queue_clear"))
                 }
@@ -458,8 +466,9 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                                 if (nativeActions.recommended) Icon(MusicIcons.Check, null, Modifier.size(18.dp), tint = Color.White.copy(alpha = .8f))
                                 else Box(Modifier.size(14.dp).border(1.dp, Color.White.copy(alpha = .5f), CircleShape))
                             }
-                            Text(nativeActions.description, Modifier.padding(start = 8.dp, end = 8.dp), fontSize = 12.sp, lineHeight = 18.sp,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis, color = Color.White.copy(alpha = .6f))
+                            Text(nativeActions.description, Modifier.padding(start = 8.dp, end = 8.dp),
+                                style = MusicTheme.typography.bodyCompact,
+                                maxLines = 2, overflow = TextOverflow.Ellipsis, color = MusicInk.MediaSecondary)
                         }
                         QueueIconAction(MusicIcons.Download, "下载全部", editable && queue.songs.isNotEmpty(), nativeActions.onDownload, "queue_download_all")
                         QueueIconAction(MusicIcons.Folder, "收藏全部到歌单", editable && queue.songs.isNotEmpty(), nativeActions.onCollect, "queue_collect_all")
@@ -470,7 +479,7 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
             // the side gutters. Content padding preserves the resting row alignment;
             // the viewport still clips vertically at the header and footer.
             if (queue.songs.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth().then(dragHeader), contentAlignment = Alignment.Center) {
-                Text("播放队列为空", color = Color.White.copy(alpha = .5f), fontSize = 16.sp)
+                Text("播放队列为空", color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyPrimary)
             } else LazyColumn(Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("queue_songs")
                 .then(if (sideDrawer) Modifier else Modifier.nestedScroll(nested)).then(reorderGesture),
                 state = list, contentPadding = PaddingValues(horizontal = horizontalInset, vertical = 8.dp)) {
@@ -502,23 +511,28 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                                     if (source < queue.songs.lastIndex) add(CustomAccessibilityAction("下移") { onMove(source, source + 1, queue.songs); true })
                                 }
                             }.testTag("queue_song_$index")
-                            .padding(horizontal = 8.dp, vertical = 10.dp)) {
-                            Text(song.name, color = Color.White.copy(alpha = .9f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(song.queueSummary(), color = Color.White.copy(alpha = .45f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                            Text(song.name,
+                                color = if (source == queue.index) MusicInk.MediaPrimary else MusicInk.MediaReadingPrimary,
+                                style = MusicTheme.typography.trackTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.queueSummary(), color = MusicInk.MediaTertiary,
+                                style = MusicTheme.typography.trackSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         Box(Modifier.size(48.dp).testTag("queue_remove_$index").clickable(enabled = editable && !reorder.active,
                             interactionSource = remember { MutableInteractionSource() }, indication = null) { onRemove(source) }
                             .semantics { contentDescription = "移除 ${song.name}" }, contentAlignment = Alignment.Center) {
-                            Text("−", color = Color.White.copy(alpha = if (editable) .5f else .2f), fontSize = 21.sp)
+                            Text("−", color = if (editable) MusicInk.MediaTertiary else MusicInk.MediaDisabled,
+                                style = MusicTheme.typography.dialogTitle.copy(fontWeight = FontWeight.Normal))
                         }
                     }
                 }
             }
             Column(Modifier.fillMaxWidth().padding(horizontal = horizontalInset).then(dragHeader).padding(bottom = if (sideDrawer) 0.dp else 12.dp)) {
                 Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .07f)))
-                error?.let { Text(it, color = Color.White.copy(alpha = .55f), fontSize = 12.sp,
+                error?.let { Text(it, color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyCompact,
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp)) }
-                if (!shared && !editable) Text("请先退出一起听，再编辑队列", color = Color.White.copy(alpha = .55f), fontSize = 12.sp,
+                if (!shared && !editable) Text("请先退出一起听，再编辑队列", color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyCompact,
                     modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp))
                 Row(Modifier.fillMaxWidth().padding(top = if (sideDrawer) 6.dp else 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     QueueTextAction(queue.mode.label + if (loading) " · 加载中" else "", { modeOpen = true }, editable,
@@ -528,7 +542,7 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                         else if (sideDrawer) { if (canReorder) "长按拖动排序 · 点击外部关闭" else "点击外部关闭队列" }
                         else if (canReorder) "长按拖动排序 · 下滑返回"
                         else if (backdrop) "向下轻扫关闭队列" else "向下轻扫返回播放界面",
-                        Modifier.weight(1f).padding(end = 8.dp), color = Color.White.copy(alpha = .4f), fontSize = 11.sp,
+                        Modifier.weight(1f).padding(end = 8.dp), color = MusicInk.MediaTertiary, style = MusicTheme.typography.wideHeaderMeta,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 }
                 if (sideDrawer && sideControlBar != null) {
@@ -554,7 +568,8 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
         }
         MusicOverlayDialog(show = confirmClear, title = "清除播放队列？", onDismissRequest = { confirmClear = false }) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (shared) "会同步清空双方的歌单并暂停播放，一起听会话仍会保留。" else "清除后将停止当前播放。")
+            Text(if (shared) "会同步清空双方的歌单并暂停播放，一起听会话仍会保留。" else "清除后将停止当前播放。",
+                style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogButton("取消", { confirmClear = false }, modifier = Modifier.testTag("queue_clear_cancel"))
             MusicDialogButton("清除", { onClear(); confirmClear = false }, enabled = editable, modifier = Modifier.testTag("queue_clear_confirm"))
             }
@@ -562,12 +577,12 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
     }
 }
 
-private fun Song.queueSummary() = listOf(artists, album).filter { it.isNotBlank() }.joinToString(" · ")
+private fun Song.queueSummary() = MusicTextFormat.joinMetadata(artists, album)
 
 @Composable private fun QueueIconAction(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String,
     enabled: Boolean, onClick: () -> Unit, tag: String) {
     Box(Modifier.size(48.dp).testTag(tag).clickable(enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, description, Modifier.size(22.dp), tint = Color.White.copy(alpha = if (enabled) .65f else .25f))
+        Icon(icon, description, Modifier.size(22.dp), tint = if (enabled) MusicInk.MediaSecondary else MusicInk.MediaDisabled)
     }
 }
 
@@ -587,6 +602,7 @@ private fun Song.queueSummary() = listOf(artists, album).filter { it.isNotBlank(
         .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
         Text(label, modifier = if (pill) Modifier.background(Color.White.copy(alpha = .1f), RoundedCornerShape(18.dp))
             .padding(horizontal = 12.dp, vertical = 6.dp) else Modifier,
-            color = Color.White.copy(alpha = if (enabled) .65f else .25f), fontSize = 13.sp)
+            color = if (enabled) MusicInk.MediaSecondary else MusicInk.MediaDisabled,
+            style = if (pill) MusicTheme.typography.chipLabel else MusicTheme.typography.actionLink)
     }
 }

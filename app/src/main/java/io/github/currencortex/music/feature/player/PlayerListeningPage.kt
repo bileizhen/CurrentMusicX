@@ -7,10 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.data.profile.ProfileUser
@@ -21,6 +19,8 @@ import io.github.currencortex.music.feature.profile.UserAvatar
 import io.github.currencortex.music.feature.profile.UserRoleBadge
 import io.github.currencortex.music.feature.profile.UserTitleBadge
 import io.github.currencortex.music.feature.roaming.PersonalRoamingPage
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.delay
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Text
@@ -48,26 +48,28 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                 .padding(end = maxWidth * .08f).testTag("player_listening_scroll"),
             onPlay, onBinding, onDialogActive) {
-            Text("我的聆听", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            Text("我的聆听", style = MusicTheme.typography.pageTitle, color = colors.labelPrimary)
             Card {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         UserAvatar(user, container, size = 48.dp, reserveOverlay = false)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                             Text(user.nickname.ifBlank { user.username }, Modifier.testTag("player_side_username"),
-                                fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                             UserRoleBadge(user.role)
                             UserTitleBadge(user.title)
                         }
                     }
                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onListening).testTag("player_open_listening"), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("今日听歌", fontSize = 14.sp)
-                            Text("本机播放时长", fontSize = 11.sp, color = colors.labelSecondaryVariant)
+                        Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                            Text("今日听歌", style = MusicTheme.typography.bodySecondary, color = colors.labelPrimary)
+                            Text("本机播放时长", style = MusicTheme.typography.wideHeaderMeta, color = colors.labelSecondaryVariant)
                         }
                         Text(listeningDuration(today), Modifier.testTag("player_today_listening"),
-                            fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+                            style = MusicTheme.typography.pageTitle.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                            color = colors.labelPrimary)
                     }
                 }
             }

@@ -11,7 +11,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.data.settings.LyricsFont
 import io.github.currencortex.music.data.settings.LyricsTypography
 import io.github.currencortex.music.data.settings.LyricsWeight
 import io.github.currencortex.music.data.settings.LyricsDisplayOptions
@@ -20,6 +20,10 @@ import io.github.currencortex.music.feature.lyrics.ui.lyricsFontWeight
 import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.AppleMusicLyricsControls
 import io.github.currencortex.music.feature.lyrics.ui.currentLyricsFontFamily
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
@@ -30,21 +34,31 @@ import kotlin.math.roundToInt
     font: io.github.currencortex.music.data.settings.LyricsFont = io.github.currencortex.music.data.settings.LyricsFont.SYSTEM,
     fontFile: String = "", onFont: (io.github.currencortex.music.data.settings.LyricsFont) -> Unit = {},
     onFontFile: suspend (String) -> Unit = {}, previewText: String = "暂无歌词") {
-    val ink = COUITheme.colorScheme.labelPrimary
+    val colors = COUITheme.colorScheme
+    val ink = colors.labelPrimary
     val classic = display.style == LyricsStyle.CLASSIC
     val staged = classic && (display.smoke || display.particles)
     var preview by remember(fontSize) { mutableFloatStateOf(fontSize) }
     var strength by remember(display.fontWeight) { mutableIntStateOf(display.fontWeight) }
+    val isWenkai = font == LyricsFont.WENKAI
     Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState())
         .testTag("lyrics_display_settings")) {
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-            Text(previewText, fontFamily = currentLyricsFontFamily(), fontSize = preview.sp, fontWeight = lyricsFontWeight(weightMode, true, strength),
+            val previewStyle = LyricsTypographyMetrics.primaryTextStyle(
+                baseSizeSp = preview,
+                fontFamily = currentLyricsFontFamily(),
+                weight = lyricsFontWeight(weightMode, true, strength),
+                isWenkai = isWenkai,
+            )
+            Text(previewText, style = previewStyle,
                 maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 color = ink, modifier = Modifier.fillMaxWidth().testTag("lyrics_font_preview"))
             LyricsFontSelector(font, fontFile, onFont, onFontFile)
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("字号 ${preview.roundToInt()}", fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f))
-                Text("恢复默认", fontSize = 13.sp, color = ink.copy(alpha = .65f),
+                Text("字号 ${preview.roundToInt()}",
+                    style = MusicTheme.typography.preferenceTitle.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                    color = ink, modifier = Modifier.weight(1f))
+                Text("恢复默认", style = MusicTheme.typography.actionLink, color = colors.labelSecondaryVariant,
                     modifier = Modifier.testTag("lyrics_font_reset").clickable(role = Role.Button) {
                         preview = LyricsTypography.DEFAULT_SIZE; onFontSize(preview)
                     }.padding(start = 12.dp, top = 12.dp, bottom = 12.dp))
@@ -64,7 +78,9 @@ import kotlin.math.roundToInt
         if (!classic) AppleMusicLyricsControls(display, onDisplay)
         if (!staged) LyricsToggle("歌词居中对齐", display.centered, { value -> onDisplay { it.copy(centered = value) } }, "lyrics_centered")
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-            Text("字体粗细 $strength", fontSize = 16.sp, color = ink)
+            Text("字体粗细 $strength",
+                style = MusicTheme.typography.preferenceTitle.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                color = ink)
             Slider(value = strength.toFloat(), onValueChange = { strength = ((it / 100).roundToInt() * 100).coerceIn(400, 900) },
                 onValueChangeFinished = { onDisplay { it.copy(fontWeight = strength) } }, valueRange = 400f..900f,
                 modifier = Modifier.testTag("lyrics_font_strength").semantics {
@@ -76,8 +92,9 @@ import kotlin.math.roundToInt
                         }
                     }
                 })
-            Text("400 常规 · 500 中等 · 600–900 合成加粗", fontSize = 12.sp, lineHeight = 18.sp,
-                color = ink.copy(alpha = .6f), modifier = Modifier.padding(top = 4.dp))
+            Text("400 常规 · 500 中等 · 600–900 合成加粗",
+                style = MusicTheme.typography.preferenceSummary.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                color = colors.labelSecondaryVariant, modifier = Modifier.padding(top = MusicTypographySpacing.InnerGapDefault))
         }
         MusicDestinationRow("歌词字重", summary = weightMode.label, onClick = onWeight, modifier = Modifier.testTag("open_lyrics_weight"))
         if (classic && android.os.Build.VERSION.SDK_INT >= 31) LyricsToggle("歌词视图模糊", display.blur,
@@ -104,20 +121,21 @@ import kotlin.math.roundToInt
             summary = display.karaokeScope.label,
             onClick = onKaraokeScope, modifier = Modifier.testTag("open_karaoke_scope"))
         LyricsToggle("歌词页自动隐藏控制面板", display.hideControls, { value -> onDisplay { it.copy(hideControls = value) } },
-            "lyrics_hide_controls", "3 秒无操作后隐藏，点击底部按钮可恢复")
+            "lyrics_hide_controls", "${MusicTextFormat.valueWithUnit(3, "秒")}无操作后隐藏，点击底部按钮可恢复")
     }
 }
 
 @Composable private fun LyricsToggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit, tag: String,
     summary: String? = null, enabled: Boolean = true) {
-    val ink = COUITheme.colorScheme.labelPrimary
+    val colors = COUITheme.colorScheme
     Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag(tag).clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
         .semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off; if (!enabled) disabled() }
         .padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontSize = 16.sp, color = ink)
-            if (summary != null) Text(summary, fontSize = 12.sp, lineHeight = 18.sp,
-                color = ink.copy(alpha = .6f), modifier = Modifier.padding(top = 3.dp))
+        Column(Modifier.weight(1f).padding(end = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(title, style = MusicTheme.typography.preferenceTitle, color = colors.labelPrimary)
+            if (summary != null) Text(summary, style = MusicTheme.typography.preferenceSummary,
+                color = colors.labelSecondaryVariant)
         }
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }

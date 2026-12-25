@@ -32,16 +32,17 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.core.media.PlayerState
 import io.github.currencortex.music.core.media.ListenTogetherPair
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -213,17 +214,17 @@ private fun PlayerState.miniTransport() =
                     onClick = onOpen, onLongClick = onLocateCurrentSong,
                     onLongClickLabel = if (onLocateCurrentSong != null) "定位当前歌曲" else null).semantics {
                     if (enabled) customActions = listOf(CustomAccessibilityAction("上一首") { previous(); true }, CustomAccessibilityAction("下一首") { next(); true })
-                }, verticalArrangement = Arrangement.Center) {
-                val artistColor = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f)
+                }, verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight, Alignment.CenterVertically)) {
+                val artistColor = COUITheme.colorScheme.labelSecondaryVariant
                 MiniPlayerSongText(song?.name ?: "等待房间点歌", Modifier.fillMaxWidth().testTag("mini_title")
                     .then(if (active) Modifier else Modifier.clearAndSetSemantics {}).graphicsLayer {
                     translationX = dragged.coerceIn(-threshold * 2, threshold * 2) * .15f
-                }, color = COUITheme.colorScheme.labelPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                }, color = COUITheme.colorScheme.labelPrimary, style = MusicTheme.typography.miniPlayerTitle)
                 val lyric = if (currentMatches) miniPlayerLyric(vm, songKey, song?.id, state.mode, active) else ""
                 MiniPlayerSongText(lyric.ifBlank { subtitle }, Modifier.fillMaxWidth().testTag("mini_lyric")
                     .then(if (active) Modifier else Modifier.clearAndSetSemantics {}).graphicsLayer {
                     translationX = dragged.coerceIn(-threshold * 2, threshold * 2) * .15f
-                }, subtitle = true, color = artistColor, fontSize = 11.sp,
+                }, subtitle = true, color = artistColor, style = MusicTheme.typography.miniPlayerSubtitle,
                     lyricTrackKey = songKey.takeIf { active && currentMatches })
             }
             if (expandedControls) {
@@ -329,8 +330,7 @@ private fun PlayerState.miniTransport() =
     val coverInset = (railWidth - coverSize) / 2
     val topInset = if (compact) 10.dp else 12.dp
     val controlGap = 8.dp
-    val titleSummary = listOfNotNull(song?.name?.takeIf(String::isNotBlank), song?.artists?.takeIf(String::isNotBlank))
-        .joinToString(" - ").ifBlank { "等待房间点歌" }
+    val titleSummary = MusicTextFormat.joinMetadata(song?.name, song?.artists).ifBlank { "等待房间点歌" }
     surface(
         modifier.width(railWidth)
             .dropShadow(shape, Shadow(radius = 8.dp, color = Color.Black, alpha = if (dark) .18f else .07f))
@@ -473,7 +473,7 @@ private fun PlayerState.miniTransport() =
     val lyric = if (currentMatches) miniPlayerLyric(vm, songKey, song?.id, state.mode, active) else ""
     val primaryLine = lyric.ifBlank { song?.name ?: "等待房间点歌" }
     val secondaryLine = if (lyric.isNotBlank()) {
-        listOfNotNull(song?.name?.takeIf(String::isNotBlank), song?.artists?.takeIf(String::isNotBlank)).joinToString(" · ")
+        MusicTextFormat.joinMetadata(song?.name, song?.artists)
     } else {
         song?.artists.orEmpty()
     }
@@ -550,7 +550,7 @@ private fun PlayerState.miniTransport() =
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.Center,
+                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight, Alignment.CenterVertically),
             ) {
                 AnimatedContent(
                     targetState = primaryLine,
@@ -562,10 +562,8 @@ private fun PlayerState.miniTransport() =
                 ) { line ->
                     io.github.suqi8.coui.kmp.basic.Text(
                         text = line,
-                        fontSize = 13.sp,
-                        lineHeight = 16.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = colors.labelPrimary.copy(alpha = .92f),
+                        style = MusicTheme.typography.wideHeaderLyric,
+                        color = colors.labelPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -573,9 +571,8 @@ private fun PlayerState.miniTransport() =
                 if (secondaryLine.isNotBlank()) {
                     io.github.suqi8.coui.kmp.basic.Text(
                         text = secondaryLine,
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
-                        color = colors.labelPrimary.copy(alpha = .48f),
+                        style = MusicTheme.typography.wideHeaderMeta,
+                        color = colors.labelSecondaryVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

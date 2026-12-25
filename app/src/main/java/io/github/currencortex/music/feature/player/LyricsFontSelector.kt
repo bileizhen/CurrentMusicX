@@ -11,8 +11,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.settings.LyricsFont
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.deleteCustomFont
 import io.github.currencortex.music.ui.theme.importCustomFont
 import kotlinx.coroutines.CancellationException
@@ -65,10 +65,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (option == LyricsFont.IMPORTED && file.isBlank()) import() else onFont(option)
             })
         }))
-    if (file.isNotBlank()) Text("更换导入字体", fontSize = 13.sp,
+    if (file.isNotBlank()) Text("更换导入字体", style = MusicTheme.typography.actionLink,
         color = COUITheme.colorScheme.primary,
         modifier = Modifier.testTag("lyrics_font_import").clickable(enabled = !importing, role = Role.Button, onClick = import)
             .padding(vertical = 12.dp))
-    error?.let { Text(it, fontSize = 12.sp, color = COUITheme.colorScheme.error,
+    error?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error,
         modifier = Modifier.padding(vertical = 6.dp)) }
 }

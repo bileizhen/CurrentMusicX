@@ -44,13 +44,13 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import kotlin.math.round
 import kotlin.math.roundToInt
@@ -194,8 +194,9 @@ internal fun Modifier.playerSharedText(role: PlayerPagerArtworkRole?, subtitle: 
 
 /** Capture each endpoint's real font, line breaks and ellipsis once during normal measurement. */
 @Composable internal fun PlayerSongText(text: String, modifier: Modifier = Modifier,
-    role: PlayerPagerArtworkRole? = null, subtitle: Boolean = false, color: Color, fontSize: TextUnit,
-    fontWeight: FontWeight = FontWeight.Normal, maxLines: Int = 1, overflow: TextOverflow = TextOverflow.Ellipsis) {
+    role: PlayerPagerArtworkRole? = null, subtitle: Boolean = false, color: Color,
+    style: TextStyle = if (subtitle) MusicTheme.typography.playerHeaderArtist else MusicTheme.typography.playerHeaderTitle,
+    maxLines: Int = 1, overflow: TextOverflow = TextOverflow.Ellipsis) {
     val transfer = LocalPlayerPagerArtwork.current
     val snapshots = if (subtitle) transfer?.subtitleLayouts else transfer?.titleLayouts
     val snapshot = remember(transfer, role, subtitle) { PlayerSharedTextSnapshot(text) }
@@ -206,8 +207,8 @@ internal fun Modifier.playerSharedText(role: PlayerPagerArtworkRole?, subtitle: 
     DisposableEffect(snapshots, role, snapshot) { onDispose {
         if (role != null && snapshots?.get(role) === snapshot) snapshots.remove(role)
     } }
-    Text(text, modifier.playerSharedText(role, subtitle), color = color, fontSize = fontSize,
-        fontWeight = fontWeight, maxLines = maxLines, overflow = overflow, onTextLayout = { snapshot.layout = it })
+    Text(text, modifier.playerSharedText(role, subtitle), color = color, style = style,
+        maxLines = maxLines, overflow = overflow, onTextLayout = { snapshot.layout = it })
 }
 
 /**
@@ -219,8 +220,8 @@ internal fun Modifier.playerSharedText(role: PlayerPagerArtworkRole?, subtitle: 
  * cannot cancel the loop mid-scroll.
  */
 @Composable internal fun PlayerMarqueeText(text: String, modifier: Modifier = Modifier,
-    role: PlayerPagerArtworkRole? = null, subtitle: Boolean = false, color: Color, fontSize: TextUnit,
-    fontWeight: FontWeight = FontWeight.Normal) {
+    role: PlayerPagerArtworkRole? = null, subtitle: Boolean = false, color: Color,
+    style: TextStyle = if (subtitle) MusicTheme.typography.playerArtist else MusicTheme.typography.playerTitle) {
     val transfer = LocalPlayerPagerArtwork.current
     val snapshots = if (subtitle) transfer?.subtitleLayouts else transfer?.titleLayouts
     val snapshot = remember(transfer, role, subtitle) { PlayerSharedTextSnapshot(text) }
@@ -298,7 +299,7 @@ internal fun Modifier.playerSharedText(role: PlayerPagerArtworkRole?, subtitle: 
                     val dx = if (overflows) -(progress * distance).roundToInt() else 0
                     IntOffset(dx, 0)
                 },
-            color = color, fontSize = fontSize, fontWeight = fontWeight,
+            color = color, style = style,
             maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
             onTextLayout = { snapshot.layout = it; textWidthPx = it.size.width })
         }

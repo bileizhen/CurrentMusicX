@@ -14,16 +14,15 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -94,11 +93,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             { station.updateSettings(state.settings.copy(directPlay = it)) }, Modifier.testTag("roaming_direct_play"))
         Text(if (state.settings.directPlay) "再次点击推荐或漫游入口时，直接按上次选择播放；可在播放器顶部或菜单中切换风格。"
             else "每次打开推荐或漫游入口时，先选择模式或风格。",
-            fontSize = 12.sp, color = colors.labelSecondaryVariant)
+            style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
         SettingsSwitch("结束时恢复原队列", state.settings.restoreQueue,
             { station.updateSettings(state.settings.copy(restoreQueue = it)) }, Modifier.testTag("roaming_restore_queue"))
         Text(if (state.settings.restoreQueue) "结束后恢复之前的队列与进度，保持暂停。" else "结束后保留当前歌曲与队列。",
-            fontSize = 12.sp, color = colors.labelSecondaryVariant)
+            style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
     }
     val footer: @Composable () -> Unit = {
         val primary: @Composable (Modifier) -> Unit = { modifier ->
@@ -134,7 +133,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val body: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(if (guessYouLike) "猜你喜欢" else "私人漫游", Modifier.weight(1f).testTag("music_dialog_title"),
-                fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                style = MusicTheme.typography.dialogTitle, color = colors.labelPrimary)
             if (qqMusic) MusicTextAction("音乐偏好", { preferences = true }, Modifier.testTag("qq_music_preferences"))
             MusicTextAction("设置", { settings = true }, Modifier.testTag("roaming_settings"))
         }
@@ -149,8 +148,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     if (index < state.catalog.modes.lastIndex) SettingsDivider()
                 }
             }
-            if (state.catalog.scenes.isNotEmpty()) Text(if (guessYouLike) "音乐风格与生活场景" else "场景模式", Modifier.padding(top = 8.dp, bottom = 4.dp),
-            fontSize = 13.sp, color = colors.labelSecondaryVariant)
+            if (state.catalog.scenes.isNotEmpty()) Text(if (guessYouLike) "音乐风格与生活场景" else "场景模式",
+                Modifier.padding(top = MusicTypographySpacing.InnerGapLoose, bottom = MusicTypographySpacing.InnerGapDefault),
+                style = MusicTheme.typography.actionLink, color = colors.labelSecondaryVariant)
             state.catalog.scenes.chunked(4).forEach { group ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     group.forEach { scene ->
@@ -164,14 +164,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             if (scene.icon.isNotBlank()) AsyncImage(scene.icon, null, Modifier.size(24.dp),
                                 colorFilter = ColorFilter.tint(if (selected) colors.primary else colors.labelSecondaryVariant))
                             else Icon(MusicIcons.Headphones, null, Modifier.size(24.dp), tint = colors.labelSecondaryVariant)
-                            Text(scene.title, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            Text(scene.title, style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 color = if (selected) colors.primary else colors.labelPrimary)
                         }
                     }
                     repeat(4 - group.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
-            if (state.catalogLoading) Text("正在刷新场景…", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+            if (state.catalogLoading) Text("正在刷新场景…", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
             if (state.catalogError != null) MusicTextAction("重新加载场景", station::loadCatalog, Modifier.testTag("roaming_reload_catalog"))
         }
     }

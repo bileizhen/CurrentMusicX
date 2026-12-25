@@ -51,7 +51,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.*
 import io.github.currencortex.music.feature.lyrics.ui.*
@@ -62,11 +61,13 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.share.SongShareDialog
 import io.github.currencortex.music.feature.share.LyricPosterDialog
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.suqi8.coui.kmp.basic.*
-import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.darkColorScheme
-import io.github.suqi8.coui.kmp.theme.ThemeController
-import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -101,7 +102,12 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             sources.firstOrNull { it.id == id }?.name?.ifBlank { "落雪音源" } ?: "落雪音源"
         } ?: info.provider?.label ?: "匹配音源".takeIf { info.matched }
         val cacheTag = "已缓存".takeIf { info.fromCache && !info.fromDownload }
-        listOfNotNull(platform, provider, cacheTag, info.resolveTimeMs?.let { "取链 $it ms" }).joinToString(" · ").ifBlank { null }
+        MusicTextFormat.joinMetadata(
+            platform,
+            provider,
+            cacheTag,
+            info.resolveTimeMs?.let { "取链 ${MusicTextFormat.valueWithUnit(it, "ms")}" },
+        ).ifBlank { null }
     }
     val appearance by vm.container.settings.state.collectAsStateWithLifecycle()
     val backgroundImage = remember(appearance.playerBackground) { vm.container.playerBackgrounds.file(appearance.playerBackground) }
@@ -508,17 +514,18 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack, Modifier.testTag("navigate_back"),
                         enabled = headerEnabled)
                     if (spaciousWidePlayer && roaming.active) {
-                        Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                        val roamingPrefix = if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
                             state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
                             state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
-                            "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
+                            "猜你喜欢" else "私人漫游"
+                        Text(MusicTextFormat.joinMetadata(roamingPrefix, roaming.choice.title),
                             Modifier.testTag("open_roaming_modes")
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(Color.White.copy(alpha = .08f))
                                 .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
-                            color = Color.White.copy(alpha = .72f),
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            color = MusicInk.MediaSecondary,
+                            style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
@@ -529,14 +536,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             onSelect = { wideRightTab = it },
                         )
                     } else if (roaming.active) {
-                        Text(if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                        val roamingPrefix = if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
                             state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
                             state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
-                            "猜你喜欢 · ${roaming.choice.title}" else "私人漫游 · ${roaming.choice.title}",
+                            "猜你喜欢" else "私人漫游"
+                        Text(MusicTextFormat.joinMetadata(roamingPrefix, roaming.choice.title),
                             Modifier.testTag("open_roaming_modes")
                                 .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
-                                .padding(horizontal = 8.dp, vertical = 14.dp), color = Color.White.copy(alpha = .65f),
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                .padding(horizontal = 8.dp, vertical = 14.dp), color = MusicInk.MediaSecondary,
+                            style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Row(
@@ -566,7 +574,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             pagerScrolling = { pager.isScrollInProgress },
             excludedArea = { controlsCoordinates },
             side = {
-                COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkColors = colors) }) {
+                NestedMusicTheme(colors = colors, isDark = true) {
                     if (sidePage.direction > 0f) PlayerListeningPage(vm.container, onPlay = sidePage::close,
                         onBinding = { sidePage.close(); onAiNavigate(when {
                             vm.container.activePersonalRoamingIsKugou -> "kugou/account"
@@ -616,7 +624,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             )
         }
         // The artwork viewport uses light ink; dialogs below inherit the app appearance.
-        COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkColors = colors) }) {
+        NestedMusicTheme(colors = colors, isDark = true) {
         CompositionLocalProvider(LocalIndication provides indication) {
         CompositionLocalProvider(LocalPlayerPagerArtwork provides pagerArtwork, LocalPlayerCoverMotion provides coverMotion) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { pagerArtwork.root = it; pagerArtwork.updateBounds() }) {
@@ -821,10 +829,14 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                 .testTag("player_lyrics_header"), verticalAlignment = Alignment.CenterVertically) {
                                 PlayerArtwork(queue.current?.cover.orEmpty(), Modifier.size(46.dp).testTag("player_lyrics_cover"), pixels = 800,
                                     pagerRole = PlayerPagerArtworkRole.LYRICS)
-                                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                                    PlayerSongText(queue.current?.name ?: "还没有选择歌曲", albumLink, role = PlayerPagerArtworkRole.LYRICS, color = Color.White,
-                                        fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    PlayerSongText(queue.current?.artists.orEmpty(), artistLink, role = PlayerPagerArtworkRole.LYRICS, subtitle = true, fontSize = 13.sp, color = Color.White.copy(alpha = .55f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Column(Modifier.weight(1f).padding(start = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                                    PlayerSongText(queue.current?.name ?: "还没有选择歌曲", albumLink, role = PlayerPagerArtworkRole.LYRICS,
+                                        color = MusicInk.MediaPrimary, style = MusicTheme.typography.playerHeaderTitle,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    PlayerSongText(queue.current?.artists.orEmpty(), artistLink, role = PlayerPagerArtworkRole.LYRICS,
+                                        subtitle = true, color = MusicInk.MediaSecondary, style = MusicTheme.typography.playerHeaderArtist,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                             LyricsPanel(vm, Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { lyricsCoordinates = it },
@@ -854,8 +866,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                     Modifier.testTag("open_quality_sheet")
                                         .clickable(enabled = state.mode == PlayerMode.LOCAL && state.song?.privateLibrary != true, role = Role.Button) {
                                             overlay = PlayerOverlay.QUALITY
-                                        }.padding(horizontal = 8.dp), color = Color.White.copy(alpha = .65f),
-                                    fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }.padding(horizontal = 8.dp), color = MusicInk.MediaSecondary,
+                                    style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }, leadingAction = { PlayerPlaybackModeButton(vm) }, trailingAction = { PlayerQueueButton(vm, openQueue) },
                                 sourceSummary = playbackSource)
                         }
@@ -877,7 +889,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             })
                         } else Modifier),
                         contentAlignment = Alignment.Center) {
-                        Text("显示控制面板", color = Color.White.copy(alpha = .65f), fontSize = 12.sp,
+                        Text("显示控制面板", color = MusicInk.MediaSecondary, style = MusicTheme.typography.chipLabel,
                             modifier = Modifier.testTag("lyrics_reveal_controls")
                                 .then(if (hintEnabled) Modifier else Modifier.clearAndSetSemantics {})
                                 .graphicsLayer { alpha = hintAlpha }
@@ -1108,7 +1120,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             scope.launch { vm.container.settings.edit { it.copy(playerCoverHideControls = checked) } }
                         },
                         modifier = Modifier.testTag("player_immersion_cover_controls"),
-                        summary = "3 秒无操作自动收起顶部栏与底部控制栏，轻触封面或底部提示可呼出")
+                        summary = "3\u00A0秒无操作自动收起顶部栏与底部控制栏，轻触封面或底部提示可呼出")
                     SettingsSwitch("歌词页自动隐藏控制栏", settings.lyricsDisplay.hideControls,
                         onCheckedChange = { checked -> vm.lyricsDisplay { it.copy(hideControls = checked) } },
                         modifier = Modifier.testTag("player_immersion_lyrics_controls"),
@@ -1145,12 +1157,13 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 io.github.currencortex.music.feature.roaming.RoamingCoverPuzzle(song?.cover.orEmpty(), song?.id, showCaption = false)
             } else PlayerArtwork(song?.cover.orEmpty(), Modifier.size(coverSize).testTag("player_cover"),
                 transitionTarget = transitionTarget, pagerRole = pagerRole)
-            Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                 // A long title scrolls instead of wrapping, so the cover block keeps its height.
-                PlayerMarqueeText(song?.name ?: "还没有选择歌曲", albumLink, role = pagerRole, color = Color.White,
-                    fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                PlayerMarqueeText(song?.name ?: "还没有选择歌曲", albumLink, role = pagerRole, color = MusicInk.MediaPrimary,
+                    style = MusicTheme.typography.playerTitle)
                 PlayerMarqueeText(song?.artists.orEmpty(), artistLink, role = pagerRole, subtitle = true,
-                    fontSize = 18.sp, color = Color.White.copy(alpha = .55f))
+                    color = MusicInk.MediaSecondary, style = MusicTheme.typography.playerArtist)
             }
             if (showPreview) CoverLyricPreview(vm, Modifier.fillMaxWidth().padding(horizontal = 8.dp)
                 .onGloballyPositioned(onPreviewCoordinates), active)
@@ -1285,11 +1298,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         val compact = maxHeight < 360.dp
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 8.dp),
             verticalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 24.dp, Alignment.CenterVertically)) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                 PlayerMarqueeText(queue.current?.name ?: "还没有选择歌曲", albumLink,
-                    color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                Text(queue.current?.artists.orEmpty(), Modifier.padding(top = 6.dp).then(artistLink),
-                    color = Color.White.copy(alpha = .55f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    color = MusicInk.MediaPrimary,
+                    style = if (compact) MusicTheme.typography.sectionTitle else MusicTheme.typography.playerTitle)
+                Text(queue.current?.artists.orEmpty(), Modifier.then(artistLink),
+                    color = MusicInk.MediaSecondary,
+                    style = if (compact) MusicTheme.typography.playerHeaderArtist else MusicTheme.typography.playerArtist,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             PlayerTransport(vm, onToggle, compact = compact, sourceSummary = sourceSummary)
             functions()
@@ -1354,11 +1371,13 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 }
             }
             Column(Modifier.fillMaxWidth().widthIn(max = 420.dp).padding(horizontal = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                 PlayerMarqueeText(queue.current?.name ?: "还没有选择歌曲", albumLink,
-                    color = Color.White, fontSize = if (compact) 20.sp else 23.sp, fontWeight = FontWeight.Bold)
+                    color = MusicInk.MediaPrimary,
+                    style = if (compact) MusicTheme.typography.dialogTitle else MusicTheme.typography.playerTitle)
                 Text(queue.current?.artists.orEmpty(), Modifier.then(artistLink),
-                    color = Color.White.copy(alpha = .58f), fontSize = if (compact) 13.sp else 15.sp,
+                    color = MusicInk.MediaSecondary,
+                    style = if (compact) MusicTheme.typography.playerHeaderArtist else MusicTheme.typography.playerArtist,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Column(Modifier.fillMaxWidth().widthIn(max = 420.dp).testTag("player_wide_controls"),
@@ -1372,8 +1391,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             Modifier.testTag("open_quality_sheet")
                                 .clickable(enabled = canSelectQuality, role = Role.Button, onClick = onOpenQuality)
                                 .padding(horizontal = 8.dp),
-                            color = Color.White.copy(alpha = .65f),
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            color = MusicInk.MediaSecondary,
+                            style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },
                     leadingAction = { PlayerPlaybackModeButton(vm) },
                     trailingAction = { PlayerQueueButton(vm, onOpenQueue) },
@@ -1409,7 +1428,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 label = "wide player tab bg",
             )
             val textColor by animateColorAsState(
-                Color.White.copy(alpha = if (active) .96f else .58f),
+                if (active) MusicInk.MediaPrimary else MusicInk.MediaTertiary,
                 tween(180),
                 label = "wide player tab text",
             )
@@ -1423,8 +1442,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             ) {
                 Text(
                     title,
-                    fontSize = 13.sp,
-                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    style = MusicTheme.typography.actionLink.copy(fontFeatureSettings = "tnum, lnum, kern"),
                     color = textColor,
                     maxLines = 1,
                 )
@@ -1455,21 +1473,21 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             Text(
                 "${if (shared) "一起听歌单" else "播放队列"} · ${if (displayed.index >= 0) displayed.index + 1 else 0} / ${displayed.songs.size}",
                 Modifier.weight(1f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White.copy(alpha = .68f),
+                style = MusicTheme.typography.numericCounter,
+                color = MusicInk.MediaSecondary,
             )
             Box(
                 Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .10f))
                     .clickable(enabled = editable, role = Role.Button, onClick = onOpenMode)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
-                Text(displayed.mode.label, fontSize = 12.sp, color = Color.White.copy(alpha = if (editable) .82f else .35f))
+                Text(displayed.mode.label, style = MusicTheme.typography.chipLabel,
+                    color = if (editable) MusicInk.MediaPrimary else MusicInk.MediaDisabled)
             }
         }
         if (displayed.songs.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("播放队列为空", color = Color.White.copy(alpha = .5f), fontSize = 15.sp)
+                Text("播放队列为空", color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodySecondary)
             }
         } else {
             androidx.compose.foundation.lazy.LazyColumn(
@@ -1491,19 +1509,19 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         MusicCover(song.cover, Modifier.size(40.dp), 120, cornerRadius = 8.dp)
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                             Text(
                                 song.name,
-                                color = Color.White.copy(alpha = if (current) 1f else .88f),
-                                fontSize = 14.sp,
-                                fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (current) MusicInk.MediaPrimary else MusicInk.MediaReadingPrimary,
+                                style = MusicTheme.typography.trackTitleCompact,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                listOf(song.artists, song.album).filter { it.isNotBlank() }.joinToString(" · "),
-                                color = Color.White.copy(alpha = .48f),
-                                fontSize = 12.sp,
+                                MusicTextFormat.joinMetadata(song.artists, song.album),
+                                color = MusicInk.MediaTertiary,
+                                style = MusicTheme.typography.trackSubtitle,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -1515,7 +1533,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                 },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                Text("−", color = Color.White.copy(alpha = .5f), fontSize = 19.sp)
+                                Text("−", color = MusicInk.MediaTertiary,
+                                    style = MusicTheme.typography.dialogTitle.copy(fontWeight = FontWeight.Normal))
                             }
                         }
                     }
@@ -1565,7 +1584,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             MusicPlaceholder(Modifier.fillMaxWidth(.8f).height(30.dp))
             MusicPlaceholder(Modifier.fillMaxWidth().height(30.dp))
             MusicPlaceholder(Modifier.fillMaxWidth(.6f).height(30.dp))
-            Text("正在加载歌词", fontSize = 13.sp, color = Color.White.copy(alpha = .45f))
-        } else Text(lyrics.error ?: "暂无歌词", Modifier.padding(28.dp), color = Color.White.copy(alpha = .5f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            Text("正在加载歌词", style = MusicTheme.typography.bodyCompact, color = MusicInk.MediaTertiary)
+        } else Text(MusicTextFormat.stripTrailingTitlePeriod(lyrics.error ?: "暂无歌词"),
+            Modifier.padding(28.dp), color = MusicInk.MediaSecondary, style = MusicTheme.typography.sectionTitle)
     }
 }

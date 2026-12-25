@@ -25,10 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -45,6 +43,9 @@ import io.github.currencortex.music.core.media.PlayerState
 import io.github.currencortex.music.feature.player.PlayerTransportButton
 import io.github.currencortex.music.feature.player.PlayerSeekBar
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.delay
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -154,7 +155,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Icon(MusicIcons.Back, "返回", modifier = Modifier.size(24.dp), tint = COUITheme.colorScheme.labelPrimary)
             }
             Spacer(Modifier.weight(1f))
-            Text("音乐视频", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f), modifier = Modifier.padding(end = 16.dp))
+            Text("音乐视频", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant, modifier = Modifier.padding(end = 16.dp))
         }
         Box((if (immersive) Modifier.fillMaxWidth().weight(1f) else Modifier.padding(horizontal = 16.dp).widthIn(max = 840.dp)
             .fillMaxWidth().aspectRatio(stageAspectRatio).clip(RoundedCornerShape(20.dp)))
@@ -168,7 +169,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     .then(if (immersive) Modifier.windowInsetsPadding(WindowInsets.displayCutout.union(WindowInsets.systemBars).only(WindowInsetsSides.Horizontal)) else Modifier)) {
                     if (immersive) Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         MvTextAction("‹", if (fullscreen) "退出全屏" else "返回", "mv_back", onBack)
-                        Text(state.song?.name.orEmpty(), Modifier.weight(1f), color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(state.song?.name.orEmpty(), Modifier.weight(1f), color = MusicInk.MediaPrimary,
+                            style = MusicTheme.typography.playerHeaderTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         MvTextAction(downloadLabel, "下载 MV", "mv_download", onDownload)
                     }
                     if (state.error == null) Row(Modifier.align(Alignment.Center), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -184,7 +186,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             onCancel = { drag = null; interaction++ }, bufferedValue = state.bufferedProgress())
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("${mvTime(drag?.let { (it * duration).toLong() } ?: state.positionMs)} / ${mvTime(duration)}",
-                                color = Color.White.copy(alpha = .8f), fontSize = 11.sp, modifier = Modifier.weight(1f).testTag("mv_time"))
+                                color = MusicInk.PosterSubtitle, style = MusicTheme.typography.numericTimer,
+                                modifier = Modifier.weight(1f).testTag("mv_time"))
                             if (state.mvCroppedAspectRatio > 0f && !state.resolving) {
                                 MvTextAction(if (autoCrop) "自动裁边" else "原画",
                                     if (autoCrop) "查看原画" else "启用自动裁边", "mv_crop", { interact(onCrop) })
@@ -198,31 +201,35 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }
             }
             if (state.loading && state.error == null) Text("正在缓冲…", Modifier.align(Alignment.TopCenter).padding(top = if (immersive) 60.dp else 12.dp),
-                color = Color.White.copy(alpha = .8f), fontSize = 12.sp)
+                color = MusicInk.PosterSubtitle, style = MusicTheme.typography.chipLabel)
             if (state.error != null) Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 TextButton("重新加载", { interact(onRetry) }, Modifier.testTag("mv_retry"))
             }
         }
-        if (!immersive) Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(state.song?.name ?: "MV", fontSize = 26.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(state.song?.artists.orEmpty(), fontSize = 15.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+        if (!immersive) Column(Modifier.widthIn(max = 840.dp).fillMaxWidth().padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+            Text(state.song?.name ?: "MV", style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelPrimary,
+                maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(state.song?.artists.orEmpty(), style = MusicTheme.typography.playerArtist, color = COUITheme.colorScheme.labelSecondaryVariant)
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(downloadLabel, onDownload, Modifier.weight(1f).testTag("mv_download"),
                     colors = ButtonDefaults.textButtonColors(color = COUITheme.colorScheme.primary, textColor = COUITheme.colorScheme.labelOnColor))
                 TextButton("全屏观看", onFullscreen, Modifier.weight(1f))
             }
-            Text("点按画面显示控制 · 双击播放或暂停", fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f))
+            Text("点按画面显示控制 · 双击播放或暂停", style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelTertiary)
         }
     }
 }
 
 @Composable private fun MvTextAction(text: String, label: String, tag: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val numeric = text.any(Char::isDigit)
     Box(Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
         .background(Color.Black.copy(alpha = .22f))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp)
         .semantics { contentDescription = label }.testTag(tag), contentAlignment = Alignment.Center) {
-        if (text == "‹") Icon(MusicIcons.Back, null, tint = Color.White, modifier = Modifier.size(22.dp))
-        else Text(text, color = Color.White.copy(alpha = if (enabled) 1f else .35f), fontSize = 12.sp)
+        if (text == "‹") Icon(MusicIcons.Back, null, tint = MusicInk.MediaPrimary, modifier = Modifier.size(22.dp))
+        else Text(text, color = if (enabled) MusicInk.MediaPrimary else MusicInk.MediaDisabled,
+            style = if (numeric) MusicTheme.typography.numericCounter else MusicTheme.typography.chipLabel)
     }
 }
 
