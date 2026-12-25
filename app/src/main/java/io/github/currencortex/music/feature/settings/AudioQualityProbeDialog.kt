@@ -21,11 +21,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.lx.LxPlatform
 import io.github.currencortex.music.data.song.QualityProbePlatform
@@ -36,6 +34,9 @@ import io.github.currencortex.music.data.song.QualityProbeTargetMode
 import io.github.currencortex.music.data.song.QualityProbeTierResult
 import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
 import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedControl
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -113,15 +114,21 @@ internal fun AudioQualityProbeDialog(
 
             val quotaCaption = when {
                 quota.cooldownRemainingMs > 0L ->
-                    "冷却中：${cooldownSec} 秒后可再次检测 · 10 分钟内剩余 ${quota.remainingRuns}/${quota.maxRunsPerWindow} 次"
+                    MusicTextFormat.joinMetadata(
+                        "冷却中：${MusicTextFormat.valueWithUnit(cooldownSec, "秒")}后可再次检测",
+                        "${MusicTextFormat.valueWithUnit(10, "分钟")}内剩余 ${MusicTextFormat.valueWithUnit("${quota.remainingRuns}/${quota.maxRunsPerWindow}", "次")}",
+                    )
                 quota.remainingRuns <= 0 ->
-                    "10 分钟内检测次数已达上限，约 ${resetMin} 分钟后恢复"
+                    "${MusicTextFormat.valueWithUnit(10, "分钟")}内检测次数已达上限，约 ${MusicTextFormat.valueWithUnit(resetMin, "分钟")}后恢复"
                 else ->
-                    "10 分钟内剩余 ${quota.remainingRuns}/${quota.maxRunsPerWindow} 次 · 已启用并发与间隔限流"
+                    MusicTextFormat.joinMetadata(
+                        "${MusicTextFormat.valueWithUnit(10, "分钟")}内剩余 ${MusicTextFormat.valueWithUnit("${quota.remainingRuns}/${quota.maxRunsPerWindow}", "次")}",
+                        "已启用并发与间隔限流",
+                    )
             }
             Text(
                 text = quotaCaption,
-                style = COUITheme.textStyles.bodyXS,
+                style = MusicTheme.typography.numericCounter,
                 color = COUITheme.colorScheme.labelTertiary,
             )
 
@@ -211,20 +218,13 @@ private fun PlatformProbeCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                 Text(
                     text = platformResult.platform.label,
-                    style = COUITheme.textStyles.bodyM,
-                    fontWeight = FontWeight.Medium,
+                    style = MusicTheme.typography.cardTitle,
                     color = COUITheme.colorScheme.labelPrimary,
                 )
-                val subtitle = buildString {
-                    append(platformResult.trackTitle)
-                    if (platformResult.trackSubtitle.isNotBlank()) {
-                        append(" · ")
-                        append(platformResult.trackSubtitle)
-                    }
-                }
+                val subtitle = MusicTextFormat.joinMetadata(platformResult.trackTitle, platformResult.trackSubtitle)
                 Text(
                     text = subtitle,
                     style = COUITheme.textStyles.bodyXS,
@@ -235,9 +235,7 @@ private fun PlatformProbeCard(
             }
             Text(
                 text = summaryText,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
-                fontWeight = FontWeight.Medium,
+                style = MusicTheme.typography.navLabel,
                 color = summaryColor,
             )
         }
@@ -274,7 +272,7 @@ private fun TierProbeRow(
         else -> COUITheme.colorScheme.labelSecondaryVariant
     }
     val reasonLabel = if (result.status == QualityProbeStatus.UNAVAILABLE) result.reasonText else ""
-    val latencyLabel = result.elapsedMs?.let { "$it ms" }.orEmpty()
+    val latencyLabel = result.elapsedMs?.let { MusicTextFormat.valueWithUnit(it, "ms") }.orEmpty()
 
     Row(
         modifier = Modifier
@@ -291,18 +289,16 @@ private fun TierProbeRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             Text(
                 text = result.tier.label,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
+                style = MusicTheme.typography.bodyCompact,
                 color = COUITheme.colorScheme.labelPrimary,
             )
             if (reasonLabel.isNotBlank()) {
                 Text(
                     text = reasonLabel,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
+                    style = MusicTheme.typography.wideHeaderMeta,
                     color = statusColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -312,8 +308,7 @@ private fun TierProbeRow(
         if (latencyLabel.isNotBlank()) {
             Text(
                 text = latencyLabel,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                style = MusicTheme.typography.numericTimer,
                 color = COUITheme.colorScheme.labelTertiary,
             )
         }
@@ -327,8 +322,7 @@ private fun TierProbeRow(
             Text(
                 text = result.status.label,
                 color = statusColor,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                style = MusicTheme.typography.navLabel,
                 maxLines = 1,
                 textAlign = TextAlign.Center,
             )

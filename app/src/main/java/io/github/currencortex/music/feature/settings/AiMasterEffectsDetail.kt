@@ -27,11 +27,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -40,8 +38,12 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.LocalMusicBottomInset
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 private val MasterGold = Color(0xFFE4CC9F)
 private data class MasterDiyOption(val key: String, val title: String, val subtitle: String, val icon: String)
@@ -104,11 +106,11 @@ private val masterDiyOptions = listOf(
                     "AI调音大师 master", ContentScale.Fit)
                 Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 20.dp, start = 8.dp, end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Text("大模型分析歌曲内容，定制专属音效", color = Color.White.copy(alpha = .60f), fontSize = 11.sp)
-                    Text("偏好设置 ›", Modifier.padding(start = 4.dp).clip(CircleShape)
+                    Text("大模型分析歌曲内容，定制专属音效", color = MusicInk.MediaTertiary, style = MusicTheme.typography.wideHeaderMeta)
+                    Text("偏好设置 ›", Modifier.padding(start = 6.dp).clip(CircleShape)
                         .background(Color.White.copy(alpha = .12f)).clickable(role = Role.Button) { preferences = true }
-                        .padding(horizontal = 7.dp, vertical = 5.dp).testTag("sound_ai_master_diy_open"),
-                        color = Color.White.copy(alpha = .85f), fontSize = 10.sp)
+                        .padding(horizontal = 8.dp, vertical = 5.dp).testTag("sound_ai_master_diy_open"),
+                        color = MusicInk.PosterSubtitle, style = MusicTheme.typography.navLabel)
                 }
                 Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = pageWidth * 1.47f)
                     .clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = .06f))
@@ -127,26 +129,27 @@ private val masterDiyOptions = listOf(
                         }
                     }
                     Text(song?.name?.let { "《$it》" } ?: "暂无正在播放的歌曲", Modifier.padding(horizontal = 16.dp),
-                        color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        color = MusicInk.MediaPrimary, style = MusicTheme.typography.trackSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(25.dp))
-                    Text("大师调音关键词", color = Color.White.copy(alpha = .60f), fontSize = 11.sp)
+                    Text("大师调音关键词", color = MusicInk.MediaTertiary, style = MusicTheme.typography.overline)
                     Text(state.baseName?.takeIf { it.isNotBlank() } ?: if (state.loading) "匹配中" else "",
                         Modifier.fillMaxWidth().heightIn(min = 68.dp).padding(top = 6.dp).testTag("sound_ai_master_keyword"),
-                        color = MasterGold, fontSize = 43.sp, lineHeight = 54.sp, fontWeight = FontWeight.SemiBold,
+                        color = MasterGold, style = COUITheme.textStyles.display,
                         textAlign = TextAlign.Center)
                     Text(state.longText?.takeIf { it.isNotBlank() } ?: state.description?.takeIf { it.isNotBlank() }
                         ?: if (song == null) "播放网易云歌曲后，查看当前歌曲的专属调音方案" else state.message,
-                        Modifier.fillMaxWidth().padding(horizontal = 30.dp, vertical = 10.dp).testTag("sound_ai_master_description"),
-                        color = Color.White.copy(alpha = .50f), fontSize = 12.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+                        Modifier.fillMaxWidth().widthIn(max = MusicTypographySpacing.ProseMaxWidth)
+                            .padding(horizontal = 30.dp, vertical = 10.dp).testTag("sound_ai_master_description"),
+                        color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyCompact, textAlign = TextAlign.Center)
                     if (state.usedDiy.isNotEmpty() && (using || previewProcessed && previewing)) {
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.Center) {
-                            Text("● DIY 标签应用中", color = MasterGold.copy(alpha = .85f), fontSize = 10.sp)
+                            Text("● DIY 标签应用中", color = MasterGold.copy(alpha = .85f), style = MusicTheme.typography.navLabel)
                         }
                         FlowRow(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), horizontalArrangement = Arrangement.spacedBy(5.dp,
                             Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             masterDiyOptions.filter { it.key in state.usedDiy }.forEach {
                                 Text(it.title, Modifier.clip(CircleShape).background(Color.White.copy(alpha = .06f))
-                                    .padding(horizontal = 10.dp, vertical = 5.dp), color = Color.White.copy(alpha = .8f), fontSize = 10.sp)
+                                    .padding(horizontal = 10.dp, vertical = 5.dp), color = MusicInk.PosterSubtitle, style = MusicTheme.typography.chipLabel)
                             }
                         }
                     }
@@ -171,8 +174,8 @@ private val masterDiyOptions = listOf(
                 .border(if (using) 1.dp else 0.dp, if (using) Color.White.copy(alpha = .25f) else Color.Transparent, CircleShape)
                 .clickable(role = Role.Button, onClick = onToggle).testTag("sound_ai_master_toggle"),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Text(if (using) "取消使用" else "立即使用", color = if (using) Color.White else Color(0xFF211A0C),
-                    fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(if (using) "取消使用" else "立即使用", color = if (using) MusicInk.MediaPrimary else Color(0xFF211A0C),
+                    style = MusicTheme.typography.buttonPrimary)
                 if (!using) { Spacer(Modifier.width(5.dp)); EffectsMembership(4) }
             }
         }
@@ -187,7 +190,7 @@ private val masterDiyOptions = listOf(
         .clickable(role = Role.Button, onClick = onClick).testTag(tag),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Icon(if (active) MusicIcons.Pause else Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(17.dp))
-        Text(label, color = Color.White, fontSize = 12.sp)
+        Text(label, color = MusicInk.MediaPrimary, style = MusicTheme.typography.chipLabel)
     }
 }
 
@@ -212,31 +215,33 @@ private val masterDiyOptions = listOf(
         negativeText = "取消",
         onNegative = onDismiss,
     ) {
-        val colors = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme
+        val colors = COUITheme.colorScheme
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
         Text("选择偏好后，AI调音大师会在保障好的听歌体验基础上结合偏好为你定制最佳调音效果哟！（PS：偏好标签会基于歌曲生效）",
-            Modifier.padding(bottom = 18.dp), color = colors.labelSecondaryVariant, fontSize = 11.sp, lineHeight = 16.sp)
+            Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(bottom = 18.dp),
+            color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
         for (row in 0..2) {
             Row(Modifier.fillMaxWidth().padding(bottom = 9.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 for (column in 0..1) {
                     val option = masterDiyOptions.getOrNull(row * 2 + column)
                     val chosen = option != null && option.key in draft
-                    Box(Modifier.weight(1f).height(110.dp).clip(RoundedCornerShape(8.dp))
+                    Box(Modifier.weight(1f).heightIn(min = 110.dp).clip(RoundedCornerShape(8.dp))
                         .background(if (chosen) colors.primary.copy(alpha = .10f) else colors.labelPrimary.copy(alpha = .06f))
                         .border(if (chosen) 1.dp else 0.dp, if (chosen) colors.primary else Color.Transparent, RoundedCornerShape(8.dp))
                         .then(if (option != null) Modifier.toggleable(value = chosen, role = Role.Checkbox) { checked ->
                             draft = if (checked) draft + option.key else draft - option.key
                         }.testTag("sound_ai_master_diy_${option.icon}") else Modifier),
                         contentAlignment = if (option == null) Alignment.Center else Alignment.TopStart) {
-                        if (option == null) Text("敬请期待", color = colors.labelSecondaryVariant, fontSize = 14.sp)
+                        if (option == null) Text("敬请期待", color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodySecondary)
                         else Column(Modifier.padding(11.dp)) {
                             EffectsArtwork(NativeEffectsAssets.local("ai_master_detail_diy_${option.icon}${if (chosen) "_selected" else ""}.png"),
                                 Modifier.size(28.dp), scale = ContentScale.Fit)
-                            Text(option.title, Modifier.padding(top = 8.dp), color = colors.labelPrimary, fontSize = 14.sp)
-                            Text(option.subtitle, Modifier.padding(top = 5.dp), color = colors.labelSecondaryVariant, fontSize = 10.sp,
+                            Text(option.title, Modifier.padding(top = 8.dp), color = colors.labelPrimary, style = MusicTheme.typography.cardTitle)
+                            Text(option.subtitle, Modifier.padding(top = MusicTypographySpacing.InnerGapDefault),
+                                color = colors.labelSecondaryVariant, style = MusicTheme.typography.wideHeaderMeta,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        if (chosen) Text("✓", Modifier.align(Alignment.BottomEnd).padding(9.dp), color = colors.primary, fontSize = 17.sp)
+                        if (chosen) Text("✓", Modifier.align(Alignment.BottomEnd).padding(9.dp), color = colors.primary, style = MusicTheme.typography.subsectionTitle)
                     }
                 }
             }
@@ -261,8 +266,14 @@ private val masterDiyOptions = listOf(
             "4.版权限制" to "部分版权方限制的特殊歌曲（如付费数字专辑）禁用音效调节功能",
             "5.偏好设置" to "偏好保存在当前网易云账号的本机设置中，用于重新计算当前歌曲的音效参数。",
         ).forEach { (title, description) ->
-            Text(title, color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(description, Modifier.padding(top = 7.dp, bottom = 18.dp), color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondaryVariant, fontSize = 12.sp, lineHeight = 19.sp)
+            Text(title, color = COUITheme.colorScheme.labelPrimary, style = MusicTheme.typography.cardTitle)
+            Text(
+                description,
+                Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth)
+                    .padding(top = MusicTypographySpacing.InnerGapDefault, bottom = MusicTypographySpacing.GroupGap),
+                color = COUITheme.colorScheme.labelSecondaryVariant,
+                style = MusicTheme.typography.bodyCompact,
+            )
         }
         }
     }

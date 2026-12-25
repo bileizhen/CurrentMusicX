@@ -31,10 +31,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,6 +46,9 @@ import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import io.github.suqi8.coui.kmp.squircle.squircleBorder
@@ -250,40 +251,41 @@ import kotlinx.serialization.json.*
             if (!originalMaster.loading && !originalMaster.enabled &&
                 originalMaster.message != io.github.currencortex.music.core.media.OriginalAiMasterState().message) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(originalMaster.message, Modifier.weight(1f).testTag("sound_master_status"), fontSize = 12.sp,
-                        color = colors.labelSecondaryVariant)
+                    Text(originalMaster.message, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("sound_master_status"),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     if (!originalMaster.loading) MusicTextAction("重试", { vm.originalAiMasterEnabled(true) })
                 }
             }
             if (!originalSpeaker.loading && !originalSpeaker.enabled &&
                 originalSpeaker.message != io.github.currencortex.music.core.media.OriginalSpeakerState().message) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(originalSpeaker.message, Modifier.weight(1f).testTag("sound_speaker_status"), fontSize = 12.sp,
-                        color = colors.labelSecondaryVariant)
+                    Text(originalSpeaker.message, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("sound_speaker_status"),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     if (!originalSpeaker.loading) MusicTextAction("重试", { vm.originalSpeakerEnabled(true) })
                 }
             }
             if (moodFailed || moodChosen && !originalMood.loading && !originalMood.enabled) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(originalMood.message, Modifier.weight(1f).testTag("sound_original_mood_status"), fontSize = 12.sp,
-                        color = colors.labelSecondaryVariant)
+                    Text(originalMood.message, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("sound_original_mood_status"),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     MusicTextAction("重试", vm::retryOriginalMood, Modifier.testTag("sound_original_mood_retry"))
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp).height(28.dp),
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = MusicTypographySpacing.SectionGapAbove - 8.dp).heightIn(min = 28.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("官方精选音效", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("官方精选音效", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                     Text(if (expandedCatalog) "收起" else "更多 ›",
                         Modifier.testTag("sound_catalog_expand").clip(RoundedCornerShape(8.dp))
                             .clickable(role = Role.Button) { catalogOpen = true }
                             .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
-                        fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                        style = MusicTheme.typography.actionLink, color = colors.labelSecondaryVariant)
                 }
             }
             if (smartFailed) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(originalSmart.message, Modifier.weight(1f), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    Text(originalSmart.message, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     MusicTextAction("重试", vm::retryOriginalSmart, Modifier.testTag("sound_original_smart_retry"))
                 }
             }
@@ -307,24 +309,28 @@ import kotlinx.serialization.json.*
             }
             if (page.error != null && !expandedCatalog) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(page.error!!, Modifier.weight(1f), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    Text(page.error!!, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     MusicTextAction("重试", vm::refreshPage, Modifier.testTag("sound_page_retry"))
                 }
             }
             if (actionError != null) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(actionError!!, Modifier.weight(1f).testTag("sound_tile_error"), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    Text(actionError!!, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("sound_tile_error"),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     MusicTextAction("关闭", { vm.actionError.value = null })
                 }
             }
             if (!expandedCatalog && catalog.loading) item { Text("正在获取网易云音效…", Modifier.padding(horizontal = 16.dp)
-                .testTag("sound_catalog_loading"), fontSize = 13.sp, color = colors.labelSecondaryVariant) }
+                .testTag("sound_catalog_loading"), style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant) }
             if (!expandedCatalog && catalog.error != null) item { Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(catalog.error!!, Modifier.weight(1f), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                Text(catalog.error!!, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                 MusicTextAction("重试", vm::refreshCatalog, Modifier.testTag("sound_catalog_retry"))
             } }
             if (!expandedCatalog && !catalog.loading && catalog.error == null && catalog.items.isEmpty()) item {
-                Text("网易云暂未返回可用音效", Modifier.padding(horizontal = 16.dp), fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                Text("网易云暂未返回可用音效", Modifier.padding(horizontal = 16.dp),
+                    style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
             }
             if (!expandedCatalog) item {
                 BoxWithConstraints(Modifier.fillMaxWidth().testTag("sound_official_effects")) {
@@ -358,14 +364,16 @@ import kotlinx.serialization.json.*
                     }
                 }
             } else {
-                if (more.loading) item { Text("正在获取官方精选音效…", Modifier.padding(16.dp), fontSize = 13.sp,
-                    color = colors.labelSecondaryVariant) }
+                if (more.loading) item { Text("正在获取官方精选音效…", Modifier.padding(16.dp),
+                    style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant) }
                 if (more.error != null) item { Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(more.error!!, Modifier.weight(1f), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    Text(more.error!!, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     MusicTextAction("重试", vm::refreshMore, Modifier.testTag("sound_more_retry"))
                 } }
                 if (!more.loading && more.error == null && more.featured.isEmpty()) item {
-                    Text("暂无官方精选音效", Modifier.padding(16.dp), fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                    Text("暂无官方精选音效", Modifier.padding(16.dp),
+                        style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                 }
                 items(more.featured, key = { "more_${it.id}" }) { tile ->
                     val chosen = tileLoading == tile.id || (if (tile.smart) smartChosen else (original.requestedId ?: original.selectedId) == tile.id)
@@ -377,15 +385,19 @@ import kotlinx.serialization.json.*
             if (!expandedCatalog && original.error != null) item {
                 Card(Modifier.padding(horizontal = 16.dp)) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("原版音效 · ${original.requestedName ?: original.selectedName.orEmpty()}",
-                        Modifier.testTag("sound_original_selected"), fontSize = 17.sp)
+                        Modifier.testTag("sound_original_selected"), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                     if (original.loading) {
                         Text(when {
                         original.permissionPending -> "正在向网易云核验黑胶会员权益…"
                         original.restoring -> "正在重新校验并恢复 ${original.requestedName.orEmpty()}…"
                         else -> "正在下载并校验 ${original.requestedName.orEmpty()}…"
-                        }, Modifier.testTag("sound_original_loading"), fontSize = 13.sp)
+                        }, Modifier.testTag("sound_original_loading").widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                            style = MusicTheme.typography.bodyCompact, color = colors.labelPrimary)
                     }
-                    original.error?.let { Text(it, Modifier.testTag("sound_original_error"), color = colors.labelSecondaryVariant, fontSize = 13.sp) }
+                    original.error?.let {
+                        Text(it, Modifier.testTag("sound_original_error").widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                            color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
+                    }
                     if (original.selectedId != null) {
                         Text(when {
                             original.requestedId != null && original.requestedId != original.selectedId ->
@@ -393,8 +405,9 @@ import kotlinx.serialization.json.*
                             !playback.playing -> "预设已就绪，开始本机播放后处理"
                             original.processing -> "正在使用原版引擎处理音频"
                             else -> "等待原版引擎处理音频…"
-                        }, Modifier.testTag("sound_original_processing"), color = colors.labelSecondaryVariant, fontSize = 13.sp)
-                        Text("均衡器参数已保留，可随时切回", color = colors.labelSecondaryVariant, fontSize = 12.sp)
+                        }, Modifier.testTag("sound_original_processing").widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                            color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
+                        Text("均衡器参数已保留，可随时切回", color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
                     }
                     if (original.error != null && original.available && original.requestedId != null &&
                         original.requestedId !in original.unsupported && !original.loading)
@@ -408,14 +421,14 @@ import kotlinx.serialization.json.*
             if (showKugou && kugouInstalled && !expandedCatalog) {
                 if (!expandedKugouCatalog) {
                     item {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp).height(28.dp),
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = MusicTypographySpacing.SectionGapAbove - 8.dp).heightIn(min = 28.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("酷狗官方音效", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("酷狗官方音效", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                             Text("更多 ›",
                                 Modifier.testTag("kugou_catalog_expand").clip(RoundedCornerShape(8.dp))
                                     .clickable(role = Role.Button) { kugouCatalogOpen = true }
                                     .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
-                                fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                                style = MusicTheme.typography.actionLink, color = colors.labelSecondaryVariant)
                         }
                     }
                     item {
@@ -438,13 +451,18 @@ import kotlinx.serialization.json.*
                         }
                     }
                     item {
-                        Text("会员专区 · 3D 丽音 Plus / 黑钻蝰蛇 / Livehouse / DTS", Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp),
-                            fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            if (kugou.loggedIn) "使用前会向酷狗核验当前账号的 VIP / SVIP 权益，到期或切换账号后自动关闭"
-                            else "会员音效需先在“设置 → 账号”登录拥有对应权益的酷狗账号",
-                            Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("kugou_member_hint"),
-                            fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = MusicTypographySpacing.SectionGapAbove - 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault),
+                        ) {
+                            Text("会员专区 · 3D 丽音 Plus / 黑钻蝰蛇 / Livehouse / DTS",
+                                style = MusicTheme.typography.cardTitle, color = colors.labelPrimary)
+                            Text(
+                                if (kugou.loggedIn) "使用前会向酷狗核验当前账号的 VIP / SVIP 权益，到期或切换账号后自动关闭"
+                                else "会员音效需先在“设置 → 账号”登录拥有对应权益的酷狗账号",
+                                Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("kugou_member_hint"),
+                                style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
+                        }
                     }
                     item {
                         BoxWithConstraints(Modifier.fillMaxWidth().testTag("kugou_member_effects")) {
@@ -469,17 +487,17 @@ import kotlinx.serialization.json.*
                         Text(
                             if (kugou.permissionPending) "正在向酷狗核验 ${kugou.requestedName} 的会员权益…"
                             else "正在准备 ${kugou.requestedName}…",
-                            Modifier.padding(horizontal = 16.dp).testTag("sound_kugou_loading"),
-                            fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                            Modifier.padding(horizontal = 16.dp).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("sound_kugou_loading"),
+                            style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     }
                     if (kugou.error != null) item {
                         Card(Modifier.padding(horizontal = 16.dp)) {
                             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("酷狗音效 · ${kugou.selectedName ?: kugou.requestedName.orEmpty()}",
-                                    Modifier.testTag("sound_kugou_selected"), fontSize = 17.sp)
+                                    Modifier.testTag("sound_kugou_selected"), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                                 kugou.error?.let {
-                                    Text(it, Modifier.testTag("sound_kugou_error"),
-                                        color = colors.labelSecondaryVariant, fontSize = 13.sp)
+                                    Text(it, Modifier.testTag("sound_kugou_error").widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                        color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
                                 }
                                 if (kugou.selectedId != null) {
                                     MusicTextAction("关闭音效", vm::turnOff, Modifier.testTag("sound_kugou_clear"))
@@ -523,18 +541,19 @@ import kotlinx.serialization.json.*
                     }
                     item { SettingsListHeader("云端会员音效") }
                     if (kugouVip.loading) item {
-                        Text("正在获取酷狗云端音效…", Modifier.padding(horizontal = 16.dp), fontSize = 13.sp,
-                            color = colors.labelSecondaryVariant)
+                        Text("正在获取酷狗云端音效…", Modifier.padding(horizontal = 16.dp),
+                            style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     }
                     kugouVip.error?.let { message -> item {
                         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(message, Modifier.weight(1f), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                            Text(message, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                             MusicTextAction("重试", vm::refreshKugouVip, Modifier.testTag("kugou_vip_retry"))
                         }
                     } }
                     if (!kugouVip.loading && kugouVip.error == null && kugouVip.loaded && kugouVip.items.isEmpty()) item {
-                        Text("酷狗暂未返回可用的云端音效", Modifier.padding(horizontal = 16.dp), fontSize = 13.sp,
-                            color = colors.labelSecondaryVariant)
+                        Text("酷狗暂未返回可用的云端音效", Modifier.padding(horizontal = 16.dp),
+                            style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     }
                     items(kugouVip.items, key = { "kugou_online_${it.id}" }) { online ->
                         val chosen = kugou.selectedId == online.choiceId || kugou.requestedId == online.choiceId
@@ -544,8 +563,8 @@ import kotlinx.serialization.json.*
                     }
                     item {
                         Text("多音轨与环境音混音依赖酷狗播放器内的独立音频流，无法作为立体声 PCM 音效应用，暂不提供。",
-                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("kugou_unsupported_note"),
-                            fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                            Modifier.padding(horizontal = 16.dp, vertical = 8.dp).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("kugou_unsupported_note"),
+                            style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     }
                     item { SettingsListHeader("均衡器预设") }
                     items(KugouSoundEffect.equalizers, key = { "kugou_eq_${it.id}" }) { effect ->
@@ -562,24 +581,26 @@ import kotlinx.serialization.json.*
             }
             if (!expandedCatalog && !expandedKugouCatalog && options.smartEnabled) item {
                 Card(Modifier.padding(horizontal = 16.dp)) { Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(playback.song?.name ?: "等待播放", fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(playback.song?.name ?: "等待播放", style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val analysis = tuning.analysis
                     when {
-                        tuning.loading -> Text("正在读取歌曲的声音特征…", color = colors.labelSecondaryVariant, fontSize = 13.sp)
+                        tuning.loading -> Text("正在读取歌曲的声音特征…", color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
                         analysis != null -> {
-                            val metadata = buildList {
-                                analysis.bpm?.let { add("${it.roundToInt()} BPM") }
-                                analysis.loudnessLufs?.let { add(String.format(Locale.ROOT, "%.1f LUFS", it)) }
-                            }.joinToString(" · ")
-                            if (metadata.isNotBlank()) Text(metadata, Modifier.testTag("sound_song_analysis"), fontSize = 13.sp, color = colors.primary)
-                            if (analysis.emotions.isNotEmpty()) Text(analysis.emotions.take(4).joinToString(" · "),
-                                maxLines = 2, color = colors.labelSecondaryVariant, fontSize = 13.sp)
+                            val metadata = MusicTextFormat.joinMetadata(
+                                analysis.bpm?.let { MusicTextFormat.valueWithUnit(it.roundToInt(), "BPM") },
+                                analysis.loudnessLufs?.let { MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%.1f", it), "LUFS") },
+                            )
+                            if (metadata.isNotBlank()) Text(metadata, Modifier.testTag("sound_song_analysis"),
+                                style = MusicTheme.typography.numericCounter, color = colors.primary)
+                            if (analysis.emotions.isNotEmpty()) Text(MusicTextFormat.joinMetadata(analysis.emotions.take(4)),
+                                maxLines = 2, color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
                         }
-                        else -> Text(tuning.message, color = colors.labelSecondaryVariant, fontSize = 13.sp)
+                        else -> Text(tuning.message, color = colors.labelSecondaryVariant, style = MusicTheme.typography.bodyCompact)
                     }
                     tuning.gains?.let { gains ->
                         Text(if (canApply && runtime.active && tuning.active) "当前歌曲调音已生效" else "开始本机播放后生效",
-                            Modifier.testTag("sound_tuning_applied"), fontSize = 13.sp, color = colors.primary)
+                            Modifier.testTag("sound_tuning_applied"), style = MusicTheme.typography.actionLink, color = colors.primary)
                         TuningCurve(gains)
                     }
                 } }
@@ -752,13 +773,13 @@ import kotlinx.serialization.json.*
             ) {
                 KugouEffectIcon(effect.activeImageUrl, Modifier.size(30.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(effect.name, Modifier.weight(1f, fill = false), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    Text(effect.name, Modifier.weight(1f, fill = false), style = MusicTheme.typography.trackTitle, color = colors.labelPrimary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     KugouOfficialPrivilegeIcon(effect.privilege)
                 }
-                Text(effect.subtitle.ifBlank { effect.description }, fontSize = 12.sp, color = colors.labelSecondaryVariant,
+                Text(effect.subtitle.ifBlank { effect.description }, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             SoundAction(
@@ -813,10 +834,10 @@ import kotlinx.serialization.json.*
                     .clickable(role = Role.Button, onClick = onDetails).padding(horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(effect.displayName, color = Color(0xFFF6EFE6), fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                Text(effect.displayName, color = Color(0xFFF6EFE6), style = MusicTheme.typography.cardTitle,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(effect.subtitle, Modifier.padding(top = 2.dp),
-                    color = Color(0xFF9E9489), fontSize = 10.sp,
+                Text(effect.subtitle, Modifier.padding(top = MusicTypographySpacing.InnerGapTight),
+                    color = Color(0xFF9E9489), style = MusicTheme.typography.wideHeaderMeta,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
@@ -831,8 +852,7 @@ import kotlinx.serialization.json.*
                 Text(
                     if (loading) "加载中…" else if (chosen) "取消" else "使用",
                     color = if (chosen) Color(0xFF2A1800) else viperGold,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = MusicTheme.typography.actionLink,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -861,13 +881,13 @@ import kotlinx.serialization.json.*
             ) {
                 KugouEffectIcon(iconUrl, Modifier.size(30.dp))
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(effect.displayName, Modifier.weight(1f, fill = false), fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                    Text(effect.displayName, Modifier.weight(1f, fill = false), style = MusicTheme.typography.trackTitle, color = colors.labelPrimary,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     KugouOfficialPrivilegeIcon(effect.privilege)
                 }
-                Text(effect.description, fontSize = 12.sp, color = colors.labelSecondaryVariant,
+                Text(effect.description, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             SoundAction(
@@ -904,9 +924,10 @@ import kotlinx.serialization.json.*
             }
             Column(Modifier.fillMaxWidth().testTag("sound_official_${effect.id}").semantics { selected = chosen }
                 .clickable(role = Role.Button, onClick = onDetails).padding(horizontal = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(effect.name, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(tile?.description ?: effect.description, Modifier.padding(top = 2.dp),
-                    color = COUITheme.colorScheme.labelSecondaryVariant, fontSize = 10.sp,
+                Text(effect.name, style = MusicTheme.typography.cardTitle, color = COUITheme.colorScheme.labelPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tile?.description ?: effect.description, Modifier.padding(top = MusicTypographySpacing.InnerGapTight),
+                    color = COUITheme.colorScheme.labelSecondaryVariant, style = MusicTheme.typography.wideHeaderMeta,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             SoundAction(if (chosen) (if (status == "加载中…") "加载中…" else "取消") else "使用", onApply,
@@ -926,7 +947,7 @@ import kotlinx.serialization.json.*
     )
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
         contentAlignment = Alignment.Center) {
-        Text(label, color = if (selected) colors.labelOnColor else colors.labelPrimary, fontSize = 13.sp)
+        Text(label, color = if (selected) colors.labelOnColor else colors.labelPrimary, style = MusicTheme.typography.actionLink)
     }
 }
 

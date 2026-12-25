@@ -10,20 +10,46 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.BUILT_IN_OPPO_FONT
+import io.github.currencortex.music.ui.theme.BUILT_IN_WENKAI_FONT
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.FontOpticalProfile
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
 import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
+import io.github.currencortex.music.ui.theme.resolveCustomTypeface
 import io.github.suqi8.coui.kmp.theme.Colors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @Composable internal fun rememberCurrentMusicPreviewRenderer(): CurrentMusicPreviewRenderer {
+    val context = LocalContext.current
     val font = LocalCustomTypeface.current
+    val profile = LocalAppearanceFontProfile.current
     val fontScale = LocalDensity.current.fontScale
+    val strongFont by produceState<Typeface?>(initialValue = null, context, font, profile) {
+        value = when (profile) {
+            FontOpticalProfile.OPPO_SANS_VAR -> withContext(Dispatchers.IO) {
+                resolveCustomTypeface(context, BUILT_IN_OPPO_FONT, weight = 600)
+            }
+            FontOpticalProfile.WENKAI -> withContext(Dispatchers.IO) {
+                resolveCustomTypeface(context, BUILT_IN_WENKAI_FONT, weight = 500)
+            }
+            else -> null
+        }
+    }
     val vectors = linkedMapOf("home" to Icons.Default.Home, "discover" to Icons.Default.Star,
         "me" to Icons.Default.Person, "avatar" to Icons.Default.Person, "settings" to Icons.Default.Settings,
         "play" to MusicIcons.Play, "heart" to MusicIcons.Heart, "list" to MusicIcons.List, "mic" to MusicIcons.Microphone,
@@ -31,16 +57,21 @@ import io.github.suqi8.coui.kmp.theme.Colors
         "appearance" to MusicIcons.Image, "lyrics" to MusicIcons.BottomBar, "device" to MusicIcons.Device,
         "recent" to MusicIcons.Update, "storage" to MusicIcons.Storage, "file" to MusicIcons.File, "info" to MusicIcons.Info)
     val painters = vectors.mapValues { rememberVectorPainter(it.value) }
-    return remember(font, fontScale, painters) { CurrentMusicPreviewRenderer(font, fontScale, painters) }
+    return remember(font, strongFont, profile, fontScale, painters) {
+        CurrentMusicPreviewRenderer(font, strongFont, profile, fontScale, painters)
+    }
 }
 
 /** Shared, theme-aware CurrentMusic scenes. Layout mirrors MusicHomeScreen,
  * DiscoverScreen, ProfileScreen, SettingsScreen and UnifiedMusicDock. Artwork
  * is local demonstration art; previewing never starts repositories or playback. */
-internal class CurrentMusicPreviewRenderer(font: Typeface?, private val fontScale: Float,
-    private val icons: Map<String, Painter>) {
-    private val regular = font ?: Typeface.create("sans-serif", Typeface.NORMAL)
-    private val bold = Typeface.create(regular, Typeface.BOLD)
+internal class CurrentMusicPreviewRenderer(
+    private val regularFont: Typeface?,
+    private val preWeightedStrongFont: Typeface?,
+    private val profile: FontOpticalProfile,
+    private val fontScale: Float,
+    private val icons: Map<String, Painter>,
+) {
     private val textPaint = TextPaint(AndroidPaint.ANTI_ALIAS_FLAG)
 
     fun draw(scope: DrawScope, colors: Colors, floating: Boolean, glass: Boolean, selected: Int,
@@ -83,11 +114,40 @@ internal class CurrentMusicPreviewRenderer(font: Typeface?, private val fontScal
         private val muted = c.labelSecondaryVariant
         private val nav = listOf("home", "discover", "me", "settings")
         private val labels = listOf("首页", "发现", "我的", "设置")
-        private fun text(value: String, x: Float, y: Float, size: Float, color: Color = ink,
-            strong: Boolean = false, align: AndroidPaint.Align = AndroidPaint.Align.LEFT, maxWidth: Float = 330f) {
-            textPaint.typeface = if (strong) bold else regular
-            textPaint.textSize = size * fontScale
-            textPaint.color = color.toArgb(); textPaint.textAlign = align
+        private fun text(
+            value: String,
+            x: Float,
+            y: Float,
+            size: Float,
+            color: Color = ink,
+            strong: Boolean = false,
+            align: AndroidPaint.Align = AndroidPaint.Align.LEFT,
+            maxWidth: Float = 330f,
+            role: CanvasTextRole = when {
+                strong && size >= 20f -> CanvasTextRole.POSTER_BRAND
+                strong -> CanvasTextRole.POSTER_CREDITS_TITLE
+                else -> CanvasTextRole.POSTER_BODY
+            },
+            tabular: Boolean = false,
+        ) {
+            val weight = when {
+                !strong -> 400
+                profile.isWenkai -> 500
+                else -> 600
+            }
+            textPaint.applyMusicCanvasTypography(
+                sizePx = size * fontScale,
+                color = color.toArgb(),
+                role = role,
+                baseTypeface = regularFont,
+                weightOverride = weight,
+                tabularNumbers = tabular,
+                wenkaiPunctuation = profile.isWenkai,
+            )
+            if (strong && preWeightedStrongFont != null) {
+                textPaint.typeface = preWeightedStrongFont
+            }
+            textPaint.textAlign = align
             val fitted = TextUtils.ellipsize(value, textPaint, maxWidth, TextUtils.TruncateAt.END).toString()
             scope.drawContext.canvas.nativeCanvas.drawText(fitted, x, y, textPaint)
         }
@@ -117,7 +177,16 @@ internal class CurrentMusicPreviewRenderer(font: Typeface?, private val fontScal
                 }
                 drawPath(mountain, Color.Black.copy(alpha = .2f))
                 drawCircle(Color.White.copy(alpha = .7f), side * .075f, Offset(x + side * .28f, y + side * .26f))
-                text("MUSIC", x + side * .13f, y + side * .84f, side * .13f, Color.White, true, maxWidth = side * .8f)
+                text(
+                    "MUSIC",
+                    x + side * .13f,
+                    y + side * .84f,
+                    side * .13f,
+                    Color.White,
+                    strong = true,
+                    maxWidth = side * .8f,
+                    role = CanvasTextRole.POSTER_OVERLINE,
+                )
             }
         }
         fun home() = with(scope) {
@@ -196,13 +265,22 @@ internal class CurrentMusicPreviewRenderer(font: Typeface?, private val fontScal
             text("让喜欢的音乐一直陪伴", 180f, 350f, 13f, muted, align = AndroidPaint.Align.CENTER, maxWidth = 290f)
             drawLine(ink.copy(alpha = .08f), Offset(34f, 370f), Offset(326f, 370f))
             listOf("点赞", "收藏", "歌单").forEachIndexed { i, title ->
-                text(listOf("24", "18", "8")[i], 70f + i * 110, 398f, 20f, strong = true, align = AndroidPaint.Align.CENTER)
+                text(
+                    listOf("24", "18", "8")[i],
+                    70f + i * 110,
+                    398f,
+                    20f,
+                    strong = true,
+                    align = AndroidPaint.Align.CENTER,
+                    role = CanvasTextRole.NUMERIC_STAT,
+                    tabular = true,
+                )
                 text(title, 70f + i * 110, 416f, 11f, muted, align = AndroidPaint.Align.CENTER, maxWidth = 86f)
             }
             panel(34f, 428f, 141f, 38f, ink.copy(alpha = .04f), 12f)
             panel(185f, 428f, 141f, 38f, ink.copy(alpha = .04f), 12f)
-            text("听歌天数 · 12 天", 44f, 451f, 11f, muted, maxWidth = 122f)
-            text("听歌时长 · 3h", 195f, 451f, 11f, muted, maxWidth = 122f)
+            text("听歌天数 · ${MusicTextFormat.valueWithUnit(12, "天")}", 44f, 451f, 11f, muted, maxWidth = 122f, tabular = true)
+            text("听歌时长 · ${MusicTextFormat.valueWithUnit(3, "h")}", 195f, 451f, 11f, muted, maxWidth = 122f, tabular = true)
             text("社区", 32f, 512f, 15f, muted, true)
             panel(16f, 526f, 328f, 62f, radius = 24f)
             row("我的帖子", "查看与管理已发布的动态", 526f, "file")

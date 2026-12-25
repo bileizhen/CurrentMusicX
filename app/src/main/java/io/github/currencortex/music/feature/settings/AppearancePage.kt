@@ -24,12 +24,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.theme.rememberAppearanceColors
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -106,7 +108,7 @@ import kotlinx.coroutines.*
                             modifier = Modifier.testTag("setting_player_hide_status_bar"))
                         SettingsSwitch("封面页自动隐藏控制面板", config.playerCoverHideControls,
                             { value -> viewModel.edit { it.copy(playerCoverHideControls = value) } },
-                            summary = "3 秒无操作后自动隐藏顶栏与控制栏，点击画面或底部按钮恢复",
+                            summary = "${MusicTextFormat.valueWithUnit(3, "秒")}无操作后自动隐藏顶栏与控制栏，点击画面或底部按钮恢复",
                             modifier = Modifier.testTag("setting_player_cover_hide_controls"))
                     }
                 }
@@ -116,7 +118,7 @@ import kotlinx.coroutines.*
                     val source = rememberPageNavigationSource("字体", fontLabel, MusicIcons.Font)
                     SettingsPreference(fontLabel, modifier = Modifier.testTag("setting_custom_font").then(source.modifier),
                         onClick = { source.open(onOpenFont) }, leading = {
-                            Text("Aa", fontSize = 17.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Aa", style = MusicTheme.typography.subsectionTitle)
                         })
                 }
             }
@@ -140,7 +142,13 @@ import kotlinx.coroutines.*
                 AppearanceSection("显示缩放", MusicIcons.Scale) {
                     var draft by remember(config.uiScale) { mutableFloatStateOf(config.uiScale) }
                     SettingsPreference("显示缩放", "调整界面整体缩放", onClick = onOpenScale,
-                        trailing = { Text("${(config.uiScale * 100).roundToInt()}%", color = colors.labelSecondaryVariant) })
+                        trailing = {
+                            Text(
+                                "${(config.uiScale * 100).roundToInt()}%",
+                                style = MusicTheme.typography.numericCounter,
+                                color = colors.labelSecondaryVariant,
+                            )
+                        })
                     // Keep the slider outside the header's button semantics and tap target.
                     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                             Slider(draft, { draft = it }, onValueChangeFinished = { viewModel.edit { it.copy(uiScale = draft) } },
@@ -160,8 +168,15 @@ import kotlinx.coroutines.*
                         Modifier.testTag("setting_refresh_rate"), footer = {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 RefreshRateSlider(config.refreshRate, display.supported) { option -> viewModel.edit { it.copy(refreshRate = option) } }
-                                Text("当前刷新率：${display.current.roundToInt()} Hz · 屏幕支持：${display.supported.joinToString(" / ")} Hz",
-                                    Modifier.testTag("refresh_rate_actual"), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                                Text(
+                                    text = MusicTextFormat.joinMetadata(
+                                        "当前刷新率：${MusicTextFormat.valueWithUnit(display.current.roundToInt(), "Hz")}",
+                                        "屏幕支持：${MusicTextFormat.valueWithUnit(display.supported.joinToString(" / "), "Hz")}",
+                                    ),
+                                    modifier = Modifier.testTag("refresh_rate_actual"),
+                                    style = MusicTheme.typography.numericCounter,
+                                    color = colors.labelSecondaryVariant,
+                                )
                             }
                         })
                 }
@@ -247,23 +262,32 @@ import kotlinx.coroutines.*
                     Row(Modifier.fillMaxWidth().animateContentSize(tween(200, easing = CubicBezierEasing(.215f, .61f, .355f, 1f))), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         val density = LocalDensity.current
                         CompositionLocalProvider(LocalDensity provides Density(density.density, value)) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Aa", fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold)
-                                Text("应用内的文字将以这个大小显示", fontSize = 15.sp, lineHeight = 20.sp, color = colors.labelSecondaryVariant)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                                Text("Aa", style = COUITheme.textStyles.headlineM, color = colors.labelPrimary)
+                                Text(
+                                    text = "应用内的文字将以这个大小显示",
+                                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                    style = MusicTheme.typography.bodyPrimary,
+                                    color = colors.labelSecondaryVariant,
+                                )
                             }
                         }
-                        Text("${(value * 100).roundToInt()}%", Modifier.clip(CircleShape).background(colors.cardPressed).padding(horizontal = 10.dp, vertical = 4.dp),
-                            fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = colors.labelSecondaryVariant)
+                        Text(
+                            text = "${(value * 100).roundToInt()}%",
+                            modifier = Modifier.clip(CircleShape).background(colors.cardPressed).padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MusicTheme.typography.numericRank,
+                            color = colors.labelSecondaryVariant,
+                        )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("A", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                        Text("A", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                         Slider(value, { draft = it }, enabled = config.customTextScale, valueRange = .8f..1.4f, steps = 11, showKeyPoints = true,
                             keyPoints = (0..12).map { .8f + it * .05f }, magnetThreshold = .015f,
                             onValueChangeFinished = { vm.edit { it.copy(textScale = draft) } },
                             modifier = Modifier.weight(1f).testTag("appearance_text_scale_slider").semantics { setProgress { target ->
                                 if (config.customTextScale) { draft = target.coerceIn(.8f, 1.4f); vm.edit { it.copy(textScale = draft) }; true } else false
                             } })
-                        Text("A", fontSize = 22.sp, color = colors.labelSecondaryVariant)
+                        Text("A", style = MusicTheme.typography.pageTitle, color = colors.labelSecondaryVariant)
                     }
                 }
             }
@@ -354,13 +378,12 @@ import kotlinx.coroutines.*
                             ) {
                                 Text(
                                     text = "首页 · 发现 · 我的 · 设置",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = MusicTheme.typography.actionLink,
                                     color = colors.labelPrimary,
                                 )
                                 Text(
                                     text = if (file != null) "模糊 ${blur.roundToInt()}%" else "默认背景",
-                                    fontSize = 12.sp,
+                                    style = MusicTheme.typography.numericCounter,
                                     color = colors.labelSecondaryVariant,
                                 )
                             }
@@ -374,7 +397,7 @@ import kotlinx.coroutines.*
                                         .padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.CenterStart,
                                 ) {
-                                    Text("页面卡片效果预览", fontSize = 12.sp, color = colors.labelPrimary)
+                                    Text("页面卡片效果预览", style = MusicTheme.typography.trackSubtitle, color = colors.labelPrimary)
                                 }
                                 Box(
                                     Modifier
@@ -395,7 +418,8 @@ import kotlinx.coroutines.*
                             config.rootBackground.isNotBlank() -> "背景图片不可用，请重新选择"
                             else -> "为首页、发现、我的、设置统一设置背景图，并自由调节模糊度"
                         },
-                        fontSize = 13.sp,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodyCompact,
                         color = if (errorMessage != null) colors.error else colors.labelSecondaryVariant,
                     )
 
@@ -429,11 +453,10 @@ import kotlinx.coroutines.*
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("背景模糊度", fontSize = 15.sp, color = colors.labelPrimary)
+                        Text("背景模糊度", style = MusicTheme.typography.preferenceTitle, color = colors.labelPrimary)
                         Text(
                             text = "${blur.roundToInt()}%",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MusicTheme.typography.numericCounter,
                             color = colors.labelSecondaryVariant,
                         )
                     }

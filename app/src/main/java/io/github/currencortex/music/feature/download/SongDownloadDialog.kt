@@ -17,7 +17,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -33,6 +32,9 @@ import io.github.currencortex.music.feature.player.AudioQualitySheet
 import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.SettingsSwitch
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.LinearProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -159,25 +161,51 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     else MusicDialog("下载歌曲", onDismiss) {
         Column(Modifier.testTag("song_download_dialog").heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(song.name, fontSize = 18.sp)
-            Text(song.artists, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
-            if (song.privateLibrary) Text(song.originalQualityLabel) else MusicDestinationRow("下载音质", { choosingQuality = true }, summary = quality.label,
+            Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                Text(song.name, style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary)
+                Text(song.artists, style = MusicTheme.typography.playerHeaderArtist, color = COUITheme.colorScheme.labelSecondaryVariant)
+            }
+            if (song.privateLibrary) Text(
+                text = song.originalQualityLabel,
+                style = MusicTheme.typography.chipLabel,
+                color = COUITheme.colorScheme.labelSecondaryVariant,
+            ) else MusicDestinationRow("下载音质", { choosingQuality = true }, summary = quality.label,
                 enabled = !active && !deleting, modifier = Modifier.testTag("song_download_quality"))
             val location = directory?.let { Uri.decode(it.lastPathSegment.orEmpty()).substringAfter(':') }
                 ?: if (Build.VERSION.SDK_INT >= 29) "Download/CurrentMusic" else "请选择文件夹"
             MusicDestinationRow("保存位置", { afterFolder = false; folderLauncher.launch(directory) }, summary = location,
                 enabled = !active && !deleting, modifier = Modifier.testTag("song_download_directory"))
-            Text("原格式保存，歌词与封面始终写入歌曲文件；这两个选项仅影响本次下载。", fontSize = 12.sp,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+            Text(
+                text = "原格式保存，歌词与封面始终写入歌曲文件；这两个选项仅影响本次下载。",
+                modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                style = MusicTheme.typography.bodyCompact,
+                color = COUITheme.colorScheme.labelSecondaryVariant,
+            )
             if (active) {
                 val data = info?.progress
                 val received = data?.getLong("received", 0) ?: 0
                 val total = data?.getLong("total", -1) ?: -1
-                Text(data?.getString("phase") ?: "等待下载", Modifier.testTag("song_download_phase"))
+                Text(
+                    text = data?.getString("phase") ?: "等待下载",
+                    modifier = Modifier.testTag("song_download_phase"),
+                    style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.labelPrimary,
+                )
                 if (total > 0) {
                     LinearProgressIndicator(progress = (received.toDouble() / total).toFloat().coerceIn(0f, 1f), modifier = Modifier.fillMaxWidth())
-                    Text("${downloadSize(received)} / ${downloadSize(total)}", fontSize = 12.sp)
-                } else { LinearProgressIndicator(Modifier.fillMaxWidth()); if (received > 0) Text(downloadSize(received), fontSize = 12.sp) }
+                    Text(
+                        text = "${downloadSize(received)} / ${downloadSize(total)}",
+                        style = MusicTheme.typography.numericCounter,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                    )
+                } else {
+                    LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (received > 0) Text(
+                        text = downloadSize(received),
+                        style = MusicTheme.typography.numericCounter,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                    )
+                }
             }
             SettingsSwitch("保存歌词文件", saveLyricsFile, { saveLyricsFileOverride = it },
                 summary = "另存同名 LRC 文件", enabled = !active && !deleting,
@@ -187,13 +215,38 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 modifier = Modifier.testTag("song_download_cover_file"))
             when (info?.state) {
                 WorkInfo.State.SUCCEEDED -> {
-                    Text("下载完成 · ${info?.outputData?.getString("quality").orEmpty()}", Modifier.testTag("song_download_complete"))
-                    Text(info?.outputData?.getString("name").orEmpty(), fontSize = 12.sp)
-                    info?.outputData?.getString("warning")?.takeIf { it.isNotBlank() }?.let { Text(it, fontSize = 12.sp) }
+                    Text(
+                        text = MusicTextFormat.joinMetadata("下载完成", info?.outputData?.getString("quality")),
+                        modifier = Modifier.testTag("song_download_complete"),
+                        style = MusicTheme.typography.trackTitleCompact,
+                        color = COUITheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = info?.outputData?.getString("name").orEmpty(),
+                        style = MusicTheme.typography.codeInline,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                    )
+                    info?.outputData?.getString("warning")?.takeIf { it.isNotBlank() }?.let {
+                        Text(
+                            text = it,
+                            modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                            style = MusicTheme.typography.bodyCompact,
+                            color = COUITheme.colorScheme.labelSecondaryVariant,
+                        )
+                    }
                     MusicDestinationRow("重新下载", ::start, summary = "按当前所选音质保存另一份", enabled = !deleting, chevron = false)
                 }
-                WorkInfo.State.FAILED -> Text(info?.outputData?.getString("error") ?: "下载失败，请重试", Modifier.testTag("song_download_error"))
-                WorkInfo.State.CANCELLED -> Text("已取消下载")
+                WorkInfo.State.FAILED -> Text(
+                    text = info?.outputData?.getString("error") ?: "下载失败，请重试",
+                    modifier = Modifier.testTag("song_download_error").widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.error,
+                )
+                WorkInfo.State.CANCELLED -> Text(
+                    text = "已取消下载",
+                    style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                )
                 else -> Unit
             }
         }
@@ -221,4 +274,5 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
 }
 
-private fun downloadSize(bytes: Long) = String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
+private fun downloadSize(bytes: Long) =
+    MusicTextFormat.valueWithUnit(String.format(java.util.Locale.ROOT, "%.1f", bytes / (1024.0 * 1024)), "MB")

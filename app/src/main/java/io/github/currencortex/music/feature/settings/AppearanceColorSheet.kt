@@ -25,12 +25,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import io.github.currencortex.music.data.settings.AppearanceSettings
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.currencortex.music.ui.theme.rememberAppearanceColors
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
@@ -114,21 +115,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         if (hex.length == 6) draft = Color(0xFF000000 or hex.toLong(16))
                     }, Modifier.weight(1f).clip(CircleShape).background(colors.surfaceContainerHighest)
                         .testTag("appearance_color_hex").semantics { contentDescription = "HEX 颜色" },
-                        singleLine = true, textStyle = TextStyle(color = colors.labelPrimary, fontSize = 17.sp, lineHeight = 22.sp,
-                            fontFeatureSettings = "tnum"), cursorBrush = SolidColor(colors.primary),
+                        singleLine = true, textStyle = MusicTheme.typography.codeInline.copy(color = colors.labelPrimary),
+                        cursorBrush = SolidColor(colors.primary),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false,
                             keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); keyboard?.hide() }),
                         decorationBox = { input ->
                             Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text("#", fontSize = 17.sp, lineHeight = 22.sp, color = colors.labelSecondaryVariant)
+                                Text("#", style = MusicTheme.typography.codeInline, color = colors.labelSecondaryVariant)
                                 Box(Modifier.weight(1f)) { input() }
                             }
                         })
                 }
             }
-            // Raised cards use the next surface level inside the sheet.
-            COUITheme(colors = colors.copy(surfaceContainerHighest = colors.cardPressed)) {
+            // Raised cards use the next surface level inside the sheet without resetting typography.
+            NestedMusicTheme(colors = colors.copy(surfaceContainerHighest = colors.cardPressed)) {
                 ColorPalette(draft, ::pick)
             }
             if (onDeleted != null) SettingsActionButton("删除颜色", { deleted = true; dismiss() },

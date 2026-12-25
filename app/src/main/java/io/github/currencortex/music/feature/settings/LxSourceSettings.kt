@@ -19,6 +19,7 @@ import io.github.currencortex.music.data.lx.LxPlatform
 import io.github.currencortex.music.data.lx.lxQualityLabel
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.suqi8.coui.kmp.basic.TextField
 
 /** Uses the same grouped lists and anchored choice menu as the other source settings. */
@@ -44,7 +45,8 @@ import io.github.suqi8.coui.kmp.basic.TextField
         uri?.let(vm::importLxFile)
     }
     val selected = sources.firstOrNull { it.id == provider.lxSourceId }
-    fun timeSuffix(id: String): String = resolveTimes[platform to id]?.let { "，取链 $it ms" } ?: ""
+    fun timeSuffix(id: String): String =
+        resolveTimes[platform to id]?.let { "，取链 ${MusicTextFormat.valueWithUnit(it, "ms")}" } ?: ""
     SettingsSection("落雪音源") {
         if (sources.isNotEmpty()) {
             SettingsOptionsRow(if (provider.lxSmartSwitch) "默认音源" else "当前音源", selected?.name ?: "请选择", sources.map { source ->
@@ -63,7 +65,9 @@ import io.github.suqi8.coui.kmp.basic.TextField
                     val qualities = source.qualities(platform)
                     SettingsHint(if (qualities.isEmpty()) platform.label else
                         "${platform.label} · ${qualities.joinToString(" / ") { lxQualityLabel(platform, it) }}")
-                    resolveTimes[platform to source.id]?.let { SettingsHint("最近成功取链 · $it ms") }
+                    resolveTimes[platform to source.id]?.let {
+                        SettingsHint(MusicTextFormat.joinMetadata("最近成功取链", MusicTextFormat.valueWithUnit(it, "ms")))
+                    }
                     health[platform to source.id]?.message?.let { SettingsHint(it) }
                 }
             }

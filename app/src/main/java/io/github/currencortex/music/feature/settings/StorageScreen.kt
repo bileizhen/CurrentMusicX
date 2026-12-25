@@ -13,10 +13,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.storage.DataCacheCategory
 import io.github.currencortex.music.core.storage.StorageUsage
@@ -30,6 +28,9 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsOptionsRow
 import io.github.currencortex.music.ui.component.nativeui.SettingsPage
 import io.github.currencortex.music.ui.component.nativeui.SettingsPreference
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
@@ -42,10 +43,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
 
 internal fun formatStorageSize(bytes: Long): String = when {
-    bytes >= 1L shl 30 -> String.format(Locale.ROOT, "%.2f GB", bytes / (1L shl 30).toDouble())
-    bytes >= 1L shl 20 -> String.format(Locale.ROOT, "%.1f MB", bytes / (1L shl 20).toDouble())
-    bytes >= 1L shl 10 -> String.format(Locale.ROOT, "%.0f KB", bytes / (1L shl 10).toDouble())
-    else -> "$bytes B"
+    bytes >= 1L shl 30 -> MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%.2f", bytes / (1L shl 30).toDouble()), "GB")
+    bytes >= 1L shl 20 -> MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%.1f", bytes / (1L shl 20).toDouble()), "MB")
+    bytes >= 1L shl 10 -> MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%.0f", bytes / (1L shl 10).toDouble()), "KB")
+    else -> MusicTextFormat.valueWithUnit(bytes, "B")
 }
 
 @Composable fun StorageScreen(vm: StorageViewModel) {
@@ -66,11 +67,18 @@ internal fun formatStorageSize(bytes: Long): String = when {
             Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Row(verticalAlignment = Alignment.Bottom) {
-                    Text(formatStorageSize(usage.total), fontSize = 34.sp, lineHeight = 40.sp,
-                        fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("storage_total"))
-                    Text("| ${formatStorageSize(freeBytes)} 可用",
-                        Modifier.padding(start = 8.dp, bottom = 5.dp), fontSize = 20.sp,
-                        color = COUITheme.colorScheme.labelSecondaryVariant)
+                    Text(
+                        text = formatStorageSize(usage.total),
+                        style = MusicTheme.typography.numericStat,
+                        color = COUITheme.colorScheme.labelPrimary,
+                        modifier = Modifier.testTag("storage_total"),
+                    )
+                    Text(
+                        text = "· ${formatStorageSize(freeBytes)} 可用",
+                        modifier = Modifier.padding(start = 8.dp, bottom = 3.dp),
+                        style = MusicTheme.typography.numericRank,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                    )
                 }
                 StorageBar(storageBarSegments(usage), storageBarColors, height = 14.dp)
             }
@@ -115,8 +123,12 @@ internal fun formatStorageSize(bytes: Long): String = when {
 
         state.message?.let { message ->
             item("message") {
-                Text(message, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant,
-                    modifier = Modifier.testTag("storage_message"))
+                Text(
+                    text = message,
+                    style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("storage_message"),
+                )
             }
         }
     }
@@ -144,7 +156,7 @@ internal fun formatStorageSize(bytes: Long): String = when {
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(row.text, style = COUITheme.textStyles.bodyM,
+                Text(row.text, style = MusicTheme.typography.numericCounter,
                     color = COUITheme.colorScheme.labelTertiary)
                 if (clickable) Icon(COUIIcons.Basic.ArrowRight, contentDescription = null,
                     modifier = Modifier.size(12.dp), tint = COUITheme.colorScheme.labelTertiary)
@@ -172,7 +184,8 @@ private fun storageRows(usage: StorageUsage) = listOf(
     StorageRow("必要文件", formatStorageSize(usage.essential), usage.essential, storageBarColors[6], "essential", null),
 )
 
-private fun withCount(text: String, count: Int, unit: String) = if (count > 0) "$text · $count $unit" else text
+private fun withCount(text: String, count: Int, unit: String) =
+    if (count > 0) MusicTextFormat.joinMetadata(text, MusicTextFormat.valueWithUnit(count, unit)) else text
 
 private fun StorageUsage.bytesOf(category: DataCacheCategory): Long = when (category) {
     DataCacheCategory.IMAGES -> images

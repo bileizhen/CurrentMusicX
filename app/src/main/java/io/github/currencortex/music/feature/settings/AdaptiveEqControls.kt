@@ -24,17 +24,18 @@ import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.settings.AdaptiveAudioSettings
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-internal fun gainLabel(value: Float) = String.format(Locale.ROOT, "%+.1f dB", value)
+internal fun gainLabel(value: Float) =
+    MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%+.1f", value), "dB")
 
 /** Ten lightweight faders share the width. The full-width fine slider offers a larger touch
  * target; narrow windows / larger system fonts use two rows without horizontal scrolling. */
@@ -92,8 +93,8 @@ private data class EqGainDrag(val manual: Float, val displayed: Float, val limit
         weight = SquircleDefaults.Weight,
     ).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(String.format(Locale.ROOT, "%+.1f", displayed), Modifier.testTag("adaptive_band_value_$index"), fontSize = 10.sp, maxLines = 1,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        Text(String.format(Locale.ROOT, "%+.1f", displayed), Modifier.testTag("adaptive_band_value_$index"),
+            style = MusicTheme.typography.numericBadge, maxLines = 1,
             color = if (selected && enabled) ink else colors.labelSecondaryVariant)
         Canvas(Modifier.fillMaxWidth().height(148.dp).testTag("adaptive_band_$index")
             .semantics {
@@ -175,8 +176,8 @@ private data class EqGainDrag(val manual: Float, val displayed: Float, val limit
             drawCircle(ink, 7.dp.toPx(), Offset(x, y))
             drawCircle(colors.labelOnColor, 2.5.dp.toPx(), Offset(x, y))
         }
-        Text(if (frequency < 1000) "$frequency" else "${frequency / 1000}k", fontSize = 11.sp, maxLines = 1,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        Text(if (frequency < 1000) "$frequency" else "${frequency / 1000}k",
+            style = MusicTheme.typography.numericTimer, maxLines = 1,
             color = if (selected && enabled) ink else colors.labelSecondaryVariant)
     }
 }
@@ -190,9 +191,16 @@ private data class EqGainDrag(val manual: Float, val displayed: Float, val limit
             weight = SquircleDefaults.Weight,
         ).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(if (live) "实时曲线 · 手动 + 动态" else "手动曲线 · 等待音乐播放", fontSize = 12.sp,
-            lineHeight = 17.sp, fontWeight = FontWeight.Medium, color = if (live) colors.primary else colors.labelSecondaryVariant)
-        Text("±9 dB · 中线为 0 dB", fontSize = 10.sp, color = colors.labelSecondaryVariant)
+        Text(if (live) "实时曲线 · 手动 + 动态" else "手动曲线 · 等待音乐播放",
+            style = MusicTheme.typography.chipLabel, color = if (live) colors.primary else colors.labelSecondaryVariant)
+        Text(
+            MusicTextFormat.joinMetadata(
+                MusicTextFormat.valueWithUnit("±9", "dB"),
+                "中线为 ${MusicTextFormat.valueWithUnit(0, "dB")}",
+            ),
+            style = MusicTheme.typography.numericTimer,
+            color = colors.labelSecondaryVariant,
+        )
         Canvas(Modifier.fillMaxWidth().height(72.dp).padding(vertical = 4.dp).testTag("adaptive_eq_curve")
             .semantics { contentDescription = if (live) "十段均衡实时输出曲线" else "十段均衡手动曲线" }) {
             val mid = size.height / 2
@@ -210,7 +218,9 @@ private data class EqGainDrag(val manual: Float, val displayed: Float, val limit
             points.forEach { drawCircle(colors.primary.copy(alpha = if (live) 1f else .45f), 2.dp.toPx(), it) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf("31 Hz", "16 kHz").forEach { Text(it, fontSize = 10.sp, color = colors.labelSecondaryVariant) }
+            listOf(MusicTextFormat.valueWithUnit(31, "Hz"), MusicTextFormat.valueWithUnit(16, "kHz")).forEach {
+                Text(it, style = MusicTheme.typography.numericTimer, color = colors.labelSecondaryVariant)
+            }
         }
     }
 }

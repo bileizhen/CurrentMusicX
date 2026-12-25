@@ -38,6 +38,7 @@ import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.SettingsSwitch
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.suqi8.coui.kmp.basic.Slider
 import kotlin.math.roundToInt
 
@@ -187,7 +188,7 @@ import kotlin.math.roundToInt
             }
             AnimatedVisibility(settings.transitionMode == MusicTransitionMode.CROSSFADE,
                 enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                SettingsPreference("过渡时长", "${seconds.roundToInt()} 秒", footer = {
+                SettingsPreference("过渡时长", MusicTextFormat.valueWithUnit(seconds.roundToInt(), "秒"), footer = {
                     Slider(seconds, { seconds = it.roundToInt().toFloat() }, valueRange = 1f..12f,
                         onValueChangeFinished = { vm.crossfadeSeconds(seconds.roundToInt()) },
                         modifier = Modifier.fillMaxWidth().testTag("crossfade_duration").semantics {

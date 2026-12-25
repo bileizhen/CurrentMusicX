@@ -26,11 +26,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.media.OriginalSpeakerState
 import io.github.currencortex.music.data.effects.OriginalSpeakerScene
 import io.github.currencortex.music.data.song.Song
@@ -39,7 +37,11 @@ import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
 
 /** Native presentation of the original outside detail. Browsing a scene never applies its DSP. */
@@ -92,12 +94,12 @@ import kotlinx.coroutines.launch
                 item(key = "speaker-heading") {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(art.title + if (currentReady) " · 增强中" else "", color = Color.White,
-                                fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.testTag("sound_speaker_detail_title"))
+                            Text(art.title + if (currentReady) " · 增强中" else "", color = MusicInk.MediaPrimary,
+                                style = COUITheme.textStyles.headlineM, modifier = Modifier.testTag("sound_speaker_detail_title"))
                             EffectsMembership(4)
                         }
-                        Text(art.description, Modifier.padding(top = 10.dp), color = Color.White.copy(alpha = .65f),
-                            fontSize = 13.sp, lineHeight = 18.sp, textAlign = TextAlign.Center)
+                        Text(art.description, Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(top = MusicTypographySpacing.InnerGapLoose),
+                            color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyCompact, textAlign = TextAlign.Center)
                     }
                 }
                 item(key = "speaker-scenes") {
@@ -120,7 +122,8 @@ import kotlinx.coroutines.launch
                                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 EffectsArtwork(NativeEffectsAssets.local(candidateArt.file("icon.png")), Modifier.size(27.dp), scale = ContentScale.Fit)
                                 Text(if (state.enabled && state.scene == candidate) "使用中" else candidateArt.shortTitle,
-                                    color = Color.White.copy(alpha = if (selected) 1f else .62f), fontSize = 10.sp)
+                                    color = if (selected) MusicInk.MediaPrimary else MusicInk.MediaSecondary,
+                                    style = MusicTheme.typography.navLabel)
                             }
                         }
                     }
@@ -143,12 +146,12 @@ import kotlinx.coroutines.launch
                             Offset(size.width * .65f, size.height * .85f), 1.8.dp.toPx())
                     }
                 }
-                Text("外放音效", Modifier.weight(1f), color = Color.White, textAlign = TextAlign.Center,
-                    fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("外放音效", Modifier.weight(1f), color = MusicInk.MediaPrimary, textAlign = TextAlign.Center,
+                    style = MusicTheme.typography.subsectionTitle)
                 Box(Modifier.size(52.dp).clickable(role = Role.Button) { information = true }
                     .semantics { contentDescription = "外放音效说明" }.testTag("sound_speaker_detail_info"), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(25.dp).background(Color.White.copy(alpha = .12f), CircleShape), contentAlignment = Alignment.Center) {
-                        Text("i", color = Color.White.copy(alpha = .8f), fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                        Text("i", color = MusicInk.PosterSubtitle, style = MusicTheme.typography.subsectionTitle)
                     }
                 }
             }
@@ -157,8 +160,8 @@ import kotlinx.coroutines.launch
                 .navigationBarsPadding().padding(start = 40.dp, end = 40.dp, top = 28.dp, bottom = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 if (currentChoice && !currentReady) Text(state.message, Modifier.padding(bottom = 10.dp)
-                    .testTag("sound_speaker_detail_status"), color = Color.White.copy(alpha = .75f),
-                    fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                    .testTag("sound_speaker_detail_status"), color = MusicInk.MediaSecondary,
+                    style = MusicTheme.typography.wideHeaderMeta, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                 Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp))
                     .background(if (currentChoice) Color.White.copy(alpha = .13f) else Color(0xFFE7CC97))
                     .clickable(role = Role.Button) {
@@ -167,13 +170,14 @@ import kotlinx.coroutines.launch
                     }.testTag("sound_speaker_detail_apply"), contentAlignment = Alignment.Center) {
                     Text(if (currentChoice) (if (state.loading) "取消加载" else "取消使用")
                         else if (state.requestedEnabled) "切换环境使用" else "立即使用",
-                        color = if (currentChoice) Color.White else Color(0xFF2C2519), fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                        color = if (currentChoice) MusicInk.MediaPrimary else Color(0xFF2C2519),
+                        style = MusicTheme.typography.buttonPrimary)
                 }
                 Text(if (previewHere) "结束试听" else "试听音效 ›", Modifier.padding(top = 12.dp)
                     .heightIn(min = 28.dp).clickable(role = Role.Button) {
                         if (previewHere) onPreviewStop() else onPreviewStart(scene)
-                    }.testTag("sound_speaker_detail_preview"), color = Color.White.copy(alpha = .65f), fontSize = 13.sp)
-                if (previewHere && song != null) Text(song.name, color = Color.White.copy(alpha = .5f), fontSize = 10.sp,
+                    }.testTag("sound_speaker_detail_preview"), color = MusicInk.MediaSecondary, style = MusicTheme.typography.actionLink)
+                if (previewHere && song != null) Text(song.name, color = MusicInk.MediaTertiary, style = MusicTheme.typography.wideHeaderMeta,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -186,7 +190,7 @@ import kotlinx.coroutines.launch
         onPositive = { information = false },
     ) {
         Column(Modifier.heightIn(max = 420.dp).testTag("sound_speaker_detail_information")) {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.GroupGap)) {
                 item { SpeakerInformationSection("音效介绍", "针对手机扬声器的声音特点，提供通用、浴室和睡前三种环境模式。浏览环境不会改变正在使用的音效，点击底部按钮后才会正式切换。") }
                 item { SpeakerInformationSection("通用模式", "适合大部分空间，按横竖屏与系统音量选择原版音效素材，让声音更饱满通透。") }
                 item { SpeakerInformationSection("浴室声场", "自然混响与中高频调整，帮助声音在浴室等空间中更清晰。") }
@@ -198,9 +202,10 @@ import kotlinx.coroutines.launch
 }
 
 @Composable private fun SpeakerInformationSection(title: String, body: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-        Text(body, fontSize = 13.sp, lineHeight = 20.sp)
+    Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+        Text(title, style = MusicTheme.typography.trackTitle, color = COUITheme.colorScheme.labelPrimary)
+        Text(body, modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+            style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
     }
 }
 

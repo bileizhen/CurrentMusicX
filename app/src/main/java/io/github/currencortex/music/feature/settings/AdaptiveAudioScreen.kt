@@ -12,9 +12,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -23,6 +21,9 @@ import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Slider
@@ -78,7 +79,8 @@ import kotlin.math.roundToInt
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(
                                 if (live) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant))
-                            Text(status, Modifier.weight(1f).testTag("adaptive_status"), fontSize = 12.sp, lineHeight = 17.sp,
+                            Text(status, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("adaptive_status"),
+                                style = COUITheme.textStyles.description,
                                 color = COUITheme.colorScheme.labelSecondaryVariant)
                         }
                     }
@@ -86,10 +88,18 @@ import kotlin.math.roundToInt
                 item("equalizer") {
                     SettingsGroup {
                         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text("十段均衡器", fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold)
-                                Text(if (liveEq) "实时增益 · 含动态 EQ · ±9 dB" else "手动调节 · ±6 dB",
-                                    Modifier.testTag("adaptive_band_mode"), fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                                Text("十段均衡器", style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelPrimary)
+                                Text(
+                                    text = if (liveEq) {
+                                        MusicTextFormat.joinMetadata("实时增益", "含动态 EQ", MusicTextFormat.valueWithUnit("±9", "dB"))
+                                    } else {
+                                        MusicTextFormat.joinMetadata("手动调节", MusicTextFormat.valueWithUnit("±6", "dB"))
+                                    },
+                                    modifier = Modifier.testTag("adaptive_band_mode"),
+                                    style = MusicTheme.typography.numericCounter,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                                )
                             }
                             IconButton(onClick = { vm.editAdaptive { it.copy(gains = List(10) { 0f }) } },
                                 modifier = Modifier.testTag("adaptive_reset"),
@@ -106,7 +116,13 @@ import kotlin.math.roundToInt
                             cornerRadius = 14.dp,
                             weight = SquircleDefaults.Weight,
                         )) {
-                            AudioAdjustment("${AdaptiveAudioSettings.FREQUENCIES[selectedBand]} Hz · 手动增益", settings.gains[selectedBand], -6f..6f,
+                            AudioAdjustment(
+                                MusicTextFormat.joinMetadata(
+                                    MusicTextFormat.valueWithUnit(AdaptiveAudioSettings.FREQUENCIES[selectedBand], "Hz"),
+                                    "手动增益",
+                                ),
+                                settings.gains[selectedBand],
+                                -6f..6f,
                                 ::gainLabel, enabled, "adaptive_band_fine", key = selectedBand,
                                 onPreview = { vm.previewAdaptive(band(it)) },
                                 onSave = { vm.commitAdaptive(band(it)) })
@@ -169,9 +185,15 @@ import kotlin.math.roundToInt
                             val bpmText = when {
                                 !live -> "等待音乐播放 · 自动分析 BPM 节拍"
                                 runtime.hapticBpm != null && runtime.hapticConfidence >= 0.30f ->
-                                    "${runtime.hapticBpm!!.roundToInt()} BPM · 节拍已同步"
+                                    MusicTextFormat.joinMetadata(
+                                        MusicTextFormat.valueWithUnit(runtime.hapticBpm!!.roundToInt(), "BPM"),
+                                        "节拍已同步",
+                                    )
                                 runtime.hapticBpm != null ->
-                                    "约 ${runtime.hapticBpm!!.roundToInt()} BPM · 持续校准中"
+                                    MusicTextFormat.joinMetadata(
+                                        "约 ${MusicTextFormat.valueWithUnit(runtime.hapticBpm!!.roundToInt(), "BPM")}",
+                                        "持续校准中",
+                                    )
                                 else -> "正在分析音乐节奏…"
                             }
                             Row(
@@ -188,7 +210,7 @@ import kotlin.math.roundToInt
                                     if (live && runtime.hapticBpm != null) COUITheme.colorScheme.primary
                                     else COUITheme.colorScheme.labelSecondaryVariant))
                                 Text(bpmText, Modifier.weight(1f).testTag("adaptive_haptic_status"),
-                                    fontSize = 12.sp, lineHeight = 17.sp,
+                                    style = MusicTheme.typography.numericCounter,
                                     color = if (live && runtime.hapticBpm != null) COUITheme.colorScheme.primary
                                     else COUITheme.colorScheme.labelSecondaryVariant)
                             }
@@ -233,8 +255,8 @@ import kotlin.math.roundToInt
 }
 
 @Composable private fun AudioSectionLabel(title: String) {
-    Text(title, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 12.sp,
-        fontWeight = FontWeight.Medium, color = COUITheme.colorScheme.labelSecondaryVariant)
+    Text(title, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+        style = MusicTheme.typography.chipLabel, color = COUITheme.colorScheme.labelSecondaryVariant)
 }
 
 @Composable private fun AudioCurveChoice(curve: DynamicEqCurve, selected: Boolean, enabled: Boolean,
@@ -257,13 +279,13 @@ import kotlin.math.roundToInt
             cornerRadius = 14.dp,
             weight = SquircleDefaults.Weight,
         )
-            .padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            .padding(12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium,
+                Text(title, Modifier.weight(1f), style = MusicTheme.typography.cardTitle,
                     color = (if (selected) colors.primary else colors.labelPrimary).copy(alpha = if (enabled) 1f else .38f))
                 if (selected) Icon(MusicIcons.Check, null, Modifier.size(16.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .38f))
             }
-            Text(summary, fontSize = 11.sp, lineHeight = 16.sp,
+            Text(summary, style = COUITheme.textStyles.caption,
                 color = colors.labelSecondaryVariant.copy(alpha = if (enabled) 1f else .45f))
         }
     }
@@ -278,8 +300,9 @@ import kotlin.math.roundToInt
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                 verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, Modifier.padding(end = 12.dp), fontSize = 13.sp, lineHeight = 19.sp)
-                Text(label(preview), fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
+                Text(title, Modifier.padding(end = 12.dp), style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.labelPrimary)
+                Text(label(preview), style = MusicTheme.typography.numericRank,
                     color = if (enabled) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant)
             }
             Slider(preview, { preview = if (steps == 0 && range.start < 0) (it * 10).roundToInt() / 10f else it; onPreview(preview) },
