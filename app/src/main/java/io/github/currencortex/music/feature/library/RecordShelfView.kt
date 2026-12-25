@@ -18,6 +18,8 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.coverRequestUrl
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -84,10 +86,44 @@ internal class RecordShelfView(context: Context) : View(context) {
         override fun sizeOf(key: String, value: Texture) = value.image.allocationByteCount
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
+    private var customTypeface: Typeface? = null
+    private val notePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val spineTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val spineArtistPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val imprintAlbumPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private fun configureTextPaints() {
+        notePaint.applyMusicCanvasTypography(
+            sizePx = .19f,
+            color = 0x88FFFFFF.toInt(),
+            role = CanvasTextRole.SPINE_DISPLAY,
+            baseTypeface = customTypeface,
+            letterSpacingOverride = 0f,
+        )
+        spineTitlePaint.applyMusicCanvasTypography(
+            sizePx = 53f,
+            color = 0xFFE8EBEE.toInt(),
+            role = CanvasTextRole.SPINE_DISPLAY,
+            baseTypeface = customTypeface,
+        )
+        spineArtistPaint.applyMusicCanvasTypography(
+            sizePx = 31f,
+            color = 0xFFA5AFB9.toInt(),
+            role = CanvasTextRole.POSTER_ARTIST,
+            baseTypeface = customTypeface,
+        )
+        imprintAlbumPaint.applyMusicCanvasTypography(
+            sizePx = 25f,
+            color = 0xFFB3BBC3.toInt(),
+            role = CanvasTextRole.POSTER_CREDITS_SUBTITLE,
+            baseTypeface = customTypeface,
+        )
+    }
     fun setCustomTypeface(value: Typeface?) {
-        val face = value ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        if (textPaint.typeface != face) { textPaint.typeface = face; invalidate() }
+        if (customTypeface != value) {
+            customTypeface = value
+            configureTextPaints()
+            invalidate()
+        }
     }
     private val matrix = Matrix()
     private val unit = floatArrayOf(0f, 0f, 1f, 0f, 1f, 1f, 0f, 1f)
@@ -143,7 +179,7 @@ internal class RecordShelfView(context: Context) : View(context) {
         return ShelfGeometry(width.toFloat(), top, maxOf(100f * density, rulerY - top - 24f * density), height.toFloat())
     }
 
-    init { isClickable = true; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    init { isClickable = true; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO; configureTextPaints() }
 
     fun configure(value: List<Song>, searching: Boolean = false) {
         val clearingSearch = searchActive && !searching
@@ -572,29 +608,25 @@ internal class RecordShelfView(context: Context) : View(context) {
         } ?: run {
             paint.shader = LinearGradient(.33f, 0f, 1f, 1f, 0xFF3B5261.toInt(), 0xFF17212C.toInt(), Shader.TileMode.CLAMP)
             canvas.drawRect(.333f, .034f, .976f, .973f, paint); paint.shader = null
-            textPaint.color = 0x88FFFFFF.toInt(); textPaint.textSize = .19f
-            canvas.drawText("♪", .58f, .57f, textPaint)
+            canvas.drawText("♪", .58f, .57f, notePaint)
         }
         // The printed insert is recessed under the cover: the lip occludes its upper/left edge.
         paint.shader = LinearGradient(0f, .029f, 0f, .066f, 0xA6000000.toInt(), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         canvas.drawRect(.075f, .029f, .976f, .066f, paint)
         paint.shader = LinearGradient(.073f, 0f, .113f, 0f, 0x90000000.toInt(), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         canvas.drawRect(.073f, .029f, .113f, .975f, paint); paint.shader = null
+        fun fit(targetPaint: Paint, text: String, length: Float): String {
+            val count = targetPaint.breakText(text, true, length, null)
+            return if (count < text.length) text.take(maxOf(0, count - 1)) + "…" else text
+        }
         val spine = canvas.save(); canvas.translate(.195f, .80f); canvas.rotate(-90f)
         // Android shapes glyphs at a real font size before the projected canvas scales them down.
         // Sub-pixel font sizes in unit coordinates quantize advances and collapse the lettering.
         canvas.scale(1f / 1024f, 1f / 1024f)
-        textPaint.textSize = 53f; textPaint.color = 0xFFE8EBEE.toInt()
-        fun fit(text: String, length: Float): String {
-            val count = textPaint.breakText(text, true, length, null)
-            return if (count < text.length) text.take(maxOf(0, count - 1)) + "…" else text
-        }
-        canvas.drawText(fit(song.name, 700f), 0f, 0f, textPaint)
-        textPaint.textSize = 31f; textPaint.color = 0xFFA5AFB9.toInt()
-        canvas.drawText(fit(song.artists, 700f), 0f, 68f, textPaint); canvas.restoreToCount(spine)
+        canvas.drawText(fit(spineTitlePaint, song.name, 700f), 0f, 0f, spineTitlePaint)
+        canvas.drawText(fit(spineArtistPaint, song.artists, 700f), 0f, 68f, spineArtistPaint); canvas.restoreToCount(spine)
         val imprint = canvas.save(); canvas.scale(1f / 1024f, 1f / 1024f)
-        textPaint.textSize = 25f; textPaint.color = 0xFFB3BBC3.toInt()
-        canvas.drawText(fit(song.album, 200f), 128f, 958f, textPaint); canvas.restoreToCount(imprint)
+        canvas.drawText(fit(imprintAlbumPaint, song.album, 200f), 128f, 958f, imprintAlbumPaint); canvas.restoreToCount(imprint)
         // Clear moulded hinge rail, with dark refraction flanked by narrow specular highlights.
         paint.shader = LinearGradient(0f, 0f, .075f, 0f,
             intArrayOf(0xCCEDF1F3.toInt(), 0x668E9AA5, 0xE1C5CBD0.toInt(), 0x994B5865.toInt(), 0xE9E1E6EA.toInt()),

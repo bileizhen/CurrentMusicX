@@ -26,17 +26,18 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import io.github.currencortex.music.core.media.PlayerState
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.player.LocalPlayerArtworkRotation
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -79,26 +80,34 @@ import kotlinx.coroutines.launch
     val entry = io.github.currencortex.music.ui.component.rememberPageNavigationSource("每日推荐", playlistMotion = dailyMotion)
     Column(modifier.fillMaxWidth().then(entry.modifier).testTag("home_daily_hero")
         .then(if (compactCard) Modifier.padding(top = 12.dp, bottom = 14.dp) else Modifier)) {
+        val metaSubtitle = MusicTextFormat.joinMetadata(
+            dateLabel,
+            when {
+                loading -> "更新中"
+                songs.isNotEmpty() -> "${MusicTextFormat.valueWithUnit(songs.size, "首")}${if (discovery) "新歌推荐" else "为你精选"}"
+                else -> null
+            },
+        )
         if (compactCard) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("每日推荐", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary)
-                    Text(listOfNotNull(dateLabel.takeIf(String::isNotBlank),
-                        if (loading) "更新中" else if (songs.isNotEmpty()) "${songs.size} 首${if (discovery) "新歌推荐" else "为你精选"}" else null).joinToString(" · "),
-                        fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .50f))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                    Text("每日推荐", style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary)
+                    if (metaSubtitle.isNotBlank()) {
+                        Text(metaSubtitle, style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
+                    }
                 }
                 GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 34.dp)
             }
         } else {
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("每日推荐", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary)
+                Text("每日推荐", Modifier.weight(1f), style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary)
                 GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 36.dp)
             }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(listOfNotNull(dateLabel.takeIf(String::isNotBlank),
-                        if (loading) "更新中" else if (songs.isNotEmpty()) "${songs.size} 首${if (discovery) "新歌推荐" else "为你精选"}" else null).joinToString(" · "),
-                        fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .48f))
+            if (metaSubtitle.isNotBlank()) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(metaSubtitle, style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
+                    }
                 }
             }
         }
@@ -115,11 +124,11 @@ import kotlinx.coroutines.launch
                         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Column(Modifier.weight(1f)) {
-                                Text(song.name, Modifier.testTag("home_daily_title"), fontSize = 16.sp,
-                                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(song.artists.ifBlank { song.album }, Modifier.padding(top = 2.dp), fontSize = 12.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .55f))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                                Text(song.name, Modifier.testTag("home_daily_title"), style = MusicTheme.typography.subsectionTitle,
+                                    color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(song.artists.ifBlank { song.album }, style = MusicTheme.typography.trackSubtitle,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
                             }
                             Box(Modifier.size(38.dp).clip(CircleShape)
                                 .background(colors.primary.copy(alpha = if (canPlay) .16f else .06f))
@@ -131,26 +140,32 @@ import kotlinx.coroutines.launch
                             }
                         }
                     } else {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(song.name, Modifier.testTag("home_daily_title"), fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(song.artists.ifBlank { song.album }, Modifier.padding(top = 4.dp), fontSize = 12.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .55f))
+                        Column(
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault),
+                        ) {
+                            Text(song.name, Modifier.testTag("home_daily_title"), style = MusicTheme.typography.sectionTitle,
+                                color = colors.labelPrimary, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(song.artists.ifBlank { song.album }, style = MusicTheme.typography.trackSubtitle,
+                                textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
                         }
                     }
                 }
                 if (sameSong && playback.error != null && room == null) Text(playback.error,
-                    Modifier.fillMaxWidth().padding(top = 8.dp), fontSize = 12.sp, textAlign = TextAlign.Center, color = colors.error)
+                    Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose),
+                    style = MusicTheme.typography.bodyCompact, textAlign = TextAlign.Center, color = colors.error)
                 if (error != null) MusicTextAction("推荐更新失败，点击重试", onRetry, Modifier.testTag("home_daily_retry"), !loading)
             }
             loading -> LoadingRecommendationHero(compactCard = compactCard)
             else -> Column(Modifier.fillMaxWidth().padding(vertical = if (compactCard) 18.dp else 28.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
                 Icon(MusicIcons.List, null, Modifier.size(34.dp), tint = colors.primary.copy(alpha = .55f))
-                Text(if (error != null) "推荐暂时没加载出来" else "今日推荐还没有内容", fontSize = 16.sp)
+                Text(MusicTextFormat.stripTrailingTitlePeriod(if (error != null) "推荐暂时没加载出来" else "今日推荐还没有内容"),
+                    style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary, textAlign = TextAlign.Center)
                 Text(error ?: if (discovery) "连接$discoveryProvider，发现适合你的音乐" else "稍后刷新，再来听点新歌",
-                    Modifier.padding(horizontal = 12.dp), fontSize = 12.sp, textAlign = TextAlign.Center,
-                    color = colors.labelPrimary.copy(alpha = .55f))
+                    Modifier.padding(horizontal = 12.dp), style = MusicTheme.typography.bodyCompact, textAlign = TextAlign.Center,
+                    color = colors.labelSecondaryVariant)
                 MusicTextAction(if (discovery && error == null) "连接$discoveryProvider ›" else "重新加载",
                     if (discovery && error == null) onConnect else onRetry, Modifier.testTag("home_daily_retry"))
             }
@@ -183,8 +198,8 @@ import kotlinx.coroutines.launch
                 }
             }
             Column(Modifier.width(180.dp).heightIn(min = if (compactCard) 44.dp else 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                LoadingTextLine(.9f, 26.sp)
-                LoadingTextLine(.6f, 18.sp)
+                LoadingTextLine(.9f, MusicTheme.typography.sectionTitle.lineHeight)
+                LoadingTextLine(.6f, MusicTheme.typography.trackSubtitle.lineHeight)
             }
         }
     }

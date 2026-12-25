@@ -22,6 +22,8 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import io.github.currencortex.music.R
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -203,32 +205,35 @@ internal class ListeningWallRenderSession(
             if (!scatter) {
                 val top = if (template.layout == ListeningExportLayout.GRID) 1968f else 1897f
                 if (info.isCloud) asset(Media + "screensaver_logo_black.6c5a3dbd.png", 787f, top, 338f, 42f)
-                else text(canvas, "CurrentMusicX", 1080f, top + 35, 31f, Color.DKGRAY, align = Paint.Align.RIGHT)
+                else text(canvas, "CurrentMusicX", 1080f, top + 35, 31f, Color.DKGRAY, role = CanvasTextRole.POSTER_BRAND, align = Paint.Align.RIGHT)
             }
         } else {
             val ink = Color.parseColor(if (template.dark) "#E4E4E4" else "#232323")
-            if (info.nickname.isNotBlank()) text(canvas, "@${info.nickname}", 60f, lineBaseline(81f,54.6f,39f,nicknameFont), 39f, ink, typeface = nicknameFont, maxWidth = 690f)
-            text(canvas, "${title}唱片墙", 60f, lineBaseline(145f,109.2f,78f,titleFont), 78f, ink, typeface = titleFont, maxWidth = 780f)
-            val titleWidth = Paint().apply { typeface = titleFont; textSize = 78f }.measureText("${title}唱片墙").coerceAtMost(780f)
-            val badgeWidth = Paint().apply { typeface = numberFont; textSize = 21f }.measureText("TOP最爱") + 34.2f
+            val heroTitle = "${title}唱片墙"
+            val heroPaint = canvasTextPaint(78f, ink, CanvasTextRole.WALL_HERO, baseTypeface = titleFont, weightOverride = 700)
+            val badgePaint = canvasTextPaint(21f, ink, CanvasTextRole.WALL_BADGE, baseTypeface = numberFont)
+            if (info.nickname.isNotBlank()) text(canvas, "@${info.nickname}", 60f, lineBaseline(81f,54.6f,39f,nicknameFont), 39f, ink, role = CanvasTextRole.POSTER_CREDITS_SUBTITLE, typeface = nicknameFont, weightOverride = 500, maxWidth = 690f)
+            text(canvas, heroTitle, 60f, lineBaseline(145f,109.2f,78f,titleFont), 78f, ink, role = CanvasTextRole.WALL_HERO, typeface = titleFont, weightOverride = 700, maxWidth = 780f)
+            val titleWidth = heroPaint.measureText(heroTitle).coerceAtMost(780f)
+            val badgeWidth = badgePaint.measureText("TOP最爱") + 34.2f
             paint.color = ink; paint.style = Paint.Style.STROKE; paint.strokeWidth = 2.1f
             canvas.drawRoundRect(RectF(80f + titleWidth, 179f, 80f + titleWidth + badgeWidth, 222.6f), 30f, 30f, paint)
             paint.style = Paint.Style.FILL
-            text(canvas, "TOP最爱", 97.1f + titleWidth, lineBaseline(186.1f,29.4f,21f,numberFont), 21f, ink, typeface = numberFont)
+            text(canvas, "TOP最爱", 97.1f + titleWidth, lineBaseline(186.1f,29.4f,21f,numberFont), 21f, ink, role = CanvasTextRole.WALL_BADGE, typeface = numberFont)
             if (info.songTitles.isNotEmpty()) {
                 val names = info.songTitles.take(if (scatter) 3 else 5)
                 val bottom = if (scatter) 448f else 545f
                 val rowHeight = minOf(51.7f, (if (scatter) 148f else 245f)/names.size)
                 names.forEachIndexed { index, name -> text(canvas, name, 60f,
                     lineBaseline(bottom-46.2f-(names.size-1-index)*rowHeight,46.2f,33f,bodyFont), 33f,
-                    (ink and 0x00FFFFFF) or 0xCC000000.toInt(), typeface = bodyFont, maxWidth = 820f) }
+                    (ink and 0x00FFFFFF) or 0xCC000000.toInt(), role = CanvasTextRole.POSTER_BODY, typeface = bodyFont, maxWidth = 820f) }
             }
             if (info.timeline.isNotBlank()) text(canvas, info.timeline, 1065f,
                 lineBaseline((if (scatter) 448f else 545f)-46.2f,46.2f,33f,numberFont), 33f,
-                (ink and 0x00FFFFFF) or 0xCC000000.toInt(), Paint.Align.RIGHT, numberFont)
+                (ink and 0x00FFFFFF) or 0xCC000000.toInt(), role = CanvasTextRole.NUMERIC_STAT, align = Paint.Align.RIGHT, typeface = numberFont, weightOverride = 400, letterSpacingOverride = 0f)
             if (info.isCloud) {
                 if (!scatter || !preview) asset(Media + if (template.dark) "poster_logo_white.b6009d0e.png" else "poster_logo_black.2700c799.png", 810f, 81f, 255f, 43.53f)
-            } else text(canvas, "CurrentMusicX", 1065f, 119f, 34f, ink, Paint.Align.RIGHT)
+            } else text(canvas, "CurrentMusicX", 1065f, 119f, 34f, ink, role = CanvasTextRole.POSTER_BRAND, align = Paint.Align.RIGHT)
             if (scatter && info.isCloud) asset(assetList[1], 383.8f, if (info.superVip) 193.8f else 234f, 741.2f, 248.7f)
             info.qrUrl?.takeIf { it.startsWith("https://") }?.let { link ->
                 val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 129, 129, mapOf(EncodeHintType.MARGIN to 0))
@@ -246,9 +251,42 @@ internal class ListeningWallRenderSession(
         return top + (lineHeight - metrics.descent + metrics.ascent)/2 - metrics.ascent
     }
 
-    private fun text(canvas: Canvas, value: String, x: Float, baseline: Float, size: Float, color: Int,
-        align: Paint.Align = Paint.Align.LEFT, typeface: Typeface = font, maxWidth: Float = 1125f) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.typeface = typeface; textSize = size; this.color = color; textAlign = align }
+    private fun canvasTextPaint(
+        size: Float,
+        color: Int,
+        role: CanvasTextRole,
+        baseTypeface: Typeface,
+        align: Paint.Align = Paint.Align.LEFT,
+        weightOverride: Int? = null,
+        letterSpacingOverride: Float? = null,
+    ): Paint = Paint(Paint.ANTI_ALIAS_FLAG).applyMusicCanvasTypography(
+        sizePx = size,
+        color = color,
+        role = role,
+        baseTypeface = baseTypeface,
+        weightOverride = weightOverride,
+        letterSpacingOverride = letterSpacingOverride,
+    ).apply {
+        // Preserve curated subsetted wall faces (listening_misans / listening_outfit) without weight synthesis fallback.
+        typeface = baseTypeface
+        textAlign = align
+    }
+
+    private fun text(
+        canvas: Canvas,
+        value: String,
+        x: Float,
+        baseline: Float,
+        size: Float,
+        color: Int,
+        role: CanvasTextRole,
+        align: Paint.Align = Paint.Align.LEFT,
+        typeface: Typeface = font,
+        weightOverride: Int? = null,
+        letterSpacingOverride: Float? = null,
+        maxWidth: Float = 1125f,
+    ) {
+        val paint = canvasTextPaint(size, color, role, typeface, align, weightOverride, letterSpacingOverride)
         val count = paint.breakText(value, true, maxWidth, null)
         val shown = if (count < value.length) value.take((count - 1).coerceAtLeast(0)) + "…" else value
         canvas.drawText(shown, x, baseline, paint)

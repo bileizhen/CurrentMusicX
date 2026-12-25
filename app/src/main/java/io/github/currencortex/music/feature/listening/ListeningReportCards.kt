@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpOffset
 import coil3.compose.AsyncImage
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -240,12 +241,12 @@ internal val LocalListeningExportDepth = staticCompositionLocalOf<MutableIntStat
         fact.title.take(4).toIntOrNull()?.let {
             val hours = Regex("^(\\d+)\\s*小时").find(fact.value)?.groupValues?.get(1)
             val count = fact.detail.removePrefix("收听 ").removeSuffix(" 首歌曲")
-            YearCard(it, hours?.let { value -> "$value 小时" } ?: fact.value,
+            YearCard(it, hours?.let { value -> MusicTextFormat.valueWithUnit(value, "小时") } ?: fact.value,
                 count.toLongOrNull()?.let(::formatFootprintCount) ?: count.ifBlank { "暂无数据" })
         }
     }.sortedByDescending { it.year }.ifEmpty {
         listOf(YearCard(year, report.totalMs?.let { milliseconds ->
-            if (milliseconds >= 3_600_000) "${milliseconds / 3_600_000} 小时" else "${milliseconds / 60_000} 分钟"
+            if (milliseconds >= 3_600_000) MusicTextFormat.valueWithUnit(milliseconds / 3_600_000, "小时") else MusicTextFormat.valueWithUnit(milliseconds / 60_000, "分钟")
         } ?: "暂无数据", report.songCount?.let { formatFootprintCount(it.toLong()) } ?: "暂无数据"))
     }
     val paper = FootprintBackground

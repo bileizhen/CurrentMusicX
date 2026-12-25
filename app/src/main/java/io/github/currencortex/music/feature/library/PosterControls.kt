@@ -14,10 +14,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.*
 
 @Composable internal fun PosterControls(
@@ -35,7 +34,7 @@ import io.github.suqi8.coui.kmp.basic.*
             .clickable(enabled, role = Role.Button, onClick = play).padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
             Icon(Icons.Default.PlayArrow, null, Modifier.size(26.dp), tint = ink)
-            Text("播放", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 1)
+            Text("播放", style = MusicTheme.typography.buttonPrimary, color = ink, maxLines = 1)
             Spacer(Modifier.width(5.dp))
         }
         SideControl(actionIcon, actionLabel, actionEnabled, actionTag, action)

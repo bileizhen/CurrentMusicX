@@ -30,11 +30,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -47,9 +45,14 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.settings.RecordShelfPreviewMode
 import kotlinx.coroutines.flow.Flow
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun PlaylistRecordShelf(songs: List<Song>, canPlay: Boolean,
     onPlay: (Int) -> Unit, onClose: () -> Unit,
@@ -191,12 +194,17 @@ import io.github.suqi8.coui.kmp.basic.TextField
             ShelfCircle(glassBackdrop, "搜索歌曲", "record_shelf_search", { searchOpen = true }) {
                 Icon(Icons.Default.Search, null, Modifier.size(20.dp), tint = Color.White)
             }
-            Column(Modifier.weight(1f).padding(top = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(selected?.name ?: "没有匹配的歌曲", fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
-                    color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+            Column(
+                Modifier.weight(1f).padding(top = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault),
+            ) {
+                Text(selected?.name ?: "没有匹配的歌曲", style = MusicTheme.typography.playerTitle,
+                    color = MusicInk.MediaPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     modifier = Modifier.graphicsLayer { alpha = titleAlpha }.blur(if (picking) 3.dp else 0.dp).testTag("record_shelf_title"))
-                Text(selected?.let { listOf(it.artists, it.album).filter(String::isNotBlank).joinToString(" · ") }.orEmpty(),
-                    Modifier.padding(top = 7.dp).graphicsLayer { alpha = titleAlpha }.blur(if (picking) 3.dp else 0.dp), fontSize = 14.sp, color = Color.White.copy(alpha = .6f), maxLines = 1,
+                Text(selected?.let { MusicTextFormat.joinMetadata(it.artists, it.album) }.orEmpty(),
+                    Modifier.graphicsLayer { alpha = titleAlpha }.blur(if (picking) 3.dp else 0.dp),
+                    style = MusicTheme.typography.bodySecondary, color = MusicInk.MediaSecondary, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             }
             ShelfCircle(glassBackdrop, "返回歌曲列表", "record_shelf_close", onClose) {
@@ -224,7 +232,7 @@ import io.github.suqi8.coui.kmp.basic.TextField
                     renderer.pick(index)
                 }) {
                 ShelfGlyph("shuffle", Modifier.size(23.dp), Color(0xFF0E1420))
-                Text("帮我挑一首", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0E1420))
+                Text("帮我挑一首", style = MusicTheme.typography.buttonPrimary, color = Color(0xFF0E1420))
             }
             ShelfCircle(glassBackdrop, "唱片架选项", "record_shelf_options", { optionsOpen = true }, size = footerSize) {
                 ShelfGlyph("sliders", Modifier.size(24.dp))
@@ -251,7 +259,7 @@ import io.github.suqi8.coui.kmp.basic.TextField
     if (searchOpen) MusicDialog("搜索唱片", onDismiss = { searchOpen = false }) {
         TextField(query, { query = it }, label = "歌名、歌手或专辑", singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag("record_shelf_query"))
-        Text("${filtered.size} 首歌曲", fontSize = 13.sp)
+        Text(MusicTextFormat.valueWithUnit(filtered.size, "首歌曲"), style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
         MusicDialogButton("查看唱片", onClick = { searchOpen = false })
         if (query.isNotBlank()) MusicDialogButton("清空搜索", onClick = { query = "" })
     }

@@ -15,11 +15,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.HomeBrandTitle
 import io.github.currencortex.music.ui.component.LocalSideRailAvatarDocked
@@ -28,6 +26,8 @@ import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.ElasticPress
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
 import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
@@ -212,12 +212,10 @@ private fun HomeShortcutBentoTile(item: HomeShortcutItem, modifier: Modifier = M
             ) {
                 Icon(item.icon, null, Modifier.size(20.dp), tint = colors.primary)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                 Text(
                     item.title,
-                    fontSize = 14.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MusicTheme.typography.cardTitle,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = colors.labelPrimary,
@@ -225,8 +223,7 @@ private fun HomeShortcutBentoTile(item: HomeShortcutItem, modifier: Modifier = M
                 if (item.subtitle.isNotBlank()) {
                     Text(
                         item.subtitle,
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
+                        style = COUITheme.textStyles.caption,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = colors.labelSecondaryVariant,

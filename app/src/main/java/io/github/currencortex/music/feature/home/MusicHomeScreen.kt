@@ -15,7 +15,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.feature.library.*
 import io.github.currencortex.music.data.song.Song
@@ -23,6 +22,9 @@ import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.profile.ProfileUser
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.currencortex.music.core.media.PlayerState
@@ -115,7 +117,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
         ) {
         SpringLazyColumn(Modifier.fillMaxSize().testTag("music_home"), state = listState,
             contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 24.dp + bottomInset),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
         rootMotionItems(skipKeys = setOf("for-you", "recommended-playlists", "playlists")) {
             if (!isWide) item(key = "search") { searchBar() }
             // Entering the home refetches in the background; a partial failure must not put a
@@ -180,7 +182,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                 }
                 items(home.recommendedPlaylists, key = { it.id }) { playlist ->
                     MusicArtworkCard(playlist.cover, playlist.name,
-                        playlist.description.ifBlank { if (playlist.count > 0) "${playlist.count} 首" else "为你推荐" },
+                        playlist.description.ifBlank { if (playlist.count > 0) MusicTextFormat.valueWithUnit(playlist.count, "首") else "为你推荐" },
                         { navigate("lib/ncmplaylist/${playlist.id}") },
                         Modifier.width(posterWidth).testTag("home_recommended_playlist_${playlist.id}"),
                         onLongClick = { bounds -> playlistPreview = playlist to bounds },
@@ -195,7 +197,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                         MusicTextAction("连接网易云音乐，获取每日推荐歌单 ›", { navigate("user/binding") })
                     error != null -> MusicTextAction("歌单推荐暂时不可用，重新加载", vm::refresh, enabled = !home.loading)
                     home.recommendedPlaylists.isEmpty() -> Text("今天暂无推荐歌单，稍后再来看看",
-                        fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                        style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
             }
             item(key = "for-you-header") { HomeSectionHeader("猜你喜欢", "更多") { navigate("lib/foryou") } }
@@ -205,10 +207,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             }
             if (!dailyLoading && home.forYou.isEmpty()) item(key = "for-you-empty") {
                 Text(if (home.errors["每日推荐"] != null) "推荐暂时不可用，稍后重试" else "暂无推荐，先从每日精选开始听",
-                    fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                    style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
             item(key = "recent-header") { HomeSectionHeader("最近播放", "全部") { navigate("lib/recent") } }
-            home.errors["最近播放"]?.let { item { Text(it, fontSize = 13.sp) } }
+            home.errors["最近播放"]?.let { item { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant) } }
             if (songGridColumns > 1 && home.recent.isNotEmpty()) {
                 item(key = "recent-grid") {
                     HomeMultiColumnSongGrid(home.recent.take(songGridColumns * 3), songGridColumns) { index, song ->
@@ -226,13 +228,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
             }
             if ("最近播放" in home.pendingSections && home.recent.isEmpty()) item { LoadingSongList(count = 2) }
             if ((!account.loading || direct) && "最近播放" !in home.pendingSections && home.recent.isEmpty() && home.errors["最近播放"] == null)
-                item { Text("听过的音乐，会留在这里", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f)) }
+                item { Text("听过的音乐，会留在这里", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant) }
             item(key = "playlists-header") { HomeSectionHeader("我的歌单", "管理") { navigate("lib/playlists") } }
-            home.errors["我的歌单"]?.let { item { Text(it, fontSize = 13.sp) } }
+            home.errors["我的歌单"]?.let { item { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant) } }
             if ("我的歌单" in home.pendingSections && home.playlists.isEmpty()) item { LoadingArtworkCards(artworkCardWidth) }
             if (home.playlists.isNotEmpty()) item(key = "playlists") { ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                 items(home.playlists.take(shelfLimit), key = { "${it.source}-${it.id}" }) { playlist ->
-                        MusicArtworkCard(playlist.cover.ifBlank { playlist.songs.firstOrNull()?.cover.orEmpty() }, playlist.name, "${playlist.count} 首", {
+                        MusicArtworkCard(playlist.cover.ifBlank { playlist.songs.firstOrNull()?.cover.orEmpty() }, playlist.name,
+                            MusicTextFormat.valueWithUnit(playlist.count, "首"), {
                             navigate("lib/${if (playlist.source == "netease") "ncmplaylist" else "playlist"}/${playlist.id}")
                         }, Modifier.width(artworkCardWidth).testTag("home_playlist_${playlist.source}_${playlist.id}"),
                             onLongClick = { bounds -> playlistPreview = playlist to bounds },
@@ -240,8 +243,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                 }
             } }
             if ((!account.loading || direct) && "我的歌单" !in home.pendingSections && home.playlists.isEmpty() && home.errors["我的歌单"] == null)
-                item { Text("把喜欢的音乐，收进自己的歌单", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f)) }
-            account.error?.let { item { Text(it, fontSize = 13.sp) } }
+                item { Text("把喜欢的音乐，收进自己的歌单", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant) }
+            account.error?.let { item { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant) } }
         }
         }
     }
@@ -257,9 +260,13 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 }
 
 @Composable internal fun HomeSectionHeader(title: String, action: String? = null, onClick: () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontSize = 17.sp,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = COUITheme.colorScheme.labelPrimary)
+    Row(
+        Modifier.fillMaxWidth()
+            .padding(top = MusicTypographySpacing.SectionGapAbove - 10.dp)
+            .heightIn(min = 38.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary)
         if (action != null) GlassActionButton(action, onClick, fillWidth = false, minHeight = 36.dp)
     }
 }

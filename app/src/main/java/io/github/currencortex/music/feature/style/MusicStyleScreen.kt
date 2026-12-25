@@ -25,10 +25,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.core.media.PlaybackMode
 import io.github.currencortex.music.data.song.Song
@@ -36,6 +34,9 @@ import io.github.currencortex.music.data.style.MusicStyle
 import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -52,8 +53,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         .semantics { selected = active }.clickable(source, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .heightIn(min = 48.dp).padding(horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Text(label, fontSize = 13.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-            color = (if (active) colors.primary else colors.labelPrimary).copy(alpha = if (!enabled) .35f else if (active) 1f else .65f))
+        Text(label, style = MusicTheme.typography.actionLink,
+            color = when {
+                !enabled -> colors.labelPrimary.copy(alpha = .35f)
+                active -> colors.primary
+                else -> colors.labelSecondaryVariant
+            })
         Spacer(Modifier.height(5.dp))
         Box(Modifier.width(14.dp).height(2.dp).background(if (active) colors.primary else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(1.dp)))
     }
@@ -71,10 +76,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         StyleArtwork(cover.orEmpty(), Modifier.align(Alignment.CenterEnd).offset(x = 20.dp, y = 8.dp).size(94.dp)
             .graphicsLayer { rotationZ = 12f }.shadow(6.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)), tint, 280, pending = cover == null)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(surface, surface.copy(alpha = .94f), surface.copy(alpha = 0f)))))
-        Column(Modifier.align(Alignment.CenterStart).padding(start = 16.dp, end = 54.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(style.tagName, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (style.enName.isNotBlank()) Text(style.enName, fontSize = 11.sp,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.align(Alignment.CenterStart).padding(start = 16.dp, end = 54.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+            Text(style.tagName, style = MusicTheme.typography.cardPosterTitle, color = COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (style.enName.isNotBlank()) Text(style.enName, style = MusicTheme.typography.overline,
+                color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -96,8 +101,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (state.styles.size > previewLimit) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
                     { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
             }
-            else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            else Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, Modifier.weight(1f), style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary)
                 if (state.styles.size > previewLimit) StyleAction(if (expanded) "收起" else "全部 ${state.styles.size}",
                     { expanded = !expanded }, Modifier.testTag("style_catalog_expand"))
             }
@@ -119,10 +124,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }
             }
             state.error?.let {
-                Text(it, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+                Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                 StyleAction("重试曲风分类", retry, Modifier.testTag("style_catalog_retry"), enabled = !state.loading)
             }
-            if (!state.loading && state.styles.isEmpty() && state.error == null) Text(emptyText)
+            if (!state.loading && state.styles.isEmpty() && state.error == null) Text(emptyText, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
         }
     }
 }
@@ -137,12 +142,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             .testTag("style_hero_cover"), tint, 560, pending = state.loading && state.heroCover.isBlank())
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to surface, .4f to surface.copy(alpha = .94f),
             .72f to surface.copy(alpha = .15f), 1f to surface.copy(alpha = 0f))))
-        Column(Modifier.align(Alignment.CenterStart).padding(start = 22.dp, end = 142.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(state.title, fontSize = 30.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (english.isNotBlank()) Text(english, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
-            if (state.total > 0) Text("${state.total} 首歌曲", fontSize = 12.sp,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+        Column(Modifier.align(Alignment.CenterStart).padding(start = 22.dp, end = 142.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(state.title, style = MusicTheme.typography.heroDisplay, color = COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (english.isNotBlank()) Text(english, style = MusicTheme.typography.bodySecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
+            if (state.total > 0) Text(MusicTextFormat.valueWithUnit(state.total, "首歌曲"), style = MusicTheme.typography.numericCounter,
+                color = COUITheme.colorScheme.labelTertiary)
         }
     }
 }
@@ -176,53 +181,63 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             item {
                 Row(Modifier.clickable(role = Role.Button, onClick = onBack).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.labelPrimary)
-                    Text("返回", Modifier.padding(horizontal = 10.dp), fontSize = 14.sp)
+                    Text("返回", Modifier.padding(horizontal = 10.dp), style = MusicTheme.typography.buttonSecondary, color = colors.labelPrimary)
                 }
                 Spacer(Modifier.height(8.dp))
                 StyleHero(state)
             }
             state.description?.desc?.takeIf(String::isNotBlank)?.let { description -> item {
-                Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(description, Modifier.weight(1f), fontSize = 14.sp, lineHeight = 22.sp, maxLines = if (fullDescription) Int.MAX_VALUE else 2,
-                        overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = .65f))
+                Row(
+                    Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapDefault),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        description,
+                        Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodyReading,
+                        maxLines = if (fullDescription) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        color = colors.labelSecondaryVariant,
+                    )
                     StyleAction(if (fullDescription) "收起介绍" else "展开介绍", { fullDescription = !fullDescription })
                 }
             } }
             state.detailError?.let { error -> item {
-                Text("曲风介绍：$error", fontSize = 13.sp)
+                Text("曲风介绍：$error", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                 StyleAction("重试介绍", { vm.reload(fresh = true) })
             } }
             if (children.isNotEmpty()) item {
-                Column {
+                Column(Modifier.padding(top = MusicTypographySpacing.InnerGapLoose)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("细分曲风", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("细分曲风", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                         if (children.size > 3) StyleAction(if (allChildren) "收起分类" else "全部 ${children.size}", { allChildren = !allChildren })
                     }
                     StyleSubcategories(if (allChildren) children else children.take(3), navigate)
                 }
             }
             item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose), verticalAlignment = Alignment.CenterVertically) {
                     val enabled = state.songs.isNotEmpty() && room == null && playback.mode == PlayerMode.LOCAL
                     Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button) {
                         vm.container.playerController.setMode(PlaybackMode.LIST); play(state.songs, 0)
                     }.testTag("style_play_all"), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(28.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .35f))
-                        Text("播放全部", Modifier.padding(start = 4.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        Text("播放全部", Modifier.padding(start = 4.dp), style = MusicTheme.typography.subsectionTitle,
                             color = colors.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
                     }
                     StyleAction("热门", { vm.sort(0) }, Modifier.testTag("style_sort_hot"), active = state.sort == 0)
                     StyleAction("最新", { vm.sort(1) }, Modifier.testTag("style_sort_new"), active = state.sort == 1)
                 }
             }
-            if (room != null) item { Text("点击歌曲，为当前房间点歌", fontSize = 13.sp) }
+            if (room != null) item { Text("点击歌曲，为当前房间点歌", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant) }
             if (state.loading && state.songs.isEmpty()) item { LoadingSongList(5) }
             state.error?.let { error -> item {
-                Text(error, fontSize = 14.sp)
+                Text(error, style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
                 StyleAction("重试歌曲", { vm.reload(more = state.songs.isNotEmpty() && state.more, fresh = true) },
                     Modifier.testTag("style_songs_retry"), enabled = !state.loading)
             } }
-            if (!state.loading && state.songs.isEmpty() && state.error == null) item { Text("这个曲风暂时没有歌曲") }
+            if (!state.loading && state.songs.isEmpty() && state.error == null) item { Text("这个曲风暂时没有歌曲", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant) }
             itemsIndexed(state.songs, key = { _, song -> song.id }) { index, song ->
                 Box(Modifier.testTag("style_song_${song.id}")) {
                     SongRow(SongRowUi(song), { play(state.songs, index) }, { vm.container.playerController.add(song, true) },
