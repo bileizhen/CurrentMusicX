@@ -85,7 +85,7 @@ import kotlinx.coroutines.flow.drop
                 Text(MusicTextFormat.stripTrailingTitlePeriod(title), style = MusicTheme.typography.dialogTitle, color = colors.labelPrimary)
                 state.total?.let { Text(" $it", Modifier.weight(1f), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant) }
                     ?: Spacer(Modifier.weight(1f))
-                CommentAction(if (state.loading) "刷新中…" else "刷新", "refresh_comments", !state.loading && !composer.sending && state.busy.isEmpty(), reload)
+                CommentAction(if (state.loading) "刷新中…" else "刷新", "refresh_comments", !state.loading && !composer.sending && state.busy.isEmpty(), onClick = reload)
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = close)
                     .semantics { contentDescription = "关闭评论"; role = Role.Button }.testTag("close_comments"), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Close, null, Modifier.size(20.dp), tint = colors.labelSecondaryVariant)
@@ -163,12 +163,12 @@ import kotlinx.coroutines.flow.drop
                 state.error?.let { error -> item {
                     Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                         Text(error, style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
-                        CommentAction("重试", "retry_comments", !state.loading, { if (state.retryMore) more() else reload() })
+                        CommentAction("重试", "retry_comments", !state.loading, onClick = { if (state.retryMore) more() else reload() })
                     }
                 } }
                 if (!showHot && state.more && state.error == null) item {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        CommentAction(if (state.loading) "正在加载…" else "加载更多评论", "more_comments", !state.loading, more)
+                        CommentAction(if (state.loading) "正在加载…" else "加载更多评论", "more_comments", !state.loading, onClick = more)
                     }
                 }
                 if (!showHot && rows.isNotEmpty() && !state.more && !state.loading && state.error == null && state.previewNotice == null) item {

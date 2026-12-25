@@ -43,6 +43,7 @@ import java.util.Locale
 ) {
     val colors = COUITheme.colorScheme
     MusicSubpage("缘分报告", "listen_fate_screen", onBack, backTag = "listen_fate_back") { topInset ->
+        val statFeatures = MusicTheme.typography.numericStat.fontFeatureSettings
         SpringLazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("listen_fate_list"),
             contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 24.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -57,7 +58,6 @@ import java.util.Locale
                 FateStatus("暂时无法读取报告", "listen_fate_error", "请稍后重试。", onRetry)
             }
             if (report != null && !permissionRequired) {
-                val statFeatures = MusicTheme.typography.numericStat.fontFeatureSettings
                 item { SettingsGroup(Modifier.fillMaxWidth().animateItem().testTag("listen_fate_summary")) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

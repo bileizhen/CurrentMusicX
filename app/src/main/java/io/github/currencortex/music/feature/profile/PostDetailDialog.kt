@@ -183,6 +183,7 @@ private fun PostDetailPage(
             })
         }) { topInset ->
         Column(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset)) {
+            val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.detailLoading) item { LoadingPostList() }
@@ -191,7 +192,6 @@ private fun PostDetailPage(
                     MusicTextAction("重试", { vm.detail(id, state.focusComments) })
                 } }
                 if (post != null) {
-                    val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
                     item {
                         SettingsGroup {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
