@@ -86,10 +86,10 @@ fun readTrack(file:File,id:Long,folders:FolderIndex=FolderIndex()):Track{
 }
 class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
  var mv by mutableStateOf(false)
+ val opt=Options()
  val desk=TabletModel(this)
  val auto=AutoLyrics(this,lookup)
  val autoFiles=mutableMapOf<String,String>()
- val opt=Options()
  var eqAvailable by mutableStateOf(true)
  val key get()=current?.file?.stable().orEmpty()
  var panel by mutableStateOf("")
