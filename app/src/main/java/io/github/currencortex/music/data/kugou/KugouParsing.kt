@@ -68,8 +68,7 @@ internal object KugouParsing {
         val albumId = item.text("AlbumID", "album_id").ifBlank { albumInfo.text("album_id", "id") }
         val albumAudioId = item.long("MixSongID", "mixsongid", "album_audio_id")
         val audioId = item.long("Audioid", "audio_id", "scid", "songid").takeIf { it > 0 } ?: audioInfo.long("audio_id")
-        val duration = item.long("Duration", "duration", "time_length", "timelength", "timelen")
-            .takeIf { it > 0 } ?: audioInfo.long("timelength", "timelength_128", "duration")
+        val duration = songDurationMs(item).takeIf { it > 0 } ?: songDurationMs(audioInfo)
         val relateGoods = item.array("relate_goods").mapNotNull { it as? JsonObject }
         fun relateHash(level: Long): String = relateGoods
             .firstOrNull { it.long("level") == level }
@@ -110,7 +109,7 @@ internal object KugouParsing {
                 albumInfo.text("sizable_cover", "cover"),
                 item.text("Image", "sizable_cover", "album_sizable_cover", "imgurl", "cover"),
             ),
-            durationMs = durationMs(duration), artistIds = artistIds, musicSource = MusicSource.KUGOU,
+            durationMs = duration, artistIds = artistIds, musicSource = MusicSource.KUGOU,
             externalIds = SongExternalIds(kugouId = hash),
             albumId = albumId.toLongOrNull() ?: 0L,
             kugou = KugouTrackRef(
@@ -163,8 +162,7 @@ internal object KugouParsing {
             albumInfo.text("sizable_cover", "cover"),
             item.text("sizable_cover"),
         ).ifBlank { song.cover }
-        val duration = audioInfo.long("timelength", "timelength_128", "duration")
-            .takeIf { it > 0 }?.let(::durationMs) ?: song.durationMs
+        val duration = songDurationMs(audioInfo).takeIf { it > 0 } ?: song.durationMs
         val updatedRef = existing.copy(
             hash = hash128.ifBlank { existing.hash },
             albumId = albumId,
@@ -448,6 +446,16 @@ internal object KugouParsing {
 
     /** Search and catalog durations are seconds; a few gateways answer in milliseconds. */
     fun durationMs(raw: Long): Long = if (raw <= 0) 0 else if (raw >= 36_000) raw else raw * 1000
+
+    /**
+     * `timelen` (cloud playlists) and `timelength` (KMR detail) are milliseconds, so a track
+     * shorter than 36 seconds must not go through the seconds guess in [durationMs]. Values too small
+     * to be a track in milliseconds still do.
+     */
+    private fun songDurationMs(row: JsonObject?): Long {
+        val millis = row.long("timelength", "timelength_128", "timelen")
+        return if (millis >= 1_000) millis else durationMs(row.long("Duration", "duration", "time_length").takeIf { it > 0 } ?: millis)
+    }
 
     fun cover(vararg values: String): String = values.firstOrNull { it.startsWith("http") }.orEmpty()
         .replace("{size}", "480").replace("http://", "https://")
