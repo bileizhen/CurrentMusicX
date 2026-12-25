@@ -1,8 +1,20 @@
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import java.util.Properties
 
 fun main() {
+    // 0. Startup initialization: Library must initialize Options before TabletModel / DesktopUpdater
+    val startupJob = Job()
+    try {
+        val library = Library(CoroutineScope(startupJob))
+        check(library.desk.updates.checkedChannel == library.opt.updateChannel)
+        check(library.desk.updates.bannerRelease == null)
+    } finally {
+        startupJob.cancel()
+    }
+
     // 1. Build info parsing & default channel selection
     val stableBuild = DesktopBuildInfo.parse(Properties(), "1.6.31")
     check(stableBuild.channel == DesktopUpdateChannel.STABLE && stableBuild.defaultChannel == DesktopUpdateChannel.STABLE && stableBuild.ciBuild == 0)
