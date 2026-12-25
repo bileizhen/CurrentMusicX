@@ -193,8 +193,11 @@ class PlaybackQueue {
     /** Returns true when the queue changes. Play next keeps a single copy of the requested track. */
     fun add(song: Song, next: Boolean = false): Boolean {
         val s = state.value
+        // A song from outside the cached playlist may need the network, as in [playSong].
+        val completeCacheOnly = s.completeCacheOnly && s.songs.any { sameTrack(it, song) }
         if (!next) {
-            state.value = resetHistory(s.copy(songs = s.songs + song, index = s.index.coerceAtLeast(0)))
+            state.value = resetHistory(s.copy(songs = s.songs + song, index = s.index.coerceAtLeast(0),
+                completeCacheOnly = completeCacheOnly))
             return true
         }
 
@@ -215,7 +218,7 @@ class PlaybackQueue {
         if (s.current?.let { sameTrack(it, song) } != true) songs.add(currentIndex + 1, queued ?: song)
         val index = currentIndex.coerceAtLeast(0)
         if (index == s.index && songs == s.songs) return false
-        state.value = resetHistory(s.copy(songs = songs, index = index))
+        state.value = resetHistory(s.copy(songs = songs, index = index, completeCacheOnly = completeCacheOnly))
         return true
     }
     /** Move one occurrence without restarting playback or losing shuffle navigation history. */
