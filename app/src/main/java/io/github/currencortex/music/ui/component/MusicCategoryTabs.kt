@@ -17,9 +17,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -38,13 +37,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             val source = remember(key) { MutableInteractionSource() }
             val pressed by source.collectIsPressedAsState()
             val scale by animateFloatAsState(if (pressed) .96f else 1f, tween(160), label = "category press")
-            val ink by animateColorAsState(if (active) colors.primary else colors.labelPrimary.copy(alpha = .55f), tween(200), label = "category ink")
+            val ink by animateColorAsState(if (active) colors.primary else colors.labelSecondaryVariant, tween(200), label = "category ink")
             val indicator by animateFloatAsState(if (active) 1f else 0f, tween(200), label = "category indicator")
             Column(Modifier.weight(1f).heightIn(min = 52.dp).graphicsLayer { scaleX = scale; scaleY = scale }
                 .semantics { selected = active }.clickable(source, indication = null, role = Role.Tab) { onSelect(key) }
                 .testTag("${tagPrefix}_$key"), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center) {
-                Text(label, fontSize = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium, color = ink)
+                Text(label,
+                    style = if (active) MusicTheme.typography.buttonPrimary else MusicTheme.typography.trackTitle,
+                    color = ink)
                 Spacer(Modifier.height(8.dp))
                 Box(Modifier.width(22.dp).height(3.dp).graphicsLayer { alpha = indicator; scaleX = indicator }
                     .background(colors.primary, RoundedCornerShape(2.dp)))

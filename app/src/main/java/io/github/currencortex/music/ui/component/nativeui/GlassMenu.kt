@@ -41,8 +41,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.state.ToggleableState
@@ -56,7 +54,7 @@ import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.*
-import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.MusicTheme
 
 @Immutable data class GlassMenuItem(
     val id: String, val label: String, val icon: ImageVector? = null,
@@ -246,9 +244,9 @@ private class PopupShape(val frame: () -> GlassPopupFrame, val origin: Offset) :
     val motion=remember { GlassPopupMotion() }
     val density=LocalDensity.current
     val textMeasurer=rememberTextMeasurer(cacheSize=64)
-    val font=LocalCustomFont.current
-    val labelStyle=remember(font){TextStyle(fontFamily=font,fontSize=15.sp,lineHeight=20.sp)}
-    val subtitleStyle=remember(font){TextStyle(fontFamily=font,fontSize=13.sp,lineHeight=18.sp)}
+    val typography=MusicTheme.typography
+    val labelStyle=typography.preferenceTitle
+    val subtitleStyle=typography.preferenceSummary
     val contentHeights=remember(density.density,density.fontScale){mutableStateMapOf<List<String>,Int>()}
     val haptics=LocalHapticFeedback.current
     val ink=COUITheme.colorScheme.labelPrimary
@@ -324,11 +322,11 @@ private class PopupShape(val frame: () -> GlassPopupFrame, val origin: Offset) :
         val content=contentHeights[contentKey(level)]?.toFloat() ?: (
             (if(level.owner!=null)rowHeight(level.owner,level.width)+(if(showDividers)17*frameDensity else 0f) else 0f)+
             level.items.sumOf { (rowHeight(it,level.width)+(if(showDividers&&it.separated)17*frameDensity else 0f)).toDouble() }.toFloat())
-        val rootLimit=with(density){16.dp.toPx()+7.5f*(24.dp.toPx()+20.sp.toPx())}
+        val rootLimit=with(density){16.dp.toPx()+7.5f*(24.dp.toPx()+labelStyle.lineHeight.toPx())}
         return (inset*2+content).coerceAtMost(if(level.owner==null)min(heightLimit,rootLimit)else heightLimit)
     }
-    val descriptionStyle = labelStyle.copy(fontSize=14.sp, lineHeight=22.sp)
-    val descriptionTitleStyle = labelStyle.copy(fontWeight=FontWeight.SemiBold)
+    val descriptionStyle = typography.bodySecondary
+    val descriptionTitleStyle = typography.subsectionTitle
     val descriptionHeight = description?.let {
         val available = Constraints(maxWidth=(rootWidth-40*frameDensity).roundToInt().coerceAtLeast(1))
         val titleHeight = textMeasurer.measure(AnnotatedString(it.title),descriptionTitleStyle,constraints=available).size.height
@@ -733,11 +731,13 @@ private class PopupShape(val frame: () -> GlassPopupFrame, val origin: Offset) :
                                 },verticalAlignment=Alignment.CenterVertically) {
                                 item.leadingContent?.let {it();Spacer(Modifier.width(10.dp))}
                                 item.icon?.let {Icon(it,null,Modifier.size(20.dp),tint=if(item.danger)Color(0xFFFF6464)else ink.copy(alpha=.86f));Spacer(Modifier.width(12.dp))}
-                                Column(Modifier.weight(1f)) {
-                                    Text(item.label,color=if(item.danger)Color(0xFFFF6464)else ink.copy(alpha=if(item.enabled)1f else .38f),
-                                        fontSize=15.sp,lineHeight=20.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                                    item.subtitle?.let{Text(it,color=COUITheme.colorScheme.labelSecondaryVariant,
-                                        fontSize=13.sp,lineHeight=18.sp,maxLines=2,overflow=TextOverflow.Ellipsis)}
+                                Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                                    Text(item.label, style=labelStyle,
+                                        color=if(item.danger)Color(0xFFFF6464)else ink.copy(alpha=if(item.enabled)1f else .38f),
+                                        maxLines=1, overflow=TextOverflow.Ellipsis)
+                                    item.subtitle?.let{Text(it, style=subtitleStyle,
+                                        color=COUITheme.colorScheme.labelSecondaryVariant,
+                                        maxLines=2, overflow=TextOverflow.Ellipsis)}
                                 }
                                 }
                                 if(item.toggle&&!isHeader) {

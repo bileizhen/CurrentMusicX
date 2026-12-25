@@ -4,6 +4,8 @@ import android.content.res.Resources
 import android.graphics.*
 import androidx.core.graphics.PathParser
 import io.github.currencortex.music.R
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.*
@@ -87,9 +89,13 @@ internal class HaloLaunchRenderer(resources: Resources, username: String, custom
     private val secondFlipFrames: Array<FlipFrame>
 
     init {
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = white; textSize = 54f; typeface = customTypeface ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).applyMusicCanvasTypography(
+            sizePx = 54f,
+            color = white,
+            role = CanvasTextRole.SPINE_DISPLAY,
+            baseTypeface = customTypeface,
+            weightOverride = 500,
+        )
         // Render the entire Unicode string with Android shaping, then fit it under the second word.
         val displayName = android.text.TextUtils.ellipsize(username, android.text.TextPaint(textPaint),
             1200f, android.text.TextUtils.TruncateAt.END).toString()

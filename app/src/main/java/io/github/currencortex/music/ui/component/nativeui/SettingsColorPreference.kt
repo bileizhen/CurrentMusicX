@@ -23,10 +23,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
@@ -42,7 +44,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val colors = COUITheme.colorScheme
     SettingsPreference(title, modifier = Modifier.testTag(tag), onClick = { open = true }, trailing = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("#${hexDigits(Color(value))}", Modifier.testTag("${tag}_value"), fontSize = 13.sp,
+            Text("#${hexDigits(Color(value))}", Modifier.testTag("${tag}_value"),
+                style = MusicTheme.typography.codeInline,
                 color = colors.labelSecondaryVariant)
             Box(Modifier.size(24.dp).clip(CircleShape).background(Color(value))
                 .border(1.dp, colors.labelPrimary.copy(alpha = .2f), CircleShape))
@@ -94,18 +97,23 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(draft)
                     .border(1.dp, colors.labelPrimary.copy(alpha = .2f), CircleShape))
+                val hexInputStyle = MusicTheme.typography.buttonSecondary.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontFeatureSettings = "tnum, lnum",
+                    color = colors.labelPrimary,
+                )
                 BasicTextField(hex, { input ->
                     hex = input.removePrefix("#").filter { it in '0'..'9' || it.lowercaseChar() in 'a'..'f' }.take(6).uppercase()
                     if (hex.length == 6) draft = Color(0xFF000000 or hex.toLong(16))
                 }, Modifier.weight(1f).clip(CircleShape).background(colors.cardPressed)
                     .testTag("${tag}_hex").semantics { contentDescription = "HEX 颜色" }, singleLine = true,
-                    textStyle = TextStyle(color = colors.labelPrimary, fontSize = 17.sp, lineHeight = 22.sp),
+                    textStyle = hexInputStyle,
                     cursorBrush = SolidColor(colors.primary),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii,
                         capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { focus.clearFocus(); keyboard?.hide() }),
                     decorationBox = { input -> Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        Text("#", color = colors.labelSecondaryVariant); input()
+                        Text("#", style = hexInputStyle, color = colors.labelSecondaryVariant); input()
                     } })
                 Box(Modifier.size(36.dp)) {
                     if (draft.toArgb() != Color(defaultColor).toArgb()) SettingsHeaderReset({ pick(Color(defaultColor)) },
@@ -126,7 +134,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
             }
-            COUITheme(colors = colors.copy(surfaceContainerHighest = colors.cardPressed)) {
+            NestedMusicTheme(colors = colors.copy(surfaceContainerHighest = colors.cardPressed)) {
                 ColorPalette(draft, ::pick)
             }
         }

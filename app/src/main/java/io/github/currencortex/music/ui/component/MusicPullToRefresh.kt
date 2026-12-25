@@ -19,11 +19,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.Velocity
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.PullToRefresh
 import io.github.suqi8.coui.kmp.basic.RefreshState
 import io.github.suqi8.coui.kmp.basic.rememberPullToRefreshState
@@ -101,7 +99,7 @@ fun MusicPullToRefresh(loading: Boolean, onRefresh: () -> Unit, modifier: Modifi
         contentPadding = contentPadding,
         color = indicatorColor, circleSize = 18.dp,
         refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新", "刷新结束"),
-        refreshTextStyle = TextStyle(fontSize = 12.sp, fontWeight = FontWeight.Medium, color = indicatorColor),
+        refreshTextStyle = MusicTheme.typography.chipLabel.copy(color = indicatorColor),
         content = {
             CompositionLocalProvider(LocalMusicPullToRefreshActive provides true) { content() }
         })

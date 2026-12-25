@@ -32,14 +32,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import io.github.currencortex.music.ui.component.miuix.animation.DampedDragAnimation
 import io.github.currencortex.music.ui.component.nativeui.ElasticPress
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.isInDarkTheme
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -327,9 +326,11 @@ internal data class DuoSideAction(
                         verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Icon(icons[index], null, Modifier.size(if (showLabels) 20.dp else 23.dp), tint = tint.value)
                         if (showLabels) {
+                            val labelStyle = MusicTheme.typography.navLabel
                             Text(label, Modifier.clearAndSetSemantics {}, color = tint.value,
-                                fontSize = 9.5.sp, lineHeight = 11.sp,
-                                fontWeight = if (selected == index) FontWeight.SemiBold else FontWeight.Medium,
+                                style = if (selected == index) labelStyle.copy(
+                                    fontWeight = MusicTheme.typography.subsectionTitle.fontWeight,
+                                ) else labelStyle,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }

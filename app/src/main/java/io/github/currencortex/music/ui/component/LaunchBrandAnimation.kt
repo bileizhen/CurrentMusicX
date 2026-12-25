@@ -30,14 +30,11 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.first
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -45,6 +42,7 @@ import io.github.suqi8.coui.kmp.shader.isRuntimeShaderSupported
 import io.github.currencortex.music.ui.component.miuix.effect.BgEffectBackground
 import io.github.currencortex.music.ui.component.miuix.effect.ColorBlendToken
 import io.github.currencortex.music.ui.theme.LocalDarkTheme
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.blur.BlurColors
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
@@ -54,7 +52,6 @@ import kotlin.coroutines.coroutineContext
 private const val BRAND = "Current Music"
 private const val CLASSIC_MAX_DURATION_MS = 5_000L
 private const val CLASSIC_FLIGHT_DURATION_MS = 1_350L
-private val brandStyle = TextStyle(fontFamily = FontFamily.SansSerif, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.SemiBold)
 private val flightEasing = CubicBezierEasing(.25f, .1f, .25f, 1f)
 
 @Stable class LaunchBrandState {
@@ -71,8 +68,13 @@ val LocalLaunchBrand = staticCompositionLocalOf<LaunchBrandState?> { null }
 /** The destination and animated wordmark share one font and measurement, including user scaling. */
 @Composable fun HomeBrandTitle() {
     val launch = LocalLaunchBrand.current
-    BasicText(BRAND, style = brandStyle.copy(color = COUITheme.colorScheme.labelPrimary,
-        fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current ?: FontFamily.SansSerif),
+    val resolvedStyle = MusicTheme.typography.pageTitle.let { style ->
+        style.copy(
+            color = COUITheme.colorScheme.labelPrimary,
+            fontFamily = style.fontFamily ?: io.github.currencortex.music.ui.theme.LocalCustomFont.current ?: FontFamily.SansSerif,
+        )
+    }
+    BasicText(BRAND, style = resolvedStyle,
         modifier = Modifier.testTag("home_brand_title").onGloballyPositioned { launch?.anchor = it.boundsInRoot() }
             .graphicsLayer { alpha = if (launch?.active == true) 0f else 1f })
 }
@@ -133,7 +135,10 @@ private fun curve(start: Offset, control: Offset, end: Offset, progress: Float):
     val isDark = LocalDarkTheme.current
     val inkColors = remember(isDark) { BlurColors(blendColors = ColorBlendToken.brandInk(isDark)) }
     val measurer = rememberTextMeasurer()
-    val layout = measurer.measure(BRAND, brandStyle.copy(fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current ?: FontFamily.SansSerif))
+    val brandStyle = MusicTheme.typography.pageTitle.let { style ->
+        style.copy(fontFamily = style.fontFamily ?: io.github.currencortex.music.ui.theme.LocalCustomFont.current ?: FontFamily.SansSerif)
+    }
+    val layout = measurer.measure(BRAND, brandStyle)
     val displayDensity = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize().testTag("launch_animation")
         .clearAndSetSemantics { contentDescription = "Current Music 正在打开" }

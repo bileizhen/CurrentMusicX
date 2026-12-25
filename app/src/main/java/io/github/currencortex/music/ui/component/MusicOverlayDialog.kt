@@ -15,11 +15,17 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.LocalDarkTheme
+import io.github.currencortex.music.ui.theme.LocalMusicTypography
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
@@ -57,6 +63,11 @@ fun MusicOverlayDialog(
     val commonStyle = rememberUpdatedState(styled)
     val edgeContent = rememberUpdatedState(edgeToEdgeContent)
     val styles = rememberUpdatedState(COUITheme.textStyles)
+    val musicTypography = rememberUpdatedState(LocalMusicTypography.current)
+    val customFont = rememberUpdatedState(LocalCustomFont.current)
+    val customTypeface = rememberUpdatedState(LocalCustomTypeface.current)
+    val fontProfile = rememberUpdatedState(LocalAppearanceFontProfile.current)
+    val darkTheme = rememberUpdatedState(LocalDarkTheme.current)
     val currentModifier = rememberUpdatedState(modifier)
     val currentTitle = rememberUpdatedState(title)
     val currentSummary = rememberUpdatedState(summary)
@@ -76,7 +87,13 @@ fun MusicOverlayDialog(
         {
             CompositionLocalProvider(
                 io.github.currencortex.music.ui.component.nativeui.LocalLiquidGlassEnabled provides liquidGlass.value,
-                io.github.currencortex.music.ui.component.nativeui.LocalGlassBlurEnabled provides blur.value) {
+                io.github.currencortex.music.ui.component.nativeui.LocalGlassBlurEnabled provides blur.value,
+                LocalMusicTypography provides musicTypography.value,
+                LocalCustomFont provides customFont.value,
+                LocalCustomTypeface provides customTypeface.value,
+                LocalAppearanceFontProfile provides fontProfile.value,
+                LocalDarkTheme provides darkTheme.value,
+            ) {
                 COUITheme(colors = colors.value, textStyles = styles.value) {
                     // A local host keeps native presentation inside the root's animated layer.
                     Scaffold(containerColor = Color.Transparent, contentWindowInsets = WindowInsets(0, 0, 0, 0)) {
@@ -94,13 +111,17 @@ fun MusicOverlayDialog(
                                     LocalMusicDialogEdgeToEdge provides edgeContent.value,
                                     LocalContentColor provides colors.value.labelPrimary) {
                                     Column(Modifier.fillMaxWidth().padding(top = inset.height, bottom = if (edgeContent.value) 16.dp else inset.height)) {
-                                        currentTitle.value?.let { Text(it, Modifier.fillMaxWidth().padding(horizontal = inset.width)
-                                            .testTag("music_dialog_title"), fontSize = 20.sp, lineHeight = 27.sp,
-                                            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                                        currentTitle.value?.let { Text(MusicTextFormat.stripTrailingTitlePeriod(it),
+                                            Modifier.fillMaxWidth().padding(horizontal = inset.width)
+                                                .testTag("music_dialog_title"),
+                                            style = MusicTheme.typography.dialogTitle,
+                                            textAlign = TextAlign.Center,
                                             color = colors.value.labelPrimary) }
                                         currentSummary.value?.let { Text(it,
-                                            Modifier.fillMaxWidth().padding(horizontal = inset.width).padding(top = 12.dp),
-                                            fontSize = 14.sp, lineHeight = 22.sp, color = colors.value.labelSecondaryVariant) }
+                                            Modifier.fillMaxWidth().padding(horizontal = inset.width)
+                                                .padding(top = MusicTypographySpacing.InnerGapLoose),
+                                            style = MusicTheme.typography.bodySecondary,
+                                            color = colors.value.labelSecondaryVariant) }
                                         Box(Modifier.fillMaxWidth().padding(top = if (currentTitle.value != null || currentSummary.value != null) (if (edgeContent.value) 8.dp else 16.dp) else 0.dp)
                                             .padding(horizontal = if (edgeContent.value) 0.dp else inset.width)) { body.value() }
                                     }

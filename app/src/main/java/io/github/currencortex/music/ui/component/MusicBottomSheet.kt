@@ -9,8 +9,9 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.ui.component.nativeui.LocalGlassBlurEnabled
 import io.github.currencortex.music.ui.component.nativeui.LocalLiquidGlassEnabled
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
-import io.github.suqi8.coui.kmp.theme.COUITheme
 
 private val MusicBottomSheetShape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
 
@@ -20,14 +21,14 @@ private val MusicBottomSheetShape = RoundedCornerShape(topStart = 32.dp, topEnd 
     val backdrop = LocalMusicDialogBackdrop.current
     val liveMaterial = backdrop != null && Build.VERSION.SDK_INT >= 33 &&
         (LocalLiquidGlassEnabled.current || LocalGlassBlurEnabled.current)
-    COUITheme(colors = musicDialogColors()) {
+    NestedMusicTheme(colors = musicDialogColors()) {
         // COUI's OverlayBottomSheet paints its fallback fill inside a Squircle(32.dp) whose
         // corners extend further out than a circular RoundedCornerShape(32.dp). When drawing
         // live glass/blur material, keep COUI's native fill transparent and attach the sampled
         // material directly to backgroundModifier so no dark corner ears poke out behind the arc.
         OverlayBottomSheet(
             show = show,
-            title = title,
+            title = title?.let(MusicTextFormat::stripTrailingTitlePeriod),
             backgroundColor = if (liveMaterial) Color.Transparent else musicDialogFallbackColor(),
             cornerRadius = 32.dp,
             insideMargin = DpSize(24.dp, 0.dp),

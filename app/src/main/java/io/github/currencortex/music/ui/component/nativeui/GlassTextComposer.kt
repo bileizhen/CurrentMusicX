@@ -8,10 +8,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -21,16 +19,17 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     placeholder: String = "输入消息…", enabled: Boolean = true,
     leading: @Composable () -> Unit, trailing: @Composable () -> Unit) {
     val colors = COUITheme.colorScheme
+    val inputStyle = MusicTheme.typography.bodyPrimary
     Row(modifier.fillMaxWidth().glassSurface(LocalGlassBackdrop.current, RoundedCornerShape(28.dp))
         .padding(6.dp), verticalAlignment = Alignment.Bottom) {
         leading()
         BasicTextField(value, onValueChange, fieldModifier.weight(1f).heightIn(min = 44.dp)
             .padding(horizontal = 8.dp, vertical = 11.dp), enabled = enabled,
-            textStyle = TextStyle(fontFamily = LocalCustomFont.current, fontSize = 15.sp, lineHeight = 22.sp, color = colors.labelPrimary),
+            textStyle = inputStyle.copy(color = colors.labelPrimary),
             cursorBrush = SolidColor(colors.primary), maxLines = 5,
             decorationBox = { field -> Box {
-                if (value.isEmpty()) Text(placeholder, Modifier.clearAndSetSemantics {}, fontSize = 15.sp,
-                    lineHeight = 22.sp, color = colors.labelSecondaryVariant.copy(alpha = .65f))
+                if (value.isEmpty()) Text(placeholder, Modifier.clearAndSetSemantics {},
+                    style = inputStyle, color = colors.labelTertiary)
                 field()
             } })
         trailing()

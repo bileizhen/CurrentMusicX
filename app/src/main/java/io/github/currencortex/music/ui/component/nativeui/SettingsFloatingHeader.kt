@@ -20,14 +20,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.LocalRootBackgroundActive
 import io.github.currencortex.music.ui.component.LocalRootBackgroundBackdrop
 import io.github.currencortex.music.ui.component.LocalRootTabSwipe
 import io.github.currencortex.music.ui.component.RootMotionItem
 import io.github.currencortex.music.ui.component.liquid.rememberCombinedBackdrop
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -46,14 +45,14 @@ internal val SettingsToolbarHeight=72.dp
             horizontalArrangement=Arrangement.spacedBy(12.dp)) {
             if(centerContent!=null) {
                 if(titleContent!=null)Box{titleContent()}
-                else Text(title,Modifier.semantics {heading()},fontSize=24.sp,lineHeight=30.sp,
-                    fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,
+                else Text(title,Modifier.semantics {heading()},style=MusicTheme.typography.pageTitle,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,
                     color=COUITheme.colorScheme.labelPrimary)
                 centerContent()
             } else {
                 if(titleContent!=null)Box(Modifier.weight(1f)){titleContent()}
-                else Text(title,Modifier.weight(1f).semantics {heading()},fontSize=24.sp,lineHeight=30.sp,
-                    fontWeight=FontWeight.SemiBold,maxLines=1,overflow=TextOverflow.Ellipsis,
+                else Text(title,Modifier.weight(1f).semantics {heading()},style=MusicTheme.typography.pageTitle,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,
                     color=COUITheme.colorScheme.labelPrimary)
             }
             actions()

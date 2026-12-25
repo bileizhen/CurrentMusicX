@@ -5,8 +5,15 @@ package io.github.currencortex.music.ui.theme
 import android.content.Context
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Xml
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
 import java.io.File
 import java.util.Locale
 import org.xmlpull.v1.XmlPullParser
@@ -19,11 +26,12 @@ internal data class AppearanceFont(val key: String, val label: String)
 private val importedFontName = Regex("[0-9a-f-]{36}\\.font")
 
 private data class SystemFontFile(val file: File, val weight: Int, val italic: Boolean, val index: Int)
-private val systemFontFiles: Map<String, SystemFontFile?> by lazy {
+
+private val systemFontFamilies: Map<String, List<SystemFontFile>> by lazy {
     runCatching {
         File("/system/etc/fonts.xml").inputStream().use { input ->
             val xml = Xml.newPullParser().apply { setInput(input, null) }
-            buildMap {
+            buildMap<String, List<SystemFontFile>> {
                 var family: String? = null
                 var inFont = false
                 var weight = 400
@@ -51,7 +59,15 @@ private val systemFontFiles: Map<String, SystemFontFile?> by lazy {
                         XmlPullParser.END_TAG -> when (xml.name) {
                             "font" -> inFont = false
                             "family" -> {
-                                family?.let { name -> put(name, files.minByOrNull { abs(it.weight - 400) + if (it.italic) 1000 else 0 }) }
+                                family?.let { name ->
+                                    // Retain all parsed upright weights (plus italic fallback if no upright exists)
+                                    // so multi-weight system families resolve genuine Regular/Medium/Bold files.
+                                    val upright = files.filterNot { it.italic }
+                                    val retained = (upright.ifEmpty { files })
+                                        .sortedBy { it.weight }
+                                        .distinctBy { it.weight }
+                                    put(name, retained)
+                                }
                                 family = null
                             }
                         }
@@ -61,22 +77,75 @@ private val systemFontFiles: Map<String, SystemFontFile?> by lazy {
             }
         }
     }.getOrDefault(emptyMap()).ifEmpty {
-        listOf("sans-serif", "sans-serif-condensed", "serif", "monospace", "casual", "cursive").associateWith { null }
+        listOf("sans-serif", "sans-serif-condensed", "serif", "monospace", "casual", "cursive")
+            .associateWith { emptyList() }
     }
 }
 
 /** Named families only, matching upstream's list rather than exposing font-file names. */
-internal fun installedFontFamilies(): List<AppearanceFont> = systemFontFiles.keys
-        .map(String::trim).filter { it.isNotEmpty() && !it.startsWith('.') }
-        .distinctBy { it.lowercase(Locale.ROOT) }.sortedBy { it.lowercase(Locale.ROOT) }
-        .map { AppearanceFont(SYSTEM_FONT_PREFIX + it, it) }
+internal fun installedFontFamilies(): List<AppearanceFont> = systemFontFamilies.keys
+    .map(String::trim).filter { it.isNotEmpty() && !it.startsWith('.') }
+    .distinctBy { it.lowercase(Locale.ROOT) }.sortedBy { it.lowercase(Locale.ROOT) }
+    .map { AppearanceFont(SYSTEM_FONT_PREFIX + it, it) }
 
-internal fun loadSystemTypeface(family: String): Typeface {
+internal fun loadSystemTypeface(family: String): Typeface = loadSystemTypeface(family, weight = 400)
+
+internal fun loadSystemTypeface(family: String, weight: Int): Typeface {
     // Loading the file keeps OEM font substitution from flattening all family previews.
-    val source = systemFontFiles[family]
-    return source?.let {
-        runCatching { Typeface.Builder(it.file).setTtcIndex(it.index).setWeight(it.weight).setItalic(it.italic).build() }.getOrNull()
-    } ?: Typeface.create(family, Typeface.NORMAL)
+    val entries = systemFontFamilies[family].orEmpty()
+    val source = entries.minByOrNull { abs(it.weight - weight) + if (it.italic) 1000 else 0 }
+    if (source != null) {
+        val loaded = runCatching {
+            val builder = Typeface.Builder(source.file)
+                .setTtcIndex(source.index)
+                .setWeight(source.weight)
+                .setItalic(source.italic)
+            if (hasVariableWeightAxis(source.file)) {
+                builder.setFontVariationSettings("'wght' ${weight.coerceIn(100, 900)}")
+            }
+            builder.build()
+        }.getOrNull()
+        if (loaded != null) return loaded
+    }
+    val base = Typeface.create(family, Typeface.NORMAL)
+    return if (Build.VERSION.SDK_INT >= 28) Typeface.create(base, weight.coerceIn(100, 900), false) else base
+}
+
+/** Builds a multi-weight (or variable `wght`) Compose [FontFamily] for a named system family. */
+internal fun loadSystemFontFamily(family: String): FontFamily? = loadSystemFontBundle(family).first
+
+@OptIn(ExperimentalTextApi::class)
+internal fun loadSystemFontBundle(family: String): Pair<FontFamily?, Boolean> {
+    val entries = systemFontFamilies[family].orEmpty()
+    val plainFiles = entries.filter { it.index == 0 && it.file.isFile }
+    if (plainFiles.size == 1 && hasVariableWeightAxis(plainFiles[0].file)) {
+        val file = plainFiles[0].file
+        val variableFamily = runCatching {
+            FontFamily(
+                VariableWeightStops.map { w ->
+                    Font(
+                        file = file,
+                        weight = FontWeight(w),
+                        variationSettings = FontVariation.Settings(FontVariation.weight(w)),
+                    )
+                },
+            )
+        }.getOrNull()
+        if (variableFamily != null) return variableFamily to true
+    }
+    if (plainFiles.isNotEmpty()) {
+        val fonts = runCatching {
+            plainFiles.map { entry ->
+                Font(
+                    file = entry.file,
+                    weight = FontWeight(entry.weight.coerceIn(1, 1000)),
+                    style = if (entry.italic) FontStyle.Italic else FontStyle.Normal,
+                )
+            }
+        }.getOrNull()
+        if (!fonts.isNullOrEmpty()) return FontFamily(fonts) to false
+    }
+    return runCatching { FontFamily(loadSystemTypeface(family)) }.getOrNull() to false
 }
 
 /** A separate catalog prevents appearance imports from taking ownership of lyric font files. */

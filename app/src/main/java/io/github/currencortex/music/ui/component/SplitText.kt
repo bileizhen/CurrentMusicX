@@ -45,7 +45,8 @@ import kotlin.coroutines.coroutineContext
             finished = true
         }
     }
-    BasicText(text, style = if (customFont != null) style.copy(fontFamily = customFont) else style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    val resolvedStyle = if (style.fontFamily == null && customFont != null) style.copy(fontFamily = customFont) else style
+    BasicText(text, style = resolvedStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
         onTextLayout = { layout = it }, modifier = modifier.drawWithCache {
             val result = layout
             val visibleEnd = result?.getLineEnd(0, visibleEnd = true) ?: 0

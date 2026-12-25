@@ -18,8 +18,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
@@ -29,7 +30,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.squircle.squircleClip
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = listOf(song.artists, song.album).filter { it.isNotBlank() }.joinToString(" · "), val compact: Boolean = false)
+data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = MusicTextFormat.joinMetadata(song.artists, song.album), val compact: Boolean = false)
 fun coverRequestUrl(url: String, pixels: Int): String {
     val parsed = url.toHttpUrlOrNull() ?: return url
     qishuiCoverAtSize(parsed, pixels)?.let { return it }
@@ -52,7 +53,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
         if (loading) MusicPlaceholder(Modifier.matchParentSize(), shape = RoundedCornerShape(cornerRadius))
         if (failed) Box(Modifier.matchParentSize().background(COUITheme.colorScheme.labelPrimary.copy(alpha = .06f)),
             contentAlignment = androidx.compose.ui.Alignment.Center) {
-            Text("♪", fontSize = 20.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .3f))
+            Text("♪", style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelTertiary)
         }
         AsyncImage(request, contentDescription = contentDescription, contentScale = ContentScale.Crop,
             onLoading = { loading = true; failed = false },
@@ -102,11 +103,19 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                 coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                     coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
             }, cornerRadius = if (row.compact) 8.dp else 22.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                Text(row.title, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                Text(row.title,
+                    style = if (row.compact) MusicTheme.typography.trackTitleCompact else MusicTheme.typography.trackTitle,
+                    color = COUITheme.colorScheme.labelPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(if (pending) "正在提交点歌…" else row.subtitle,
-                    fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!row.compact && row.song.hasMv) Text("MV", fontSize = 10.sp, color = COUITheme.colorScheme.primary)
+                    style = MusicTheme.typography.trackSubtitle,
+                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!row.compact && row.song.hasMv) Text("MV",
+                    style = MusicTheme.typography.badgeMicro,
+                    color = COUITheme.colorScheme.primary)
             }
             if (row.compact) Box(Modifier.size(48.dp).testTag("song_menu_${row.song.id}")
                 .clickable(enabled = !pending, role = Role.Button) { openMenu(null) },

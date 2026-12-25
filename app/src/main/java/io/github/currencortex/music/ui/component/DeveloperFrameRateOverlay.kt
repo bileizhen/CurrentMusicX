@@ -27,6 +27,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.lifecycle.Lifecycle
@@ -74,18 +75,19 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val secondary = COUITheme.colorScheme.labelSecondary
+            val readoutStyle = MusicTheme.typography.numericCounter
             if (stats.avg == 0) {
-                Text("--", style = COUITheme.textStyles.bodyM, color = secondary)
+                Text("--", style = readoutStyle, color = secondary)
             } else {
                 Text(buildAnnotatedString {
                     withStyle(SpanStyle(color = secondary)) { append("AVG ") }
                     withStyle(SpanStyle(color = avgColor)) { append(stats.avg.toString()) }
-                }, style = COUITheme.textStyles.bodyM)
-                Text("·", style = COUITheme.textStyles.bodyM, color = secondary)
+                }, style = readoutStyle)
+                Text("·", style = readoutStyle, color = secondary)
                 Text(buildAnnotatedString {
                     withStyle(SpanStyle(color = secondary)) { append("LOW ") }
                     withStyle(SpanStyle(color = lowColor)) { append(stats.low.toString()) }
-                }, style = COUITheme.textStyles.bodyM)
+                }, style = readoutStyle)
             }
         }
     }

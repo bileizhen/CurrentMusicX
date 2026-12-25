@@ -47,10 +47,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.springChainSettingsItems
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
@@ -337,7 +337,7 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
 }
 
 @Composable internal fun SettingsHint(text: String, modifier: Modifier = Modifier, error: Boolean = false) {
-    Text(text, modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, lineHeight = 18.sp,
+    Text(text, modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MusicTheme.typography.bodyCompact,
         color = if (error) COUITheme.colorScheme.error else COUITheme.colorScheme.labelSecondaryVariant)
 }
 
@@ -398,10 +398,11 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             leading?.invoke()
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, fontSize = 17.sp, lineHeight = 22.sp, color = ink.copy(alpha = if (enabled) 1f else .38f))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MusicTheme.typography.preferenceTitle,
+                    color = ink.copy(alpha = if (enabled) 1f else .38f))
                 summary?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, fontSize = 13.sp, lineHeight = 18.sp,
+                    Text(it, style = MusicTheme.typography.preferenceSummary,
                         color = COUITheme.colorScheme.labelSecondaryVariant.let { color ->
                             color.copy(alpha = color.alpha * (if (enabled) 1f else .45f))
                         })

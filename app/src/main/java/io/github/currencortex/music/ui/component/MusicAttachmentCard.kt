@@ -8,8 +8,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.profile.PostAttachment
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -19,9 +19,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         MusicCover(card.pic, Modifier.size(42.dp))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(card.name, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(card.name, style = MusicTheme.typography.cardTitle, color = COUITheme.colorScheme.labelPrimary,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(card.sub.ifBlank { when (card.type) { "song" -> "歌曲"; "album" -> "专辑"; "artist" -> "歌手"; else -> "歌单" } },
-                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelSecondaryVariant)
+                style = MusicTheme.typography.trackSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
         }
     }
 }

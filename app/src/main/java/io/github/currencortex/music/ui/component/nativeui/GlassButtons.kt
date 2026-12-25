@@ -32,10 +32,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -218,8 +217,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 else Modifier.glassSurface(backdrop, CircleShape,glow={press.amount}))
             .drawBehind { drawRect(ink.copy(alpha = .06f * press.amount.coerceIn(0f, 1f))) }
             .padding(horizontal = 16.dp, vertical = 11.dp), contentAlignment = Alignment.Center) {
-            Text(label, color = ink.copy(alpha = if (enabled) 1f else .38f), fontSize = 15.sp,
-                lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+            Text(label, style = MusicTheme.typography.buttonPrimary,
+                color = ink.copy(alpha = if (enabled) 1f else .38f))
         }
     }
 }

@@ -19,12 +19,11 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import io.github.currencortex.music.ui.component.MusicIcons
-import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.MusicUiLineHeightStyle
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -45,6 +44,7 @@ private fun limitSearchInput(text: String): String {
     clearTag: String = "${inputTag}_clear", onActivate: (() -> Unit)? = null, enabled: Boolean = true,
     leadingContent: (@Composable () -> Unit)? = null) {
     val colors = COUITheme.colorScheme
+    val inputStyle = COUITheme.textStyles.bodyXL.copy(lineHeightStyle = MusicUiLineHeightStyle)
     val keyboard = LocalSoftwareKeyboardController.current
     Row(modifier.fillMaxSize().then(if (onActivate != null && leadingContent == null) Modifier.clickable(enabled = enabled, role = Role.Button,
         interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onActivate) else Modifier),
@@ -69,7 +69,7 @@ private fun limitSearchInput(text: String): String {
         ) {
             val textAlpha = if (leadingContent == null) 1f else ((maxWidth - 40.dp) / 56.dp).coerceIn(0f, 1f)
             Text(value.ifEmpty { placeholder }, Modifier.padding(end = 12.dp).graphicsLayer { alpha = textAlpha },
-                fontSize = 17.sp, lineHeight = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = inputStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = if (value.isEmpty()) colors.labelSecondaryVariant else colors.labelPrimary)
         }
         else BasicTextField(value, { onValueChange(limitSearchInput(it)) }, Modifier.weight(1f)
@@ -77,11 +77,11 @@ private fun limitSearchInput(text: String): String {
                 onInputFocus(it.isFocused)
             }
             .testTag(inputTag), singleLine = true, enabled = enabled,
-            textStyle = TextStyle(fontFamily = LocalCustomFont.current, fontSize = 17.sp, lineHeight = 22.sp, color = colors.labelPrimary),
+            textStyle = inputStyle.copy(color = colors.labelPrimary),
             cursorBrush = SolidColor(colors.primary), keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             // Selection sheets keep focus; a catalog search supplies its submit action.
             keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }), decorationBox = { input -> Box {
-                if (value.isEmpty()) Text(placeholder, fontSize = 17.sp, lineHeight = 22.sp,
+                if (value.isEmpty()) Text(placeholder, style = inputStyle,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
                 input()
             } })

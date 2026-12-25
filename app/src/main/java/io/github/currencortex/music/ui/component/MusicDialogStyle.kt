@@ -28,9 +28,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.isInDarkTheme
 import io.github.currencortex.music.ui.component.nativeui.LocalLiquidGlassEnabled
 import io.github.currencortex.music.ui.component.nativeui.LocalGlassBlurEnabled
@@ -142,8 +141,10 @@ private fun Modifier.frostedMusicDialog(backdrop: Backdrop, dark: Boolean, shape
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(label, color = colors.labelPrimary.copy(alpha = if (enabled) 1f else .4f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            summary?.let { Text(it, color = colors.labelSecondaryVariant.copy(alpha = if (enabled) 1f else .4f), fontSize = 12.sp, lineHeight = 18.sp) }
+            Text(label, style = MusicTheme.typography.preferenceTitle,
+                color = colors.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
+            summary?.let { Text(it, style = COUITheme.textStyles.description,
+                color = colors.labelSecondaryVariant.copy(alpha = if (enabled) 1f else .4f)) }
         }
         Spacer(Modifier.width(16.dp))
         Canvas(Modifier.size(20.dp)) {

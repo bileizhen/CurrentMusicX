@@ -11,14 +11,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.font.FontWeight
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.isInDarkTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.TextButtonColors
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -65,7 +64,7 @@ fun MusicDialogButton(text: String, onClick: () -> Unit, modifier: Modifier = Mo
         .clickable(enabled = enabled, role = Role.Button, interactionSource = press.source, indication = null, onClick = onClick)
         .padding(insideMargin), contentAlignment = Alignment.Center) {
         Text(text, color = ink, textAlign = TextAlign.Center,
-            style = textStyle ?: COUITheme.textStyles.buttonL.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium))
+            style = textStyle ?: MusicTheme.typography.buttonPrimary)
     }
 }
 

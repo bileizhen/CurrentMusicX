@@ -14,17 +14,23 @@ import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import io.github.currencortex.music.data.settings.AppearanceSettings
 import io.github.currencortex.music.data.settings.ThemeMode
-import io.github.currencortex.music.ui.component.nativeui.LocalLiquidGlassEnabled
 import io.github.currencortex.music.ui.component.nativeui.LocalGlassBlurEnabled
+import io.github.currencortex.music.ui.component.nativeui.LocalLiquidGlassEnabled
 import io.github.currencortex.music.ui.component.nativeui.ThemeCrossFade
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.Colors
 
 val LocalDarkTheme = staticCompositionLocalOf { false }
 @Composable fun isInDarkTheme() = LocalDarkTheme.current
 
 @Composable
-fun LeiTheme(settings: AppearanceSettings, darkSystemBars: Boolean? = null, darkStatusBars: Boolean? = null,
-    enforceNavigationBarContrast: Boolean = false, content: @Composable () -> Unit) {
+fun LeiTheme(
+    settings: AppearanceSettings,
+    darkSystemBars: Boolean? = null,
+    darkStatusBars: Boolean? = null,
+    enforceNavigationBarContrast: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val dark = when (settings.themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
@@ -45,32 +51,61 @@ fun LeiTheme(settings: AppearanceSettings, darkSystemBars: Boolean? = null, dark
         }
     }
     val density = LocalDensity.current
-    val typeface = rememberCustomTypeface(settings.customFont)
-    val font = remember(typeface) { typeface?.let { androidx.compose.ui.text.font.FontFamily(it) } }
-    val baseStyles = COUITheme.textStyles
-    val fontStyles = remember(baseStyles, font) {
-        if (font == null) baseStyles else baseStyles.copy(
-            displayL = baseStyles.displayL.copy(fontFamily = font), display = baseStyles.display.copy(fontFamily = font),
-            displayM = baseStyles.displayM.copy(fontFamily = font), displayS = baseStyles.displayS.copy(fontFamily = font),
-            displayXS = baseStyles.displayXS.copy(fontFamily = font), headlineL = baseStyles.headlineL.copy(fontFamily = font),
-            headlineM = baseStyles.headlineM.copy(fontFamily = font), headlineS = baseStyles.headlineS.copy(fontFamily = font),
-            headlineXS = baseStyles.headlineXS.copy(fontFamily = font), bodyXL = baseStyles.bodyXL.copy(fontFamily = font),
-            bodyL = baseStyles.bodyL.copy(fontFamily = font), bodyM = baseStyles.bodyM.copy(fontFamily = font),
-            bodyS = baseStyles.bodyS.copy(fontFamily = font), bodyXS = baseStyles.bodyXS.copy(fontFamily = font),
-            buttonL = baseStyles.buttonL.copy(fontFamily = font), buttonM = baseStyles.buttonM.copy(fontFamily = font),
-            buttonS = baseStyles.buttonS.copy(fontFamily = font), description = baseStyles.description.copy(fontFamily = font),
-            caption = baseStyles.caption.copy(fontFamily = font), tag = baseStyles.tag.copy(fontFamily = font))
-    }
+    val resolvedFont = rememberAppearanceFont(settings.customFont)
+    val couiStyles = rememberCurrentMusicCouiTextStyles(resolvedFont.fontFamily, resolvedFont.profile, dark)
+    val musicTypography = rememberCurrentMusicTypography(resolvedFont.fontFamily, resolvedFont.profile, dark)
     val scaled = remember(density.density, density.fontScale, settings.uiScale, settings.customTextScale, settings.textScale) {
         Density(density.density * settings.uiScale, if (settings.customTextScale) settings.textScale else density.fontScale)
     }
-    CompositionLocalProvider(LocalDarkTheme provides dark, LocalDensity provides scaled, LocalCustomFont provides font, LocalCustomTypeface provides typeface,
+    CompositionLocalProvider(
+        LocalDarkTheme provides dark,
+        LocalDensity provides scaled,
+        LocalCustomFont provides resolvedFont.fontFamily,
+        LocalCustomTypeface provides resolvedFont.typeface,
+        LocalAppearanceFontProfile provides resolvedFont.profile,
+        LocalMusicTypography provides musicTypography,
         LocalLiquidGlassEnabled provides (settings.liquidGlass && Build.VERSION.SDK_INT >= 33),
-        LocalGlassBlurEnabled provides settings.blur) {
-        COUITheme(colors = colors, textStyles = fontStyles) {
+        LocalGlassBlurEnabled provides settings.blur,
+    ) {
+        COUITheme(colors = colors, textStyles = couiStyles) {
             ThemeCrossFade(listOf(dark, settings.monet, settings.primaryColor, settings.colorStyle, settings.pureBlack)) {
                 content()
             }
         }
+    }
+}
+
+/**
+ * Scoped theme override that replaces [COUITheme.colorScheme] without silently resetting
+ * calibrated [COUITheme.textStyles], [LocalMusicTypography], or user custom fonts.
+ *
+ * When [isDark] differs from the enclosing [LocalDarkTheme] (for example, a forced dark player
+ * or media preview sheet inside a light-mode app), typography halation compensation is
+ * automatically recalibrated for the nested surface.
+ */
+@Composable
+fun NestedMusicTheme(
+    colors: Colors,
+    isDark: Boolean = colors.isDark,
+    content: @Composable () -> Unit,
+) {
+    val parentDark = LocalDarkTheme.current
+    val fontFamily = LocalCustomFont.current
+    val profile = LocalAppearanceFontProfile.current
+    val textStyles = if (isDark == parentDark) {
+        COUITheme.textStyles
+    } else {
+        rememberCurrentMusicCouiTextStyles(fontFamily, profile, isDark)
+    }
+    val typography = if (isDark == parentDark) {
+        LocalMusicTypography.current
+    } else {
+        rememberCurrentMusicTypography(fontFamily, profile, isDark)
+    }
+    CompositionLocalProvider(
+        LocalDarkTheme provides isDark,
+        LocalMusicTypography provides typography,
+    ) {
+        COUITheme(colors = colors, textStyles = textStyles, content = content)
     }
 }

@@ -71,7 +71,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.toMutableStateList
@@ -114,6 +113,7 @@ import io.github.currencortex.music.ui.component.PlainFloatingBar
 import io.github.currencortex.music.ui.component.StandardNavigationBar
 import io.github.currencortex.music.ui.component.HighApiFloatingNavigation
 import io.github.currencortex.music.ui.theme.LeiTheme
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.util.viewModelFactory
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.scrollEndHaptic
@@ -2056,7 +2056,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         LibraryDialogs(libraryVm, ::navigateLibrary)
         ProfileDialogs(profileVm, authVm)
         if (profileMessage != null) MusicDialog("账号操作", onDismiss = { profileVm.message.value = null }) {
-            Text(profileMessage.orEmpty()); MusicDialogButton("关闭", onClick = { profileVm.message.value = null })
+            Text(profileMessage.orEmpty(), style = MusicTheme.typography.bodyPrimary); MusicDialogButton("关闭", onClick = { profileVm.message.value = null })
         }
         LaunchedEffect(playerState.error) {
             playerState.error?.let { message ->
@@ -2074,7 +2074,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 failedWebLinkId = null
                 onWebLinkConsumed(failed.id)
             }) {
-                Text(failedWebLinkMessage)
+                Text(failedWebLinkMessage, style = MusicTheme.typography.bodyPrimary)
                 MusicDialogButton("重试", onClick = {
                     failedWebLinkId = null
                     onWebLinkRetry(failed.id)
@@ -2087,7 +2087,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             pendingWebLinkId?.let(onWebLinkConsumed)
             pendingWebLinkId = null
         }) {
-            Text("允许通知后，可从通知栏控制播放；锁屏和蓝牙媒体控制也由播放服务提供。")
+            Text("允许通知后，可从通知栏控制播放；锁屏和蓝牙媒体控制也由播放服务提供。", style = MusicTheme.typography.bodyPrimary)
             MusicDialogButton("允许通知并播放", onClick = {
                 markNotificationPrompted()
                 if (Build.VERSION.SDK_INT >= 33) permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)

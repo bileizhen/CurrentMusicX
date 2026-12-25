@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import io.github.currencortex.music.core.network.SourceAvailabilityStatus
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -28,6 +29,6 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     Box(modifier.width(with(LocalDensity.current) { 44.sp.toDp() })
         .background(color.copy(alpha = .12f), RoundedCornerShape(8.dp)).padding(horizontal = 4.dp, vertical = 5.dp)
         .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
-        Text(status.label, color = color, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 1, textAlign = TextAlign.Center)
+        Text(status.label, style = MusicTheme.typography.navLabel, color = color, maxLines = 1, textAlign = TextAlign.Center)
     }
 }

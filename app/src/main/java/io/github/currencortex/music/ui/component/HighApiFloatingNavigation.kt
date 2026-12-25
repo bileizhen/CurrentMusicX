@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -55,7 +55,7 @@ fun HighApiFloatingNavigation(selectedIndex: Int, labels: List<String>, icons: L
                     labels.forEachIndexed { index, label ->
                         FloatingBottomBarItem({ onSelect(index) }, Modifier.testTag("tab_$index").semantics { selected = selectedIndex == index }) {
                             Icon(icons[index], null)
-                            Text(label, fontSize = 11.sp, lineHeight = 14.sp)
+                            Text(label, style = MusicTheme.typography.navLabel)
                         }
                     }
                 }

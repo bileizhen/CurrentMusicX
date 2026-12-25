@@ -22,7 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.isInDarkTheme
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.NavigationBar
@@ -50,7 +50,7 @@ fun PlainFloatingBar(selected: Int, labels: List<String>, icons: List<ImageVecto
                 verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
             ) {
                 Icon(icons[index], null, tint = tint)
-                Text(label, color = tint, fontSize = 11.sp, lineHeight = 14.sp)
+                Text(label, style = MusicTheme.typography.navLabel, color = tint)
             }
         }
     }
@@ -78,7 +78,7 @@ fun MainSidebar(selected: Int, labels: List<String>, icons: List<ImageVector>, o
             .padding(16.dp).selectableGroup(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("CurrentMusic", fontSize = 24.sp)
+        Text("CurrentMusic", style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelPrimary)
         labels.forEachIndexed { index, label ->
             val tint = if (selected == index) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant
             Row(
@@ -90,7 +90,7 @@ fun MainSidebar(selected: Int, labels: List<String>, icons: List<ImageVector>, o
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(icons[index], null, tint = tint)
-                Text(label, color = tint)
+                Text(label, style = MusicTheme.typography.buttonSecondary, color = tint)
             }
         }
     }

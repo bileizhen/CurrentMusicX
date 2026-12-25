@@ -21,9 +21,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -39,7 +37,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     Row(modifier.fillMaxWidth().padding(horizontal = horizontalInset).heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(icon, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelSecondaryVariant)
-        Text(title, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold,
+        Text(title, Modifier.weight(1f), style = COUITheme.textStyles.buttonL,
             color = COUITheme.colorScheme.labelSecondaryVariant)
         actions()
     }

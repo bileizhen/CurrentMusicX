@@ -23,7 +23,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -52,7 +53,7 @@ val LocalMusicPageActive = androidx.compose.runtime.compositionLocalOf { true }
     }
     Text(label, modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick).heightIn(min = 48.dp)
         .padding(horizontal = if (LocalMusicDialogContent.current) 0.dp else 8.dp, vertical = 12.dp),
-        fontSize = 13.sp, fontWeight = FontWeight.Medium,
+        style = MusicTheme.typography.actionLink,
         color = (if (destructive) COUITheme.colorScheme.error else COUITheme.colorScheme.primary).copy(alpha = if (enabled) 1f else .4f))
 }
 
@@ -61,8 +62,8 @@ val LocalMusicPageActive = androidx.compose.runtime.compositionLocalOf { true }
         io.github.currencortex.music.ui.component.nativeui.SettingsSectionHeader(title,action,onClick)
         return
     }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary)
         action?.let { MusicTextAction(it, onClick) }
     }
 }
@@ -80,7 +81,10 @@ val LocalMusicPageActive = androidx.compose.runtime.compositionLocalOf { true }
         val settingsPage = io.github.currencortex.music.ui.component.nativeui.LocalCouiSettingsPage.current
         val trailing: (@Composable () -> Unit)? = when {
             settingsPage -> if (chevron) null else ({})
-            else -> ({ if (chevron) Text("›", fontSize = 22.sp, color = ink.copy(alpha = .4f)) })
+            else -> ({
+                if (chevron) Text("›", style = COUITheme.textStyles.headlineM.copy(fontWeight = FontWeight.Normal),
+                    color = COUITheme.colorScheme.labelTertiary)
+            })
         }
         io.github.currencortex.music.ui.component.nativeui.SettingsPreference(title,summary,
             modifier.then(if(chevron)source.modifier else Modifier),enabled,
@@ -97,11 +101,15 @@ val LocalMusicPageActive = androidx.compose.runtime.compositionLocalOf { true }
         .padding(horizontal = if (!dialog) 16.dp else if (LocalMusicDialogEdgeToEdge.current) 24.dp else 0.dp,
             vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = 16.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
-            summary?.let { Text(it, fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f),
+            Text(title, style = MusicTheme.typography.preferenceTitle,
+                color = COUITheme.colorScheme.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
+            summary?.let { Text(it, style = MusicTheme.typography.preferenceSummary,
+                color = COUITheme.colorScheme.labelSecondaryVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis) }
         }
-        if (chevron) Text("›", Modifier.padding(start = 12.dp), fontSize = 22.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f))
+        if (chevron) Text("›", Modifier.padding(start = 12.dp),
+            style = COUITheme.textStyles.headlineM.copy(fontWeight = FontWeight.Normal),
+            color = COUITheme.colorScheme.labelTertiary)
     }
 }
 
