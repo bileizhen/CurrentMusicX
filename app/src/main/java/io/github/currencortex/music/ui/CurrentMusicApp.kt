@@ -441,12 +441,14 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             if ("lib/video" in backStack) container.playerController.closeVideo()
             backStack = listOf(ROOT.toString())
         }
+        val feedbackBackOverride = remember { mutableStateOf<(() -> Unit)?>(null) }
         val accountBackOverride = remember { mutableStateOf<(() -> Unit)?>(null) }
         fun navigateBack() {
             cancelPendingRoamingStart()
             if (roomDialogOpen || playerDialogOpen || miniQueueOpen || songMenu != null) return
             if (backStack.size > 1) {
                 val route = backStack.last()
+                if (route == FEEDBACK_ROUTE) feedbackBackOverride.value?.let { it(); return }
                 if (route in musicAccountRoutes) accountBackOverride.value?.let { it(); return }
                 if (linkedPostViews[route]?.state?.value?.busy == true) return
                 if (backStack.last() == SEARCH.toString()) { searchFocusManager.clearFocus(); searchKeyboard?.hide() }
@@ -1353,7 +1355,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 }
                 entry(FEEDBACK_ROUTE) {
                     val owner = remember(account.account?.id, sessionRevision) { feedbackVm.owner() }
-                    FeedbackScreen(feedbackVm, owner, container.logger, ::navigateBack,
+                    FeedbackScreen(feedbackVm, owner, container.logger, ::navigateBack, backOverride = feedbackBackOverride,
                         onLogin = { authVm.begin(); navigateLibrary("user/login") })
                 }
                 entry(SupportConfig.route) {

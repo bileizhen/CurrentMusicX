@@ -65,8 +65,7 @@ internal class FeedbackMediaStore(context: Context, storageSuffix: String = "") 
     suspend fun delete(owner: FeedbackOwner, requestId: String, slot: Int? = null) = mutex.withLock {
         withContext(Dispatchers.IO + NonCancellable) {
             validateRequest(owner, requestId, slot)
-            val current = readRecord(owner, requestId).slots
-            val next = if (slot == null) emptyList() else current.filterNot { it.slot == slot }
+            val next = if (slot == null) emptyList() else readRecord(owner, requestId).slots.filterNot { it.slot == slot }
             if (next.isEmpty()) {
                 store(owner, requestId).clear()
                 directory(owner, requestId).delete()

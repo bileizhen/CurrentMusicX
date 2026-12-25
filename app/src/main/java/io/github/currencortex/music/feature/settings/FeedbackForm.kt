@@ -1,5 +1,36 @@
 package io.github.currencortex.music.feature.settings
 
+import io.github.currencortex.music.data.feedback.MediaSlot
+import io.github.currencortex.music.data.feedback.feedbackContentLength
+import java.util.UUID
+
+internal data class FeedbackFormState(
+    val template: FeedbackTemplate = FeedbackTemplate.BUG,
+    val drafts: Map<FeedbackTemplate, FeedbackDraft> = emptyMap(),
+    val mediaConsent: Boolean = false,
+    val mediaChanges: Int = 0,
+    val mediaError: Boolean = false,
+    val attachLogs: Boolean = true,
+    val attachAudioDiagnostics: Boolean = false,
+    val anonymous: Boolean = true,
+    val bugId: String = newFeedbackId(),
+    val featureId: String = newFeedbackId(),
+    val media: List<MediaSlot> = emptyList(),
+) {
+    val requestId get() = if (template == FeedbackTemplate.BUG) bugId else featureId
+    val includesDiagnostics get() = template == FeedbackTemplate.BUG && (attachLogs || attachAudioDiagnostics)
+    val submitsAnonymously get() = anonymous || includesDiagnostics
+
+    fun afterSubmission(submitted: FeedbackTemplate): FeedbackFormState {
+        val remaining = drafts - submitted
+        return if (submitted == FeedbackTemplate.FEATURE) {
+            copy(template = FeedbackTemplate.BUG, featureId = newFeedbackId(), drafts = remaining, mediaConsent = false)
+        } else FeedbackFormState(template = remaining.keys.firstOrNull() ?: FeedbackTemplate.BUG, drafts = remaining)
+    }
+}
+
+private fun newFeedbackId() = UUID.randomUUID().toString().replace("-", "")
+
 internal data class FeedbackField(
     val id: String,
     val label: String,
@@ -77,8 +108,27 @@ internal data class FeedbackDraft(
     val template: FeedbackTemplate,
     val values: Map<String, String> = emptyMap(),
 ) {
+    val descriptionId get() = if (template == FeedbackTemplate.BUG) "result" else "proposal"
+
+    // Keep the wire headings stable, including for a quick report with no extra fields.
     val complete: Boolean
-        get() = template.fields.all { !it.required || fieldValue(it).isNotBlank() }
+        get() = values[descriptionId].orEmpty().feedbackContentLength() >= 8 ||
+            template.fields.all { !it.required || fieldValue(it).isNotBlank() }
+
+    fun submissionContent(): String {
+        val description = values[descriptionId].orEmpty().trim()
+        val title = description.lineSequence().first().singleLineTitle()
+        val end = title.offsetByCodePoints(0, minOf(48, title.codePointCount(0, title.length)))
+        return copy(values = buildMap {
+            putAll(this@FeedbackDraft.values)
+            if (get("title").isNullOrBlank()) put("title", title.substring(0, end))
+            if (get("module").isNullOrBlank()) put("module", "其他")
+            if (template == FeedbackTemplate.BUG) {
+                if (get("build").isNullOrBlank()) put("build", "不清楚")
+                if (get("steps").isNullOrBlank()) put("steps", "未提供")
+            }
+        }).content()
+    }
 
     fun content(): String = buildString {
         append(template.prefix)

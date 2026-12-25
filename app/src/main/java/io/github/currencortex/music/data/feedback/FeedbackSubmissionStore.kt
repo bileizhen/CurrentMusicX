@@ -20,12 +20,15 @@ internal data class FeedbackSubmission(
     val includeAudioDiagnostics: Boolean = false,
     val anonymous: Boolean = true,
     val attribution: String? = null,
+    val autoTitle: Boolean = false,
+    val approvedMedia: Map<Int, String> = emptyMap(),
 )
 
 internal data class FeedbackOwner(val server: String, val accountId: Long)
 
 internal class FeedbackSubmissionStore(context: Context, private val storageSuffix: String) {
     private val context = context.applicationContext
+    val history = FeedbackHistory { owner -> store(owner, ".history") }
 
     suspend fun read(owner: FeedbackOwner): FeedbackSubmission? = withContext(Dispatchers.IO) {
         store(owner).read()?.let { ApiJson.decodeFromString<FeedbackSubmission>(it) }
@@ -39,9 +42,9 @@ internal class FeedbackSubmissionStore(context: Context, private val storageSuff
         store(owner).clear()
     }
 
-    private fun store(owner: FeedbackOwner): SecureTokenStore {
+    private fun store(owner: FeedbackOwner, suffix: String = ""): SecureTokenStore {
         val serverHash = MessageDigest.getInstance("SHA-256").digest(owner.server.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        return SecureTokenStore(context, "$storageSuffix.feedback.${owner.accountId}.$serverHash")
+        return SecureTokenStore(context, "$storageSuffix.feedback.${owner.accountId}.$serverHash$suffix")
     }
 }
