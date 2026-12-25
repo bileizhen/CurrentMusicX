@@ -33,6 +33,10 @@ object LyricsFileCodec {
     private val krcKey = intArrayOf(64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105)
     private val timedRow = Regex("^\\[(\\d+),(\\d+)\\](.*)$")
     private val krcWord = Regex("<(\\d+),(\\d+)(?:,\\d+)?>([^<]*)")
+    // QQ Music leaves quotes inside LyricContent unescaped, so the value ends only at a quote closing the tag,
+    // followed by another attribute, or ending the text.
+    private val qrcContent = Regex(
+        "LyricContent\\s*=\\s*([\"'])([\\s\\S]*?)\\1(?=\\s*(?:/?>|[A-Za-z_][\\w.:-]*\\s*=\\s*[\"']|\\z))")
     private val qrcTag = Regex("\\((\\d+),(\\d+)(?:,\\d+)?\\)")
 
     fun decode(bytes: ByteArray, fileName: String): LyricsFileDocument {
@@ -289,7 +293,7 @@ object LyricsFileCodec {
     }
 
     private fun parseQrc(source: String): LyricsDocument {
-        val content = Regex("LyricContent\\s*=\\s*([\"'])([\\s\\S]*?)\\1").find(source)?.groupValues?.get(2)?.let(::unescapeXml) ?: source
+        val content = qrcContent.find(source)?.groupValues?.get(2)?.let(::unescapeXml) ?: source
         val rows = content.lineSequence().mapNotNull { raw ->
             val match = timedRow.matchEntire(raw.trim()) ?: return@mapNotNull null
             val start = match.groupValues[1].toLongOrNull() ?: return@mapNotNull null
