@@ -30,6 +30,11 @@ public class WindowsSmoke {
   }
   System.out.println("Windows shell dialog bridge OK");
   Class.forName("MainKt");
+  var startupJob=kotlinx.coroutines.JobKt.Job(null);
+  try{
+   var library=new Library(kotlinx.coroutines.CoroutineScopeKt.CoroutineScope(startupJob),Ncm.INSTANCE);
+   if(library.getOpt()==null||library.getDesk()==null)throw new Exception("Desktop state init failed");
+  }finally{startupJob.cancel(null);}
   System.out.println("Desktop classes OK");
  }
 }
