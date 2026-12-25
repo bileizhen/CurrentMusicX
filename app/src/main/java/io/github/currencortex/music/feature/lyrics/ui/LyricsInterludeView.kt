@@ -9,14 +9,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.*
 import io.github.currencortex.music.feature.lyrics.domain.LyricsInterlude
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
 
 @Composable internal fun LyricsInterludeView(interval: LyricsInterlude, position: State<Long>, modifier: Modifier) {
     Row(modifier.testTag("lyrics_interlude"), verticalAlignment = Alignment.CenterVertically) {
-        BasicText(interval.label, style = TextStyle(color = Color.White.copy(alpha = .65f), fontSize = 13.sp,
-            fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current))
+        BasicText(interval.label, style = MusicTheme.typography.bodyCompact.copy(color = MusicInk.MediaSecondary))
         Canvas(Modifier.padding(start = 10.dp).size(48.dp, 20.dp)) {
             val end = interval.endTimeMs
             val progress = if (end != null) ((position.value - interval.startTimeMs).toDouble() / (end - interval.startTimeMs).coerceAtLeast(1)).toFloat().coerceIn(0f, 1f)

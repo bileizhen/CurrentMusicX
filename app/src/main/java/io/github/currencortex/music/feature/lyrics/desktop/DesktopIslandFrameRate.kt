@@ -14,6 +14,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicPlatformTextStyle
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicUiLineHeightStyle
 import java.util.Locale
 
 /** Actual callback cadence, not the panel's advertised refresh rate or another app's FPS. */
@@ -50,21 +54,32 @@ internal class DesktopFrameRateMeter {
     fun onFrame(nanos: Long) { if (sampler.record(nanos)) rate = sampler.rate }
 }
 @Composable internal fun rememberIslandFrameRate() = remember { DesktopFrameRateMeter() }
-private fun islandFpsStyle(font: Float, color: Color) = TextStyle(fontFamily = FontFamily.Monospace,
-    fontFeatureSettings = "tnum", fontSize = font.sp, lineHeight = (font * 1.2f).sp,
-    color = color, textAlign = TextAlign.Center)
+internal fun islandFpsStyle(font: Float, color: Color): TextStyle {
+    val size = LyricsTypographyMetrics.desktopPrimarySizeSp(font)
+    return TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontFeatureSettings = "tnum, lnum",
+        fontSize = size.sp,
+        lineHeight = LyricsTypographyMetrics.desktopPrimaryLineHeightSp(size).sp,
+        color = color,
+        textAlign = TextAlign.Center,
+        platformStyle = MusicPlatformTextStyle,
+        lineHeightStyle = MusicUiLineHeightStyle,
+    )
+}
 
 /** Match the frame's 30 dp body minimum, FPS padding and 6 dp outer/inner insets. */
 @Composable internal fun rememberIslandFpsHeight(font: Float): androidx.compose.ui.unit.Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val text = measurer.measure(AnnotatedString("000.0 FPS"), islandFpsStyle(font, Color.White),
+    val text = measurer.measure(AnnotatedString(MusicTextFormat.valueWithUnit("000.0", "FPS")), islandFpsStyle(font, Color.White),
         softWrap = false, maxLines = 1)
     return with(density) { maxOf(30.dp, text.size.height.toDp() + 6.dp) + 6.dp }
 }
 
 @Composable internal fun DesktopIslandFrameRate(rate: Float?, font: Float, color: Color) {
-    val label = if (rate == null) "--.- FPS" else String.format(Locale.ROOT, "%.1f FPS", rate)
+    val value = if (rate == null) "--.-" else String.format(Locale.ROOT, "%.1f", rate)
+    val label = MusicTextFormat.valueWithUnit(value, "FPS")
     BasicText(label, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp).testTag("desktop_island_fps"),
         style = islandFpsStyle(font, color), maxLines = 1, softWrap = false)
 }

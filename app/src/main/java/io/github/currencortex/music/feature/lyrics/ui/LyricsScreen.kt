@@ -15,10 +15,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -31,6 +28,8 @@ import io.github.currencortex.music.feature.lyrics.timeline.*
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.domain.withDetectedChorus
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
 
 internal val LyricsPerspectiveAngle = SemanticsPropertyKey<Float>("LyricsPerspectiveAngle")
 
@@ -170,7 +169,6 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
             Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).testTag("lyrics_follow")
                 .background(Color.White.copy(alpha = .14f), RoundedCornerShape(24.dp))
                 .clickable(role = Role.Button) { followRequest++ }.padding(horizontal = 20.dp, vertical = 14.dp),
-            style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current))
+            style = MusicTheme.typography.actionLink.copy(color = MusicInk.MediaPrimary))
     }
 }

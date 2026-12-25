@@ -12,12 +12,15 @@ import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import io.github.currencortex.music.data.settings.LyricsWeight
 import io.github.currencortex.music.data.settings.LyricsDisplayOptions
 import io.github.currencortex.music.data.settings.KaraokeScope
 import io.github.currencortex.music.feature.lyrics.model.LyricLine
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicInk
 
 @Composable internal fun LyricsLineView(line: LyricLine, index: Int, position: State<Long>, focused: Boolean,
     resting: Boolean, distance: Int, canSeek: Boolean, onSeek: (Long) -> Unit, translation: Boolean,
@@ -43,7 +46,8 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
             transformOrigin = TransformOrigin(if (display.centered) .5f else if (line.isDuet) 1f else 0f, .5f)
         }) {
             LyricsVocalView(line, position, mainFocused, resting, translation, romanization, wordAnimation,
-                if (line.isBackground) fontSize * .75f else fontSize, weightMode, display, effects, distance,
+                fontSize, weightMode, display, effects, distance,
+                isBackground = line.isBackground,
                 vocalModifier = Modifier.testTag("lyric_vocal_$index"), monetTone = monetTone,
                 rhythmGlow = rhythmGlow.takeIf { line.roles.any { role -> role.equals("chorus", true) } },
                 reserveAuxiliarySpace = line.backgroundVocals.isNotEmpty())
@@ -59,7 +63,8 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
                     .semantics { selected = bgFocused }
                     .then(if (bgVisible) Modifier.lyricLineActions(canSeek, { onSeek(bg.startTimeMs) }, onLineAction) else Modifier)
                     .graphicsLayer { alpha = bgAlpha.value }) {
-                    LyricsVocalView(bg, position, bgFocused, false, translation, romanization, wordAnimation, fontSize * .75f, weightMode, display, effects, distance,
+                    LyricsVocalView(bg, position, bgFocused, false, translation, romanization, wordAnimation,
+                        fontSize, weightMode, display, effects, distance, isBackground = true,
                         monetTone = monetTone, reserveAuxiliarySpace = true)
                 }
             }
@@ -68,12 +73,28 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
 }
 
 @Composable private fun LyricsVocalView(line: LyricLine, position: State<Long>, focused: Boolean,
-    resting: Boolean, translation: Boolean, romanization: Boolean, wordAnimation: Boolean, size: Float, weightMode: LyricsWeight,
-    display: LyricsDisplayOptions, effects: Boolean, distance: Int, vocalModifier: Modifier = Modifier,
-    monetTone: MonetTone, reserveAuxiliarySpace: Boolean = false, rhythmGlow: State<Float>? = null) {
-    val weight = lyricsFontWeight(weightMode, focused || resting, display.fontWeight)
-    val reservedWeight = lyricsFontWeight(LyricsWeight.ALL, true, display.fontWeight)
-    val auxiliaryWeight = lyricsFontWeight(weightMode, true, display.fontWeight)
+    resting: Boolean, translation: Boolean, romanization: Boolean, wordAnimation: Boolean, baseFontSize: Float, weightMode: LyricsWeight,
+    display: LyricsDisplayOptions, effects: Boolean, distance: Int, isBackground: Boolean = false,
+    vocalModifier: Modifier = Modifier, monetTone: MonetTone, reserveAuxiliarySpace: Boolean = false,
+    rhythmGlow: State<Float>? = null) {
+    val family = currentLyricsFontFamily()
+    val isWenkai = isWenkaiLyricsFont()
+    val rawPrimaryWeight = lyricsFontWeight(weightMode, focused || resting, display.fontWeight)
+    val rawReservedWeight = lyricsFontWeight(LyricsWeight.ALL, true, display.fontWeight)
+    val primaryStyle = if (isBackground) {
+        LyricsTypographyMetrics.backgroundVocalTextStyle(baseFontSize, family, rawPrimaryWeight, isWenkai)
+    } else {
+        LyricsTypographyMetrics.primaryTextStyle(baseFontSize, family, rawPrimaryWeight, isWenkai)
+    }
+    val reservedWeight = if (isBackground) {
+        LyricsTypographyMetrics.backgroundVocalTextStyle(baseFontSize, family, rawReservedWeight, isWenkai).fontWeight ?: FontWeight.Normal
+    } else {
+        LyricsTypographyMetrics.effectiveWeight(rawReservedWeight.weight, isWenkai)
+    }
+    val auxBaseSize = if (isBackground) LyricsTypographyMetrics.backgroundVocalSizeSp(baseFontSize) else baseFontSize
+    val translationStyle = LyricsTypographyMetrics.translationTextStyle(auxBaseSize, family, primaryStyle.fontWeight ?: FontWeight.Medium, isWenkai)
+    val romanizationStyle = LyricsTypographyMetrics.romanizationTextStyle(auxBaseSize, family, isWenkai)
+    val size = primaryStyle.fontSize.value
     val align = if (display.centered) TextAlign.Center else if (line.isDuet) TextAlign.End else TextAlign.Start
     val beforeStart by remember(line, position) { derivedStateOf { position.value < line.startTimeMs } }
     val preview = resting && beforeStart
@@ -97,25 +118,35 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
     val sourceWordTiming = line.words.isNotEmpty() && !line.wordsEstimated
     val vocalText: @Composable (LyricLine, Modifier, TextAlign) -> Unit = { vocal, modifier, textAlign ->
         KaraokeText(vocal, position, wordAnimation && (focused || preview || (!resting && display.karaokeScope != KaraokeScope.CURRENT)),
-            modifier, size, weight, textAlign, forceLineAnimation = !aligned && display.karaokeScope == KaraokeScope.ALWAYS,
-            reservedFontWeight = reservedWeight, glow = display.glow && (!aligned || sourceWordTiming) &&
+            modifier, size, primaryStyle.fontWeight ?: FontWeight.Normal, textAlign,
+            forceLineAnimation = !aligned && display.karaokeScope == KaraokeScope.ALWAYS,
+            reservedFontWeight = reservedWeight, color = MusicInk.MediaReadingPrimary,
+            glow = display.glow && (!aligned || sourceWordTiming) &&
                 (focused || glowing || (!beforeStart && distance <= 4)),
             wordLift = false, monet = wordAnimation, glowOpacity = glowOpacity, baseOpacity = baseOpacity,
             prepareDrawResources = true, prewarmGlow = display.glow && (!aligned || sourceWordTiming) && beforeStart && distance == 1,
-            alignFirstBaseline = aligned, rhythmGlow = rhythmGlow)
+            alignFirstBaseline = aligned, rhythmGlow = rhythmGlow,
+            textStyle = primaryStyle.copy(textAlign = textAlign))
     }
     Column(Modifier.fillMaxWidth().then(blur)) {
     if (line.text.isNotBlank()) {
-        if (aligned) ClassicPhoneticText(line, phonetics, size, reservedWeight, auxiliaryWeight, align, focused,
+        if (aligned) ClassicPhoneticText(line, phonetics, size, reservedWeight,
+            romanizationStyle.fontWeight ?: FontWeight.Normal, align, focused,
             forceLineAnimation = display.karaokeScope == KaraokeScope.ALWAYS,
-            modifier = vocalModifier) { vocal, modifier -> vocalText(vocal, modifier, TextAlign.Center) }
+            modifier = vocalModifier, baseFontSize = baseFontSize, isBackground = isBackground) { vocal, modifier ->
+            vocalText(vocal, modifier, TextAlign.Center)
+        }
         else vocalText(line, Modifier.fillMaxWidth().then(vocalModifier), align)
     }
-    LyricsAuxiliaryText(line.translation, position, showTranslation && focused, size * .6f,
-        auxiliaryWeight, align, "lyric_translation", .65f,
-        reserveSpace = reserveAuxiliarySpace && showTranslation, animateHeight = false)
-    LyricsAuxiliaryText(phonetics.fallbackRomanization, position, romanization && focused, size * .53f,
-        auxiliaryWeight, align, "lyric_romanization", .5f,
-        reserveSpace = reserveAuxiliarySpace && romanization, animateHeight = false)
+    LyricsAuxiliaryText(line.translation, position, showTranslation && focused, translationStyle.fontSize.value,
+        translationStyle.fontWeight ?: FontWeight.Normal, align, "lyric_translation",
+        LyricsTypographyMetrics.TRANSLATION_ALPHA,
+        reserveSpace = reserveAuxiliarySpace && showTranslation, animateHeight = false,
+        textStyle = translationStyle)
+    LyricsAuxiliaryText(phonetics.fallbackRomanization, position, romanization && focused, romanizationStyle.fontSize.value,
+        romanizationStyle.fontWeight ?: FontWeight.Normal, align, "lyric_romanization",
+        LyricsTypographyMetrics.ROMANIZATION_ALPHA,
+        reserveSpace = reserveAuxiliarySpace && romanization, animateHeight = false,
+        textStyle = romanizationStyle)
     }
 }

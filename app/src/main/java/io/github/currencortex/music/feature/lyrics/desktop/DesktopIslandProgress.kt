@@ -13,6 +13,9 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicPlatformTextStyle
+import io.github.currencortex.music.ui.theme.MusicUiLineHeightStyle
 
 internal val desktopIslandProgressWidth = 18.dp
 internal val desktopIslandCoverGap = 6.dp
@@ -28,8 +31,10 @@ internal val desktopIslandLyricInset = desktopEffectPadding() - desktopIslandPro
     } }
     val label = remember(seconds) { "${seconds / 60}:${(seconds % 60).toString().padStart(2, '0')}" }
     val measurer = rememberTextMeasurer()
-    val text = measurer.measure(label, TextStyle(color = Color.White.copy(.9f), fontSize = 7.5.sp,
-        fontFamily = FontFamily.Monospace), softWrap = false, maxLines = 1)
+    // Vertical rotated micro-strip inside the 18dp island divider; scaled down via transform to fit height.
+    val text = measurer.measure(label, TextStyle(color = MusicInk.MediaPrimary.copy(alpha = 0.9f), fontSize = 10.sp,
+        lineHeight = 12.sp, fontFamily = FontFamily.Monospace, fontFeatureSettings = "tnum, lnum",
+        platformStyle = MusicPlatformTextStyle, lineHeightStyle = MusicUiLineHeightStyle), softWrap = false, maxLines = 1)
     Canvas(modifier.testTag("desktop_island_progress").semantics {
         contentDescription = "已播放 $label"
         if (durationMs > 0) progressBarRangeInfo = ProgressBarRangeInfo(

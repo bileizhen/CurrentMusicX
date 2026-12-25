@@ -19,13 +19,15 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.LocalDocumentRequests
 import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedControl
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
@@ -36,15 +38,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable internal fun SongShareDialog(song: Song, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val customTypeface = LocalCustomTypeface.current
+    val isWenkai = LocalAppearanceFontProfile.current.isWenkai
     var style by rememberSaveable { mutableStateOf(SongShareStyle.SQUARE) }
     var attempt by remember(song) { mutableIntStateOf(0) }
     var saving by remember { mutableStateOf(false) }
     val documents = LocalDocumentRequests.current
     // A new state holder immediately hides the old file on a song/style/retry change.
     // Otherwise produceState retains its previous value until its new coroutine starts.
-    val result by key(song, style, attempt) { produceState<Result<SongShareFile>?>(null) {
+    val result by key(song, style, attempt, customTypeface, isWenkai) { produceState<Result<SongShareFile>?>(null) {
         value = null
-        value = try { Result.success(SongShareFiles.create(context.applicationContext, song, style)) }
+        value = try {
+            Result.success(
+                SongShareFiles.create(
+                    context = context.applicationContext,
+                    song = song,
+                    style = style,
+                    customTypeface = customTypeface,
+                    wenkaiPunctuation = isWenkai,
+                )
+            )
+        }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { Result.failure(error) }
     } }
@@ -65,11 +79,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (result == null) Column(horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     CircularProgressIndicator()
-                    Text("正在生成海报…", fontSize = 13.sp)
-                } else Text("海报生成失败，请重试", Modifier.testTag("song_share_error"))
+                    Text("正在生成海报…", style = MusicTheme.typography.bodyCompact,
+                        color = COUITheme.colorScheme.labelSecondaryVariant)
+                } else Text("海报生成失败，请重试", Modifier.testTag("song_share_error"),
+                    style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
-            if (poster != null && !poster.coverLoaded) Text("封面暂未加载，可重新生成海报", fontSize = 12.sp,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+            if (poster != null && !poster.coverLoaded) Text("封面暂未加载，可重新生成海报",
+                style = MusicTheme.typography.trackSubtitle,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogActions(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MusicDialogButton("保存图片", onClick = {
                     if (poster != null) scope.launch {

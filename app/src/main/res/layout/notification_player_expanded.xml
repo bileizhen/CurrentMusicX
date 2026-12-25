@@ -32,17 +32,25 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:fontFeatureSettings="kern"
+                android:includeFontPadding="false"
+                android:letterSpacing="-0.005"
+                android:lineSpacingMultiplier="1.25"
                 android:maxLines="1"
                 android:textColor="@color/notification_player_title"
-                android:textSize="15sp"
-                android:textStyle="bold" />
+                android:textSize="15sp" />
 
             <TextView
                 android:id="@+id/notification_subtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif"
+                android:fontFeatureSettings="kern"
+                android:includeFontPadding="false"
+                android:lineSpacingMultiplier="1.25"
                 android:maxLines="1"
                 android:textColor="@color/notification_player_subtitle"
                 android:textSize="13sp" />
@@ -51,11 +59,15 @@
                 android:id="@+id/notification_album"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="3dp"
                 android:ellipsize="end"
+                android:fontFamily="sans-serif"
+                android:fontFeatureSettings="kern"
+                android:includeFontPadding="false"
+                android:lineSpacingMultiplier="1.25"
                 android:maxLines="1"
                 android:textColor="@color/notification_player_caption"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 

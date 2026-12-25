@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Typeface
 import android.net.Uri
 import androidx.core.content.FileProvider
 import coil3.SingletonImageLoader
@@ -14,6 +15,8 @@ import coil3.request.allowHardware
 import coil3.toBitmap
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.coverRequestUrl
+import io.github.currencortex.music.ui.theme.BUILT_IN_WENKAI_FONT
+import io.github.currencortex.music.ui.theme.resolveCustomTypeface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withContext
@@ -23,14 +26,31 @@ import java.io.File
 internal data class SongShareFile(val file: File, val content: SongShareContent, val coverLoaded: Boolean)
 
 internal object SongShareFiles {
-    suspend fun create(context: Context, song: Song, style: SongShareStyle = SongShareStyle.SQUARE,
-        imageLoader: ImageLoader = SingletonImageLoader.get(context)): SongShareFile =
-        createPoster(context, song, imageLoader) { content, cover -> SongSharePoster.render(content, cover, style) }
+    suspend fun create(
+        context: Context,
+        song: Song,
+        style: SongShareStyle = SongShareStyle.SQUARE,
+        imageLoader: ImageLoader = SingletonImageLoader.get(context),
+        customTypeface: Typeface? = null,
+        wenkaiPunctuation: Boolean = false,
+    ): SongShareFile = createPoster(context, song, imageLoader) { content, cover ->
+        SongSharePoster.render(content, cover, style, customTypeface, wenkaiPunctuation)
+    }
 
-    suspend fun createLyrics(context: Context, song: Song, lines: List<String>, style: LyricPosterStyle): SongShareFile =
-        createPoster(context, song, SingletonImageLoader.get(context)) { content, cover ->
-            LyricSharePoster.render(content, cover, lines, style)
-        }
+    suspend fun createLyrics(
+        context: Context,
+        song: Song,
+        lines: List<String>,
+        style: LyricPosterStyle,
+        customTypeface: Typeface? = null,
+        wenkaiPunctuation: Boolean = false,
+    ): SongShareFile = createPoster(context, song, SingletonImageLoader.get(context)) { content, cover ->
+        // Paper cards default to bundled LXGW WenKai Medium when the user has not selected a custom font.
+        val posterTypeface = customTypeface
+            ?: if (style == LyricPosterStyle.PAPER) resolveCustomTypeface(context, BUILT_IN_WENKAI_FONT, weight = 500) else null
+        val useWenkaiPunct = wenkaiPunctuation || (customTypeface == null && style == LyricPosterStyle.PAPER && posterTypeface != null)
+        LyricSharePoster.render(content, cover, lines, style, posterTypeface, useWenkaiPunct)
+    }
 
     private suspend fun createPoster(context: Context, song: Song, imageLoader: ImageLoader,
         render: (SongShareContent, Bitmap?) -> Bitmap): SongShareFile {

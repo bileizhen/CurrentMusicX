@@ -1,22 +1,29 @@
 package io.github.currencortex.music.feature.share
 
 import android.graphics.*
-import android.text.Layout
 import android.text.StaticLayout
-import android.text.TextPaint
-import android.text.TextUtils
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import io.github.currencortex.music.ui.component.ArtworkGlowPalette
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.CanvasTypography
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 
 /** Fixed export coordinates keep the saved image identical to the preview at any screen/font scale. */
 internal object SongSharePoster {
     const val WIDTH = 1080
     const val HEIGHT = 1440
 
-    fun render(content: SongShareContent, cover: Bitmap?, style: SongShareStyle = SongShareStyle.SQUARE): Bitmap {
+    fun render(
+        content: SongShareContent,
+        cover: Bitmap?,
+        style: SongShareStyle = SongShareStyle.SQUARE,
+        customTypeface: Typeface? = null,
+        wenkaiPunctuation: Boolean = false,
+    ): Bitmap {
         val output = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -49,13 +56,22 @@ internal object SongSharePoster {
             canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
             paint.shader = null
         }
-        fun label(text: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false) {
-            paint.color = color; paint.textSize = size
-            paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            canvas.drawText(text, x, y, paint)
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        fun drawRoleText(text: String, x: Float, y: Float, size: Float, color: Int, role: CanvasTextRole) {
+            textPaint.applyMusicCanvasTypography(
+                sizePx = size,
+                color = color,
+                role = role,
+                baseTypeface = customTypeface,
+                wenkaiPunctuation = wenkaiPunctuation,
+            )
+            canvas.drawText(text, x, y, textPaint)
         }
-        label("CurrentMusic", 90f, 112f, 40f, Color.WHITE, true)
-        label("MUSIC SHARE", 90f, 154f, 22f, 0x88ffffff.toInt(), true)
+
+        drawRoleText("CurrentMusic", 90f, 112f, 40f, Color.WHITE, CanvasTextRole.POSTER_BRAND)
+        drawRoleText("MUSIC SHARE", 90f, 154f, 22f, 0xa6ffffff.toInt(), CanvasTextRole.POSTER_OVERLINE)
+
         if (style == SongShareStyle.SQUARE) {
             val artwork = RectF(230f, 180f, 850f, 800f)
             canvas.save()
@@ -69,23 +85,36 @@ internal object SongSharePoster {
             } else {
                 paint.color = dark(palette.primary, .5f)
                 canvas.drawRect(artwork, paint)
-                label("♪", 438f, 592f, 230f, 0xccffffff.toInt())
+                paint.color = 0xccffffff.toInt()
+                paint.textSize = 230f
+                paint.typeface = Typeface.DEFAULT
+                canvas.drawText("♪", 438f, 592f, paint)
             }
             canvas.restore()
         }
+
+        val cleanTitle = MusicTextFormat.stripTrailingTitlePeriod(content.title)
         var titleSize = 54f
-        while (titleSize > 40f && paragraph(content.title, titleSize, 900, 20, Color.WHITE, true).lineCount > 3) titleSize -= 2f
-        val title = paragraph(content.title, titleSize, 900, 3, Color.WHITE, true)
+        while (titleSize > 40f && roleParagraph(cleanTitle, titleSize, 900, 20, Color.WHITE,
+                CanvasTextRole.POSTER_TITLE, customTypeface, wenkaiPunctuation).lineCount > 3) {
+            titleSize -= 2f
+        }
+        val title = roleParagraph(cleanTitle, titleSize, 900, 3, Color.WHITE,
+            CanvasTextRole.POSTER_TITLE, customTypeface, wenkaiPunctuation)
         drawParagraph(canvas, title, 90f, 830f)
         val artistTop = 830f + title.height + 24f
-        val artists = paragraph(content.artists, 32f, 900, if (artistTop < 990f) 2 else 1, 0xbfffffff.toInt())
+        val artists = roleParagraph(content.artists, 32f, 900, if (artistTop < 990f) 2 else 1,
+            0xccffffff.toInt(), CanvasTextRole.POSTER_ARTIST, customTypeface, wenkaiPunctuation)
         drawParagraph(canvas, artists, 90f, artistTop)
+
         paint.color = 0x33ffffff; paint.strokeWidth = 1.5f
         canvas.drawLine(90f, 1100f, 990f, 1100f, paint)
+
         val url = content.publicUrl
         val footerWidth = if (url == null) 900 else 590
-        drawParagraph(canvas, paragraph(if (url == null) "由 CurrentMusicX 分享" else "在 CurrentMusic 收听",
-            26f, footerWidth, 1, 0xafffffff.toInt()), 90f, 1150f)
+        drawParagraph(canvas, roleParagraph(if (url == null) "由 CurrentMusicX 分享" else "在 CurrentMusic 收听",
+            26f, footerWidth, 1, 0xb8ffffff.toInt(), CanvasTextRole.POSTER_BODY, customTypeface, wenkaiPunctuation),
+            90f, 1150f)
         if (url != null) {
             val qr = qr(url)
             paint.color = Color.WHITE
@@ -93,15 +122,18 @@ internal object SongSharePoster {
             paint.isFilterBitmap = false
             canvas.drawBitmap(qr, 752f, 1152f, paint)
             qr.recycle()
-            drawParagraph(canvas, paragraph(url.removePrefix("https://"), 24f, footerWidth, 2,
-                0xddffffff.toInt(), monospace = true), 90f, 1198f)
-            label("扫码或访问链接", 90f, 1290f, 22f, 0x99ffffff.toInt())
-            drawParagraph(canvas, paragraph("也可打开 CurrentMusicX 搜索歌名收听", 21f, footerWidth, 2,
-                0x88ffffff.toInt()), 90f, 1320f)
+            // Inline monospace scaled to 0.85x of surrounding 26px footer text (cuvii InlineCodePairingFigure).
+            drawParagraph(canvas, roleParagraph(url.removePrefix("https://"),
+                CanvasTypography.inlineMonoSizePx(26f), footerWidth, 2, 0xe0ffffff.toInt(),
+                CanvasTextRole.POSTER_MONO, null, wenkaiPunctuation = false), 90f, 1198f)
+            drawRoleText("扫码或访问链接", 90f, 1290f, 22f, 0xa6ffffff.toInt(), CanvasTextRole.POSTER_BODY)
+            drawParagraph(canvas, roleParagraph("也可打开 CurrentMusicX 搜索歌名收听", 21f, footerWidth, 2,
+                0x99ffffff.toInt(), CanvasTextRole.POSTER_BODY, customTypeface, wenkaiPunctuation), 90f, 1320f)
         } else {
-            drawParagraph(canvas, paragraph("${content.title} · ${content.artists}", 26f,
-                footerWidth, 2, 0xccffffff.toInt()), 90f, 1204f)
-            label("打开音乐应用，搜索歌曲名收听", 90f, 1332f, 23f, 0x99ffffff.toInt())
+            val joinedMeta = MusicTextFormat.joinMetadata(cleanTitle, content.artists)
+            drawParagraph(canvas, roleParagraph(joinedMeta, 26f, footerWidth, 2, 0xd1ffffff.toInt(),
+                CanvasTextRole.POSTER_BODY, customTypeface, wenkaiPunctuation), 90f, 1204f)
+            drawRoleText("打开音乐应用，搜索歌曲名收听", 90f, 1332f, 23f, 0xa6ffffff.toInt(), CanvasTextRole.POSTER_BODY)
         }
         return output
     }
@@ -114,15 +146,30 @@ internal object SongSharePoster {
         return Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
     }
 
-    private fun paragraph(text: String, size: Float, width: Int, lines: Int, color: Int,
-        bold: Boolean = false, monospace: Boolean = false): StaticLayout {
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size; this.color = color
-            typeface = if (monospace) Typeface.MONOSPACE else if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setIncludePad(false).setLineSpacing(4f, 1.04f)
-            .setMaxLines(lines).setEllipsize(TextUtils.TruncateAt.END).build()
+    private fun roleParagraph(
+        text: String,
+        size: Float,
+        width: Int,
+        lines: Int,
+        color: Int,
+        role: CanvasTextRole,
+        baseTypeface: Typeface?,
+        wenkaiPunctuation: Boolean,
+    ): StaticLayout {
+        val paint = CanvasTypography.createTextPaint(
+            sizePx = size,
+            color = color,
+            role = role,
+            baseTypeface = baseTypeface,
+            wenkaiPunctuation = wenkaiPunctuation,
+        )
+        return CanvasTypography.buildStaticLayout(
+            text = text,
+            paint = paint,
+            widthPx = width,
+            role = role,
+            maxLines = lines,
+        )
     }
 
     private fun drawParagraph(canvas: Canvas, layout: StaticLayout, x: Float, y: Float) {

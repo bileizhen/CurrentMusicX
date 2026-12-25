@@ -24,15 +24,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.feature.lyrics.domain.LyricsInterlude
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.model.*
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -107,8 +106,7 @@ import kotlin.math.sin
             if (browsing) BasicText("回到当前歌词", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
                 .testTag("lyrics_follow").background(Color.White.copy(alpha = .17f), RoundedCornerShape(24.dp))
                 .clickable(role = Role.Button) { followRequest++ }.padding(horizontal = 20.dp, vertical = 13.dp),
-                style = TextStyle(color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current))
+                style = MusicTheme.typography.actionLink.copy(color = MusicInk.MediaPrimary))
         }
     }
 }

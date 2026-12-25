@@ -1,12 +1,13 @@
 package io.github.currencortex.music.feature.share
 
 import android.graphics.*
-import androidx.core.graphics.ColorUtils.blendARGB
-import io.github.currencortex.music.ui.component.ArtworkGlowPalette
 import android.text.StaticLayout
-import android.text.TextPaint
-import android.text.TextUtils
+import androidx.core.graphics.ColorUtils.blendARGB
 import io.github.currencortex.music.feature.lyrics.model.MAX_SHARED_LYRIC_LINES
+import io.github.currencortex.music.ui.component.ArtworkGlowPalette
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.CanvasTypography
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 
 internal enum class LyricPosterStyle(val label: String) {
     IMMERSIVE("封面沉浸"),
@@ -19,16 +20,29 @@ internal object LyricSharePoster {
     private const val MARGIN = 96f
     private const val GAP = 28
 
-    fun render(song: SongShareContent, cover: Bitmap?, lyrics: List<String>, style: LyricPosterStyle): Bitmap {
+    fun render(
+        song: SongShareContent,
+        cover: Bitmap?,
+        lyrics: List<String>,
+        style: LyricPosterStyle,
+        customTypeface: Typeface? = null,
+        wenkaiPunctuation: Boolean = false,
+    ): Bitmap {
         require(lyrics.size in 1..MAX_SHARED_LYRIC_LINES && lyrics.none(String::isBlank))
         val textWidth = WIDTH - MARGIN.toInt() * 2
         val paper = style == LyricPosterStyle.PAPER
         val ink = if (paper) 0xff312820.toInt() else 0xfff4f1eb.toInt()
+        val lyricWeight = if (wenkaiPunctuation) 500 else 600
+        val creditsTitleWeight = if (wenkaiPunctuation) 500 else 600
         var size = 62f
-        var lines = lyrics.map { paragraph(it, size, textWidth, 7, ink, bold = true) }
+        var lines = lyrics.map {
+            lyricParagraph(it, size, textWidth, ink, customTypeface, lyricWeight, wenkaiPunctuation)
+        }
         while (size > 40f && lines.sumOf { it.height } + (lines.size - 1) * GAP > 970) {
             size -= 2f
-            lines = lyrics.map { paragraph(it, size, textWidth, 7, ink, bold = true) }
+            lines = lyrics.map {
+                lyricParagraph(it, size, textWidth, ink, customTypeface, lyricWeight, wenkaiPunctuation)
+            }
         }
         val lyricsHeight = lines.sumOf { it.height } + (lines.size - 1) * GAP
         val height = maxOf(1280, 490 + lyricsHeight)
@@ -77,10 +91,31 @@ internal object LyricSharePoster {
         }
         val creditsX = artwork.right + 30f
         val creditsWidth = (WIDTH - MARGIN - creditsX).toInt()
-        drawParagraph(canvas, paragraph(song.title, 38f, creditsWidth, 1, ink, bold = true),
-            creditsX, artwork.top + 6f)
-        drawParagraph(canvas, paragraph(song.artists, 28f, creditsWidth, 1, if (paper) accent else 0xccffffff.toInt()),
-            creditsX, artwork.top + 66f)
+        val titleText = MusicTextFormat.stripTrailingTitlePeriod(song.title)
+        val titleLayout = creditsParagraph(
+            text = titleText,
+            size = 36f,
+            width = creditsWidth,
+            color = ink,
+            role = CanvasTextRole.POSTER_CREDITS_TITLE,
+            baseTypeface = customTypeface,
+            weightOverride = creditsTitleWeight,
+            wenkaiPunctuation = wenkaiPunctuation,
+        )
+        val artistLayout = creditsParagraph(
+            text = song.artists,
+            size = 26f,
+            width = creditsWidth,
+            color = if (paper) accent else 0xd1ffffff.toInt(),
+            role = CanvasTextRole.POSTER_CREDITS_SUBTITLE,
+            baseTypeface = customTypeface,
+            weightOverride = 400,
+            wenkaiPunctuation = wenkaiPunctuation,
+        )
+        val creditsGap = 10f
+        val creditsTop = artwork.top + ((artwork.height() - (titleLayout.height + creditsGap + artistLayout.height)) / 2f).coerceAtLeast(4f)
+        drawParagraph(canvas, titleLayout, creditsX, creditsTop)
+        drawParagraph(canvas, artistLayout, creditsX, creditsTop + titleLayout.height + creditsGap)
         return image
     }
 
@@ -127,15 +162,57 @@ internal object LyricSharePoster {
         paint.style = Paint.Style.FILL
     }
 
-    private fun paragraph(text: String, size: Float, width: Int, maxLines: Int, color: Int, bold: Boolean = false): StaticLayout {
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size
-            this.color = color
-            typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
-        return StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
-            .setIncludePad(false).setLineSpacing(10f, 1f).setMaxLines(maxLines)
-            .setEllipsize(TextUtils.TruncateAt.END).build()
+    private fun lyricParagraph(
+        text: String,
+        size: Float,
+        width: Int,
+        color: Int,
+        baseTypeface: Typeface?,
+        weight: Int,
+        wenkaiPunctuation: Boolean,
+    ): StaticLayout {
+        val paint = CanvasTypography.createTextPaint(
+            sizePx = size,
+            color = color,
+            role = CanvasTextRole.POSTER_LYRIC,
+            baseTypeface = baseTypeface,
+            weightOverride = weight,
+            wenkaiPunctuation = wenkaiPunctuation,
+        )
+        return CanvasTypography.buildStaticLayout(
+            text = text,
+            paint = paint,
+            widthPx = width,
+            role = CanvasTextRole.POSTER_LYRIC,
+            maxLines = 7,
+        )
+    }
+
+    private fun creditsParagraph(
+        text: String,
+        size: Float,
+        width: Int,
+        color: Int,
+        role: CanvasTextRole,
+        baseTypeface: Typeface?,
+        weightOverride: Int,
+        wenkaiPunctuation: Boolean,
+    ): StaticLayout {
+        val paint = CanvasTypography.createTextPaint(
+            sizePx = size,
+            color = color,
+            role = role,
+            baseTypeface = baseTypeface,
+            weightOverride = weightOverride,
+            wenkaiPunctuation = wenkaiPunctuation,
+        )
+        return CanvasTypography.buildStaticLayout(
+            text = text,
+            paint = paint,
+            widthPx = width,
+            role = role,
+            maxLines = 1,
+        )
     }
 
     private fun drawParagraph(canvas: Canvas, layout: StaticLayout, x: Float, y: Float) {

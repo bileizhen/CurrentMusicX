@@ -19,6 +19,9 @@ import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogActions
 import io.github.currencortex.music.ui.component.MusicDialogButton
 import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedControl
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
@@ -32,11 +35,22 @@ import kotlinx.coroutines.launch
     val context = LocalContext.current
     val documents = LocalDocumentRequests.current
     val scope = rememberCoroutineScope()
+    val customTypeface = LocalCustomTypeface.current
+    val isWenkai = LocalAppearanceFontProfile.current.isWenkai
     var style by rememberSaveable(song, lyrics) { mutableStateOf(LyricPosterStyle.IMMERSIVE) }
     var attempt by remember(song, lyrics, style) { mutableIntStateOf(0) }
-    val result by key(song, lyrics, style, attempt) { produceState<Result<SongShareFile>?>(null) {
+    val result by key(song, lyrics, style, attempt, customTypeface, isWenkai) { produceState<Result<SongShareFile>?>(null) {
         value = try {
-            Result.success(SongShareFiles.createLyrics(context.applicationContext, song, lyrics, style))
+            Result.success(
+                SongShareFiles.createLyrics(
+                    context = context.applicationContext,
+                    song = song,
+                    lines = lyrics,
+                    style = style,
+                    customTypeface = customTypeface,
+                    wenkaiPunctuation = isWenkai,
+                )
+            )
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -54,7 +68,8 @@ import kotlinx.coroutines.launch
                 if (poster != null) AsyncImage(poster.file, "《${song.name}》歌词海报",
                     Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 else if (result == null) CircularProgressIndicator()
-                else Text("海报生成失败")
+                else Text("海报生成失败", style = MusicTheme.typography.bodySecondary,
+                    color = COUITheme.colorScheme.labelSecondaryVariant)
             }
             MusicDialogActions(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (result?.isFailure == true) MusicDialogButton("重试", { attempt++ }, Modifier.weight(1f))
