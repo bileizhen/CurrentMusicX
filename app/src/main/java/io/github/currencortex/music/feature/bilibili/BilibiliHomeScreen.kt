@@ -34,6 +34,9 @@ import io.github.currencortex.music.feature.home.HomeWideHeroBento
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -213,13 +216,14 @@ internal fun BilibiliHomeScreen(
                                     when {
                                         folders.isNotEmpty() -> ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                             items(folders, key = { it.route }) { folder ->
-                                                MusicArtworkCard(folder.cover, folder.name, "${folder.count} 首",
+                                                MusicArtworkCard(folder.cover, folder.name, MusicTextFormat.valueWithUnit(folder.count, "首"),
                                                     { navigate(folder.route) }, Modifier.width(cardWidth), playlistTransition = true)
                                             }
                                         }
                                         foldersLoading -> LoadingArtworkCards(cardWidth)
                                         folderError -> MusicTextAction("歌单加载失败，重试", ::reload)
-                                        else -> Text("暂无收藏歌单")
+                                        else -> Text("暂无收藏歌单", style = MusicTheme.typography.bodyCompact,
+                                            color = COUITheme.colorScheme.labelSecondaryVariant)
                                     }
                                 }
                             }

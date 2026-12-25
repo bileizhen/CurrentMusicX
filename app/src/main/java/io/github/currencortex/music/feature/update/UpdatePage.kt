@@ -33,12 +33,15 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.currencortex.music.BuildConfig
 import io.github.currencortex.music.core.config.AppMetadata
 import io.github.currencortex.music.core.update.*
@@ -198,7 +201,7 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
     val buttonMaterialBackdrop = rememberCouiMaterialBackdrop(blurBackdrop)
     val colors = remember { darkColorScheme(primary = Color(0xFF0A84FF), labelPrimary = pageWhite,
         background = Color(0xFF100D29), surface = Color(0xFF201C35), surfaceContainerHighest = Color(0xFF29253F)) }
-    COUITheme(colors = colors) {
+    NestedMusicTheme(colors = colors, isDark = true) {
     CompositionLocalProvider(
         LocalContentColor provides pageWhite,
         LocalGlassBackdrop provides glassBackdrop,
@@ -239,15 +242,17 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                     alpha = 1f - detail; scaleX = 1f - .18f * detail; scaleY = scaleX
                 }, horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    // Animated display version brand mark; intentionally oversized for hero morph.
                     MorphingVersionNumber(heroVersion, installedVersion,
                         fontSize = if (width < 360.dp) 66.sp else 78.sp, color = pageWhite,
                         modifier = Modifier.testTag("update_hero_version")
                             .then(heroTextMotionElement(heroTextMotion, 1, destination = true)))
                     Text("CurrentMusic",
                         modifier = heroTextMotionElement(heroTextMotion, 0, destination = true),
-                        color = pageWhite, fontSize = 25.sp, fontWeight = FontWeight.Light)
+                        color = pageWhite, style = MusicTheme.typography.pageTitle)
                     Text(versionLabel,
-                        color = pageMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp).testTag("update_version_type"))
+                        color = pageMuted, style = MusicTheme.typography.chipLabel,
+                        modifier = Modifier.padding(top = 2.dp).testTag("update_version_type"))
                 }
                 val statusShape = RoundedCornerShape((36f - 10f * settled).dp)
                 val bottomSpace = (32f - 12f * settled).dp
@@ -280,14 +285,16 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                             Column(Modifier.fillMaxSize().updateNotesEdges(notesScroll)
                                 .verticalScroll(notesScroll).testTag("update_message"),
                                 verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Text("软件版本", fontSize = 16.sp, color = pageWhite, fontWeight = FontWeight.Medium)
-                                Text("CurrentMusic $displayedVersion" +
-                                    (release?.let { " · ${updateSize(it.size)}" } ?: ""), fontSize = 12.sp, color = pageMuted)
+                                Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                                    Text("软件版本", style = MusicTheme.typography.subsectionTitle, color = pageWhite)
+                                    Text(MusicTextFormat.joinMetadata("CurrentMusic $displayedVersion",
+                                        release?.let { updateSize(it.size) }), style = MusicTheme.typography.numericCounter, color = pageMuted)
+                                }
                                 HorizontalDivider(color = Color.White.copy(alpha = .12f))
-                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                Row(Modifier.fillMaxWidth().padding(top = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically) {
-                                    Text("更新说明", color = pageWhite, fontSize = 16.sp,
-                                        fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                                    Text("更新说明", color = pageWhite, style = MusicTheme.typography.subsectionTitle,
+                                        modifier = Modifier.weight(1f))
                                     UpdateGlassButton(glassBackdrop, "update_collapse_notes", "收起更新说明", onClick = { expanded = false }, buttonSize = 44.dp) {
                                         Canvas(Modifier.size(18.dp)) {
                                             val left = Offset(size.width * .12f, size.height * .34f)
@@ -309,7 +316,7 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                             }
                         } else {
                             Column(Modifier.fillMaxWidth().then(if (compact) Modifier else Modifier.fillMaxHeight().verticalScroll(rememberScrollState())),
-                                verticalArrangement = if (checking) Arrangement.Center else Arrangement.spacedBy(5.dp)) {
+                                verticalArrangement = if (checking) Arrangement.Center else Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(when {
                                         transferState.download is UpdateDownloadState.Ready -> "下载完成"
@@ -320,15 +327,17 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                                         release != null -> if (downloadExperience) "下载体验" else "发现新版本"
                                         settings.channel == UpdateChannel.CI -> "暂无更新的 CI 构建"
                                         else -> "已是最新版本"
-                                    }, color = pageWhite, fontSize = if (checking) 16.sp else 18.sp,
-                                        fontWeight = if (checking) FontWeight.Normal else FontWeight.Medium,
+                                    }, color = pageWhite,
+                                        style = if (checking) MusicTheme.typography.subsectionTitle else MusicTheme.typography.sectionTitle,
                                         modifier = Modifier.weight(1f))
                                     if (checking) UpdateCheckingSpinner()
                                 }
-                                if (!checking) Text(release?.let { "v${it.version} · ${updateSize(it.size)}" }
-                                    ?: "当前版本 $installedVersionName", color = pageMuted, fontSize = 12.sp)
-                                if (versionLabel == "CI 版") Text("主线自动构建，未经正式版验收；切回正式版需等待后续更高版本。", color = pageMuted, fontSize = 12.sp)
-                                if (state is UpdateState.Failed) Text(state.reason, color = pageMuted, fontSize = 13.sp,
+                                if (!checking) Text(release?.let { MusicTextFormat.joinMetadata("v${it.version}", updateSize(it.size)) }
+                                    ?: "当前版本 $installedVersionName", color = pageMuted, style = MusicTheme.typography.numericCounter)
+                                if (versionLabel == "CI 版") Text("主线自动构建，未经正式版验收；切回正式版需等待后续更高版本。",
+                                    color = pageMuted, style = COUITheme.textStyles.description)
+                                if (state is UpdateState.Failed) Text(state.reason, color = pageMuted,
+                                    style = MusicTheme.typography.bodyCompact,
                                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                             }
                         }
@@ -572,16 +581,16 @@ private val UpdateSourceGlyphSize = 32.dp
         is UpdateDownloadState.Downloading -> {
             val progress by animateFloatAsState((download.received.toDouble() / download.total.coerceAtLeast(1)).toFloat().coerceIn(0f, 1f),
                 tween(220), label = "update_page_progress")
-            Text("${updateSize(download.received)} / ${updateSize(download.total)} · ${(progress * 100).toInt()}%",
-                fontSize = 12.sp, color = pageMuted, modifier = Modifier.testTag("update_progress"))
+            Text(MusicTextFormat.joinMetadata("${updateSize(download.received)} / ${updateSize(download.total)}", "${(progress * 100).toInt()}%"),
+                style = MusicTheme.typography.numericCounter, color = pageMuted, modifier = Modifier.testTag("update_progress"))
             LinearProgressIndicator(progress = progress, modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp))
         }
-        is UpdateDownloadState.Failed -> Text(download.message, fontSize = 12.sp, color = Color(0xFFFFBCB4),
+        is UpdateDownloadState.Failed -> Text(download.message, style = MusicTheme.typography.bodyCompact, color = Color(0xFFFFBCB4),
             maxLines = 2, overflow = TextOverflow.Ellipsis)
-        is UpdateDownloadState.Ready -> Text("已校验安装包，安装需经系统确认", fontSize = 12.sp, color = pageMuted)
+        is UpdateDownloadState.Ready -> Text("已校验安装包，安装需经系统确认", style = MusicTheme.typography.bodyCompact, color = pageMuted)
         UpdateDownloadState.Idle -> Unit
     }
-    state.message?.let { Text(it, fontSize = 12.sp, color = pageMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+    state.message?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = pageMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
 }
 
 @Composable
@@ -642,12 +651,12 @@ private fun rememberCouiMaterialBackdrop(backdrop: Backdrop?): MaterialBackdropP
         material = if (primary) ButtonMaterial.Primary else ButtonMaterial.Transparent,
         insideMargin = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
     ) {
-        Text(label, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+        Text(label, style = MusicTheme.typography.buttonPrimary)
     }
 }
 
 private fun verifiedUpdate(release: AppRelease) = release.apkUrl != null &&
     release.size in 1..UpdateDownloader.MAX_APK_BYTES && Regex("[a-f0-9]{64}").matches(release.sha256)
 
-private fun updateSize(bytes: Long): String = if (bytes <= 0) "0 MB" else
-    String.format(java.util.Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024))
+private fun updateSize(bytes: Long): String = if (bytes <= 0) MusicTextFormat.valueWithUnit(0, "MB") else
+    MusicTextFormat.valueWithUnit(String.format(java.util.Locale.ROOT, "%.1f", bytes / (1024.0 * 1024)), "MB")

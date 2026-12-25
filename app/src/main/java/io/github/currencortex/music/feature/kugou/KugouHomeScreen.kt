@@ -25,7 +25,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.media.PlayerState
@@ -68,6 +67,8 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
 import io.github.currencortex.music.ui.component.rootMotionItems
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.async
@@ -324,7 +325,7 @@ fun KugouHomeScreen(
                                         MusicArtworkCard(
                                             playlist.cover,
                                             playlist.name,
-                                            playlist.description.ifBlank { if (playlist.count > 0) "${playlist.count} 首" else "酷狗推荐" },
+                                            playlist.description.ifBlank { if (playlist.count > 0) MusicTextFormat.valueWithUnit(playlist.count, "首") else "酷狗推荐" },
                                             { navigate(kugouRoute("playlist", playlist.remoteId.ifBlank { playlist.id.toString() })) },
                                             Modifier.width(homePosterWidth(contentWidth)).testTag("kugou_home_playlist_${playlist.id}"),
                                             playlistTransition = true, poster = true,
@@ -346,7 +347,7 @@ fun KugouHomeScreen(
                                         MusicArtworkCard(
                                             playlist.cover,
                                             playlist.name,
-                                            if (playlist.count > 0) "${playlist.count} 首" else "酷狗歌单",
+                                            if (playlist.count > 0) MusicTextFormat.valueWithUnit(playlist.count, "首") else "酷狗歌单",
                                             {
                                                 if (playlist.nativeLiked) navigate("kugou/likes")
                                                 else navigate("kugou/user-playlist/${playlist.id}")
@@ -410,7 +411,8 @@ fun KugouHomeScreen(
                             }
                         }
                         if (!state.loading && state.newSongs.isEmpty() && state.errors["新歌速递"] == null) item(key = "new-empty") {
-                            Text("暂时没有新歌，稍后再来看看", fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                            Text("暂时没有新歌，稍后再来看看", style = MusicTheme.typography.bodyCompact,
+                                color = COUITheme.colorScheme.labelSecondaryVariant)
                         }
                     }
                 }

@@ -25,7 +25,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.media.PlayerState
@@ -69,6 +68,8 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
 import io.github.currencortex.music.ui.component.rootMotionItems
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.async
@@ -370,7 +371,7 @@ fun QishuiHomeScreen(
                                 ElasticLazyRow(edgeToEdgeInset = horizontalPad) {
                                     items(state.playlists, key = { "qishui-playlist-${it.remoteId}" }) { playlist ->
                                         MusicArtworkCard(playlist.cover, playlist.name,
-                                            if (playlist.count > 0) "${playlist.count} 首" else "汽水歌单",
+                                            if (playlist.count > 0) MusicTextFormat.valueWithUnit(playlist.count, "首") else "汽水歌单",
                                             { navigate(qishuiPlaylistRoute(playlist.remoteId)) },
                                             Modifier.width(cardWidth).testTag("qishui_home_playlist_${playlist.id}"), playlistTransition = true)
                                     }
@@ -419,5 +420,5 @@ fun QishuiHomeScreen(
 
 @Composable
 private fun EmptyHomeText(message: String) {
-    Text(message, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+    Text(message, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
 }

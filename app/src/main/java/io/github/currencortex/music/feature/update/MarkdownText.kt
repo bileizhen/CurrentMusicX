@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -36,7 +37,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -152,30 +155,41 @@ internal fun MarkdownText(markdown: String, modifier: Modifier = Modifier, onLin
         if (!allowImages && it.kind == MarkdownKind.IMAGE) MarkdownBlock(MarkdownKind.TEXT, it.text) else it
     } }
     val onLink: (String) -> Unit = onLinkClick ?: { openLink(context, it) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        blocks.forEach { block ->
+    val bodyStyle = if (compact) MusicTheme.typography.bodyPrimary else MusicTheme.typography.bodyReading
+    val orderedNumberStyle = bodyStyle.copy(fontFeatureSettings = "tnum, lnum, kern")
+    Column(modifier.fillMaxWidth().widthIn(max = MusicTypographySpacing.ProseMaxWidth), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        blocks.forEachIndexed { index, block ->
             when (block.kind) {
                 MarkdownKind.IMAGE -> ReleaseNoteImage(block.imageUrl, block.text, compact)
                 MarkdownKind.RULE ->
                     HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
                 MarkdownKind.HEADING -> Text(inlineMarkdown(block.text, linkStyle, onLink),
-                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-                    fontSize = if (compact) when (block.level) { 1 -> 20.sp; 2 -> 18.sp; else -> 16.sp }
-                        else when (block.level) { 1 -> 22.sp; 2 -> 19.sp; 3 -> 16.sp; else -> 15.sp }, fontWeight = FontWeight.SemiBold)
+                    modifier = Modifier.padding(top = if (index == 0) 0.dp else 14.dp, bottom = 0.dp),
+                    style = if (compact) when (block.level) {
+                        1 -> MusicTheme.typography.sectionTitle
+                        2 -> MusicTheme.typography.subsectionTitle
+                        else -> MusicTheme.typography.trackTitle
+                    } else when (block.level) {
+                        1 -> MusicTheme.typography.pageTitle
+                        2 -> MusicTheme.typography.sectionTitle
+                        3 -> MusicTheme.typography.subsectionTitle
+                        else -> MusicTheme.typography.trackTitle
+                    })
                 MarkdownKind.BULLET -> Row {
-                    Text("•  ", fontSize = if (compact) 15.sp else 17.sp)
+                    Text("•  ", style = bodyStyle)
                     Text(inlineMarkdown(block.text, linkStyle, onLink), modifier = Modifier.weight(1f),
-                        fontSize = if (compact) 15.sp else 17.sp, lineHeight = if (compact) 21.sp else 24.sp)
+                        style = bodyStyle)
                 }
                 MarkdownKind.ORDERED -> Row {
-                    Text("${block.number}.  ", fontSize = if (compact) 15.sp else 17.sp)
+                    Text("${block.number}.  ", style = orderedNumberStyle)
                     Text(inlineMarkdown(block.text, linkStyle, onLink), modifier = Modifier.weight(1f),
-                        fontSize = if (compact) 15.sp else 17.sp, lineHeight = if (compact) 21.sp else 24.sp)
+                        style = bodyStyle)
                 }
-                MarkdownKind.CODE -> Text(block.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, modifier = Modifier.padding(8.dp))
-                MarkdownKind.QUOTE -> Text(inlineMarkdown(block.text, linkStyle, onLink), modifier = Modifier.padding(start = 12.dp), color = COUITheme.colorScheme.labelSecondaryVariant)
-                MarkdownKind.TEXT -> Text(inlineMarkdown(block.text, linkStyle, onLink),
-                    fontSize = if (compact) 15.sp else 17.sp, lineHeight = if (compact) 21.sp else 24.sp)
+                MarkdownKind.CODE -> Text(block.text, style = MusicTheme.typography.codeInline, modifier = Modifier.padding(8.dp))
+                MarkdownKind.QUOTE -> Text(inlineMarkdown(block.text, linkStyle, onLink), modifier = Modifier.padding(start = 12.dp),
+                    style = if (compact) MusicTheme.typography.bodySecondary else MusicTheme.typography.bodyPrimary,
+                    color = COUITheme.colorScheme.labelSecondaryVariant)
+                MarkdownKind.TEXT -> Text(inlineMarkdown(block.text, linkStyle, onLink), style = bodyStyle)
             }
         }
     }
@@ -202,9 +216,9 @@ private fun ReleaseNoteImage(url: String, alt: String, compact: Boolean = false)
                 if (it.result.image.height > 0) ratio = (it.result.image.width.toFloat() / it.result.image.height).coerceIn(.35f, 3f)
             }, onError = { failed = true })
         if (failed) Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("图片暂时无法加载", fontSize = 13.sp, modifier = Modifier.testTag("update_note_image_error"))
+            Text("图片暂时无法加载", style = MusicTheme.typography.bodyCompact, modifier = Modifier.testTag("update_note_image_error"))
             TextButton("重新加载图片", onClick = { attempt++ })
-        } else if (!loaded) Text("图片加载中…", fontSize = 13.sp,
+        } else if (!loaded) Text("图片加载中…", style = MusicTheme.typography.bodyCompact,
             color = COUITheme.colorScheme.labelSecondaryVariant)
     }
 }
@@ -251,7 +265,7 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
             code != null -> {
                 val start = builder.length
                 builder.append(code.value)
-                builder.addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, builder.length)
+                builder.addStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.86.em, fontFeatureSettings = "tnum, lnum"), start, builder.length)
             }
             italic != null -> {
                 val start = builder.length

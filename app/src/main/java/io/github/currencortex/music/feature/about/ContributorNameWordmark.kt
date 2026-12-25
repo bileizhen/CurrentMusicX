@@ -55,7 +55,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.suqi8.coui.kmp.basic.Text
@@ -135,7 +137,7 @@ internal fun ContributorNameWordmark(names: List<String>, modifier: Modifier = M
         Text(
             text = "双指放大查看贡献者姓名中的字符",
             modifier = Modifier.fillMaxWidth(),
-            fontSize = 12.sp,
+            style = MusicTheme.typography.trackSubtitle,
             color = COUITheme.colorScheme.labelSecondaryVariant,
             textAlign = TextAlign.Center,
         )
@@ -165,10 +167,12 @@ private fun buildWordmarkPath(names: List<String>): Path {
     }
     if (characters.isEmpty()) return Path()
 
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif", Typeface.BOLD)
-        textSize = CharacterTextSize
-    }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).applyMusicCanvasTypography(
+        sizePx = CharacterTextSize,
+        color = android.graphics.Color.BLACK,
+        role = CanvasTextRole.WALL_BADGE,
+        weightOverride = 700,
+    )
     val fontMetrics = paint.fontMetrics
     val characterPath = Path()
     val glyphPath = Path()
@@ -205,10 +209,13 @@ private fun wordmarkPanLimit(viewport: IntSize, zoom: Float): Offset {
 }
 
 private fun Path.addWord(word: String, target: RectF, fillWidth: Boolean = false) {
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = Typeface.create("sans-serif-black", Typeface.BOLD)
-        textSize = 100f
-    }
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).applyMusicCanvasTypography(
+        sizePx = 100f,
+        color = android.graphics.Color.BLACK,
+        role = CanvasTextRole.WALL_HERO,
+        baseTypeface = Typeface.create("sans-serif-black", Typeface.NORMAL),
+        weightOverride = 900,
+    )
     val wordPath = Path()
     paint.getTextPath(word, 0, word.length, 0f, 0f, wordPath)
     val bounds = RectF()

@@ -17,10 +17,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.BuildConfig
 import io.github.currencortex.music.core.config.*
@@ -37,6 +35,7 @@ import io.github.currencortex.music.ui.component.PageContainerOrigin
 import io.github.currencortex.music.ui.component.heroTextMotionElement
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.component.miuix.effect.BgEffectBackground
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.util.openExternalLink
 import io.github.currencortex.music.ui.util.showMusicMessage
 import io.github.suqi8.coui.kmp.basic.BasicComponent
@@ -156,7 +155,7 @@ fun AboutScreenMiuix(state: AboutUiState, actions: AboutScreenActions, enableBlu
                         ArrowPreference(
                             title = "存储空间",
                             endActions = {
-                                AboutValue(formatStorageSize(storageUsage.total))
+                                AboutValue(formatStorageSize(storageUsage.total), tabular = true)
                             },
                             bottomAction = { AboutStorageBar(storageUsage) },
                             onClick = onStorage,
@@ -173,7 +172,7 @@ fun AboutScreenMiuix(state: AboutUiState, actions: AboutScreenActions, enableBlu
                     item {
                         BasicComponent(
                             title = "版本",
-                            endActions = { AboutValue("${state.versionName} (${BuildConfig.VERSION_CODE})") },
+                            endActions = { AboutValue("${state.versionName} (${BuildConfig.VERSION_CODE})", tabular = true) },
                             onClick = {
                                 if (!developerMode) {
                                     versionTaps++
@@ -195,7 +194,7 @@ fun AboutScreenMiuix(state: AboutUiState, actions: AboutScreenActions, enableBlu
                         if (warning == null) {
                             BasicComponent(
                                 title = "平台",
-                                endActions = { AboutValue(platform.label) },
+                                endActions = { AboutValue(platform.label, tabular = true) },
                                 modifier = Modifier.testTag("about_platform"),
                             )
                         } else {
@@ -212,7 +211,7 @@ fun AboutScreenMiuix(state: AboutUiState, actions: AboutScreenActions, enableBlu
                             ) {
                                 BasicComponent(
                                     title = "平台",
-                                    endActions = { AboutValue(platform.label, warning = true) },
+                                    endActions = { AboutValue(platform.label, warning = true, tabular = true) },
                                     onClick = { coroutineScope.launch { platformTooltip.show() } },
                                     onClickLabel = "查看系统兼容性说明",
                                     modifier = Modifier.testTag("about_platform"),
@@ -271,7 +270,7 @@ fun AboutScreenMiuix(state: AboutUiState, actions: AboutScreenActions, enableBlu
                     Text(AboutCredits.all.size.toString(),
                         Modifier.clip(CircleShape).background(colors.cardBackground)
                             .padding(horizontal = 10.dp, vertical = 3.dp),
-                        fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                        style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
                 }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -280,7 +279,7 @@ fun AboutScreenMiuix(state: AboutUiState, actions: AboutScreenActions, enableBlu
                             onSelect = { credit -> onOpenMember(credit.member, credit.group) },
                             modifier = Modifier.testTag("about_contributor_wall"))
                         Text("拖动浏览 · 双指缩放 · 点击头像查看详情",
-                            Modifier.padding(horizontal = 4.dp), fontSize = 12.sp, lineHeight = 18.sp,
+                            Modifier.padding(horizontal = 4.dp), style = COUITheme.textStyles.description,
                             color = colors.labelSecondaryVariant)
                     }
                 }
@@ -332,8 +331,7 @@ private fun AboutHero(state: AboutUiState, updateState: UpdateState,
                     state.appName,
                     modifier = heroTextMotionElement(heroMotion, 0),
                     color = Color.White,
-                    fontSize = 46.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    style = COUITheme.textStyles.display,
                     textAlign = TextAlign.Center,
                 )
                 // The build code lives in 详细信息; the hero shows just the bold version number.
@@ -341,8 +339,7 @@ private fun AboutHero(state: AboutUiState, updateState: UpdateState,
                     state.versionName.removePrefix("v"),
                     modifier = heroTextMotionElement(heroMotion, 1),
                     color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = MusicTheme.typography.numericRank,
                 )
                 TextButton(
                     text = label,
@@ -370,8 +367,8 @@ private fun AboutHero(state: AboutUiState, updateState: UpdateState,
 }
 
 @Composable
-private fun AboutValue(text: String, warning: Boolean = false) {
-    val color = if (warning) COUITheme.colorScheme.yellow else COUITheme.colorScheme.labelTertiary
+private fun AboutValue(text: String, warning: Boolean = false, tabular: Boolean = false) {
+    val color = if (warning) COUITheme.colorScheme.yellow else COUITheme.colorScheme.labelSecondaryVariant
     Row(
         modifier = Modifier.padding(start = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -387,7 +384,8 @@ private fun AboutValue(text: String, warning: Boolean = false) {
         }
         Text(
             text,
-            fontSize = 14.sp,
+            style = if (tabular) MusicTheme.typography.bodySecondary.copy(fontFeatureSettings = "tnum, lnum, kern")
+            else MusicTheme.typography.bodySecondary,
             color = color,
             textAlign = TextAlign.End,
             maxLines = 1,

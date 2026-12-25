@@ -13,10 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.currencortex.music.AppContainer
@@ -28,6 +26,9 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.formatNeteaseCount
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.viewModelFactory
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.Text
@@ -66,15 +67,15 @@ private data class QqPage(
     val chartGroups: List<QqChartGroup> = emptyList(), val chart: QqChartDetail? = null,
 )
 private fun qqSongSubtitle(song: Song, listenCount: Long?): String =
-    listOfNotNull(
+    MusicTextFormat.joinMetadata(
         song.artists.takeIf(String::isNotBlank),
         song.album.takeIf(String::isNotBlank),
-        listenCount?.takeIf { it > 0 }?.let { "$it 次" },
-    ).joinToString(" · ")
+        listenCount?.takeIf { it > 0 }?.let { MusicTextFormat.valueWithUnit(it, "次") },
+    )
 
 private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
-    playlist.count > 0 -> "${playlist.count} 首歌曲"
-    playlist.playCount > 0 -> "${formatNeteaseCount(playlist.playCount)} 次播放"
+    playlist.count > 0 -> "${playlist.count}\u00A0首歌曲"
+    playlist.playCount > 0 -> "${formatNeteaseCount(playlist.playCount)}\u00A0次播放"
     else -> "QQ 音乐歌单"
 }
 
@@ -360,7 +361,7 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
                 }
             }
             error?.let { message -> item {
-                Text(message, color = COUITheme.colorScheme.labelSecondaryVariant, fontSize = 14.sp)
+                Text(message, color = COUITheme.colorScheme.labelSecondaryVariant, style = MusicTheme.typography.bodySecondary)
                 MusicTextAction("重新加载", { offset = 0; radioPage = 1; refresh++ }, enabled = !loading)
             } }
             notice?.let { item { SettingsHint(it) } }
@@ -370,10 +371,12 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
             if (page.chart == null && page.cover.isNotBlank()) item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     MusicCover(page.cover, Modifier.size(112.dp), pixels = 320)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(pageTitle, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-                        if (page.description.isNotBlank()) Text(readableText(page.description), fontSize = 13.sp, maxLines = 5,
-                            overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelSecondaryVariant)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        Text(pageTitle, style = MusicTheme.typography.pageTitle)
+                        if (page.description.isNotBlank()) Text(readableText(page.description),
+                            style = MusicTheme.typography.bodyCompact, maxLines = 5,
+                            overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelSecondaryVariant,
+                            modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                     }
                 }
             }
@@ -411,10 +414,10 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
                 }
             } }
             page.playlist?.takeIf { it.count > page.songs.size }?.let { playlist -> item {
-                SettingsHint("已加载 ${page.songs.size} 首，共 ${playlist.count} 首")
+                SettingsHint("已加载 ${MusicTextFormat.valueWithUnit(page.songs.size, "首")}，共 ${MusicTextFormat.valueWithUnit(playlist.count, "首")}")
             } }
             if (page.songs.isNotEmpty()) item {
-                MusicSectionHeader(if (route == "home") page.title else "${page.songs.size} 首歌曲", "播放全部") { play(page.songs, 0) }
+                MusicSectionHeader(if (route == "home") page.title else "${page.songs.size}\u00A0首歌曲", "播放全部") { play(page.songs, 0) }
             }
             items(page.songs, key = { "song:${it.id}" }) { song ->
                 val index = page.songs.indexOf(song)
@@ -469,14 +472,15 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
         }
     }
     if (showChartRules) page.chart?.chart?.let { chart ->
-        MusicDialog("榜单规则 · ${chart.name}", { showChartRules = false }) {
+        MusicDialog(MusicTextFormat.joinMetadata("榜单规则", chart.name), { showChartRules = false }) {
             Text(readableText(chart.intro).ifBlank { "该榜单暂无规则说明" },
-                Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
-                fontSize = 14.sp, lineHeight = 21.sp)
+                Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                style = MusicTheme.typography.bodyReading)
         }
     }
     destinations?.let { (song, lists) -> MusicDialog("加入 QQ 音乐歌单", { destinations = null }) {
-        if (lists.isEmpty()) Text("没有可编辑的歌单，请先新建歌单")
+        if (lists.isEmpty()) Text("没有可编辑的歌单，请先新建歌单", style = MusicTheme.typography.bodySecondary,
+            color = COUITheme.colorScheme.labelSecondaryVariant)
         lists.forEach { playlist -> MusicDestinationRow(playlist.name, {
             destinations = null
             action("已加入歌单") { repository.addToPlaylist(playlist.remoteId.ifBlank { playlist.id.toString() }, listOf(song)) }
@@ -495,7 +499,8 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
         }, enabled = name.isNotBlank() && !busy)
     } }
     if (confirmDelete) MusicDialog("删除这个 QQ 音乐歌单？", { confirmDelete = false }) {
-        Text("删除后无法恢复。")
+        Text("删除后无法恢复。", style = MusicTheme.typography.bodySecondary,
+            color = COUITheme.colorScheme.labelSecondaryVariant)
         MusicTextAction("删除歌单", {
             confirmDelete = false
             action { repository.deletePlaylist(page.playlist?.remoteId?.ifBlank { routeId(route) } ?: routeId(route)); onBack?.invoke() }
@@ -522,21 +527,23 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
     val detail = readableText(subtitle)
     SettingsPreference(title, detail.ifBlank { null }, onClick = onClick,
         leading = { MusicCover(cover, Modifier.size(52.dp), pixels = 220) },
-        trailing = { Text("›", fontSize = 24.sp, color = COUITheme.colorScheme.labelSecondaryVariant) })
+        trailing = { Text("›", style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelTertiary) })
 }
 
 /** Chart brief from the official hall: branded cover, update summary and the top-3 preview. */
 @Composable private fun QqChartHeader(chart: QqChart, onRules: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         MusicCover(chart.headerCover.ifBlank { chart.cover }, Modifier.size(112.dp), pixels = 400)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(readableText(chart.name), fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+            Text(readableText(chart.name), style = MusicTheme.typography.pageTitle)
             val updated = chart.updateTime.trim().split(Regex("\\s+")).firstOrNull().orEmpty()
-            val meta = listOf(
+            val meta = MusicTextFormat.joinMetadata(
                 readableText(chart.updateTips),
-                updated.takeIf(String::isNotBlank)?.let { "更新于 $it" }.orEmpty(),
-            ).filter(String::isNotBlank).joinToString(" · ")
-            if (meta.isNotBlank()) Text(meta, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                updated.takeIf(String::isNotBlank)?.let { "更新于 $it" },
+            )
+            if (meta.isNotBlank()) Text(meta,
+                style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                color = COUITheme.colorScheme.labelSecondaryVariant)
             if (chart.intro.isNotBlank()) MusicTextAction("榜单规则", onRules)
         }
     }
@@ -547,15 +554,15 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
     val previews = chart.previews.take(3)
     val footer: (@Composable () -> Unit)? = if (previews.isEmpty()) null else {
         {
-            Column(Modifier.padding(start = 76.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(Modifier.padding(start = 76.dp, bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                 previews.forEachIndexed { index, song ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${index + 1}", Modifier.width(18.dp), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                        Text("${index + 1}", Modifier.width(18.dp), style = MusicTheme.typography.numericCounter,
                             color = if (index < 3) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant)
-                        Text(readableText(song.title), Modifier.weight(1f), fontSize = 13.sp, lineHeight = 17.sp,
+                        Text(readableText(song.title), Modifier.weight(1f), style = MusicTheme.typography.bodyCompact,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (song.singer.isNotBlank()) Text(readableText(song.singer),
-                            Modifier.padding(start = 8.dp).widthIn(max = 120.dp), fontSize = 12.sp,
+                            Modifier.padding(start = 8.dp).widthIn(max = 120.dp), style = MusicTheme.typography.trackSubtitle,
                             color = COUITheme.colorScheme.labelSecondaryVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -623,10 +630,11 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
         else -> null
     }
     Column(Modifier.width(40.dp).padding(end = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (entry.rank > 0) "${entry.rank}" else "–", fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+        Text(if (entry.rank > 0) "${entry.rank}" else "–", style = MusicTheme.typography.numericRank,
             color = if (entry.rank in 1..3) colors.primary else colors.labelSecondaryVariant)
         marker?.let {
-            Text(it, fontSize = 9.sp, lineHeight = 11.sp, maxLines = 1,
+            Text(it, style = if (entry.rankType == 4) MusicTheme.typography.badgeMicro else MusicTheme.typography.numericBadge,
+                maxLines = 1,
                 color = if (entry.rankType == 2) colors.labelTertiary else colors.primary)
         }
     }

@@ -24,13 +24,13 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.config.AboutMember
 import io.github.currencortex.music.ui.component.MusicOverlayDialog as OverlayDialog
 import io.github.currencortex.music.ui.component.nativeui.SettingsActionButton
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.openExternalLink
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -86,7 +86,10 @@ internal fun QqAvatar(qq: String, size: Dp = 44.dp, spec: Int = 100, modifier: M
         val loaded = bitmap
         if (loaded != null) Image(loaded.asImageBitmap(), contentDescription = null,
             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-        else Text(qq.takeLast(2), fontSize = (size.value * 0.27f).sp, color = colorScheme.labelSecondaryVariant)
+        else Text(qq.takeLast(2),
+            style = if (size >= 64.dp) MusicTheme.typography.dialogTitle.copy(fontFeatureSettings = "tnum, lnum, kern")
+            else MusicTheme.typography.numericCounter,
+            color = colorScheme.labelSecondaryVariant)
     }
 }
 
@@ -177,19 +180,21 @@ internal fun MemberDetailDialog(show: Boolean, focus: MemberFocus?, onDismiss: (
             focus?.let { current ->
                 Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     QqAvatar(current.member.qq, size = 76.dp, spec = 640)
-                    Text(current.member.name, fontSize = 20.sp, fontWeight = FontWeight.Bold,
+                    Text(current.member.name, style = MusicTheme.typography.dialogTitle,
                         modifier = Modifier.padding(top = 12.dp))
-                    Text(current.group, fontSize = 13.sp, color = colorScheme.labelSecondaryVariant,
-                        modifier = Modifier.padding(top = 4.dp))
+                    Text(current.group, style = MusicTheme.typography.bodyCompact, color = colorScheme.labelSecondaryVariant,
+                        modifier = Modifier.padding(top = MusicTypographySpacing.InnerGapDefault))
                     HorizontalDivider(Modifier.padding(vertical = 16.dp),
                         color = colorScheme.labelPrimary.copy(alpha = 0.08f))
                     MemberInfoRow("分工", current.member.role)
                 }
                 current.member.detail?.let { detail ->
                     // 详情可能有多行（作者的贡献说明是分条的），限高后可滚动，不挤走下面的关闭按钮。
-                    Text(detail, fontSize = 13.sp, lineHeight = 21.sp,
+                    Text(detail, style = MusicTheme.typography.bodyPrimary,
                         color = colorScheme.labelPrimary,
-                        modifier = Modifier.weight(1f, fill = false).fillMaxWidth().heightIn(max = 300.dp)
+                        modifier = Modifier.weight(1f, fill = false).fillMaxWidth()
+                            .widthIn(max = MusicTypographySpacing.ProseMaxWidth)
+                            .heightIn(max = 300.dp)
                             .verticalScroll(rememberScrollState())
                             .padding(top = 12.dp))
                 }
@@ -208,8 +213,8 @@ internal fun MemberDetailDialog(show: Boolean, focus: MemberFocus?, onDismiss: (
 private fun MemberInfoRow(label: String, value: String) {
     Row(modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(label, fontSize = 13.sp, color = colorScheme.labelSecondaryVariant,
+        Text(label, style = MusicTheme.typography.bodyCompact, color = colorScheme.labelSecondaryVariant,
             modifier = Modifier.width(48.dp))
-        Text(value, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(value, style = MusicTheme.typography.bodyCompact, modifier = Modifier.weight(1f))
     }
 }

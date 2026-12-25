@@ -18,7 +18,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.core.network.appResult
@@ -26,6 +25,8 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.library.PlaylistTrack
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -94,7 +95,7 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
             SpringLazyColumn(Modifier.fillMaxSize().testTag("emby_list"), state = list,
                 contentPadding = musicScrollPadding(PaddingValues(start = 16.dp, end = 16.dp, top = topInset + 12.dp, bottom = 104.dp))) {
                 error?.let { message -> item("action_error") {
-                    Text(message, Modifier.padding(vertical = 8.dp), color = COUITheme.colorScheme.error)
+                    Text(message, Modifier.padding(vertical = 8.dp), style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error)
                 } }
                 items(state.page.entries, key = { "${it.type}:${it.id}" }) { entry ->
                     val cover by produceState(entry.cover, entry, account.revision) {
@@ -103,9 +104,10 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
                     }
                     Row(Modifier.fillMaxWidth().clickable { vm.open(entry) }.padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                         MusicCover(cover, Modifier.size(60.dp), cornerRadius = 12.dp)
-                        Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                            Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            if (entry.subtitle.isNotBlank()) Text(entry.subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                            Text(entry.name, style = MusicTheme.typography.trackTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (entry.subtitle.isNotBlank()) Text(entry.subtitle, style = MusicTheme.typography.trackSubtitle,
+                                color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -120,7 +122,7 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
                 }
                 if (state.loading) item("loading") { LoadingSongList(4) }
                 if (state.loaded && !state.loading && state.page.entries.isEmpty() && state.page.songs.isEmpty())
-                    item("empty") { Text("这里还没有音乐", Modifier.padding(vertical = 32.dp)) }
+                    item("empty") { Text("这里还没有音乐", Modifier.padding(vertical = 32.dp), style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant) }
                 if (state.page.more && !state.loading) item("more") { MusicTextAction("加载更多", { vm.refresh(true) }) }
             }
         }
@@ -164,7 +166,7 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
                         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { connect() }),
                         modifier = Modifier.testTag("emby_password"))
-                    error?.let { Text(it, color = COUITheme.colorScheme.error) }
+                    error?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error) }
                 }
             } }
             item { SettingsActionButton(if (busy) "正在连接…" else if (account.configured) "更换连接" else "连接服务器", ::connect,

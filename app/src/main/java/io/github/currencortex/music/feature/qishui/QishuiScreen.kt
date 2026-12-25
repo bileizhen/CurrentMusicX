@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,10 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.network.AppResult
@@ -47,6 +46,9 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsHint
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
 import io.github.currencortex.music.ui.component.nativeui.SettingsTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
@@ -105,7 +107,7 @@ private suspend fun loadQishuiPage(container: AppContainer, route: String, offse
             QishuiListPage("我喜欢", "登录汽水音乐后同步喜欢歌曲", needsLogin = true)
         } else {
             val songs = repository.likedSongs(fresh = offset == 0)
-            QishuiListPage("我喜欢", "${songs.size} 首歌曲", songs = songs)
+            QishuiListPage("我喜欢", "${songs.size}\u00A0首歌曲", songs = songs)
         }
         route == "qishui/recent" -> if (!repository.state.value.hasAccountSession) {
             QishuiListPage("最近播放", "登录汽水音乐后查看最近播放", needsLogin = true)
@@ -117,12 +119,12 @@ private suspend fun loadQishuiPage(container: AppContainer, route: String, offse
             QishuiListPage("我的汽水歌单", "登录汽水音乐后查看个人歌单", needsLogin = true)
         } else {
             val lists = repository.playlists(offset = offset, limit = 100).filterNot { it.nativeLiked }
-            QishuiListPage("我的汽水歌单", "${lists.size} 个歌单", entries = lists.map { playlist ->
+            QishuiListPage("我的汽水歌单", "${lists.size}\u00A0个歌单", entries = lists.map { playlist ->
                 QishuiListEntry(
                     id = playlist.remoteId.ifBlank { playlist.id.toString() },
                     name = playlist.name,
                     cover = playlist.cover,
-                    subtitle = if (playlist.count > 0) "${playlist.count} 首" else playlist.description.ifBlank { "汽水歌单" },
+                    subtitle = if (playlist.count > 0) MusicTextFormat.valueWithUnit(playlist.count, "首") else playlist.description.ifBlank { "汽水歌单" },
                     route = qishuiPlaylistRoute(playlist.remoteId),
                 )
             }, hasMore = lists.size >= 100)
@@ -135,7 +137,7 @@ private suspend fun loadQishuiPage(container: AppContainer, route: String, offse
                 val playlist = page.playlist
                 QishuiListPage(
                     title = playlist?.name ?: "汽水歌单",
-                    subtitle = playlist?.let { "${it.count} 首歌曲" } ?: "汽水音乐",
+                    subtitle = playlist?.let { "${it.count}\u00A0首歌曲" } ?: "汽水音乐",
                     intro = playlist?.description.orEmpty(),
                     songs = page.songs,
                     hasMore = page.hasMore,
@@ -151,7 +153,7 @@ private suspend fun loadQishuiPage(container: AppContainer, route: String, offse
                 val artist = repository.artist(id, offset = offset, limit = 100)
                 QishuiListPage(
                     title = artist.name.ifBlank { "汽水音乐人" },
-                    subtitle = "${artist.songCount} 首热门歌曲",
+                    subtitle = "${artist.songCount}\u00A0首热门歌曲",
                     intro = artist.intro,
                     songs = artist.songs,
                     hasMore = artist.hasMoreSongs,
@@ -258,7 +260,9 @@ fun QishuiScreen(
             ) {
                 if (page.subtitle.isNotBlank() || page.intro.isNotBlank()) item(key = "intro") {
                     Text(listOf(page.subtitle, page.intro).filter(String::isNotBlank).joinToString("\n").take(320),
-                        fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+                        style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                 }
                 if (page.needsLogin) item(key = "login") {
                     SettingsGroup {
@@ -295,14 +299,14 @@ fun QishuiScreen(
                         .padding(vertical = 8.dp).testTag("qishui_entry_${entry.id}"),
                         verticalAlignment = Alignment.CenterVertically) {
                         MusicCover(entry.cover, Modifier.size(52.dp), 160, cornerRadius = 14.dp)
-                        Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(entry.name, fontSize = 16.sp, fontWeight = FontWeight.Medium,
+                        Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                            Text(entry.name, style = MusicTheme.typography.trackTitle,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(entry.subtitle, fontSize = 12.sp,
-                                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1,
+                            Text(entry.subtitle, style = MusicTheme.typography.numericCounter,
+                                color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 1,
                                 overflow = TextOverflow.Ellipsis)
                         }
-                        Text("›", fontSize = 22.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .35f))
+                        Text("›", style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelTertiary)
                     }
                 }
                 if (page.hasMore) item(key = "more") {

@@ -21,10 +21,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -39,6 +37,9 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -242,8 +243,12 @@ fun QqArtistScreen(
     }
     PreloadMusicCovers(covers)
     val summary = detail?.let {
-        listOfNotNull(if (it.fans > 0) "${qqCount(it.fans)} 粉丝" else null,
-            "${it.totalSong} 首歌曲", "${it.totalAlbum} 张专辑", "${it.totalMv} 支 MV").joinToString(" · ")
+        MusicTextFormat.joinMetadata(
+            if (it.fans > 0) "${qqCount(it.fans)}\u00A0粉丝" else null,
+            "${it.totalSong}\u00A0首歌曲",
+            "${it.totalAlbum}\u00A0张专辑",
+            "${it.totalMv}\u00A0支\u00A0MV",
+        )
     }.orEmpty()
     val release = detail?.albums?.firstOrNull { it.id.isNotBlank() }?.let {
         io.github.currencortex.music.feature.artist.ArtistRelease(readableText(it.name), it.cover, qqRoute("album", it.id))
@@ -293,7 +298,7 @@ fun QqArtistScreen(
                     if (room != null) item("room_hint") {
                         Text(
                             "一起听房间内暂不支持直接播放 QQ 歌手歌曲",
-                            fontSize = 13.sp,
+                            style = MusicTheme.typography.bodyCompact,
                             color = COUITheme.colorScheme.labelSecondaryVariant,
                         )
                     }
@@ -326,13 +331,13 @@ fun QqArtistScreen(
                             )
                         } else if (!state.songsLoading && detail.songs.isNotEmpty()) {
                             item("songs_end") {
-                                QqArtistHint("已加载全部 ${detail.songs.size} 首歌曲")
+                                QqArtistHint("已加载全部 ${detail.songs.size}\u00A0首歌曲")
                             }
                         }
                     } else {
                         if (detail.songs.isNotEmpty()) item("all_songs") {
                             MusicTextAction(
-                                "全部 ${maxOf(detail.totalSong, detail.songs.size)} 首歌曲 ›",
+                                "全部 ${maxOf(detail.totalSong, detail.songs.size)}\u00A0首歌曲 ›",
                                 { tab = "songs" },
                                 Modifier.fillMaxWidth().testTag("qq_artist_all_songs"),
                             )
@@ -387,8 +392,8 @@ fun QqArtistScreen(
                 if (detail != null && tab == "albums") {
                     item("album_summary") {
                         QqArtistHint(
-                            if (detail.totalAlbum > 0) "共 ${detail.totalAlbum} 张专辑"
-                            else "共 ${detail.albums.size} 张专辑",
+                            if (detail.totalAlbum > 0) "共 ${detail.totalAlbum}\u00A0张专辑"
+                            else "共 ${detail.albums.size}\u00A0张专辑",
                         )
                     }
                     items(detail.albums, key = { "album_row_${it.id}" }) { album ->
@@ -415,8 +420,8 @@ fun QqArtistScreen(
                 if (detail != null && tab == "mvs") {
                     item("mv_summary") {
                         QqArtistHint(
-                            if (detail.totalMv > 0) "共 ${detail.totalMv} 个 MV"
-                            else "共 ${detail.mvs.size} 个 MV",
+                            if (detail.totalMv > 0) "共 ${detail.totalMv}\u00A0个\u00A0MV"
+                            else "共 ${detail.mvs.size}\u00A0个\u00A0MV",
                         )
                     }
                     items(detail.mvs, key = { "mv_${it.videoKey()}" }) { mv ->
@@ -448,13 +453,16 @@ fun QqArtistScreen(
         }
     }
     if (briefOpen) MusicDialog("歌手简介", { briefOpen = false }) {
-        Text(detail?.name.orEmpty(), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        detail?.alias?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 13.sp) }
+        Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+            Text(detail?.name.orEmpty(), style = MusicTheme.typography.dialogTitle)
+            detail?.alias?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+            }
+        }
         Text(
             detail?.brief?.takeIf(String::isNotBlank)?.let(::readableText) ?: "暂无简介",
-            Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
-            fontSize = 14.sp,
-            lineHeight = 22.sp,
+            Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+            style = MusicTheme.typography.bodyReading,
         )
         MusicDialogButton("关闭", onClick = { briefOpen = false })
     }
@@ -467,9 +475,10 @@ private fun QqArtistPlayHeader(title: String, count: Int, enabled: Boolean, onPl
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MusicTransportButton("播放全部", onPlay, Modifier.size(48.dp), prominent = true, enabled = enabled)
-        Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-            Text("$count 首", fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+        Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(title, style = MusicTheme.typography.sectionTitle)
+            Text(MusicTextFormat.valueWithUnit(count, "首"), style = MusicTheme.typography.numericCounter,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
         }
     }
 }
@@ -477,10 +486,10 @@ private fun QqArtistPlayHeader(title: String, count: Int, enabled: Boolean, onPl
 @Composable
 private fun QqArtistSectionTitle(title: String, action: String? = null, onClick: () -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp),
+        Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.SectionGapAbove - 10.dp, bottom = MusicTypographySpacing.SectionGapBelow),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        Text(title, Modifier.weight(1f), style = MusicTheme.typography.sectionTitle)
         action?.let { MusicTextAction("$it ›", onClick) }
     }
 }
@@ -497,18 +506,17 @@ private fun QqArtistAlbumRow(album: QqCatalogEntry, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         MusicCover(album.cover, Modifier.size(88.dp), 240, cornerRadius = 12.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
             Text(
                 readableText(album.name),
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Medium,
+                style = MusicTheme.typography.trackTitle,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             album.subtitle.takeIf(String::isNotBlank)?.let {
                 Text(
                     readableText(it),
-                    fontSize = 12.sp,
+                    style = MusicTheme.typography.trackSubtitle,
                     color = COUITheme.colorScheme.labelSecondaryVariant,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -531,15 +539,15 @@ private fun QqArtistBiography(detail: QqArtistDetail, onOpen: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MusicCover(detail.cover, Modifier.size(48.dp), 160, cornerRadius = 24.dp)
-            Text(detail.name.ifBlank { "QQ 歌手" }, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(detail.name.ifBlank { "QQ 歌手" }, style = MusicTheme.typography.subsectionTitle)
         }
         Text(
             detail.brief.takeIf(String::isNotBlank)?.let(::readableText) ?: "暂无简介",
-            fontSize = 14.sp,
-            lineHeight = 23.sp,
+            style = MusicTheme.typography.bodyReading,
             maxLines = 4,
             overflow = TextOverflow.Ellipsis,
             color = COUITheme.colorScheme.labelSecondaryVariant,
+            modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
         )
     }
 }
@@ -549,7 +557,7 @@ private fun QqArtistEmpty(message: String) {
     Text(
         message,
         Modifier.padding(vertical = 12.dp),
-        fontSize = 14.sp,
+        style = MusicTheme.typography.bodySecondary,
         color = COUITheme.colorScheme.labelSecondaryVariant,
     )
 }
@@ -559,7 +567,7 @@ private fun QqArtistHint(message: String) {
     Text(
         message,
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
-        fontSize = 12.sp,
+        style = MusicTheme.typography.numericCounter,
         color = COUITheme.colorScheme.labelSecondaryVariant,
     )
 }
@@ -567,7 +575,7 @@ private fun QqArtistHint(message: String) {
 @Composable
 private fun QqArtistSectionError(message: String, retry: String, onRetry: () -> Unit, loading: Boolean) {
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(message, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+        Text(message, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
         MusicTextAction(retry, onRetry, enabled = !loading)
     }
 }

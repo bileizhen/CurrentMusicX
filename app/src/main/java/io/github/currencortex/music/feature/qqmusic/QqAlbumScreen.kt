@@ -28,10 +28,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -50,6 +48,10 @@ import io.github.currencortex.music.feature.library.PlaylistPageLayout
 import io.github.currencortex.music.feature.library.PlaylistTrack
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
@@ -337,15 +339,16 @@ fun QqAlbumScreen(
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Spacer(Modifier.height(space))
                     Text(title, Modifier.clickable(enabled = detail != null) { infoOpen = true }.testTag("qq_album_info"),
-                        fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                        style = MusicTheme.typography.heroDisplay, color = MusicInk.MediaPrimary,
                         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     val mid = detail?.singerMids?.firstOrNull().orEmpty()
                     Text(detail?.singerNames.orEmpty().ifBlank { "QQ 音乐" },
                         Modifier.padding(top = 6.dp).clickable(enabled = mid.isNotBlank()) { navigate(qqRoute("artist", mid)) },
-                        fontSize = 14.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        style = MusicTheme.typography.bodySecondary, color = MusicInk.MediaPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
                     qqAlbumMeta(detail).takeIf(String::isNotBlank)?.let {
-                        Text(it, Modifier.clickable { infoOpen = true }, color = Color.White.copy(alpha = .82f),
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(it, Modifier.clickable { infoOpen = true }, color = MusicInk.PosterSubtitle,
+                            style = MusicTheme.typography.numericCounter, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     PosterControls(canPlay && songs.isNotEmpty(), { start(false) }, { start(true) }, posterInk(tint.value),
                         if (state.subscribed == true) Icons.Default.Star else MusicIcons.Add, subscriptionLabel,
@@ -355,11 +358,12 @@ fun QqAlbumScreen(
             }
             item("playback") {
                 Text(when {
-                    query.isNotBlank() -> "找到 ${songs.size} 首 / 已加载 ${detail?.songs?.size ?: 0} 首"
+                    query.isNotBlank() -> "找到 ${MusicTextFormat.valueWithUnit(songs.size, "首")} / 已加载 ${MusicTextFormat.valueWithUnit(detail?.songs?.size ?: 0, "首")}"
                     detail == null -> ""
-                    else -> "${detail.songs.size} 首 · ${qqAlbumDurationLabel(detail.songs)}"
+                    else -> MusicTextFormat.joinMetadata(MusicTextFormat.valueWithUnit(detail.songs.size, "首"), qqAlbumDurationLabel(detail.songs))
                 }, Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                    fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .64f))
+                    style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                    color = COUITheme.colorScheme.labelSecondaryVariant)
             }
                 if (state.loading && detail == null) item("loading") {
                     Box(Modifier.fillMaxWidth().padding(20.dp)) { LoadingSongList(5) }
@@ -367,7 +371,7 @@ fun QqAlbumScreen(
                 state.error?.let { message ->
                     item("error") {
                         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(message)
+                            Text(message, style = MusicTheme.typography.bodySecondary)
                             MusicTextAction("重试专辑", vm::reload, enabled = !state.loading)
                         }
                     }
@@ -382,8 +386,8 @@ fun QqAlbumScreen(
                     Text(
                         if (query.isNotBlank()) "没有找到匹配的歌曲" else "这张专辑还没有可播放歌曲",
                         Modifier.fillMaxWidth().padding(24.dp),
-                        fontSize = 14.sp,
-                        color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f),
+                        style = MusicTheme.typography.bodySecondary,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
                     )
                 }
                 itemsIndexed(songs, key = { _, song -> "qq_album_song_${song.id}" }) { index, song ->
@@ -407,7 +411,7 @@ fun QqAlbumScreen(
                     item("songs_error") {
                         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(message, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                            Text(message, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                             MusicTextAction("重试加载更多", vm::loadMoreSongs, enabled = !state.songsLoading)
                         }
                     }
@@ -417,8 +421,8 @@ fun QqAlbumScreen(
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                         if (detail.songs.size >= 300) {
                             Text(
-                                "QQ 音乐专辑接口每批最多读取 300 首",
-                                fontSize = 12.sp,
+                                "QQ 音乐专辑接口每批最多读取 300\u00A0首",
+                                style = MusicTheme.typography.numericCounter,
                                 color = COUITheme.colorScheme.labelSecondaryVariant,
                             )
                         }
@@ -432,7 +436,7 @@ fun QqAlbumScreen(
                 } else if (detail != null && query.isBlank() &&
                     detail.totalSongs > detail.songs.size && !state.songsLoading) {
                     item("songs_limit") {
-                        SettingsHint("接口未返回更多歌曲，最多可读取 ${detail.songs.size} 首")
+                        SettingsHint("接口未返回更多歌曲，最多可读取 ${MusicTextFormat.valueWithUnit(detail.songs.size, "首")}")
                     }
                 }
             }
@@ -470,29 +474,31 @@ fun QqAlbumScreen(
         }
     }
     if (infoOpen) MusicDialog("专辑信息", { infoOpen = false }) {
-        Text(detail?.title ?: "QQ 专辑", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        detail?.singerNames?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 13.sp) }
-        qqAlbumMeta(detail).takeIf(String::isNotBlank)?.let { Text(it, fontSize = 13.sp) }
+        Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+            Text(detail?.title ?: "QQ 专辑", style = MusicTheme.typography.dialogTitle)
+            detail?.singerNames?.takeIf(String::isNotBlank)?.let {
+                Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+            }
+            qqAlbumMeta(detail).takeIf(String::isNotBlank)?.let {
+                Text(it, style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
+            }
+        }
         Text(
             detail?.description?.takeIf(String::isNotBlank)?.let(::readableText) ?: "暂无专辑简介",
-            Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
-            fontSize = 14.sp,
-            lineHeight = 22.sp,
+            Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
+            style = MusicTheme.typography.bodyReading,
         )
         MusicDialogButton("关闭", onClick = { infoOpen = false })
     }
 }
 
 private fun qqAlbumMeta(detail: QqAlbumDetail?): String = detail?.let {
-    listOf(it.publishDate, it.company, it.language, it.albumType)
-        .map(String::trim)
-        .filter(String::isNotBlank)
-        .joinToString(" · ")
+    MusicTextFormat.joinMetadata(it.publishDate, it.company, it.language, it.albumType)
 }.orEmpty()
 
 private fun qqAlbumDurationLabel(songs: List<Song>): String {
     if (songs.isEmpty() || songs.any { it.durationMs <= 0 }) return "专辑歌曲"
     val minutes = songs.sumOf(Song::durationMs) / 60_000
-    return if (minutes >= 60) "${minutes / 60}小时${minutes % 60}分钟"
-    else if (minutes > 0) "${minutes}分钟" else "不足1分钟"
+    return if (minutes >= 60) "${minutes / 60}\u00A0小时\u00A0${minutes % 60}\u00A0分钟"
+    else if (minutes > 0) MusicTextFormat.valueWithUnit(minutes, "分钟") else "不足 1\u00A0分钟"
 }

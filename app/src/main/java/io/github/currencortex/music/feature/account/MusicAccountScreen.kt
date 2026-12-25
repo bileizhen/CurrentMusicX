@@ -21,10 +21,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.R
@@ -37,6 +35,7 @@ import io.github.currencortex.music.feature.qqmusic.QqAccountScreen
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.MusicSubpage
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.util.viewModelFactory
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -164,9 +163,10 @@ private fun AccountTabs(
                                 tint = colors.labelOnColor)
                         }
                     }
-                    Text(name, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (current) colors.primary else colors.labelPrimary,
-                        fontWeight = if (current) FontWeight.SemiBold else FontWeight.Normal)
+                    Text(name,
+                        style = if (current) MusicTheme.typography.actionLink else MusicTheme.typography.bodyCompact,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (current) colors.primary else colors.labelPrimary)
                 }
             }
         }

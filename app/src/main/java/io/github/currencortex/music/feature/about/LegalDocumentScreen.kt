@@ -4,7 +4,8 @@ package io.github.currencortex.music.feature.about
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -15,10 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.config.AppMetadata
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.musicScrollPadding
@@ -26,8 +25,11 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsDivider
 import io.github.currencortex.music.ui.component.nativeui.SettingsSection
 import io.github.currencortex.music.ui.component.nativeui.SettingsTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -77,15 +79,25 @@ fun LegalDocumentScreen(document: LegalDocument, onBack: () -> Unit, onOpenDocum
             }
         }
         if (error != null) item { BasicComponent(title = error, summary = "点击重试", onClick = { attempt++ }) }
-        else if (text == null) item { Text("正在读取…") }
-        items(paragraphs) { paragraph ->
+        else if (text == null) item { Text("正在读取…", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant) }
+        val isMonoLicense = document.asset.endsWith(".txt")
+        itemsIndexed(paragraphs) { index, paragraph ->
             val heading = paragraph.startsWith('#')
             SelectionContainer {
-                Text(if (heading) paragraph.trimStart('#', ' ') else paragraph,
-                    modifier = Modifier.padding(vertical = 8.dp),
-                    fontSize = if (heading) 20.sp else 14.sp,
-                    fontWeight = if (heading) FontWeight.SemiBold else FontWeight.Normal,
-                    fontFamily = if (document == LegalDocument.LICENSE || document == LegalDocument.APACHE) FontFamily.Monospace else FontFamily.Default)
+                Text(
+                    text = if (heading) paragraph.trimStart('#', ' ') else paragraph,
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(
+                        top = if (heading) {
+                            if (index == 0) 8.dp else MusicTypographySpacing.SectionGapAbove
+                        } else 0.dp,
+                        bottom = if (heading) MusicTypographySpacing.SectionGapBelow else if (isMonoLicense) 10.dp else 12.dp,
+                    ),
+                    style = when {
+                        heading -> MusicTheme.typography.sectionTitle
+                        isMonoLicense -> MusicTheme.typography.codeInline.copy(lineBreak = LineBreak.Paragraph)
+                        else -> MusicTheme.typography.bodyReading
+                    },
+                )
             }
         }
     }
