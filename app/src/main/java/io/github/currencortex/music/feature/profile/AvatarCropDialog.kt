@@ -23,16 +23,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.profile.AvatarCrop
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogButton
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -75,11 +76,13 @@ import kotlin.math.roundToInt
                     drawCircle(Color.White.copy(alpha = .9f), radius = size.width / 2f - 1.dp.toPx(),
                         style = Stroke(1.5.dp.toPx()))
                 }
-                else if (failed) Text("无法读取图片，请重新选择", modifier = Modifier.padding(16.dp), fontSize = 14.sp)
+                else if (failed) Text("无法读取图片，请重新选择", modifier = Modifier.padding(16.dp),
+                    style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
                 else CircularProgressIndicator()
             }
         }
-        Text("拖动调整位置，双指或滑动下方滑杆缩放", fontSize = 13.sp)
+        Text("拖动调整位置，双指或滑动下方滑杆缩放", style = MusicTheme.typography.bodyCompact,
+            color = COUITheme.colorScheme.labelSecondaryVariant)
         Slider(value = crop.zoom, onValueChange = { zoom ->
             bitmap?.let { crop = crop.copy(zoom = zoom).constrained(it.width, it.height) }
         }, valueRange = 1f..5f, enabled = image != null && !busy, modifier = Modifier.fillMaxWidth().testTag("avatar_crop_zoom"))

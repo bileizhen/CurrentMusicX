@@ -21,8 +21,6 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,6 +28,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import io.github.currencortex.music.data.admin.*
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.*
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -104,7 +104,7 @@ internal sealed interface AdminConfirmation {
                                     focus.clearFocus(); keyboard?.hide(); scope.launch { pager.animateScrollToPage(tab.ordinal) }
                                 }.testTag("admin_tab_${tab.name.lowercase()}"), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                                    Text(tab.label, fontSize = 13.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    Text(tab.label, style = if (selected) MusicTheme.typography.actionLink else MusicTheme.typography.bodyCompact,
                                         color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant)
                                 }
                                 Box(Modifier.width(22.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
@@ -147,7 +147,7 @@ internal sealed interface AdminConfirmation {
     val error = state.error.takeIf { active }
     Column(Modifier.fillMaxSize()) {
         if (tab == AdminTab.USERS) AdminSearch(state, actions)
-        if (tab == AdminTab.ANNOUNCEMENTS) AdminSectionHeading("公告管理", "${state.announcements?.count { !it.removed } ?: 0} 条生效", "发布公告",
+        if (tab == AdminTab.ANNOUNCEMENTS) AdminSectionHeading("公告管理", "${MusicTextFormat.valueWithUnit(state.announcements?.count { !it.removed } ?: 0, "条")}生效", "发布公告",
             enabled = !loading && !state.busy) { open(AdminDestination.Announcement(null)) }
         if (error != null && loaded) AdminNotice(error, error = true, retry = actions::refresh)
         MusicPullToRefresh(loading, actions::refresh, Modifier.weight(1f).fillMaxWidth(), enabled = active && !state.busy) {

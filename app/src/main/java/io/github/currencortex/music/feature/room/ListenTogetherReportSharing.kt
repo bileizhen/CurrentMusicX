@@ -5,8 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.*
 import android.text.Layout
-import android.text.StaticLayout
-import android.text.TextPaint
 import android.text.TextUtils
 import androidx.core.content.FileProvider
 import coil3.SingletonImageLoader
@@ -19,6 +17,10 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import io.github.currencortex.music.data.netease.listen.ListenTogetherRecordReport
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.CanvasTypography
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -33,7 +35,12 @@ import java.util.Locale
 
 /** Creates a local report only. The caller opens the system chooser after an explicit share tap. */
 internal object ListenTogetherReportSharing {
-    suspend fun create(context: Context, report: ListenTogetherRecordReport): File = withContext(Dispatchers.Default) {
+    suspend fun create(
+        context: Context,
+        report: ListenTogetherRecordReport,
+        baseTypeface: Typeface? = null,
+        wenkaiPunctuation: Boolean = false,
+    ): File = withContext(Dispatchers.Default) {
         val portraits = arrayOfNulls<Bitmap>(2)
         var output: Bitmap? = null
         try {
@@ -43,7 +50,7 @@ internal object ListenTogetherReportSharing {
                 }
             }
             ensureActive()
-            val bitmap = render(report, portraits[0], portraits[1])
+            val bitmap = render(report, portraits[0], portraits[1], baseTypeface, wenkaiPunctuation)
             output = bitmap
             withContext(Dispatchers.IO) {
                 val directory = File(context.cacheDir, "song-shares").apply { check(mkdirs() || isDirectory) }
@@ -91,42 +98,101 @@ internal object ListenTogetherReportSharing {
           catch (_: Exception) { null }
     }
 
-    private fun render(report: ListenTogetherRecordReport, self: Bitmap?, peer: Bitmap?): Bitmap {
+    private fun render(
+        report: ListenTogetherRecordReport,
+        self: Bitmap?,
+        peer: Bitmap?,
+        baseTypeface: Typeface? = null,
+        wenkaiPunctuation: Boolean = false,
+    ): Bitmap {
         val bitmap = Bitmap.createBitmap(1080, 1440, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-            val coral = 0xFFE75D55.toInt()
-            val ink = 0xFF532C2A.toInt()
-            val muted = 0xFF9A7772.toInt()
+            // Calibrated contrast for WCAG AA on white card and warm coral gradient backdrop.
+            val coral = 0xFFD44842.toInt()
+            val ink = 0xFF472321.toInt()
+            val muted = 0xFF755551.toInt()
             paint.shader = LinearGradient(0f, 0f, 1080f, 1440f,
-                intArrayOf(0xFFFF8A76.toInt(), 0xFFF36A61.toInt(), 0xFFE74C4D.toInt()), null, Shader.TileMode.CLAMP)
+                intArrayOf(0xFFF06E5B.toInt(), 0xFFE15048.toInt(), 0xFFD13A3C.toInt()), null, Shader.TileMode.CLAMP)
             canvas.drawRect(0f, 0f, 1080f, 1440f, paint)
             paint.shader = null
-            fun label(text: String, x: Float, y: Float, size: Float, color: Int, bold: Boolean = false) {
-                paint.color = color; paint.textSize = size; paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-                canvas.drawText(text, x, y, paint)
+
+            val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            fun label(
+                text: String,
+                x: Float,
+                y: Float,
+                size: Float,
+                color: Int,
+                role: CanvasTextRole,
+                tabularNumbers: Boolean = false,
+            ) {
+                labelPaint.applyMusicCanvasTypography(
+                    sizePx = size,
+                    color = color,
+                    role = role,
+                    baseTypeface = baseTypeface,
+                    tabularNumbers = tabularNumbers,
+                    wenkaiPunctuation = wenkaiPunctuation,
+                )
+                canvas.drawText(text, x, y, labelPaint)
             }
-            label("CurrentMusicX", 72f, 100f, 38f, Color.WHITE, true)
-            label("LISTEN TOGETHER", 74f, 142f, 21f, 0xDDFFFFFF.toInt())
-            label("一起听的这段时光", 72f, 245f, 58f, Color.WHITE, true)
+
+            label("CurrentMusicX", 72f, 100f, 38f, Color.WHITE, CanvasTextRole.POSTER_BRAND)
+            label("LISTEN TOGETHER", 74f, 142f, 21f, 0xEBFFFFFF.toInt(), CanvasTextRole.POSTER_OVERLINE)
+            label(MusicTextFormat.stripTrailingTitlePeriod("一起听的这段时光"), 72f, 245f, 58f, Color.WHITE, CanvasTextRole.POSTER_TITLE)
             report.endTimeMs?.takeIf { it > 0 }?.let {
-                label(SimpleDateFormat("yyyy.MM.dd", Locale.CHINA).format(Date(it)), 76f, 296f, 26f, 0xEEFFFFFF.toInt())
+                label(
+                    SimpleDateFormat("yyyy.MM.dd", Locale.CHINA).format(Date(it)),
+                    76f,
+                    296f,
+                    26f,
+                    0xF2FFFFFF.toInt(),
+                    CanvasTextRole.POSTER_CREDITS_SUBTITLE,
+                    tabularNumbers = true,
+                )
             }
             paint.color = Color.WHITE
             canvas.drawRoundRect(RectF(64f, 350f, 1016f, 1000f), 40f, 40f, paint)
             portrait(canvas, self, 460f, 433f, 74f, paint)
             portrait(canvas, peer, 610f, 433f, 74f, paint)
-            val names = listOf(report.self?.nickname?.ifBlank { "我" } ?: "我",
-                report.peer?.nickname?.ifBlank { "好友" } ?: "好友").joinToString("  ·  ")
-            paragraph(canvas, names, 96f, 535f, 888, 32f, ink, 2, bold = true, centered = true)
+            val names = MusicTextFormat.joinMetadata(
+                report.self?.nickname?.ifBlank { "我" } ?: "我",
+                report.peer?.nickname?.ifBlank { "好友" } ?: "好友",
+            )
+            paragraph(
+                canvas, names, 96f, 535f, 888, 32f, ink, 2,
+                role = CanvasTextRole.POSTER_CREDITS_TITLE,
+                centered = true,
+                baseTypeface = baseTypeface,
+                wenkaiPunctuation = wenkaiPunctuation,
+            )
 
             fun stat(labelText: String, value: String, x: Float, top: Float, emphasized: Boolean) {
-                paragraph(canvas, labelText, x, top, 400, 25f, muted, 1)
+                paragraph(
+                    canvas, labelText, x, top, 400, 25f, muted, 1,
+                    role = CanvasTextRole.POSTER_CREDITS_SUBTITLE,
+                    baseTypeface = baseTypeface,
+                    wenkaiPunctuation = wenkaiPunctuation,
+                )
                 var font = if (emphasized) 42f else 34f
-                val measure = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT_BOLD }
+                val measure = CanvasTypography.createTextPaint(
+                    sizePx = font,
+                    color = if (emphasized) coral else ink,
+                    role = CanvasTextRole.NUMERIC_STAT,
+                    baseTypeface = baseTypeface,
+                    tabularNumbers = true,
+                    wenkaiPunctuation = wenkaiPunctuation,
+                )
                 while (font > 27f && run { measure.textSize = font; measure.measureText(value) > 400 }) font -= 1f
-                paragraph(canvas, value, x, top + 44f, 400, font, if (emphasized) coral else ink, 1, bold = true)
+                paragraph(
+                    canvas, value, x, top + 44f, 400, font, if (emphasized) coral else ink, 1,
+                    role = CanvasTextRole.NUMERIC_STAT,
+                    tabularNumbers = true,
+                    baseTypeface = baseTypeface,
+                    wenkaiPunctuation = wenkaiPunctuation,
+                )
             }
             stat("本次一起听了", count(report.songCount), 110f, 662f, true)
             stat("本次陪伴彼此", duration(report.durationMs), 578f, 662f, true)
@@ -135,11 +201,26 @@ internal object ListenTogetherReportSharing {
             stat("累计一起听过", count(report.totalSongCount), 110f, 820f, false)
             stat("累计陪伴彼此", duration(report.totalDurationMs), 578f, 820f, false)
             if (listOf(report.songCount, report.durationMs, report.totalSongCount, report.totalDurationMs).any { it == null }) {
-                paragraph(canvas, "— 表示网易云未提供数据，部分统计需会员权限。", 110f, 945f, 860, 20f, muted, 1)
+                paragraph(
+                    canvas, "— 表示网易云未提供数据，部分统计需会员权限。", 110f, 945f, 860, 20f, muted, 1,
+                    role = CanvasTextRole.POSTER_CREDITS_SUBTITLE,
+                    baseTypeface = baseTypeface,
+                    wenkaiPunctuation = wenkaiPunctuation,
+                )
             }
-            label("每一首歌，都有彼此", 72f, 1110f, 34f, Color.WHITE, true)
-            paragraph(canvas, "数据来自网易云一起听\n扫码查看网易云官方报告", 74f, 1144f, 570, 25f, 0xEEFFFFFF.toInt(), 3)
-            paragraph(canvas, "由 CurrentMusicX 生成并分享", 74f, 1310f, 570, 22f, 0xDDFFFFFF.toInt(), 2)
+            label(MusicTextFormat.stripTrailingTitlePeriod("每一首歌，都有彼此"), 72f, 1110f, 34f, Color.WHITE, CanvasTextRole.POSTER_CREDITS_TITLE)
+            paragraph(
+                canvas, "数据来自网易云一起听\n扫码查看网易云官方报告", 74f, 1144f, 570, 25f, 0xF2FFFFFF.toInt(), 3,
+                role = CanvasTextRole.POSTER_BODY,
+                baseTypeface = baseTypeface,
+                wenkaiPunctuation = wenkaiPunctuation,
+            )
+            paragraph(
+                canvas, "由 CurrentMusicX 生成并分享", 74f, 1310f, 570, 22f, 0xEBFFFFFF.toInt(), 2,
+                role = CanvasTextRole.POSTER_CREDITS_SUBTITLE,
+                baseTypeface = baseTypeface,
+                wenkaiPunctuation = wenkaiPunctuation,
+            )
             val qr = qr(report.officialUrl())
             try {
                 paint.color = Color.WHITE
@@ -173,14 +254,39 @@ internal object ListenTogetherReportSharing {
         paint.style = Paint.Style.FILL
     }
 
-    private fun paragraph(canvas: Canvas, text: String, x: Float, y: Float, width: Int, size: Float,
-        color: Int, maxLines: Int, bold: Boolean = false, centered: Boolean = false) {
-        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = size; this.color = color; typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-        }
-        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
-            .setIncludePad(false).setLineSpacing(5f, 1f).setMaxLines(maxLines).setEllipsize(TextUtils.TruncateAt.END)
-            .setAlignment(if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL).build()
+    private fun paragraph(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        width: Int,
+        size: Float,
+        color: Int,
+        maxLines: Int,
+        role: CanvasTextRole,
+        centered: Boolean = false,
+        tabularNumbers: Boolean = false,
+        baseTypeface: Typeface? = null,
+        wenkaiPunctuation: Boolean = false,
+    ) {
+        val displayText = if (centered) MusicTextFormat.stripTrailingTitlePeriod(text) else text
+        val paint = CanvasTypography.createTextPaint(
+            sizePx = size,
+            color = color,
+            role = role,
+            baseTypeface = baseTypeface,
+            tabularNumbers = tabularNumbers,
+            wenkaiPunctuation = wenkaiPunctuation,
+        )
+        val layout = CanvasTypography.buildStaticLayout(
+            text = displayText,
+            paint = paint,
+            widthPx = width,
+            role = role,
+            maxLines = maxLines,
+            alignment = if (centered) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL,
+            ellipsize = TextUtils.TruncateAt.END,
+        )
         canvas.save()
         try { canvas.translate(x, y); layout.draw(canvas) } finally { canvas.restore() }
     }
@@ -193,10 +299,14 @@ internal object ListenTogetherReportSharing {
         return Bitmap.createBitmap(pixels, matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
     }
 
-    private fun count(value: Long?) = value?.takeIf { it >= 0 }?.let { "$it 首歌曲" } ?: "—"
+    private fun count(value: Long?) = value?.takeIf { it >= 0 }?.let { MusicTextFormat.valueWithUnit(it, "首歌曲") } ?: "—"
     private fun duration(value: Long?): String {
         if (value == null || value < 0) return "—"
         val minutes = value / 60_000
-        return when { value > 0 && minutes == 0L -> "小于 1 分钟"; minutes < 60 -> "$minutes 分钟"; else -> "${minutes / 60} 小时 ${minutes % 60} 分钟" }
+        return when {
+            value > 0 && minutes == 0L -> "小于 ${MusicTextFormat.valueWithUnit(1, "分钟")}"
+            minutes < 60 -> MusicTextFormat.valueWithUnit(minutes, "分钟")
+            else -> "${MusicTextFormat.valueWithUnit(minutes / 60, "小时")} ${MusicTextFormat.valueWithUnit(minutes % 60, "分钟")}"
+        }
     }
 }

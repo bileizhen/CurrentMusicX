@@ -10,17 +10,19 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.data.profile.CommunityPost
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -52,9 +54,9 @@ internal fun postTime(seconds: Long, now: Long = System.currentTimeMillis() / 10
     val age = (now - seconds).coerceAtLeast(0)
     return when {
         age < 60 -> "刚刚"
-        age < 3600 -> "${age / 60} 分钟前"
-        age < 86400 -> "${age / 3600} 小时前"
-        age < 86400 * 30 -> "${age / 86400} 天前"
+        age < 3600 -> MusicTextFormat.valueWithUnit(age / 60, "分钟前")
+        age < 86400 -> MusicTextFormat.valueWithUnit(age / 3600, "小时前")
+        age < 86400 * 30 -> MusicTextFormat.valueWithUnit(age / 86400, "天前")
         else -> SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(seconds * 1000))
     }
 }
@@ -103,11 +105,13 @@ internal fun PostsScreen(vm: PostsViewModel, navigate: (String) -> Unit, content
                                     }
                                 }
                                 Column(Modifier.fillMaxWidth().clickable(onClickLabel = "查看帖子") { vm.detail(post.id) }
-                                    .testTag("post_open_" + post.id), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (post.title.isNotBlank()) Text(post.title, fontSize = 18.sp,
-                                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    .testTag("post_open_" + post.id), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                                    if (post.title.isNotBlank()) Text(post.title, style = MusicTheme.typography.sectionTitle,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                                     val excerpt = remember(post.content) { postExcerpt(post.content) }
-                                    Text(excerpt.ifEmpty { "查看正文" }, fontSize = 14.sp, maxLines = 3,
+                                    Text(excerpt.ifEmpty { "查看正文" },
+                                        Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                        style = MusicTheme.typography.bodySecondary, maxLines = 3,
                                         overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelSecondaryVariant)
                                 }
                                 PostMusic(post, vm.container, navigate)
@@ -136,9 +140,10 @@ internal fun PostsScreen(vm: PostsViewModel, navigate: (String) -> Unit, content
                                     }
                                 }
                                 if (vm.authorId == null) item {
-                                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("社区动态", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                                        if (state.loaded) Text("${state.total} 条", fontSize = 13.sp,
+                                    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("社区动态", Modifier.weight(1f), style = MusicTheme.typography.sectionTitle)
+                                        if (state.loaded) Text(MusicTextFormat.valueWithUnit(state.total, "条"),
+                                            style = MusicTheme.typography.numericCounter,
                                             color = COUITheme.colorScheme.labelSecondaryVariant)
                                     }
                                 }
@@ -152,13 +157,13 @@ internal fun PostsScreen(vm: PostsViewModel, navigate: (String) -> Unit, content
                                     SettingsGroup {
                                         Column(Modifier.fillMaxWidth().padding(24.dp).testTag("posts_empty"),
                                             horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
                                             Icon(MusicIcons.Comment, null, Modifier.size(32.dp),
                                                 tint = COUITheme.colorScheme.labelSecondaryVariant)
-                                            Text(if (vm.authorId == null) "还没有动态" else "这位用户还没有发帖",
-                                                fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                                            if (vm.authorId == null) Text("分享一首歌，开启一段交流", fontSize = 13.sp,
-                                                color = COUITheme.colorScheme.labelSecondaryVariant)
+                                            Text(MusicTextFormat.stripTrailingTitlePeriod(if (vm.authorId == null) "还没有动态" else "这位用户还没有发帖"),
+                                                style = MusicTheme.typography.subsectionTitle, textAlign = TextAlign.Center)
+                                            if (vm.authorId == null) Text("分享一首歌，开启一段交流", style = MusicTheme.typography.bodyCompact,
+                                                color = COUITheme.colorScheme.labelSecondaryVariant, textAlign = TextAlign.Center)
                                         }
                                     }
                                 }
@@ -203,17 +208,19 @@ internal fun ProfilePostsScreen(vm: PostsViewModel, navigate: (String) -> Unit, 
 
 @Composable
 internal fun PostAuthor(post: CommunityPost, container: AppContainer, navigate: (String) -> Unit, modifier: Modifier = Modifier) {
+    val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
     Row(modifier.clickable(enabled = post.author.id > 0) { navigate("user/profile/" + post.author.id) },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         UserAvatar(post.author, container, 40.dp, reserveOverlay = false)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(post.author.nickname.ifBlank { post.author.username }, Modifier.weight(1f, fill = false),
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    style = MusicTheme.typography.trackTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 UserRoleBadge(post.author.role)
             }
             UserIdentityDetails(post.author.title, post.author.ipRegion)
-            Text(postTime(post.createdAt), fontSize = 11.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+            Text(postTime(post.createdAt), style = COUITheme.textStyles.caption.copy(fontFeatureSettings = tabularFeatures),
+                color = COUITheme.colorScheme.labelSecondaryVariant)
         }
     }
 }
@@ -245,7 +252,7 @@ internal fun PostLikeButton(post: CommunityPost, busy: Boolean, onLike: () -> Un
 internal fun ConfirmPostDeletion(title: String, dismiss: () -> Unit, tag: String,
     renderInRootScaffold: Boolean = true, confirm: () -> Unit) {
     MusicDialog(title, dismiss, renderInRootScaffold = renderInRootScaffold) {
-        Text("删除后无法恢复。")
+        Text("删除后无法恢复。", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
         MusicDialogButton("确认删除", confirm, modifier = Modifier.testTag(tag))
     }
 }

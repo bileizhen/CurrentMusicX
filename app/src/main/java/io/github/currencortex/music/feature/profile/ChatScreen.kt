@@ -38,10 +38,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,6 +50,9 @@ import io.github.currencortex.music.data.profile.ProfileUser
 import io.github.currencortex.music.data.profile.validMusicAttachments
 import io.github.currencortex.music.feature.update.MarkdownText
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -164,13 +165,13 @@ import java.util.Locale
         }) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("chat_header"),
                 verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("公共聊天室", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                    Text("公共聊天室", style = MusicTheme.typography.subsectionTitle)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Box(Modifier.size(5.dp).background(if (state.connected) COUITheme.colorScheme.primary
                             else COUITheme.colorScheme.labelSecondaryVariant, CircleShape))
                         Text(if (state.connected) "实时消息" else if (state.loaded) "正在连接…" else "与大家聊聊音乐",
-                            fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                            style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelSecondaryVariant)
                     }
                 }
                 GlassActionButton("成员 ${state.members.size}", { membersOpen = true },
@@ -181,10 +182,10 @@ import java.util.Locale
         Column(Modifier.align(Alignment.BottomCenter).elasticRootComponent().fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }.onSizeChanged {
             composerHeight = with(density) { it.height.toDp() }
         }.navigationBarsPadding()) {
-            state.actionError?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp), fontSize = 12.sp,
-                color = COUITheme.colorScheme.error) }
+            state.actionError?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.error) }
             quoteHint?.let { Text(it, Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("chat_quote_hint"),
-                fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant) }
+                style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelSecondaryVariant) }
             state.quoting?.let { q ->
                 SettingsGroup(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("chat_quoting")) {
                     SettingsPreference("引用 ${q.user?.nickname?.ifBlank { q.user.username } ?: "成员"}",
@@ -219,7 +220,8 @@ import java.util.Locale
                 })
             }
             if (account.account == null) Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("登录 CurrentMusic 后即可聊天", Modifier.weight(1f), fontSize = 13.sp)
+                Text("登录 CurrentMusic 后即可聊天", Modifier.weight(1f), style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.labelSecondaryVariant)
                 MusicTextAction("去登录", { navigate("user/login") }, Modifier.testTag("chat_login"))
             } else {
                 val fragment = state.draft.substringAfterLast('@', "").takeIf {
@@ -264,7 +266,9 @@ import java.util.Locale
             TextField(query, { query = it; vm.searchReferences(query, type) }, label = "搜索引用内容", modifier = Modifier.fillMaxWidth())
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp)) {
                 if (state.referenceBusy) item { LoadingTextList(2, leading = true) }
-                else if (query.isNotBlank() && state.references.isEmpty()) item { Text("没有找到相关内容", fontSize = 13.sp) }
+                else if (query.isNotBlank() && state.references.isEmpty()) item {
+                    Text("没有找到相关内容", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+                }
                 items(state.references) { card -> MusicAttachmentCard(card) { vm.attach(card); referenceOpen = false } }
             }
             MusicDialogButton("关闭", { referenceOpen = false })
@@ -275,13 +279,12 @@ import java.util.Locale
             items(state.members, key = { it.id }) { member ->
                 SettingsGroup {
                     SettingsPreference(member.nickname.ifBlank { member.username },
-                        listOf(member.title, member.ipRegion.takeIf { it.isNotBlank() }?.let { "IP属地：$it" }.orEmpty())
-                            .filter(String::isNotBlank).joinToString(" · "),
+                        MusicTextFormat.joinMetadata(member.title, member.ipRegion.takeIf { it.isNotBlank() }?.let { "IP属地：$it" }),
                         onClick = { membersOpen = false; navigate("user/profile/${member.id}") },
                         leading = { UserAvatar(member, vm.container, 36.dp, reserveOverlay = false) }, trailing = {
                             if (account.account != null) GlassIconButton({ vm.mention(member); membersOpen = false },
                                 "提及 ${member.nickname}", Modifier.testTag("chat_mention_${member.id}"), surface = false) {
-                                Text("@", fontSize = 19.sp, color = COUITheme.colorScheme.primary)
+                                Text("@", style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.primary)
                             }
                         })
                 }
@@ -290,7 +293,7 @@ import java.util.Locale
         MusicDialogButton("关闭", { membersOpen = false })
     }
     confirming?.let { message -> MusicDialog("删除这条消息？", { confirming = null }) {
-        Text("删除后其他成员也将无法查看。", fontSize = 13.sp)
+        Text("删除后其他成员也将无法查看。", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
         MusicDialogButton("确认删除", { vm.delete(message); confirming = null }, Modifier.testTag("chat_confirm_delete"), destructive = true)
         MusicDialogButton("取消", { confirming = null })
     } }
@@ -321,9 +324,9 @@ import java.util.Locale
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(user.nickname.ifBlank { user.username }, Modifier.weight(1f, fill = false).clickable(enabled = user.id > 0) { onProfile(user.id) },
-                        fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     UserRoleBadge(user.role)
-                    if (user.isBot) Text("AI", fontSize = 10.sp, color = color.primary)
+                    if (user.isBot) Text("AI", style = MusicTheme.typography.badgeMicro, color = color.primary)
                     GlassIconButton({ actionBounds?.let(onMenu) }, "消息操作", Modifier.testTag("chat_menu_${message.id}"),
                         size = 32.dp, opensMenu = true, surface = false, onBoundsChanged = { actionBounds = it }) {
                         Icon(MusicIcons.More, null, Modifier.size(17.dp).rotate(90f), tint = color.labelSecondaryVariant)
@@ -339,18 +342,18 @@ import java.util.Locale
                             .clickable { onQuote(q.id) }
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                             .testTag("chat_quote_${message.id}"),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(q.nickname.ifBlank { "引用消息" }, fontSize = 11.sp, fontWeight = FontWeight.Medium,
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                            Text(q.nickname.ifBlank { "引用消息" }, style = MusicTheme.typography.navLabel,
                                 color = color.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(q.excerpt.ifBlank { "[消息]" }, fontSize = 11.sp,
-                                color = color.labelPrimary.copy(alpha = .6f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(q.excerpt.ifBlank { "[消息]" }, style = COUITheme.textStyles.caption,
+                                color = color.labelSecondaryVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     if (message.content.isNotEmpty()) SelectionContainer {
                         MarkdownText(message.content, Modifier.testTag("chat_body_${message.id}"), compact = true, allowImages = false)
                     }
                     if (message.streaming) Text(if (message.content.isEmpty()) "正在思考…" else "正在回答…",
-                        fontSize = 11.sp, color = color.labelSecondaryVariant)
+                        style = COUITheme.textStyles.caption, color = color.labelSecondaryVariant)
                     validMusicAttachments(message.atts).forEach { card -> MusicAttachmentCard(card) { onCard(card) } }
                     vm.repository.imageUrl(vm.container.projectSession().server, message.image)?.let { url ->
                         AsyncImage(url, "聊天图片", Modifier.widthIn(max = 230.dp).fillMaxWidth().heightIn(min = 120.dp, max = 240.dp)
@@ -360,7 +363,7 @@ import java.util.Locale
                 if (message.createdAt > 0) Text(remember(message.createdAt) {
                     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(message.createdAt * 1000))
                 }, Modifier.padding(horizontal = 12.dp).testTag("chat_time_${message.id}"),
-                    fontSize = 10.sp, color = color.labelPrimary.copy(alpha = .4f))
+                    style = MusicTheme.typography.numericTimer, color = color.labelTertiary)
             }
             if (mine) Box(Modifier.padding(start = 10.dp).testTag("chat_avatar_${message.id}")
                 .combinedClickable(enabled = user.id > 0, onClick = { onProfile(user.id) }, onLongClick = { vm.mention(user) })) {

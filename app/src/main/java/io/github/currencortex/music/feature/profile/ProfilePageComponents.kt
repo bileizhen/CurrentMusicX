@@ -13,11 +13,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.profile.ProfileStats
 import io.github.currencortex.music.data.profile.listeningDuration
 import io.github.currencortex.music.data.settings.MusicPlatform
@@ -27,6 +25,9 @@ import io.github.currencortex.music.ui.component.rememberPageNavigationSource
 import io.github.currencortex.music.ui.component.LocalRootTabSwipe
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -52,8 +53,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     SettingsUiScope {
         if (public) Row(Modifier.fillMaxWidth().height(SettingsToolbarHeight).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("用户主页", Modifier.weight(1f), fontSize = 24.sp, lineHeight = 30.sp,
-                fontWeight = FontWeight.SemiBold, color = COUITheme.colorScheme.labelPrimary)
+            Text("用户主页", Modifier.weight(1f), style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelPrimary)
             actions()
         }
         else SettingsRootTopBar("我的", Modifier.testTag("me_root_toolbar"), actions = actions)
@@ -218,6 +218,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     likesValue: String = "${stats.likes}", onLikes: (() -> Unit)? = null, onListening: (() -> Unit)? = null) {
     val colors = COUITheme.colorScheme
     val muted = colors.labelSecondaryVariant
+    val statFeatures = MusicTheme.typography.numericStat.fontFeatureSettings
     Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 14.dp, end = 18.dp, bottom = 18.dp).testTag("profile_stats"),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val entries = listOf(Triple(likesLabel, likesValue, onLikes), Triple("收藏", "${stats.favs}", null),
@@ -231,9 +232,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     .then(if (action != null) Modifier.clickable(role = Role.Button, onClick = action)
                         .testTag("profile_platform_likes") else Modifier)
                     .padding(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(value, fontSize = 21.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary)
-                    Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = muted)
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                    Text(value, style = COUITheme.textStyles.headlineM.copy(fontFeatureSettings = statFeatures), color = colors.labelPrimary)
+                    Text(label, style = MusicTheme.typography.trackSubtitle, color = muted)
                 }
             }
         }
@@ -246,7 +247,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         ) {
             ProfileStatTile(
                 label = "听歌天数",
-                value = "${stats.playDays} 天",
+                value = MusicTextFormat.valueWithUnit(stats.playDays, "天"),
                 shape = tileShape,
             )
             ProfileStatTile(
@@ -269,6 +270,7 @@ private fun RowScope.ProfileStatTile(
     tag: String? = null,
 ) {
     val colors = COUITheme.colorScheme
+    val counterFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
     Column(
         modifier = Modifier
             .weight(1f)
@@ -284,14 +286,12 @@ private fun RowScope.ProfileStatTile(
                 } ?: Modifier,
             )
             .padding(horizontal = 14.dp, vertical = 11.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
     ) {
-        Text(label, fontSize = 12.sp, lineHeight = 16.sp, color = colors.labelSecondaryVariant)
+        Text(label, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant)
         Text(
             value,
-            fontSize = 15.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.Medium,
+            style = MusicTheme.typography.trackTitle.copy(fontFeatureSettings = counterFeatures),
             color = colors.labelPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

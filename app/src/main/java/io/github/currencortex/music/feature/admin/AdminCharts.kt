@@ -20,8 +20,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicTextAction
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.*
@@ -29,7 +31,7 @@ import kotlin.math.*
 /** Touch and accessibility selection share the same index; dragging stays inside this chart. */
 @Composable internal fun AdminChart(values: List<Long>, label: String, labels: List<String>, bytes: Boolean = false,
     line: Boolean = false, secondary: List<Long> = emptyList(), tag: String = "admin_chart") {
-    if (values.isEmpty()) { Text("暂无记录", fontSize = 13.sp); return }
+    if (values.isEmpty()) { Text("暂无记录", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant); return }
     val data = values.map { it.coerceAtLeast(0) }
     val ceiling = niceMaximum(data.maxOrNull() ?: 0)
     val secondCeiling = niceMaximum(secondary.maxOrNull() ?: 0)
@@ -40,22 +42,33 @@ import kotlin.math.*
     val format: (Long) -> String = { if (bytes) adminBytes(it) else adminCount(it) }
     var selected by rememberSaveable(labels, label) { mutableIntStateOf(-1) }
     val index = selected.takeIf { it in data.indices }
+    val axisWidth = if (bytes) 60.dp else 46.dp
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("● $label", fontSize = 11.sp, color = primary)
-        if (secondary.isNotEmpty()) Text("● 活跃用户", fontSize = 11.sp, color = secondaryColor)
+        Text("● $label", style = MusicTheme.typography.navLabel, color = primary)
+        if (secondary.isNotEmpty()) Text("● 活跃用户", style = MusicTheme.typography.navLabel, color = secondaryColor)
     }
     Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp))
         .background(primary.copy(alpha = if (index != null) .08f else 0f)).padding(horizontal = 10.dp, vertical = 7.dp)) {
-        if (index == null) Text("点按或横向拖动图表查看数据", fontSize = 12.sp, color = ink)
-        else Column {
-            Text(labels.getOrElse(index) { "${index + 1}" }, fontSize = 11.sp, color = ink)
-            Text("$label ${format(data[index])}" + if (secondary.isNotEmpty()) " · 活跃 ${adminCount(secondary.getOrElse(index) { 0 })} 人" else "",
-                fontSize = 12.sp, color = primary, modifier = Modifier.testTag("${tag}_selection"))
+        if (index == null) Text("点按或横向拖动图表查看数据", style = MusicTheme.typography.trackSubtitle, color = ink)
+        else Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(labels.getOrElse(index) { "${index + 1}" }, style = MusicTheme.typography.numericTimer, color = ink)
+            Text(
+                MusicTextFormat.joinMetadata(
+                    "$label ${format(data[index])}",
+                    if (secondary.isNotEmpty()) "活跃 ${MusicTextFormat.valueWithUnit(adminCount(secondary.getOrElse(index) { 0 }), "人")}" else null,
+                ),
+                style = MusicTheme.typography.numericCounter,
+                color = primary,
+                modifier = Modifier.testTag("${tag}_selection"),
+            )
         }
     }
     Row(Modifier.fillMaxWidth().height(156.dp)) {
-        Column(Modifier.width(if (bytes) 52.dp else 42.dp).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
-            (4 downTo 0).forEach { Text(if (bytes) adminBytes(ceiling * it / 4) else compactAxis(ceiling * it / 4), fontSize = 10.sp, color = ink) }
+        Column(Modifier.width(axisWidth).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
+            (4 downTo 0).forEach {
+                Text(if (bytes) adminBytes(ceiling * it / 4) else compactAxis(ceiling * it / 4),
+                    style = MusicTheme.typography.numericTimer, color = ink, maxLines = 1, softWrap = false)
+            }
         }
         Canvas(Modifier.weight(1f).fillMaxHeight().padding(vertical = 7.dp).testTag(tag)
             .semantics {
@@ -90,18 +103,21 @@ import kotlin.math.*
                 if (i in secondary.indices) drawCircle(secondaryColor, 4.dp.toPx(), point(i, secondary[i], secondCeiling))
             }
         }
-        if (secondary.isNotEmpty()) Column(Modifier.width(36.dp).fillMaxHeight(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.SpaceBetween) {
-            (4 downTo 0).forEach { Text(compactAxis(secondCeiling * it / 4), fontSize = 10.sp, color = secondaryColor) }
+        if (secondary.isNotEmpty()) Column(Modifier.width(42.dp).fillMaxHeight(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.SpaceBetween) {
+            (4 downTo 0).forEach {
+                Text(compactAxis(secondCeiling * it / 4), style = MusicTheme.typography.numericTimer,
+                    color = secondaryColor, maxLines = 1, softWrap = false)
+            }
         }
     }
-    Row(Modifier.fillMaxWidth().padding(start = if (bytes) 52.dp else 42.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(labels.firstOrNull().orEmpty(), fontSize = 10.sp, color = ink)
-        Text(labels.lastOrNull().orEmpty(), fontSize = 10.sp, color = ink)
+    Row(Modifier.fillMaxWidth().padding(start = axisWidth), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(labels.firstOrNull().orEmpty(), style = MusicTheme.typography.numericTimer, color = ink)
+        Text(labels.lastOrNull().orEmpty(), style = MusicTheme.typography.numericTimer, color = ink)
     }
     var details by rememberSaveable(label) { mutableStateOf(false) }
     MusicTextAction(if (details) "收起明细" else "查看明细", { details = !details })
-    if (details) data.indices.reversed().forEach { i -> AdminMetric(labels.getOrElse(i) { "${i + 1}" }, format(data[i]) +
-        if (secondary.isNotEmpty()) " · ${secondary.getOrElse(i) { 0 }} 人" else "") }
+    if (details) data.indices.reversed().forEach { i -> AdminMetric(labels.getOrElse(i) { "${i + 1}" },
+        MusicTextFormat.joinMetadata(format(data[i]), if (secondary.isNotEmpty()) MusicTextFormat.valueWithUnit(secondary.getOrElse(i) { 0 }, "人") else null)) }
 }
 
 private fun niceMaximum(value: Long): Long {
@@ -120,6 +136,7 @@ private fun compactAxis(value: Long) = when {
 @Composable internal fun AdminDistribution(labels: List<String>, values: List<Long>, donut: Boolean = true) {
     val colors = listOf(COUITheme.colorScheme.primary, Color(0xFF0088CC), Color(0xFFFF982E), Color(0xFF8E8E93))
     val total = values.sum()
+    val statFeatures = MusicTheme.typography.numericStat.fontFeatureSettings
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
         Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize().semantics { contentDescription = labels.indices.joinToString { "${labels[it]} ${values.getOrElse(it) { 0 }}" } }) {
@@ -132,13 +149,13 @@ private fun compactAxis(value: Long) = when {
                     start += angle
                 }
             }
-            if (donut) Text(adminCount(total), fontSize = 20.sp)
+            if (donut) Text(adminCount(total), style = COUITheme.textStyles.headlineM.copy(fontFeatureSettings = statFeatures), maxLines = 1)
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            labels.forEachIndexed { i, label -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("●", color = colors[i % colors.size], fontSize = 10.sp)
-                Text(label, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                Text(adminCount(values.getOrElse(i) { 0 }), fontSize = 12.sp)
+            labels.forEachIndexed { i, label -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("●", color = colors[i % colors.size], style = COUITheme.textStyles.caption)
+                Text(label, style = MusicTheme.typography.trackSubtitle, modifier = Modifier.weight(1f))
+                Text(adminCount(values.getOrElse(i) { 0 }), style = MusicTheme.typography.numericCounter)
             } }
         }
     }

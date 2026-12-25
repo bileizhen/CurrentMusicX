@@ -16,9 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.R
@@ -26,6 +24,9 @@ import io.github.currencortex.music.feature.bilibili.biliAccountIdentifier
 import io.github.currencortex.music.feature.bilibili.biliVipLabel
 import io.github.currencortex.music.ui.component.DecoratedAvatar
 import io.github.currencortex.music.ui.component.musicScrollPadding
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -46,16 +47,17 @@ internal fun BilibiliMeScreen(container: AppContainer, navigate: (String) -> Uni
                     Row(Modifier.fillMaxWidth().padding(18.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         DecoratedAvatar(account?.face?.takeIf(String::isNotBlank), null, size = 60.dp)
-                        androidx.compose.foundation.layout.Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(account?.uname?.ifBlank { "哔哩哔哩用户" } ?: "未登录", fontSize = 19.sp,
-                                fontWeight = FontWeight.SemiBold, color = COUITheme.colorScheme.labelPrimary)
+                        androidx.compose.foundation.layout.Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                            val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
+                            Text(account?.uname?.ifBlank { "哔哩哔哩用户" } ?: "未登录", style = MusicTheme.typography.sectionTitle,
+                                color = COUITheme.colorScheme.labelPrimary)
                             val subtitle = account?.let { profile ->
-                                listOfNotNull(
+                                MusicTextFormat.joinMetadata(
                                     biliAccountIdentifier(profile).takeIf(String::isNotBlank),
                                     if (expired) "需重新登录" else biliVipLabel(profile, defaultVip, annualVip),
-                                ).joinToString(" · ").ifBlank { "哔哩哔哩账号" }
+                                ).ifBlank { "哔哩哔哩账号" }
                             } ?: "搜索并播放哔哩哔哩视频"
-                            Text(subtitle, fontSize = 13.sp,
+                            Text(subtitle, style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = tabularFeatures),
                                 color = if (expired) COUITheme.colorScheme.error else COUITheme.colorScheme.labelSecondaryVariant)
                         }
                     }

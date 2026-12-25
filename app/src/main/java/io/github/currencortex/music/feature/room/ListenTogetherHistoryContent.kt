@@ -12,16 +12,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.media.ListenTogetherPair
 import io.github.currencortex.music.data.netease.listen.*
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.text.SimpleDateFormat
@@ -83,8 +83,8 @@ import java.util.Locale
                 ListenArchivePage.HISTORY -> {
                     val page = state.history
                     if (state.peerFilter == null) {
-                        item { Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Text("和 TA 最常一起听", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        item { Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("和 TA 最常一起听", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle)
                             MusicTextAction("排行", onRanking, Modifier.testTag("listen_archive_ranking"))
                         } }
                         page?.mostListen?.let { most -> item {
@@ -93,10 +93,10 @@ import java.util.Locale
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         val self = state.self?.let { current -> current.copy(avatarUrl = most.selfAvatarUrl.ifBlank { current.avatarUrl }) }
                                         ArchivePair(listOfNotNull(self, most.user), Modifier.size(88.dp, 55.dp))
-                                        Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                            Text("你和${most.user.displayName()}", fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
+                                        Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                                            Text("你和${most.user.displayName()}", style = MusicTheme.typography.subsectionTitle,
                                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(if (most.online) "好友在线" else "一起听的陪伴", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                                            Text(if (most.online) "好友在线" else "一起听的陪伴", style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant)
                                         }
                                     }
                                     ArchiveStats("陪伴彼此", durationLabel(most.totalDurationMs), "一起听过", countLabel(most.totalSongCount))
@@ -113,7 +113,7 @@ import java.util.Locale
                     val records = page?.records.orEmpty().filter { state.peerFilter == null || it.user.userId == state.peerFilter }
                     if (activeRoom) item { ArchiveMuted("正在一起听中，当前会话结束后可再次邀请好友。") }
                     item { Text(if (state.peerFilter == null) "一起听历史" else "和 TA 的一起听历史",
-                        Modifier.padding(top = 4.dp, bottom = 4.dp), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+                        Modifier.padding(top = 10.dp, bottom = 2.dp), style = MusicTheme.typography.subsectionTitle) }
                     if (!state.loading && state.error == null && records.isEmpty()) item {
                         ArchiveMessage("暂无一起听记录", "一起听结束后，可在这里查看网易云保存的记录。", tag = "listen_archive_empty")
                     }
@@ -137,13 +137,16 @@ import java.util.Locale
                         ArchiveMessage("暂无一起听排行", "暂时没有可展示的排行数据。", tag = "listen_archive_empty")
                     }
                     items(rankings) { entry ->
+                        val rankFeatures = MusicTheme.typography.numericRank.fontFeatureSettings
                         SettingsGroup(Modifier.fillMaxWidth().animateItem().testTag("listen_archive_rank_${entry.user.userId}")) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(entry.rank.takeIf { it > 0 }?.toString() ?: "—", Modifier.width(28.dp), fontSize = 22.sp,
-                                        fontWeight = FontWeight.SemiBold, color = if (entry.rank == 1) colors.primary else colors.labelSecondaryVariant)
+                                    Text(entry.rank.takeIf { it > 0 }?.toString() ?: "—", Modifier.width(28.dp),
+                                        style = COUITheme.textStyles.headlineM.copy(fontFeatureSettings = rankFeatures),
+                                        color = if (entry.rank == 1) colors.primary else colors.labelSecondaryVariant)
                                     ArchiveAvatar(entry.user, entry.online)
-                                    Text(entry.user.displayName(), Modifier.weight(1f).padding(start = 12.dp), fontSize = 16.sp,
+                                    Text(entry.user.displayName(), Modifier.weight(1f).padding(start = 12.dp),
+                                        style = COUITheme.textStyles.headlineXS,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 ArchiveRule()
@@ -168,8 +171,8 @@ import java.util.Locale
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     if (peer != null) ArchiveAvatar(peer, report.online)
-                                    Column(Modifier.weight(1f).padding(start = if (peer != null) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                        Text(peer?.displayName() ?: "本次一起听", fontSize = 18.sp, fontWeight = FontWeight.SemiBold,
+                                    Column(Modifier.weight(1f).padding(start = if (peer != null) 12.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                                        Text(peer?.displayName() ?: "本次一起听", style = MusicTheme.typography.sectionTitle,
                                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                                         ArchiveMuted(if (report.online) "好友在线" else "一起听已结束")
                                     }
@@ -182,8 +185,7 @@ import java.util.Locale
                                     Row(Modifier.fillMaxWidth().clickable(role = Role.Button) { open(peer, report.ltType) }
                                         .heightIn(min = 48.dp).padding(vertical = 10.dp).testTag("listen_archive_report_fate"),
                                         verticalAlignment = Alignment.CenterVertically) {
-                                        Text("查看和 TA 的缘分报告", Modifier.weight(1f), fontSize = 13.sp,
-                                            fontWeight = FontWeight.Medium, color = colors.primary)
+                                        Text("查看和 TA 的缘分报告", Modifier.weight(1f), style = MusicTheme.typography.actionLink, color = colors.primary)
                                         Icon(MusicIcons.Forward, null, Modifier.size(16.dp), tint = colors.labelSecondaryVariant)
                                     }
                                 }
@@ -193,7 +195,7 @@ import java.util.Locale
                         item { SettingsGroup(Modifier.fillMaxWidth().animateItem().testTag("listen_archive_report")) {
                             Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("这一次的陪伴", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("这一次的陪伴", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle)
                                     report.endTimeMs?.takeIf { it > 0 }?.let { ArchiveMuted(dateLabel(it, "yyyy.MM.dd")) }
                                 }
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -208,7 +210,7 @@ import java.util.Locale
                                 if (report.showCollectButton) SettingsActionButton(
                                     if (state.collecting) "正在读取歌曲…" else "收藏本次歌曲到歌单", onCollect,
                                     Modifier.fillMaxWidth().testTag("listen_archive_collect"), enabled = !state.collecting)
-                                state.collectionError?.let { Text(it, Modifier.testTag("listen_archive_collection_error"), fontSize = 12.sp, color = colors.error) }
+                                state.collectionError?.let { Text(it, Modifier.testTag("listen_archive_collection_error"), style = MusicTheme.typography.trackSubtitle, color = colors.error) }
                                 SettingsActionButton(if (sharing) "正在生成报告…" else "分享一起听报告", { onShare(report) },
                                     Modifier.fillMaxWidth().testTag("listen_archive_share"), primary = true, enabled = !sharing && !state.loading)
                                 MusicTextAction("在网易云查看报告", { onOfficial(report) }, Modifier.testTag("listen_archive_official"))
@@ -227,8 +229,8 @@ import java.util.Locale
 @Composable private fun HistoryRecordCard(record: ListenTogetherHistoryRecord, activeRoom: Boolean, onReport: () -> Unit, onInvite: () -> Unit) {
     SettingsGroup(Modifier.fillMaxWidth().testTag("listen_archive_record_${record.id}")) {
         SettingsPreference(record.user.displayName(),
-            listOf(dateLabel(record.startTimeMs, "HH:mm"), durationLabel(record.durationMs), countLabel(record.songCount),
-                record.failMessage).filter(String::isNotBlank).joinToString(" · "),
+            MusicTextFormat.joinMetadata(dateLabel(record.startTimeMs, "HH:mm"), durationLabel(record.durationMs),
+                countLabel(record.songCount), record.failMessage),
             Modifier.testTag("listen_archive_open_${record.id}"), enabled = record.roomId.isNotBlank(), onClick = onReport,
             leading = { ArchiveAvatar(record.user, record.online) }, trailing = {
                 MusicTextAction("邀请", onInvite, Modifier.testTag("listen_archive_invite_${record.id}"),
@@ -251,20 +253,32 @@ import java.util.Locale
 @Composable private fun ArchiveStats(firstLabel: String, first: String, secondLabel: String, second: String, emphasized: Boolean = false) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
+    val statFeatures = MusicTheme.typography.numericStat.fontFeatureSettings
+    val candidates = if (emphasized) {
+        listOf(
+            COUITheme.textStyles.headlineM.copy(fontFeatureSettings = statFeatures),
+            MusicTheme.typography.sectionTitle.copy(fontFeatureSettings = statFeatures),
+            MusicTheme.typography.subsectionTitle.copy(fontFeatureSettings = statFeatures),
+        )
+    } else {
+        listOf(
+            MusicTheme.typography.subsectionTitle.copy(fontFeatureSettings = statFeatures),
+            MusicTheme.typography.trackTitleCompact.copy(fontFeatureSettings = statFeatures),
+        )
+    }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val baseSize = if (emphasized) 20.sp else 16.sp
-        val style = TextStyle(fontSize = baseSize, fontWeight = FontWeight.SemiBold)
-        val widest = maxOf(measurer.measure(first, style).size.width, measurer.measure(second, style).size.width).coerceAtLeast(1)
         val columnWidth = with(density) { ((maxWidth - 16.dp) / 2).toPx() }
-        val fittedSize = baseSize * (columnWidth / widest).coerceIn(0f, 1f)
-        // Keep both values at the same size; use full-width rows before text becomes too small.
-        val stacked = fittedSize.value < if (emphasized) 16f else 14f
-        val valueSize = if (stacked) baseSize else fittedSize
+        // Step cleanly across semantic tokens so both values share the same calibrated style; stack before shrinking below floor.
+        val fitted = candidates.firstOrNull { candidate ->
+            maxOf(measurer.measure(first, candidate).size.width, measurer.measure(second, candidate).size.width) <= columnWidth
+        }
+        val stacked = fitted == null
+        val valueStyle = fitted ?: candidates.first()
         val cells: @Composable (Modifier) -> Unit = { modifier ->
             listOf(firstLabel to first, secondLabel to second).forEach { (label, value) ->
-                Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(modifier, verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                     ArchiveMuted(label)
-                    Text(value, fontSize = valueSize, fontWeight = FontWeight.SemiBold,
+                    Text(value, style = valueStyle,
                         color = if (emphasized) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary)
                 }
             }
@@ -275,15 +289,18 @@ import java.util.Locale
 }
 
 @Composable private fun ArchiveMuted(text: String) {
-    Text(text, fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+    val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
+    Text(text, style = MusicTheme.typography.trackSubtitle.copy(fontFeatureSettings = tabularFeatures),
+        color = COUITheme.colorScheme.labelSecondaryVariant,
+        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
 }
 
 @Composable private fun ArchiveRule() { Box(Modifier.fillMaxWidth().height(1.dp).background(COUITheme.colorScheme.labelPrimary.copy(alpha = .07f))) }
 
 @Composable private fun ArchiveMessage(title: String, message: String? = null, detail: String? = null, tag: String, onRetry: (() -> Unit)? = null) {
     SettingsGroup(Modifier.fillMaxWidth().testTag(tag)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+            Text(title, style = MusicTheme.typography.subsectionTitle)
             message?.let { ArchiveMuted(it) }
             detail?.let { ArchiveMuted(it) }
             onRetry?.let { MusicTextAction("重试", it, Modifier.testTag("listen_archive_retry")) }
@@ -292,11 +309,15 @@ import java.util.Locale
 }
 
 private fun ListenTogetherParticipant.displayName() = nickname.ifBlank { "网易云用户" }
-private fun countLabel(count: Long?) = count?.let { "$it 首歌曲" } ?: "—"
+private fun countLabel(count: Long?) = count?.let { MusicTextFormat.valueWithUnit(it, "首歌曲") } ?: "—"
 private fun durationLabel(ms: Long?): String {
     if (ms == null) return "—"
     val minutes = ms.coerceAtLeast(0) / 60_000
-    return when { ms > 0 && minutes == 0L -> "小于 1 分钟"; minutes < 60 -> "$minutes 分钟"; else -> "${minutes / 60} 小时 ${minutes % 60} 分钟" }
+    return when {
+        ms > 0 && minutes == 0L -> "小于 ${MusicTextFormat.valueWithUnit(1, "分钟")}"
+        minutes < 60 -> MusicTextFormat.valueWithUnit(minutes, "分钟")
+        else -> "${MusicTextFormat.valueWithUnit(minutes / 60, "小时")} ${MusicTextFormat.valueWithUnit(minutes % 60, "分钟")}"
+    }
 }
 private fun dateLabel(ms: Long, pattern: String) = if (ms > 0) SimpleDateFormat(pattern, Locale.CHINA).format(Date(ms)) else ""
 

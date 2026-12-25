@@ -40,7 +40,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -55,6 +54,7 @@ import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogActions
 import io.github.currencortex.music.ui.component.MusicDialogButton
 import io.github.currencortex.music.ui.component.SettingsSwitch
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.basic.Text
@@ -378,14 +378,15 @@ internal fun ProfileBannerCropDialog(
                     )
                 }
             } else if (failed) {
-                Text("无法读取图片，请重新选择", modifier = Modifier.padding(16.dp), fontSize = 14.sp)
+                Text("无法读取图片，请重新选择", modifier = Modifier.padding(16.dp),
+                    style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             } else {
                 CircularProgressIndicator()
             }
         }
         Text(
             "拖动调整位置，双指或滑动下方滑杆缩放",
-            fontSize = 13.sp,
+            style = MusicTheme.typography.bodyCompact,
             color = COUITheme.colorScheme.labelSecondaryVariant,
         )
         Slider(
@@ -410,7 +411,7 @@ internal fun ProfileBannerCropDialog(
             // An eligible account with an ineligible original (HEIC, animated, oversized) saves silently.
             !policy.allowsOriginalMedia -> Text(
                 text = stringResource(R.string.profile_banner_image_compressed),
-                fontSize = 13.sp,
+                style = MusicTheme.typography.bodyCompact,
                 color = COUITheme.colorScheme.labelSecondaryVariant,
             )
         }

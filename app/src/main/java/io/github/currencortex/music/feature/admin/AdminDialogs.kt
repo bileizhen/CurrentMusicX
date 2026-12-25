@@ -14,13 +14,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.admin.*
 import io.github.currencortex.music.data.profile.userLevelLabel
 import io.github.currencortex.music.feature.update.MarkdownText
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -41,14 +44,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     MusicSubpage("用户管理", "admin_user_detail", onBack, modifier = Modifier.background(COUITheme.colorScheme.background)) { inset ->
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, top = inset + 12.dp,
             bottom = LocalMusicBottomInset.current + 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            AdminCard(user.name, "@${user.username} · ID ${user.id}") {
+            AdminCard(user.name, "@${user.username}") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { AdminBadge(adminRole(user)); if (user.disabled) AdminBadge("已禁用", true) }
-                AdminMetric("头衔", user.title.ifBlank { "未设置" }); AdminMetric("等级与积分", "${userLevelLabel(user.level)} · ${adminCount(user.points)} 积分")
-                AdminMetric("在线设备", "${user.sessions} 台")
+                AdminMetric("用户 ID", "${user.id}", mono = true)
+                AdminMetric("头衔", user.title.ifBlank { "未设置" })
+                AdminMetric("等级与积分", MusicTextFormat.joinMetadata(userLevelLabel(user.level), MusicTextFormat.valueWithUnit(adminCount(user.points), "积分")))
+                AdminMetric("在线设备", MusicTextFormat.valueWithUnit(user.sessions, "台"))
             }
             if (user.email.isNotBlank() || user.phone.isNotBlank()) AdminExpandable("联系方式", "查看邮箱与手机号", "admin_user_contact") {
-                if (user.email.isNotBlank()) AdminMetric("邮箱", user.email)
-                if (user.phone.isNotBlank()) AdminMetric("手机号", user.phone)
+                if (user.email.isNotBlank()) AdminMetric("邮箱", user.email, mono = true)
+                if (user.phone.isNotBlank()) AdminMetric("手机号", user.phone, mono = true)
             }
             val allowed = AdminUserAction.entries.filter { state.actor?.let { actor -> it.allowed(actor, user) } == true }
             if (allowed.isEmpty()) SettingsHint(if (state.actor?.id == user.id) "当前账号。请在账号与安全中修改自己的登录信息。" else "当前角色无法管理此账号。")
@@ -100,12 +105,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         dirty = value != initial || passwordAgain.isNotEmpty() || level != target.level, valid = validation == null,
         saveLabel = if (action == AdminUserAction.PASSWORD) "确认重置密码" else "保存修改",
         save = { actions.userAction(target, action, value, level, done) }) {
-        AdminCard(target.name, "@${target.username} · ID ${target.id}") { Text(userActionSummary(action, target), fontSize = 13.sp) }
+        AdminCard(target.name, MusicTextFormat.joinMetadata("@${target.username}", "ID${MusicTextFormat.NBSP}${target.id}")) {
+            Text(userActionSummary(action, target), style = MusicTheme.typography.bodyCompact,
+                color = COUITheme.colorScheme.labelSecondaryVariant, modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+        }
         SettingsGroup { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AdminField(if (action == AdminUserAction.PASSWORD) "新密码" else if (action == AdminUserAction.PROGRESSION) "累计积分" else "头衔",
                 value, { value = it; actions.clearOperationError() }, "admin_action_value", enabled = !state.busy,
                 password = action == AdminUserAction.PASSWORD, number = action == AdminUserAction.PROGRESSION)
-            if (action == AdminUserAction.TITLE) Text("最多 $titleMax 字，留空可清除头衔", fontSize = 12.sp)
+            if (action == AdminUserAction.TITLE) Text("最多 ${MusicTextFormat.valueWithUnit(titleMax, "字")}，留空可清除头衔",
+                style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelSecondaryVariant)
             if (action == AdminUserAction.PASSWORD) AdminField("再次输入新密码", passwordAgain, { passwordAgain = it; actions.clearOperationError() },
                 "admin_password_again", enabled = !state.busy, password = true)
             if (validation != null) SettingsHint(validation, error = value.isNotEmpty())
@@ -142,11 +151,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         save = { actions.announcement(item, title, body, link.trim(), pinned, onBack) }) {
         if (editable) SettingsSegmentedControl(listOf("编辑", "预览"), if (preview) 1 else 0, { preview = it == 1 }, tag = "admin_announcement_mode")
         if (preview || !editable) {
-            AdminCard(title.ifBlank { "公告标题" }, item?.let { "${it.author} · ${adminTime(it.createdAt)}" } ?: "发布前预览") {
+            AdminCard(title.ifBlank { "公告标题" }, item?.let { MusicTextFormat.joinMetadata(it.author, adminTime(it.createdAt)) } ?: "发布前预览") {
                 if (pinned) AdminBadge("置顶")
                 if (item?.removed == true) AdminBadge("已移除", true)
-                if (body.isNotBlank()) MarkdownText(body, compact = true, onLinkClick = {}) else Text("正文预览将在这里显示", fontSize = 13.sp)
-                if (link.isNotBlank()) Text(link, fontSize = 12.sp, color = COUITheme.colorScheme.primary)
+                if (body.isNotBlank()) MarkdownText(body, compact = true, onLinkClick = {})
+                else Text("正文预览将在这里显示", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+                if (link.isNotBlank()) Text(link, style = MusicTheme.typography.codeInline, color = COUITheme.colorScheme.primary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         } else {
             SettingsGroup { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -181,7 +192,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable private fun AdminField(label: String, value: String, change: (String) -> Unit, tag: String,
     enabled: Boolean, password: Boolean = false, number: Boolean = false, multiline: Boolean = false) {
-    Text(label, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+    val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
+    Text(label, style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = tabularFeatures),
+        color = COUITheme.colorScheme.labelSecondaryVariant)
     TextField(value, change, enabled = enabled, singleLine = !multiline,
         modifier = Modifier.fillMaxWidth().then(if (multiline) Modifier.heightIn(min = 180.dp) else Modifier).testTag(tag),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
@@ -207,7 +220,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     }
     if (discard) SettingsUiScope { MusicDialog("放弃未保存的修改？", { discard = false }) {
-        Text("离开后本次修改不会保存。")
+        Text("离开后本次修改不会保存。", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
         MusicDialogActions {
             MusicDialogButton("继续编辑", { discard = false }, Modifier.weight(1f))
             MusicDialogButton("放弃修改", { discard = false; onBack() }, destructive = true, modifier = Modifier.weight(1f).testTag("admin_discard"))
@@ -239,7 +252,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     }
     SettingsUiScope { MusicDialog(title, close) {
-        Text(description)
+        Text(description, style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
         state.operationError?.let { SettingsHint(it, error = true) }
         MusicDialogActions {
             MusicDialogButton("取消", close, Modifier.weight(1f), enabled = !state.busy)

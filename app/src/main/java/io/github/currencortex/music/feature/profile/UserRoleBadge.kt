@@ -10,11 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.profile.UserRole
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -44,9 +43,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         UserTitleBadge(title)
         if (region.isNotEmpty()) Row(Modifier.testTag("user_ip_region").padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            val color = COUITheme.colorScheme.labelPrimary.copy(alpha = .45f)
+            val color = COUITheme.colorScheme.labelTertiary
             Icon(Icons.Default.LocationOn, null, Modifier.size(12.dp), tint = color)
-            Text("IP属地：$region", fontSize = 11.sp, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("IP属地：$region", style = COUITheme.textStyles.caption, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -58,8 +57,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 @Composable private fun UserIdentityBadge(label: String, tint: Color, backgroundAlpha: Float, modifier: Modifier) {
+    val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
     Text(label, modifier.background(tint.copy(alpha = backgroundAlpha), RoundedCornerShape(5.dp))
         .padding(horizontal = 6.dp, vertical = 2.dp), color = tint,
-        fontSize = 10.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium,
+        style = MusicTheme.typography.navLabel.copy(fontFeatureSettings = tabularFeatures),
         maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

@@ -35,6 +35,9 @@ import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.data.profile.ProfileUser
 import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.currencortex.music.ui.util.showMusicMessage
 import kotlinx.coroutines.CancellationException
@@ -42,7 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import io.github.suqi8.coui.kmp.basic.*
-import io.github.suqi8.coui.kmp.theme.*
+import io.github.suqi8.coui.kmp.theme.darkColorScheme
 
 /** Viewing is available on public profiles too; changing the image remains owner-only. */
 @Composable internal fun AvatarPreviewDialog(user: ProfileUser, container: AppContainer,
@@ -80,13 +83,13 @@ import io.github.suqi8.coui.kmp.theme.*
             } }
             onDispose { }
         }
-        COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true) }) {
+        NestedMusicTheme(colors = remember { darkColorScheme() }, isDark = true) {
             Column(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding().testTag("avatar_preview")) {
                 Box(Modifier.padding(start = 12.dp, top = 8.dp).size(48.dp)
                     .clickable(role = Role.Button, onClick = onDismiss)
                     .semantics { contentDescription = "关闭头像预览" }.testTag("avatar_preview_close"),
                     contentAlignment = Alignment.Center) {
-                    Icon(MusicIcons.Close, null, Modifier.size(28.dp), tint = Color.White)
+                    Icon(MusicIcons.Close, null, Modifier.size(28.dp), tint = MusicInk.MediaPrimary)
                 }
                 Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                     if (url != null) key(url, attempt) {
@@ -99,8 +102,8 @@ import io.github.suqi8.coui.kmp.theme.*
                     }
                     if (url == null || failed) Column(horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(MusicIcons.Account, null, Modifier.size(72.dp), tint = Color.White.copy(alpha = .6f))
-                        Text(if (url == null) "还没有设置头像" else "头像加载失败", color = Color.White.copy(alpha = .6f))
+                        Icon(MusicIcons.Account, null, Modifier.size(72.dp), tint = MusicInk.MediaTertiary)
+                        Text(if (url == null) "还没有设置头像" else "头像加载失败", style = MusicTheme.typography.bodySecondary, color = MusicInk.MediaSecondary)
                         if (failed) TextButton("重新加载", onClick = { attempt++ })
                     } else if (image == null) CircularProgressIndicator()
                 }

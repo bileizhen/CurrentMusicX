@@ -31,10 +31,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -42,6 +41,9 @@ import io.github.currencortex.music.data.profile.ListeningPlatform
 import io.github.currencortex.music.data.profile.SquareUser
 import io.github.currencortex.music.data.profile.listeningDuration
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -98,9 +100,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         focus.clearFocus(); keyboard?.hide(); sorting = true
                     }.padding(horizontal = 10.dp).testTag("discover_sort"),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(userSortOptions.first { it.first == state.sort }.second, fontSize = 12.sp,
-                            color = COUITheme.colorScheme.labelPrimary.copy(alpha = .65f))
-                        Icon(MusicIcons.Sort, "排序方式", Modifier.size(17.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                        Text(userSortOptions.first { it.first == state.sort }.second, style = MusicTheme.typography.chipLabel,
+                            color = COUITheme.colorScheme.labelSecondaryVariant)
+                        Icon(MusicIcons.Sort, "排序方式", Modifier.size(17.dp), tint = COUITheme.colorScheme.labelSecondaryVariant)
                     }
                 }
             } else {
@@ -116,9 +118,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             focus.clearFocus(); keyboard?.hide(); sorting = true
                         }.padding(start = 12.dp, end = 4.dp).testTag("discover_sort"),
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(userSortOptions.first { it.first == state.sort }.second, fontSize = 12.sp,
-                                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .65f))
-                            Icon(MusicIcons.Sort, "排序方式", Modifier.size(17.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                            Text(userSortOptions.first { it.first == state.sort }.second, style = MusicTheme.typography.chipLabel,
+                                color = COUITheme.colorScheme.labelSecondaryVariant)
+                            Icon(MusicIcons.Sort, "排序方式", Modifier.size(17.dp), tint = COUITheme.colorScheme.labelSecondaryVariant)
                         }
                     }
                 }
@@ -141,29 +143,42 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     rootMotionItems {
                         item(key = "summary") {
                             val platformLabel = state.platform?.let(ListeningPlatform::label)
+                            val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
                             Text(when {
                                 !state.loaded && state.loading -> "正在查找用户…"
-                                state.submitted.isNotEmpty() && platformLabel != null -> "“${state.submitted}” · $platformLabel · ${state.total} 位用户"
-                                state.submitted.isNotEmpty() -> "“${state.submitted}” · ${state.total} 位用户"
-                                platformLabel != null -> "${state.total} 位正在使用 $platformLabel 听歌的用户"
-                                state.listening -> "${state.total} 位正在听歌的用户"
-                                else -> "${state.stats.users} 位用户 · ${state.stats.listening} 人正在听歌"
-                            }, Modifier.padding(start = 2.dp, bottom = 4.dp), fontSize = 11.sp,
-                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .45f))
+                                state.submitted.isNotEmpty() && platformLabel != null -> MusicTextFormat.joinMetadata(
+                                    "“${state.submitted}”",
+                                    platformLabel,
+                                    MusicTextFormat.valueWithUnit(state.total, "位用户"),
+                                )
+                                state.submitted.isNotEmpty() -> MusicTextFormat.joinMetadata(
+                                    "“${state.submitted}”",
+                                    MusicTextFormat.valueWithUnit(state.total, "位用户"),
+                                )
+                                platformLabel != null -> "${MusicTextFormat.valueWithUnit(state.total, "位")}正在使用 $platformLabel 听歌的用户"
+                                state.listening -> "${MusicTextFormat.valueWithUnit(state.total, "位")}正在听歌的用户"
+                                else -> MusicTextFormat.joinMetadata(
+                                    MusicTextFormat.valueWithUnit(state.stats.users, "位用户"),
+                                    "${MusicTextFormat.valueWithUnit(state.stats.listening, "人")}正在听歌",
+                                )
+                            }, Modifier.padding(start = 2.dp, bottom = 4.dp),
+                                style = COUITheme.textStyles.caption.copy(fontFeatureSettings = tabularFeatures),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelTertiary)
                         }
                         if (state.loading && state.users.isEmpty()) items(4, key = { "placeholder-$it" }) { UserRowPlaceholder() }
                         if (state.loaded && !state.loading && state.users.isEmpty() && state.error == null) item(key = "empty") {
                             val platformLabel = state.platform?.let(ListeningPlatform::label)
                             Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .28f))
-                                Text(when {
+                                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+                                Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelTertiary)
+                                Text(MusicTextFormat.stripTrailingTitlePeriod(when {
                                     platformLabel != null -> "当前没有正在使用 $platformLabel 听歌的用户"
                                     state.listening -> "当前没有正在听歌的用户"
                                     else -> "没有匹配的用户"
-                                }, fontSize = 14.sp)
-                                Text(if (state.submitted.isNotEmpty()) "换个关键词，或清除搜索试试" else "稍后刷新，看看谁来了", fontSize = 12.sp,
-                                    color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                                }), style = MusicTheme.typography.bodySecondary, textAlign = TextAlign.Center)
+                                Text(if (state.submitted.isNotEmpty()) "换个关键词，或清除搜索试试" else "稍后刷新，看看谁来了",
+                                    style = MusicTheme.typography.trackSubtitle,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant, textAlign = TextAlign.Center)
                                 if (state.submitted.isNotEmpty()) MusicTextAction("清除搜索", vm::clearQuery)
                                 else if (state.platform != null) MusicTextAction("查看全部正在听歌", { vm.selectPlatform(null) })
                                 else if (state.listening) MusicTextAction("查看全部用户", { vm.filter(false) })
@@ -185,16 +200,20 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         }
                         state.error?.let { error -> item(key = "error") {
                             Column(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(error, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+                                Text(error, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant,
+                                    textAlign = TextAlign.Center)
                                 MusicTextAction(if (state.failedMore) "重试加载更多" else "重新加载", vm::retry, Modifier.testTag("discover_retry"))
                             }
                         } }
                         if (state.users.isNotEmpty() && state.error == null) item(key = "pagination") {
+                            val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
                             Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
                                 when {
                                     state.loadingMore -> CircularProgressIndicator(Modifier.size(18.dp))
                                     state.hasMore -> MusicTextAction("加载更多", { vm.submit(more = true) }, Modifier.testTag("discover_more"), enabled = !state.loading)
-                                    else -> Text("已显示全部 ${state.users.size} 位用户", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .35f))
+                                    else -> Text("已显示全部 ${MusicTextFormat.valueWithUnit(state.users.size, "位用户")}",
+                                        style = COUITheme.textStyles.caption.copy(fontFeatureSettings = tabularFeatures),
+                                        color = COUITheme.colorScheme.labelTertiary)
                                 }
                             }
                         }
@@ -219,9 +238,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp)).background(background)
         .toggleable(selected, role = Role.Checkbox, onValueChange = { click() }).padding(horizontal = 10.dp).testTag("discover_listening"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(MusicIcons.Headphones, null, Modifier.size(16.dp), tint = if (selected) colors.primary else colors.labelPrimary.copy(alpha = .5f))
-        Text("正在听歌", Modifier.semantics { contentDescription = "仅显示正在听歌" }, fontSize = 12.sp,
-            color = if (selected) colors.primary else colors.labelPrimary.copy(alpha = .65f))
+        Icon(MusicIcons.Headphones, null, Modifier.size(16.dp), tint = if (selected) colors.primary else colors.labelSecondaryVariant)
+        Text("正在听歌", Modifier.semantics { contentDescription = "仅显示正在听歌" },
+            style = if (selected) MusicTheme.typography.chipLabel else MusicTheme.typography.trackSubtitle,
+            color = if (selected) colors.primary else colors.labelSecondaryVariant)
         if (selected) Icon(Icons.Default.Check, null, Modifier.size(14.dp), tint = colors.primary)
     }
 }
@@ -230,22 +250,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .985f else 1f, tween(120), label = "user row press")
+    val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
     Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(18.dp))
         .background(COUITheme.colorScheme.cardBackground).clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = open)
         .testTag("discover_user_${user.id}").heightIn(min = 84.dp).padding(horizontal = 14.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         UserAvatar(user.profileUser(), vm.container, 44.dp, reserveOverlay = false)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(user.nickname, Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(user.nickname, Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 UserRoleBadge(user.role)
                 UserLevelBadge(user.level)
             }
             UserIdentityDetails(user.title, user.ipRegion)
-            if (user.bio.isNotBlank()) Text(user.bio, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
-            Text("听歌 ${user.days} 天 · ${listeningDuration(user.listenMs)}", fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .4f))
+            if (user.bio.isNotBlank()) Text(user.bio, style = MusicTheme.typography.trackSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
+            Text(
+                MusicTextFormat.joinMetadata("听歌 ${MusicTextFormat.valueWithUnit(user.days, "天")}", listeningDuration(user.listenMs)),
+                style = COUITheme.textStyles.caption.copy(fontFeatureSettings = tabularFeatures),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelTertiary,
+            )
             user.activeListening?.let { activeListening ->
                 SquareListeningRow(activeListening)
             }
@@ -259,9 +284,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MusicPlaceholder(Modifier.size(44.dp), shape = CircleShape)
             Column(Modifier.weight(1f)) {
-                LoadingTextLine(.45f, 22.sp)
-                LoadingTextLine(.8f, 18.sp)
-                LoadingTextLine(.55f, 16.sp)
+                LoadingTextLine(.45f, MusicTheme.typography.subsectionTitle.lineHeight)
+                LoadingTextLine(.8f, MusicTheme.typography.bodyCompact.lineHeight)
+                LoadingTextLine(.55f, MusicTheme.typography.trackSubtitle.lineHeight)
             }
         }
     }

@@ -23,11 +23,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.R
 import io.github.currencortex.music.data.profile.ListeningPlatform
 import io.github.currencortex.music.data.profile.ListeningStatus
@@ -36,6 +34,9 @@ import io.github.currencortex.music.ui.component.MusicCover
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.SongRow
 import io.github.currencortex.music.ui.component.SongRowUi
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -102,9 +103,7 @@ internal fun ListeningPlatformBadge(
         ListeningPlatformIcon(platform, size = 12.dp, tint = colors.primary)
         Text(
             text = label,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
-            fontWeight = FontWeight.Medium,
+            style = MusicTheme.typography.navLabel,
             color = colors.primary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -119,8 +118,8 @@ internal fun SquareListeningRow(
 ) {
     val colors = COUITheme.colorScheme
     val summary = if (listening.hasTrackName) {
-        val artistSuffix = listening.artists.trim().takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty()
-        "正在听：${listening.name.trim()}$artistSuffix"
+        val track = MusicTextFormat.joinMetadata(listening.name.trim(), listening.artists.trim())
+        "正在听：$track"
     } else {
         "正在听歌"
     }
@@ -137,7 +136,7 @@ internal fun SquareListeningRow(
         Text(
             text = summary,
             modifier = Modifier.weight(1f, fill = false),
-            fontSize = 11.sp,
+            style = COUITheme.textStyles.caption,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             color = colors.primary,
@@ -223,8 +222,8 @@ private fun PlatformFilterPill(
         animationSpec = tween(180),
         label = "platform filter background",
     )
-    val contentColor = if (selected) colors.primary else colors.labelPrimary.copy(alpha = 0.72f)
-    val countColor = if (selected) colors.primary.copy(alpha = 0.8f) else colors.labelSecondaryVariant
+    val contentColor = if (selected) colors.primary else colors.labelSecondaryVariant
+    val countColor = if (selected) colors.primary else colors.labelSecondaryVariant
     Row(
         modifier = Modifier
             .heightIn(min = 34.dp)
@@ -241,8 +240,7 @@ private fun PlatformFilterPill(
         }
         Text(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+            style = if (selected) MusicTheme.typography.chipLabel else MusicTheme.typography.trackSubtitle,
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -250,7 +248,7 @@ private fun PlatformFilterPill(
         if (count != null) {
             Text(
                 text = count.toString(),
-                fontSize = 11.sp,
+                style = MusicTheme.typography.numericTimer,
                 color = countColor,
                 maxLines = 1,
             )
@@ -311,12 +309,11 @@ internal fun ProfileListeningStatusContent(
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
             ) {
                 Text(
                     text = listening.name.trim(),
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MusicTheme.typography.trackTitle,
                     color = colors.labelPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -324,7 +321,7 @@ internal fun ProfileListeningStatusContent(
                 if (listening.trackSubtitle.isNotEmpty()) {
                     Text(
                         text = listening.trackSubtitle,
-                        fontSize = 12.sp,
+                        style = MusicTheme.typography.trackSubtitle,
                         color = colors.labelSecondaryVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -358,12 +355,11 @@ internal fun ProfileListeningStatusContent(
         }
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
         ) {
             Text(
                 text = "正在使用 ${listening.resolvedPlatformLabel} 听歌",
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
+                style = MusicTheme.typography.trackTitle,
                 color = colors.labelPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -371,7 +367,7 @@ internal fun ProfileListeningStatusContent(
             if (listening.isPrivacyLibrary) {
                 Text(
                     text = "隐私曲库仅展示收听平台",
-                    fontSize = 12.sp,
+                    style = MusicTheme.typography.trackSubtitle,
                     color = colors.labelSecondaryVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

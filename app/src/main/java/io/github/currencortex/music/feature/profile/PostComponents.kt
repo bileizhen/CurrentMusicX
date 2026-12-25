@@ -12,9 +12,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.profile.PostAttachment
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -30,10 +32,10 @@ internal fun postAttachmentLabel(type: String) = when (type) {
         .heightIn(min = 68.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         MusicCover(card.pic, Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(card.name, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(listOf(postAttachmentLabel(card.type), card.sub).filter(String::isNotBlank).joinToString(" · "),
-                fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(card.name, style = MusicTheme.typography.trackTitleCompact, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(MusicTextFormat.joinMetadata(postAttachmentLabel(card.type), card.sub),
+                style = COUITheme.textStyles.caption, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
         }
         trailing()
     }
@@ -49,7 +51,7 @@ internal fun postAttachmentLabel(type: String) = when (type) {
             Icon(icon, null, Modifier.align(Alignment.Bottom).size(20.dp),
                 tint = color.copy(alpha = if (enabled) 1f else .4f))
             Text("$count", Modifier.align(Alignment.Top).widthIn(max = 18.dp).clearAndSetSemantics {},
-                fontSize = 10.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MusicTheme.typography.numericBadge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = color.copy(alpha = if (enabled) 1f else .4f))
         }
     }
