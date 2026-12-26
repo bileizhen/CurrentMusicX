@@ -35,7 +35,16 @@ fun HighApiFloatingNavigation(selectedIndex: Int, labels: List<String>, icons: L
         Box(Modifier.fillMaxSize().then(if (blur) Modifier.layerBackdrop(backdrop) else Modifier)) { content() }
         CompositionLocalProvider(
             LocalMusicGlassSurface provides { modifier, body -> MusicGlassCapsule(backdrop, modifier, blur, glass, body) },
+            // Side-rail capsules reuse this glass material concurrently (top nav, platform
+            // switcher, mini player). Do not attach a shared LayerBackdrop here: COUI 2.3+
+            // single-pass layerBackdrop draws its recorded GraphicsLayer directly, so sibling
+            // writers would overwrite the same RenderNode and render identical capsules.
             LocalMusicDockSurface provides { modifier, shape, body ->
+                Box(modifier.musicGlassMaterial(backdrop, blur, glass, highlight, shape)) { body() }
+            },
+            // Only the single-instance UnifiedMusicDock records into dockBackdrop so
+            // FloatingBottomBar's sliding pill can sample the dock's glass and glow layer.
+            LocalMusicUnifiedDockSurface provides { modifier, shape, body ->
                 Box(modifier.then(if (blur) Modifier.layerBackdrop(dockBackdrop) else Modifier)
                     .musicGlassMaterial(backdrop, blur, glass, highlight, shape)) { body() }
             },
