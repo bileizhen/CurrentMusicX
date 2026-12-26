@@ -286,6 +286,7 @@ private fun PlayerState.miniTransport() =
     onLocateCurrentSong: (() -> Unit)? = null,
     onQueueBounds: (() -> Rect?) -> Unit = {},
     compact: Boolean = false,
+    dense: Boolean = false,
 ) {
     val playback = vm.state.collectAsStateWithLifecycle()
     val queue = vm.queue.collectAsStateWithLifecycle()
@@ -323,13 +324,21 @@ private fun PlayerState.miniTransport() =
     var dragged by remember { mutableFloatStateOf(0f) }
     val surface = LocalMusicDockSurface.current
     val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
-    val shape = remember { RoundedCornerShape(30.dp) }
-    val railWidth = 60.dp
-    val coverSize = if (compact) 40.dp else 44.dp
+    val railWidth = if (dense) 52.dp else 60.dp
+    val shape = remember(railWidth) { RoundedCornerShape(railWidth / 2) }
+    val coverSize = when {
+        dense -> 36.dp
+        compact -> 40.dp
+        else -> 44.dp
+    }
     // Exact concentric inset so left == right == bottom around the circular bottom cover.
     val coverInset = (railWidth - coverSize) / 2
-    val topInset = if (compact) 10.dp else 12.dp
-    val controlGap = 8.dp
+    val topInset = when {
+        dense -> 6.dp
+        compact -> 10.dp
+        else -> 12.dp
+    }
+    val controlGap = if (dense) 4.dp else 8.dp
     val titleSummary = MusicTextFormat.joinMetadata(song?.name, song?.artists).ifBlank { "等待房间点歌" }
     surface(
         modifier.width(railWidth)
@@ -361,8 +370,8 @@ private fun PlayerState.miniTransport() =
             ) {
                 MiniControl("播放队列", onQueue, Modifier.testTag("mini_queue").onGloballyPositioned { coordinates ->
                     reportQueueBounds { coordinates.takeIf { it.isAttached }?.boundsInWindow() }
-                }, size = if (compact) 34.dp else 36.dp) { ink ->
-                    PlayerSharedControlIcon(PlayerSharedControl.QUEUE, ink, Modifier.size(20.dp), mini = true)
+                }, size = when { dense -> 30.dp; compact -> 34.dp; else -> 36.dp }) { ink ->
+                    PlayerSharedControlIcon(PlayerSharedControl.QUEUE, ink, Modifier.size(if (dense) 18.dp else 20.dp), mini = true)
                 }
                 if (!compact) {
                     MiniControl("上一首", onPrevious, Modifier.testTag("mini_previous"), enabled, size = 34.dp) { ink ->
@@ -374,8 +383,8 @@ private fun PlayerState.miniTransport() =
                 MiniControl(if (state.showPause) "暂停" else "播放", onToggle, Modifier.testTag("mini_toggle").semantics {
                     progressBarRangeInfo = if (loading) ProgressBarRangeInfo.Indeterminate else ProgressBarRangeInfo(progress, 0f..1f)
                     stateDescription = if (loading) "正在加载音乐" else "播放进度"
-                }, enabled, size = if (compact) 38.dp else 40.dp) { ink ->
-                    Canvas(Modifier.size(if (compact) 28.dp else 30.dp)) {
+                }, enabled, size = when { dense -> 36.dp; compact -> 38.dp; else -> 40.dp }) { ink ->
+                    Canvas(Modifier.size(when { dense -> 26.dp; compact -> 28.dp; else -> 30.dp })) {
                         val stroke = Stroke(1.8.dp.toPx())
                         drawCircle(ink.copy(alpha = .2f), radius = size.minDimension * .45f, style = stroke)
                         val buffered = if (currentMatches) playback.value.bufferedProgress(duration) else 0f
@@ -388,7 +397,7 @@ private fun PlayerState.miniTransport() =
                             topLeft = Offset(size.width * .05f, size.height * .05f), size = Size(size.width * .9f, size.height * .9f),
                             style = Stroke(1.8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
                     }
-                    PlayerSharedControlIcon(PlayerSharedControl.TOGGLE, ink, Modifier.size(16.dp),
+                    PlayerSharedControlIcon(PlayerSharedControl.TOGGLE, ink, Modifier.size(if (dense) 15.dp else 16.dp),
                         playing = state.showPause, mini = true)
                 }
                 if (!compact) {
@@ -398,7 +407,7 @@ private fun PlayerState.miniTransport() =
                             colorFilter = ColorFilter.tint(ink))
                     }
                 }
-                Box(Modifier.padding(top = 2.dp)) {
+                Box(Modifier.padding(top = if (dense) 0.dp else 2.dp)) {
                     Box(
                         Modifier.size(coverSize)
                             .graphicsLayer { translationY = dragged.coerceIn(-threshold * 1.5f, threshold * 1.5f) * .12f }

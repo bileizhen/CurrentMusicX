@@ -192,6 +192,7 @@ internal fun SideQueueMorphingControlBar(
 
     // Measure exact start (vertical) and end (horizontal) element centers in bar-local coordinates.
     val sourceCompact = startRect.height < with(density) { 196.dp.toPx() }
+    val sourceDense = startRect.height < with(density) { 136.dp.toPx() }
     val startW = startRect.width
     val startH = startRect.height
     val endW = endRect.width
@@ -201,11 +202,11 @@ internal fun SideQueueMorphingControlBar(
     val startCenterX = startW * 0.5f
     val endCenterY = endH * 0.5f
 
-    val queueStartY = with(density) { (if (sourceCompact) 27.dp else 30.dp).toPx() }
-    val prevStartY = with(density) { (if (sourceCompact) 71.dp else 73.dp).toPx() }
-    val playStartY = with(density) { (if (sourceCompact) 71.dp else 118.dp).toPx() }
-    val nextStartY = with(density) { (if (sourceCompact) 71.dp else 163.dp).toPx() }
-    val coverStartY = startH - with(density) { 30.dp.toPx() }
+    val queueStartY = with(density) { (when { sourceDense -> 21.dp; sourceCompact -> 27.dp; else -> 30.dp }).toPx() }
+    val prevStartY = with(density) { (when { sourceDense -> 58.dp; sourceCompact -> 71.dp; else -> 73.dp }).toPx() }
+    val playStartY = with(density) { (when { sourceDense -> 58.dp; sourceCompact -> 71.dp; else -> 118.dp }).toPx() }
+    val nextStartY = with(density) { (when { sourceDense -> 58.dp; sourceCompact -> 71.dp; else -> 163.dp }).toPx() }
+    val coverStartY = startH - with(density) { (if (sourceDense) 26.dp else 30.dp).toPx() }
 
     val coverEndX = with(density) { 30.dp.toPx() } * endFit
     val prevEndX = with(density) { 79.dp.toPx() } * endFit
@@ -226,7 +227,11 @@ internal fun SideQueueMorphingControlBar(
 
     val skipRotation = 90f * (1f - p)
     val skipAlpha = if (sourceCompact) p else 1f
-    val coverScale = if (sourceCompact) lerpFloat(40f / 44f, 1f, p) else 1f
+    val coverScale = when {
+        sourceDense -> lerpFloat(36f / 44f, 1f, p)
+        sourceCompact -> lerpFloat(40f / 44f, 1f, p)
+        else -> 1f
+    }
 
     val glassSurfaceModifier = if (useHighApiGlass && Build.VERSION.SDK_INT >= 33) {
         val highlight = if (blur && liquidGlass) {

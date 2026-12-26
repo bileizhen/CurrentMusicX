@@ -35,6 +35,8 @@ internal val LocalMusicDockNavigation = staticCompositionLocalOf<(@Composable (M
 internal val LocalMusicDockSurface = staticCompositionLocalOf<@Composable (Modifier, () -> Shape, @Composable () -> Unit) -> Unit> {
     { modifier, shape, body -> Box(modifier.background(COUITheme.colorScheme.cardBackground, shape())) { body() } }
 }
+/** Single-instance recording surface for [UnifiedMusicDock]; never share across sibling capsules. */
+internal val LocalMusicUnifiedDockSurface = staticCompositionLocalOf<(@Composable (Modifier, () -> Shape, @Composable () -> Unit) -> Unit)?> { null }
 
 private class DockShape(val height: Float, topStart: CornerSize, topEnd: CornerSize,
     bottomEnd: CornerSize, bottomStart: CornerSize) : CornerBasedShape(topStart, topEnd, bottomEnd, bottomStart) {
@@ -64,7 +66,7 @@ private class DockShape(val height: Float, topStart: CornerSize, topEnd: CornerS
     val navigationTravel = if (miniPresent) 58.dp else navigationSpace
     val drawDock by remember(visible, miniPresent) { derivedStateOf { visible && (miniPresent || progress.value > .001f) } }
     val drawNavigation by remember { derivedStateOf { progress.value > .001f } }
-    val surface = LocalMusicDockSurface.current
+    val surface = LocalMusicUnifiedDockSurface.current ?: LocalMusicDockSurface.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val reportOrigin by rememberUpdatedState(onOrigin)
     DisposableEffect(Unit) { onDispose { reportOrigin { null } } }
