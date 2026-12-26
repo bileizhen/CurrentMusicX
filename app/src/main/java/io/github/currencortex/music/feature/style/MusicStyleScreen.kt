@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.style
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -30,13 +31,17 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.style.MusicStyle
 import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
+import io.github.currencortex.music.feature.library.SongMultiSelectHost
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.component.nativeui.GlassIconButton
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.SelectAll
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Quiet actions use text and a press response, without another filled button surface. */
@@ -162,88 +167,181 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     navigate: (String) -> Unit, play: (List<Song>, Int) -> Unit) {
     val state by vm.state.collectAsPageState()
     val playback by vm.container.playerController.state.collectAsPageState()
+    val batch by library.batchFavorites.collectAsPageState()
     val room = LocalRoomSongRequest.current
     var allChildren by rememberSaveable(vm.id) { mutableStateOf(false) }
     var fullDescription by rememberSaveable(vm.id) { mutableStateOf(false) }
     val children = state.style?.childrenTags.orEmpty()
     val colors = COUITheme.colorScheme
+    val selection = rememberMultiSelectState(vm.id)
+    val selectionBusy = selection.busy || batch.running
+    val rowKeys = remember(state.songs) { buildSongSelectionKeys(state.songs) }
     LaunchedEffect(state.songs) { library.refreshStatuses(state.songs) }
+    LaunchedEffect(rowKeys) { selection.retain(rowKeys.toSet()) }
+    LaunchedEffect(state.songs.isEmpty(), selectionBusy) {
+        if (state.songs.isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
     PreloadMusicCovers(state.songs.take(12).map(Song::cover))
     val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    MusicPullToRefresh(state.loading, { vm.reload(fresh = true) },
-        Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
-        SpringLazyColumn(Modifier.fillMaxSize().testTag("style_detail"),
-            contentPadding = musicScrollPadding(PaddingValues(20.dp, 20.dp, 20.dp, 20.dp + bottomNavInset)),
-            verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item {
-                Row(Modifier.clickable(role = Role.Button, onClick = onBack).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(MusicIcons.Back, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.labelPrimary)
-                    Text("返回", Modifier.padding(horizontal = 10.dp), style = MusicTheme.typography.buttonSecondary, color = colors.labelPrimary)
-                }
-                Spacer(Modifier.height(8.dp))
-                StyleHero(state)
-            }
-            state.description?.desc?.takeIf(String::isNotBlank)?.let { description -> item {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapDefault),
-                    verticalAlignment = Alignment.Top,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        description,
-                        Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
-                        style = MusicTheme.typography.bodyReading,
-                        maxLines = if (fullDescription) Int.MAX_VALUE else 2,
-                        overflow = TextOverflow.Ellipsis,
-                        color = colors.labelSecondaryVariant,
+    val multiSelectClearance = if (selection.active) MultiSelectBottomBarClearance else 0.dp
+    SongMultiSelectHost(
+        selection = selection,
+        songs = state.songs,
+        rowKeys = rowKeys,
+        library = library,
+        play = play,
+        modifier = Modifier.fillMaxSize(),
+        scrimColor = colors.background,
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal)),
+        ) {
+            Crossfade(
+                targetState = selection.active,
+                animationSpec = tween(200),
+                label = "style_top_bar",
+            ) { inSelection ->
+                if (inSelection) {
+                    MultiSelectTopBar(
+                        selectedCount = selection.selectedCount,
+                        allSelected = selection.allSelected(rowKeys),
+                        busy = selectionBusy,
+                        onClose = { if (!selectionBusy) selection.exit() },
+                        onToggleSelectAll = { selection.toggleSelectAll(rowKeys) },
                     )
-                    StyleAction(if (fullDescription) "收起介绍" else "展开介绍", { fullDescription = !fullDescription })
-                }
-            } }
-            state.detailError?.let { error -> item {
-                Text("曲风介绍：$error", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
-                StyleAction("重试介绍", { vm.reload(fresh = true) })
-            } }
-            if (children.isNotEmpty()) item {
-                Column(Modifier.padding(top = MusicTypographySpacing.InnerGapLoose)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("细分曲风", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
-                        if (children.size > 3) StyleAction(if (allChildren) "收起分类" else "全部 ${children.size}", { allChildren = !allChildren })
+                } else {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            Modifier
+                                .clickable(role = Role.Button, onClick = onBack)
+                                .heightIn(min = 48.dp)
+                                .testTag("style_back"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(MusicIcons.Back, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.labelPrimary)
+                            Text("返回", Modifier.padding(horizontal = 10.dp), style = MusicTheme.typography.buttonSecondary, color = colors.labelPrimary)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        if (state.songs.isNotEmpty()) {
+                            GlassIconButton(
+                                onClick = {
+                                    library.clearBatchFavoriteResult()
+                                    selection.enter()
+                                },
+                                description = "多选",
+                                modifier = Modifier.testTag("style_multi_select"),
+                                enabled = !selectionBusy,
+                            ) {
+                                Icon(COUIIcons.SelectAll, null, Modifier.size(21.dp), tint = colors.labelPrimary)
+                            }
+                        }
                     }
-                    StyleSubcategories(if (allChildren) children else children.take(3), navigate)
                 }
             }
-            item {
-                Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose), verticalAlignment = Alignment.CenterVertically) {
-                    val enabled = state.songs.isNotEmpty() && room == null && playback.mode == PlayerMode.LOCAL
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button) {
-                        vm.container.playerController.setMode(PlaybackMode.LIST); play(state.songs, 0)
-                    }.testTag("style_play_all"), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(MusicIcons.Play, contentDescription = null, modifier = Modifier.size(26.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .35f))
-                        Text("播放全部", Modifier.padding(start = 4.dp), style = MusicTheme.typography.subsectionTitle,
-                            color = colors.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
+            MusicPullToRefresh(state.loading, { vm.reload(fresh = true) }, Modifier.weight(1f).fillMaxWidth()) {
+                SpringLazyColumn(Modifier.fillMaxSize().testTag("style_detail"),
+                    contentPadding = musicScrollPadding(PaddingValues(20.dp, 8.dp, 20.dp, 20.dp + bottomNavInset + multiSelectClearance)),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        StyleHero(state)
                     }
-                    StyleAction("热门", { vm.sort(0) }, Modifier.testTag("style_sort_hot"), active = state.sort == 0)
-                    StyleAction("最新", { vm.sort(1) }, Modifier.testTag("style_sort_new"), active = state.sort == 1)
+                    state.description?.desc?.takeIf(String::isNotBlank)?.let { description -> item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapDefault),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                description,
+                                Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                style = MusicTheme.typography.bodyReading,
+                                maxLines = if (fullDescription) Int.MAX_VALUE else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                color = colors.labelSecondaryVariant,
+                            )
+                            StyleAction(if (fullDescription) "收起介绍" else "展开介绍", { fullDescription = !fullDescription })
+                        }
+                    } }
+                    state.detailError?.let { error -> item {
+                        Text("曲风介绍：$error", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
+                        StyleAction("重试介绍", { vm.reload(fresh = true) })
+                    } }
+                    if (children.isNotEmpty()) item {
+                        Column(Modifier.padding(top = MusicTypographySpacing.InnerGapLoose)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text("细分曲风", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
+                                if (children.size > 3) StyleAction(if (allChildren) "收起分类" else "全部 ${children.size}", { allChildren = !allChildren })
+                            }
+                            StyleSubcategories(if (allChildren) children else children.take(3), navigate)
+                        }
+                    }
+                    item {
+                        Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose), verticalAlignment = Alignment.CenterVertically) {
+                            val enabled = state.songs.isNotEmpty() && room == null && playback.mode == PlayerMode.LOCAL && !selection.active
+                            Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button) {
+                                vm.container.playerController.setMode(PlaybackMode.LIST); play(state.songs, 0)
+                            }.testTag("style_play_all"), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(MusicIcons.Play, contentDescription = null, modifier = Modifier.size(26.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .35f))
+                                Text("播放全部", Modifier.padding(start = 4.dp), style = MusicTheme.typography.subsectionTitle,
+                                    color = colors.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
+                            }
+                            StyleAction(
+                                "热门",
+                                { if (!selectionBusy) { if (selection.active) selection.exit(); vm.sort(0) } },
+                                Modifier.testTag("style_sort_hot"),
+                                enabled = !selectionBusy,
+                                active = state.sort == 0,
+                            )
+                            StyleAction(
+                                "最新",
+                                { if (!selectionBusy) { if (selection.active) selection.exit(); vm.sort(1) } },
+                                Modifier.testTag("style_sort_new"),
+                                enabled = !selectionBusy,
+                                active = state.sort == 1,
+                            )
+                        }
+                    }
+                    if (room != null) item { Text("点击歌曲，为当前房间点歌", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant) }
+                    if (state.loading && state.songs.isEmpty()) item { LoadingSongList(5) }
+                    state.error?.let { error -> item {
+                        Text(error, style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
+                        StyleAction("重试歌曲", { vm.reload(more = state.songs.isNotEmpty() && state.more, fresh = true) },
+                            Modifier.testTag("style_songs_retry"), enabled = !state.loading)
+                    } }
+                    if (!state.loading && state.songs.isEmpty() && state.error == null) item { Text("这个曲风暂时没有歌曲", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant) }
+                    itemsIndexed(state.songs, key = { _, song -> song.id }) { index, song ->
+                        val rowKey = rowKeys[index]
+                        Box(Modifier.testTag("style_song_${song.id}")) {
+                            SongRow(
+                                row = SongRowUi(song),
+                                onPlay = { play(state.songs, index) },
+                                onNext = { vm.container.playerController.add(song, true) },
+                                onQueue = { vm.container.playerController.add(song) },
+                                selectionMode = selection.active,
+                                selectionChecked = selection.isSelected(rowKey),
+                                selectionEnabled = !selectionBusy,
+                                onSelect = { selection.toggle(rowKey) },
+                                onMultiSelect = {
+                                    library.clearBatchFavoriteResult()
+                                    selection.enter(rowKey)
+                                },
+                            ) { LibrarySongActions(library, song, navigate) }
+                        }
+                    }
+                    if (state.loading && state.songs.isNotEmpty()) item { LoadingSongList(2) }
+                    if (state.more && state.error == null) item {
+                        StyleAction("加载更多歌曲", { vm.reload(more = true) }, Modifier.fillMaxWidth().testTag("style_load_more"), enabled = !state.loading && !selectionBusy)
+                    }
                 }
-            }
-            if (room != null) item { Text("点击歌曲，为当前房间点歌", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant) }
-            if (state.loading && state.songs.isEmpty()) item { LoadingSongList(5) }
-            state.error?.let { error -> item {
-                Text(error, style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
-                StyleAction("重试歌曲", { vm.reload(more = state.songs.isNotEmpty() && state.more, fresh = true) },
-                    Modifier.testTag("style_songs_retry"), enabled = !state.loading)
-            } }
-            if (!state.loading && state.songs.isEmpty() && state.error == null) item { Text("这个曲风暂时没有歌曲", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant) }
-            itemsIndexed(state.songs, key = { _, song -> song.id }) { index, song ->
-                Box(Modifier.testTag("style_song_${song.id}")) {
-                    SongRow(SongRowUi(song), { play(state.songs, index) }, { vm.container.playerController.add(song, true) },
-                        { vm.container.playerController.add(song) }) { LibrarySongActions(library, song, navigate) }
-                }
-            }
-            if (state.loading && state.songs.isNotEmpty()) item { LoadingSongList(2) }
-            if (state.more && state.error == null) item {
-                StyleAction("加载更多歌曲", { vm.reload(more = true) }, Modifier.fillMaxWidth().testTag("style_load_more"), enabled = !state.loading)
             }
         }
     }
