@@ -75,7 +75,6 @@ internal fun CachedPlaylistScreen(vm: LibraryDetailViewModel, library: LibraryVi
                 refresh.value++
                 val count = if (removed > 0) removed else distinct.size
                 container.errorNotices.showMessage("已移除 $count 首歌曲的本地缓存")
-                Unit
             }
         })
 }

@@ -346,7 +346,17 @@ private fun FavoriteAlbumFallbackMultiSelectHost(
     }
     val distinctSongs = remember(selectedSongs) { distinctSelectedTracks(selectedSongs) }
     val hasSelection = selectedSongs.isNotEmpty()
-    val inRoom = playerState.mode == PlayerMode.ROOM
+    val inRoom = playerState.mode == PlayerMode.ROOM || roomRequest != null
+    val roomAttached = playerState.mode == PlayerMode.ROOM && container.playerController.external != null
+    val roomSupportsNext = roomAttached && container.playerController.supportsEnqueueNext
+    val queueCaps = remember(selectedSongs, inRoom, roomAttached, roomSupportsNext) {
+        resolveMultiSelectQueueCapabilities(
+            selectedSongs = selectedSongs,
+            inRoom = inRoom,
+            roomAttached = roomAttached,
+            roomSupportsNext = roomSupportsNext,
+        )
+    }
     val downloadableSelected = remember(distinctSongs) { distinctSongs.filter { it.canDownload } }
     val listHasDownloadable = remember(songs) { songs.any { it.canDownload } }
 
@@ -356,9 +366,9 @@ private fun FavoriteAlbumFallbackMultiSelectHost(
                 id = "play",
                 label = "播放",
                 icon = MusicIcons.Play,
-                enabled = hasSelection && !inRoom && roomRequest == null,
+                enabled = queueCaps.playEnabled,
                 onClick = {
-                    if (selectedSongs.isNotEmpty()) {
+                    if (!inRoom && selectedSongs.isNotEmpty()) {
                         play(selectedSongs, 0)
                         selection.exit()
                     }
@@ -370,9 +380,9 @@ private fun FavoriteAlbumFallbackMultiSelectHost(
                 id = "play_next",
                 label = "下一首",
                 icon = MusicIcons.NextTrack,
-                enabled = hasSelection,
+                enabled = queueCaps.playNextEnabled,
                 onClick = {
-                    if (container.playerController.addAll(selectedSongs, next = true)) {
+                    if (queueCaps.playNextEnabled && container.playerController.addAll(selectedSongs, next = true)) {
                         container.errorNotices.showMessage("已添加 ${selectedSongs.size} 首到下一首播放")
                         selection.exit()
                     }
@@ -384,10 +394,13 @@ private fun FavoriteAlbumFallbackMultiSelectHost(
                 id = "enqueue",
                 label = "加入队列",
                 icon = MusicIcons.List,
-                enabled = hasSelection,
+                enabled = queueCaps.enqueueEnabled,
                 onClick = {
-                    if (container.playerController.addAll(selectedSongs, next = false)) {
-                        container.errorNotices.showMessage("已添加 ${selectedSongs.size} 首到播放队列")
+                    if (queueCaps.enqueueEnabled && container.playerController.addAll(selectedSongs, next = false)) {
+                        container.errorNotices.showMessage(
+                            if (inRoom) "已提交 ${selectedSongs.size} 首到房间队列"
+                            else "已添加 ${selectedSongs.size} 首到播放队列",
+                        )
                         selection.exit()
                     }
                 },

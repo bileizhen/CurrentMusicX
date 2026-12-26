@@ -3,6 +3,7 @@ package io.github.currencortex.music.feature.library
 
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.core.media.supportsRoomQueue
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.core.network.ErrorKind
@@ -336,5 +337,77 @@ class PlaylistBatchFavoritesTest {
         )
         assertEquals(listOf("play", "enqueue", "like", "download"), embyPrimary.map { it.id })
         assertEquals(listOf("play_next"), embyOverflow.map { it.id })
+    }
+
+    @Test
+    fun supportsRoomQueueAndMultiSelectQueueCapabilitiesEnforceRoomGuards() {
+        val netease1 = song(1L, MusicSource.NETEASE)
+        val netease2 = song(2L, MusicSource.NETEASE)
+        val neteaseVideo = song(3L, MusicSource.NETEASE, video = true)
+        val qq = song(4L, MusicSource.QQ_MUSIC)
+        val kugou = song(5L, MusicSource.KUGOU)
+        val qishui = song(6L, MusicSource.QISHUI)
+        val bili = song(7L, MusicSource.BILIBILI)
+        val nav = song(8L, MusicSource.NAVIDROME)
+        val emby = song(9L, MusicSource.EMBY)
+        val local = song(10L, MusicSource.LOCAL)
+
+        assertTrue(netease1.supportsRoomQueue())
+        listOf(neteaseVideo, qq, kugou, qishui, bili, nav, emby, local).forEach {
+            assertFalse("Expected ${it.musicSource} (video=${it.video}) to be blocked in rooms", it.supportsRoomQueue())
+        }
+
+        // Local mode enables play / play_next / enqueue for all non-empty selections.
+        val localCaps = resolveMultiSelectQueueCapabilities(
+            selectedSongs = listOf(qq, emby),
+            inRoom = false,
+            roomAttached = false,
+            roomSupportsNext = false,
+        )
+        assertEquals(MultiSelectQueueCapabilities(playEnabled = true, playNextEnabled = true, enqueueEnabled = true), localCaps)
+
+        // NetEase Listen Together (roomSupportsNext = true): pure NetEase enables enqueue + play_next, disables play.
+        val listenTogetherCaps = resolveMultiSelectQueueCapabilities(
+            selectedSongs = listOf(netease1, netease2),
+            inRoom = true,
+            roomAttached = true,
+            roomSupportsNext = true,
+        )
+        assertEquals(MultiSelectQueueCapabilities(playEnabled = false, playNextEnabled = true, enqueueEnabled = true), listenTogetherCaps)
+
+        // CurrentMusic RoomSession (roomSupportsNext = false): pure NetEase enables enqueue only, disables play_next and play.
+        val roomSessionCaps = resolveMultiSelectQueueCapabilities(
+            selectedSongs = listOf(netease1, netease2),
+            inRoom = true,
+            roomAttached = true,
+            roomSupportsNext = false,
+        )
+        assertEquals(MultiSelectQueueCapabilities(playEnabled = false, playNextEnabled = false, enqueueEnabled = true), roomSessionCaps)
+
+        // Mixed selection (NetEase + QQ) or video/private in room mode disables all queue/play actions.
+        val mixedCaps = resolveMultiSelectQueueCapabilities(
+            selectedSongs = listOf(netease1, qq),
+            inRoom = true,
+            roomAttached = true,
+            roomSupportsNext = true,
+        )
+        assertEquals(MultiSelectQueueCapabilities(playEnabled = false, playNextEnabled = false, enqueueEnabled = false), mixedCaps)
+
+        val videoCaps = resolveMultiSelectQueueCapabilities(
+            selectedSongs = listOf(neteaseVideo),
+            inRoom = true,
+            roomAttached = true,
+            roomSupportsNext = true,
+        )
+        assertEquals(MultiSelectQueueCapabilities(playEnabled = false, playNextEnabled = false, enqueueEnabled = false), videoCaps)
+
+        // Detached room transition never allows enqueueing into local queue.
+        val detachedCaps = resolveMultiSelectQueueCapabilities(
+            selectedSongs = listOf(netease1),
+            inRoom = true,
+            roomAttached = false,
+            roomSupportsNext = false,
+        )
+        assertEquals(MultiSelectQueueCapabilities(playEnabled = false, playNextEnabled = false, enqueueEnabled = false), detachedCaps)
     }
 }

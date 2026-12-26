@@ -800,7 +800,6 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 "netease" -> container.primaryLibrary.removeAll(id, distinct, playlist.source)
                 else -> container.primaryLibrary.removeAll(id, distinct, playlist.source)
             }
-            Unit
         }
         if (result is AppResult.Success) {
             if (playlist.source == "qqmusic" || task?.isActive != true) reload(force = true)

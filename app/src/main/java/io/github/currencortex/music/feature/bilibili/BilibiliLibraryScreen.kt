@@ -117,8 +117,9 @@ internal fun BiliPlaylistIndex(vm: LibraryViewModel, route: String, navigate: (S
 }
 
 @Composable
-internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (String) -> Unit) =
+internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (String) -> Unit) {
     BiliFavoriteDialog(vm, listOf(song), navigate)
+}
 
 @Composable
 internal fun BiliFavoriteDialog(vm: LibraryViewModel, songs: List<Song>, navigate: (String) -> Unit) {

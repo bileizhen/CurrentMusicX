@@ -51,6 +51,7 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.feature.library.SongMultiSelectHost
+import io.github.currencortex.music.feature.library.resolveMultiSelectQueueCapabilities
 import io.github.currencortex.music.feature.qqmusic.qqRoute
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
@@ -437,7 +438,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         count = page.songs.size,
                         total = page.total,
                         onPlayAll = { onPlayAll(page.songs) },
-                        onQueueAll = { page.songs.forEach { player.add(it) } },
+                        onQueueAll = { player.addAll(page.songs) },
                         onMultiSelect = { enterMultiSelect() },
                     )
                 }
@@ -601,18 +602,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 val selectedSongs = remember(visibleSongs, rowKeys, selection.selectedKeys) {
                     selection.selectedSongs(visibleSongs, rowKeys)
                 }
-                val hasSelection = selectedSongs.isNotEmpty()
                 val roomRequest = LocalRoomSongRequest.current
-                val playerMode by remember(player) { player.state.map { it.mode }.distinctUntilChanged() }
-                    .collectAsStateWithLifecycle(initialValue = PlayerMode.LOCAL)
+                val playerState by player.state.collectAsStateWithLifecycle()
+                val inRoom = isRoom || playerState.mode == PlayerMode.ROOM || roomRequest != null
+                val roomAttached = playerState.mode == PlayerMode.ROOM && player.external != null
+                val roomSupportsNext = roomAttached && player.supportsEnqueueNext
+                val queueCaps = remember(selectedSongs, inRoom, roomAttached, roomSupportsNext) {
+                    resolveMultiSelectQueueCapabilities(
+                        selectedSongs = selectedSongs,
+                        inRoom = inRoom,
+                        roomAttached = roomAttached,
+                        roomSupportsNext = roomSupportsNext,
+                    )
+                }
                 val fallbackActions = listOf(
                     MultiSelectAction(
                         id = "play",
                         label = "播放",
                         icon = MusicIcons.Play,
-                        enabled = hasSelection && !isRoom && playerMode != PlayerMode.ROOM && roomRequest == null,
+                        enabled = queueCaps.playEnabled,
                         onClick = {
-                            if (selectedSongs.isNotEmpty()) {
+                            if (!inRoom && selectedSongs.isNotEmpty()) {
                                 playSelected(selectedSongs, 0)
                                 selection.exit()
                             }
@@ -622,18 +632,22 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         id = "play_next",
                         label = "下一首",
                         icon = MusicIcons.NextTrack,
-                        enabled = hasSelection,
+                        enabled = queueCaps.playNextEnabled,
                         onClick = {
-                            if (player.addAll(selectedSongs, next = true)) selection.exit()
+                            if (queueCaps.playNextEnabled && player.addAll(selectedSongs, next = true)) {
+                                selection.exit()
+                            }
                         },
                     ),
                     MultiSelectAction(
                         id = "enqueue",
                         label = "加入队列",
                         icon = MusicIcons.List,
-                        enabled = hasSelection,
+                        enabled = queueCaps.enqueueEnabled,
                         onClick = {
-                            if (player.addAll(selectedSongs, next = false)) selection.exit()
+                            if (queueCaps.enqueueEnabled && player.addAll(selectedSongs, next = false)) {
+                                selection.exit()
+                            }
                         },
                     ),
                 )

@@ -454,7 +454,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         fun navigateBack() {
             cancelPendingRoamingStart()
             if (roomDialogOpen || playerDialogOpen || miniQueueOpen || songMenu != null) return
-            if (!playerPresented && !searchOpen && multiSelectChrome.dispatchBack()) return
+            if (!playerPresented && multiSelectChrome.dispatchBack()) return
             if (backStack.size > 1) {
                 val route = backStack.last()
                 if (route == FEEDBACK_ROUTE) feedbackBackOverride.value?.let { it(); return }
@@ -834,7 +834,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     event.isAltPressed && event.key == Key.DirectionLeft -> {
                         when {
                             miniQueueOpen -> { miniQueueOpen = false; true }
-                            !playerPresented && !searchOpen && multiSelectChrome.dispatchBack() -> true
+                            !playerPresented && multiSelectChrome.dispatchBack() -> true
                             backStack.size > 1 -> { navigateBack(); true }
                             else -> false
                         }

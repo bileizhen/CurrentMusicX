@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.PlayerMode
+import io.github.currencortex.music.core.media.supportsRoomQueue
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
@@ -111,7 +112,17 @@ fun SongMultiSelectHost(
     val selectedSongs = remember(selectedEntries) { selectedEntries.map { it.value } }
     val distinctSongs = remember(selectedSongs) { distinctSelectedTracks(selectedSongs) }
     val hasSelection = selectedSongs.isNotEmpty()
-    val inRoom = playerState.mode == PlayerMode.ROOM
+    val inRoom = playerState.mode == PlayerMode.ROOM || roomRequest != null
+    val roomAttached = playerState.mode == PlayerMode.ROOM && container.playerController.external != null
+    val roomSupportsNext = roomAttached && container.playerController.supportsEnqueueNext
+    val queueCaps = remember(selectedSongs, inRoom, roomAttached, roomSupportsNext) {
+        resolveMultiSelectQueueCapabilities(
+            selectedSongs = selectedSongs,
+            inRoom = inRoom,
+            roomAttached = roomAttached,
+            roomSupportsNext = roomSupportsNext,
+        )
+    }
 
     fun isSongLiked(song: Song): Boolean = when (song.musicSource) {
         MusicSource.QQ_MUSIC -> song.id in qqLikes
@@ -168,9 +179,9 @@ fun SongMultiSelectHost(
         id = "play",
         label = "播放",
         icon = MusicIcons.Play,
-        enabled = hasSelection && !inRoom && roomRequest == null,
+        enabled = queueCaps.playEnabled,
         onClick = {
-            if (selectedSongs.isNotEmpty()) {
+            if (!inRoom && selectedSongs.isNotEmpty()) {
                 play(selectedSongs, 0)
                 selection.exit()
             }
@@ -180,8 +191,18 @@ fun SongMultiSelectHost(
         id = "play_next",
         label = "下一首",
         icon = MusicIcons.NextTrack,
-        enabled = hasSelection,
+        enabled = queueCaps.playNextEnabled,
         onClick = {
+            if (inRoom) {
+                if (!roomSupportsNext) {
+                    container.errorNotices.show("当前房间暂不支持插播下一首")
+                    return@MultiSelectAction
+                }
+                if (selectedSongs.any { !it.supportsRoomQueue() }) {
+                    container.errorNotices.show("一起听房间仅支持网易云歌曲")
+                    return@MultiSelectAction
+                }
+            }
             if (container.playerController.addAll(selectedSongs, next = true)) {
                 container.errorNotices.showMessage("已添加 ${selectedSongs.size} 首到下一首播放")
                 selection.exit()
@@ -193,10 +214,23 @@ fun SongMultiSelectHost(
         id = "enqueue",
         label = "加入队列",
         icon = MusicIcons.List,
-        enabled = hasSelection,
+        enabled = queueCaps.enqueueEnabled,
         onClick = {
+            if (inRoom) {
+                if (!roomAttached) {
+                    container.errorNotices.show("请先退出一起听")
+                    return@MultiSelectAction
+                }
+                if (selectedSongs.any { !it.supportsRoomQueue() }) {
+                    container.errorNotices.show("一起听房间仅支持网易云歌曲")
+                    return@MultiSelectAction
+                }
+            }
             if (container.playerController.addAll(selectedSongs, next = false)) {
-                container.errorNotices.showMessage("已添加 ${selectedSongs.size} 首到播放队列")
+                container.errorNotices.showMessage(
+                    if (inRoom) "已提交 ${selectedSongs.size} 首到房间队列"
+                    else "已添加 ${selectedSongs.size} 首到播放队列",
+                )
                 selection.exit()
             }
         },
@@ -385,4 +419,38 @@ internal fun buildMultiSelectActionGroups(
     }
 
     return primary to overflow
+}
+
+internal data class MultiSelectQueueCapabilities(
+    val playEnabled: Boolean,
+    val playNextEnabled: Boolean,
+    val enqueueEnabled: Boolean,
+)
+
+internal fun resolveMultiSelectQueueCapabilities(
+    selectedSongs: List<Song>,
+    inRoom: Boolean,
+    roomAttached: Boolean,
+    roomSupportsNext: Boolean,
+): MultiSelectQueueCapabilities {
+    if (selectedSongs.isEmpty()) {
+        return MultiSelectQueueCapabilities(
+            playEnabled = false,
+            playNextEnabled = false,
+            enqueueEnabled = false,
+        )
+    }
+    if (!inRoom) {
+        return MultiSelectQueueCapabilities(
+            playEnabled = true,
+            playNextEnabled = true,
+            enqueueEnabled = true,
+        )
+    }
+    val allRoomEligible = selectedSongs.all { it.supportsRoomQueue() }
+    return MultiSelectQueueCapabilities(
+        playEnabled = false,
+        playNextEnabled = roomAttached && roomSupportsNext && allRoomEligible,
+        enqueueEnabled = roomAttached && allRoomEligible,
+    )
 }

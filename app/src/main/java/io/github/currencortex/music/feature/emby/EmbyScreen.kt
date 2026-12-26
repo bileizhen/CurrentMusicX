@@ -49,6 +49,9 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
     val error by vm.error.collectAsStateWithLifecycle()
     val likes by vm.repository.likes.collectAsStateWithLifecycle()
     val queue by vm.container.playbackQueue.state.collectAsStateWithLifecycle()
+    val playerState by vm.container.playerController.state.collectAsStateWithLifecycle()
+    val roomRequest = LocalRoomSongRequest.current
+    val inRoom = playerState.mode == PlayerMode.ROOM || roomRequest != null
     val scope = rememberCoroutineScope()
     var settings by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -61,6 +64,9 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
     val visibleSongs = state.page.songs
     val rowKeys = remember(visibleSongs) { buildSongSelectionKeys(visibleSongs) }
     LaunchedEffect(rowKeys) { selection.retain(rowKeys.toSet()) }
+    LaunchedEffect(visibleSongs.isEmpty(), selection.busy) {
+        if (visibleSongs.isEmpty() && selection.active && !selection.busy) selection.exit()
+    }
     LaunchedEffect(configuration) {
         if (configuration) {
             menuOpen = false
@@ -112,7 +118,7 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
     }
     fun enqueueSelected(next: Boolean) {
         if (selection.busy || selectedSongs.isEmpty()) return
-        if (vm.container.playerController.state.value.mode != PlayerMode.LOCAL) {
+        if (vm.container.playerController.state.value.mode != PlayerMode.LOCAL || roomRequest != null) {
             vm.container.errorNotices.show("请先退出一起听，再播放 Emby 曲库")
             return
         }
@@ -121,19 +127,28 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
             vm.container.errorNotices.showMessage(
                 if (next) "已添加 ${targets.size} 首到下一首播放" else "已加入播放队列 ${targets.size} 首",
             )
+            selection.exit()
         }
-        selection.exit()
     }
+    val playNextPrimaryAction = MultiSelectAction(
+        id = "play_next",
+        label = "下一首",
+        icon = MusicIcons.NextTrack,
+        enabled = hasSelection && !inRoom,
+        onClick = { enqueueSelected(next = true) },
+    )
+    val playNextOverflowAction = playNextPrimaryAction.copy(label = "下一首播放")
+    val promotePlayNext = !account.download && !showSecondaryUnlike
     val primaryActions = buildList {
         add(
             MultiSelectAction(
                 id = "play",
                 label = "播放",
                 icon = MusicIcons.Play,
-                enabled = hasSelection,
+                enabled = hasSelection && !inRoom,
                 onClick = {
                     if (selection.busy || selectedSongs.isEmpty()) return@MultiSelectAction
-                    if (vm.container.playerController.state.value.mode != PlayerMode.LOCAL) {
+                    if (vm.container.playerController.state.value.mode != PlayerMode.LOCAL || roomRequest != null) {
                         vm.container.errorNotices.show("请先退出一起听")
                         return@MultiSelectAction
                     }
@@ -148,7 +163,7 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
                 id = "queue",
                 label = "加入队列",
                 icon = MusicIcons.List,
-                enabled = hasSelection,
+                enabled = hasSelection && !inRoom,
                 onClick = { enqueueSelected(next = false) },
             ),
         )
@@ -177,18 +192,14 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
                     },
                 ),
             )
+        } else if (promotePlayNext) {
+            add(playNextPrimaryAction)
         }
     }
     val overflowActions = buildList {
-        add(
-            MultiSelectAction(
-                id = "play_next",
-                label = "下一首播放",
-                icon = MusicIcons.NextTrack,
-                enabled = hasSelection,
-                onClick = { enqueueSelected(next = true) },
-            ),
-        )
+        if (!promotePlayNext) {
+            add(playNextOverflowAction)
+        }
         if (showSecondaryUnlike) {
             add(
                 MultiSelectAction(

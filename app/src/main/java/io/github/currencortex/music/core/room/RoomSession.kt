@@ -46,6 +46,12 @@ class RoomSession(private val repo: RoomRepository, private val sse: RoomSseClie
     private var lastRecovery = Long.MIN_VALUE
     private val role get() = state.value.detail?.role(userId())
     val active get() = activeId != null
+    override val supportsEnqueueNext: Boolean get() = false
+
+    internal fun attachForTest(roomId: String, expected: RequestSession) {
+        activeId = roomId
+        session = expected
+    }
     fun requireCanJoin() {
         check(!active && player.state.value.mode == PlayerMode.LOCAL) { "请先退出一起听" }
     }
@@ -279,6 +285,48 @@ class RoomSession(private val repo: RoomRepository, private val sse: RoomSseClie
         return result
     }
     override fun request(song: Song) { scope.launch { submit(song) } }
+    override fun enqueueAll(songs: List<Song>, next: Boolean): Boolean {
+        if (songs.isEmpty() || next) return false
+        val id = activeId ?: return false
+        val expected = session ?: return false
+        if (songs.any { !it.supportsRoomQueue() }) {
+            state.update { it.copy(error = "一起听房间仅支持网易云歌曲") }
+            return false
+        }
+        val normalized = songs.map { song ->
+            if (song.id > 0L) song
+            else song.copy(id = song.externalIds.neteaseId!!.toLong())
+        }
+        val epoch = generation
+        fun valid() = generation == epoch && activeId == id && session == expected && repo.session() == expected
+        scope.launch {
+            commandMutex.withLock {
+                var submittedAny = false
+                var firstFailure: String? = null
+                for (song in normalized) {
+                    if (!valid()) return@withLock
+                    when (val result = appResult { repo.add(id, song, expected) }) {
+                        is AppResult.Success -> submittedAny = true
+                        is AppResult.Failure -> {
+                            if (firstFailure == null) firstFailure = result.kind.message
+                            if (result.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden, ErrorKind.NotFound)) break
+                        }
+                    }
+                }
+                if (!valid()) return@withLock
+                if (firstFailure != null) {
+                    state.update { it.copy(error = firstFailure) }
+                }
+                if (submittedAny) {
+                    val updated = appResult { refresh() }
+                    if (updated is AppResult.Failure && valid() && firstFailure == null) {
+                        state.update { it.copy(error = "点歌已提交，队列刷新失败：${updated.kind.message}") }
+                    }
+                }
+            }
+        }
+        return true
+    }
     override fun play(playing: Boolean) = action(if (playing) "play" else "pause", buildJsonObject { if (playing) put("position", player.state.value.positionMs) })
     override fun seek(position: Long) = action("seek", buildJsonObject { put("position", position) })
     private fun cancelAdvanceRetry() {

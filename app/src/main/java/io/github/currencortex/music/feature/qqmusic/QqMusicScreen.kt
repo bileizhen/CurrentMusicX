@@ -370,7 +370,7 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
         val multiSelectClearance = if (selection.active) {
             MultiSelectBottomBarClearance + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         } else 0.dp
-        val ownedPlaylist = page.playlist?.takeIf { it.nativeOwned }
+        val ownedPlaylist = page.playlist?.takeIf { it.nativeOwned && !it.nativeLiked }
         val onRemoveSelected: (suspend (List<IndexedValue<Song>>) -> AppResult<Unit>)? =
             if (ownedPlaylist != null) {
                 { entries ->
@@ -380,7 +380,6 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
                             ownedPlaylist.remoteId.ifBlank { routeId(route) },
                             distinct,
                         )
-                        Unit
                     }
                     if (result is AppResult.Success) {
                         notice = "已移出 ${distinct.size} 首歌曲"

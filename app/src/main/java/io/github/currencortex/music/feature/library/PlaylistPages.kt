@@ -577,10 +577,11 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         it == "来自网易云音乐" || it == heroOrigin
     }.orEmpty()
     var playAllJob by remember(vm.route) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-    val canStartNow by rememberUpdatedState(canPlay && pageActive)
+    val playControlsEnabled = canPlay && !selection.active
+    val canStartNow by rememberUpdatedState(playControlsEnabled && pageActive)
     val playQueue by rememberUpdatedState(play)
     fun start(shuffle: Boolean) {
-        if (songs.isEmpty() || !canPlay || playAllJob?.isActive == true) return
+        if (songs.isEmpty() || !playControlsEnabled || playAllJob?.isActive == true) return
         fun playTracks(tracks: List<Song>) {
             if (tracks.isEmpty() || !canStartNow) return
             vm.container.playerController.setMode(if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.LIST)
@@ -691,7 +692,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         }
                     }
                     if (poster) PosterControls(
-                        enabled = canPlay && songs.isNotEmpty(), play = { start(false) }, shuffle = { start(true) },
+                        enabled = playControlsEnabled && songs.isNotEmpty(), play = { start(false) }, shuffle = { start(true) },
                         ink = posterInk(tint.value),
                         actionIcon = when { !subscribable -> MusicIcons.Share; subscribed -> MusicIcons.StarFilled; else -> MusicIcons.Add },
                         actionLabel = when { !subscribable -> "分享"; qqUnknownSubscription -> "管理歌单收藏"; subscribed -> "已收藏"; else -> "收藏歌单" },
@@ -710,7 +711,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             Modifier.weight(1f).testTag("playlist_subscribe"),
                             enabled = !busy && !state.loading && !state.refreshing)
                         else PlaylistPill("分享", MusicIcons.Share, ::share, Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                        PlaylistPill("随机播放", MusicIcons.Play, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = canPlay && songs.isNotEmpty(), emphasized = true)
+                        PlaylistPill("随机播放", MusicIcons.Play, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = playControlsEnabled && songs.isNotEmpty(), emphasized = true)
                         if (localMusic != null) PlaylistPill(if (localMusic.allowed) "扫描音乐" else "选择范围", MusicIcons.Update,
                             ::refresh, Modifier.weight(1f).testTag(if (localMusic.allowed) "local_music_refresh" else "local_music_permission"),
                             enabled = !state.loading && !state.refreshing)
@@ -734,9 +735,9 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     .testTag("playlist_playback_panel")) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         MusicTransportButton("播放全部", { start(false) }, Modifier.size(48.dp).testTag("play_library_all"),
-                            prominent = true, enabled = songs.isNotEmpty() && canPlay)
+                            prominent = true, enabled = songs.isNotEmpty() && playControlsEnabled)
                         Column(
-                            Modifier.weight(1f).clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
+                            Modifier.weight(1f).clickable(enabled = songs.isNotEmpty() && playControlsEnabled, role = Role.Button) { start(false) }
                                 .padding(horizontal = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
                         ) {
@@ -757,7 +758,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 if (offline.isNotEmpty()) item(key = "cache_offline") {
                     Box(Modifier.fillMaxWidth().then(itemBg).padding(
                         horizontal = if (inWideCard) 8.dp else 20.dp, vertical = 8.dp)) {
-                        CachedPlaybackButton(offline.size, canPlay, COUITheme.colorScheme.labelPrimary) {
+                        CachedPlaybackButton(offline.size, playControlsEnabled, COUITheme.colorScheme.labelPrimary) {
                             playCompleteCache(offline)
                         }
                     }
@@ -991,22 +992,22 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (localMusic != null) {
                                         SettingsActionButton("随机播放", { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"),
-                                            primary = true, enabled = canPlay && songs.isNotEmpty())
+                                            primary = true, enabled = playControlsEnabled && songs.isNotEmpty())
                                         SettingsActionButton(if (localMusic.allowed) "扫描音乐" else "选择范围", ::refresh,
                                             Modifier.weight(1f).testTag(if (localMusic.allowed) "local_music_refresh" else "local_music_permission"),
                                             enabled = !state.loading && !state.refreshing)
                                     } else if (subscribable) {
                                         SettingsActionButton("随机播放", { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"),
-                                            primary = true, enabled = canPlay && songs.isNotEmpty())
+                                            primary = true, enabled = playControlsEnabled && songs.isNotEmpty())
                                         SettingsActionButton(if (subscribed) "已收藏" else "收藏",
                                             { if (qqUnknownSubscription) menuOpen = true else if (subscribed) onDelete() else subscribe() },
                                             Modifier.weight(1f).testTag("playlist_subscribe"),
                                             enabled = !busy && !state.loading && !state.refreshing)
                                     } else {
                                         SettingsActionButton("播放全部", { start(false) }, Modifier.weight(1f),
-                                            primary = true, enabled = canPlay && songs.isNotEmpty())
+                                            primary = true, enabled = playControlsEnabled && songs.isNotEmpty())
                                         SettingsActionButton("随机播放", { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"),
-                                            enabled = canPlay && songs.isNotEmpty())
+                                            enabled = playControlsEnabled && songs.isNotEmpty())
                                     }
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1036,10 +1037,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             MusicTransportButton("播放全部", { start(false) }, Modifier.size(44.dp).testTag("play_library_all"),
-                                prominent = true, enabled = songs.isNotEmpty() && canPlay)
+                                prominent = true, enabled = songs.isNotEmpty() && playControlsEnabled)
                             Column(
                                 Modifier.weight(1f)
-                                    .clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
+                                    .clickable(enabled = songs.isNotEmpty() && playControlsEnabled, role = Role.Button) { start(false) }
                                     .padding(horizontal = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
                             ) {
