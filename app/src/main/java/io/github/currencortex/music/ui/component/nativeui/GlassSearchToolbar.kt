@@ -3,6 +3,8 @@
 package io.github.currencortex.music.ui.component.nativeui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,12 +27,16 @@ import androidx.compose.ui.unit.*
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.basic.ToolbarTextButton
 import io.github.suqi8.coui.kmp.effect.COUIMaterialEffect.materialPanel
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.basic.Search
 import io.github.suqi8.coui.kmp.icon.extended.Back
+import io.github.suqi8.coui.kmp.icon.extended.Close
 import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import kotlin.math.*
 
 internal data class GlassToolbarAction(val icon: ImageVector, val label: String,
@@ -44,8 +50,15 @@ internal val BarSearchPanesKey = SemanticsPropertyKey<BarSearchPanes>("BarSearch
     active: Boolean, onActiveChange: (Boolean) -> Unit, value: String, onValueChange: (String) -> Unit,
     action: GlassToolbarAction, trailing: GlassToolbarAction, modifier: Modifier = Modifier,
     inputTag: String = "bar_query", searchTag: String = "bar_search_toggle", placeholder: String = "搜索",
-    onSubmit: (() -> Unit)? = null) {
+    onSubmit: (() -> Unit)? = null,
+    selectionMode: Boolean = false,
+    selectionTitle: String = "",
+    allSelected: Boolean = false,
+    selectionBusy: Boolean = false,
+    onSelectionClose: (() -> Unit)? = null,
+    onSelectionToggleAll: (() -> Unit)? = null) {
     val colors = COUITheme.colorScheme
+    val haptic = rememberCouiHaptic()
     val density = LocalDensity.current
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val focus = LocalFocusManager.current
@@ -66,10 +79,13 @@ internal val BarSearchPanesKey = SemanticsPropertyKey<BarSearchPanes>("BarSearch
     val cancel by rememberUpdatedState<() -> Unit>({
         focus.clearFocus(); keyboard?.hide(); onValueChange(""); onActiveChange(false)
     })
-    BackHandler(active) { cancel() }
+    LaunchedEffect(selectionMode) {
+        if (selectionMode && active) cancel()
+    }
+    BackHandler(active && !selectionMode) { cancel() }
     LaunchedEffect(active) { motion.animate(active) }
-    LaunchedEffect(active) {
-        if (active) { withFrameNanos { }; requester.requestFocus(); keyboard?.show() }
+    LaunchedEffect(active, selectionMode) {
+        if (active && !selectionMode) { withFrameNanos { }; requester.requestFocus(); keyboard?.show() }
     }
     fun open() {
         origin = measuredGroup
@@ -79,7 +95,53 @@ internal val BarSearchPanesKey = SemanticsPropertyKey<BarSearchPanes>("BarSearch
         leading = measuredBack
         onActiveChange(true)
     }
-    BoxWithConstraints(modifier.fillMaxWidth().height(SettingsToolbarHeight)
+    Crossfade(
+        targetState = selectionMode,
+        animationSpec = tween(200),
+        modifier = modifier.fillMaxWidth().height(SettingsToolbarHeight),
+        label = "glass_search_toolbar_selection",
+    ) { inSelection ->
+        if (inSelection) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp)
+                    .testTag("multi_select_toolbar"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassIconButton(
+                    onClick = {
+                        haptic(CouiHapticEffect.Switch)
+                        (onSelectionClose ?: onBack)()
+                    },
+                    description = "关闭",
+                    modifier = Modifier.testTag("multi_select_close"),
+                    enabled = !selectionBusy,
+                ) {
+                    Icon(COUIIcons.Close, null)
+                }
+                Text(
+                    text = selectionTitle.ifBlank { "选择歌曲" },
+                    modifier = Modifier.weight(1f).testTag("multi_select_title"),
+                    style = COUITheme.textStyles.headlineS,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = colors.labelPrimary,
+                )
+                ToolbarTextButton(
+                    text = if (allSelected) "取消全选" else "全选",
+                    onClick = {
+                        haptic(CouiHapticEffect.Switch)
+                        onSelectionToggleAll?.invoke()
+                    },
+                    modifier = Modifier.testTag("multi_select_toggle_all"),
+                    enabled = !selectionBusy && onSelectionToggleAll != null,
+                )
+            }
+            return@Crossfade
+        }
+    BoxWithConstraints(Modifier.fillMaxSize()
         .onGloballyPositioned { rootOrigin = it.positionInWindow() }) {
         val width = constraints.maxWidth.toFloat()
         val height = with(density) { 44.dp.toPx() }
@@ -222,6 +284,7 @@ internal val BarSearchPanesKey = SemanticsPropertyKey<BarSearchPanes>("BarSearch
                 ) { Icon(MusicIcons.Close, null, Modifier.size(22.dp), tint = colors.labelPrimary) }
             }
         }
+    }
     }
 }
 

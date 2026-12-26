@@ -413,13 +413,20 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         var playerSheetMotion by remember { mutableStateOf(PlayerSheetMotion.NONE) }
 
         val density = LocalDensity.current
+        val multiSelectChrome = remember { MultiSelectChromeRegistry() }
+        val hideMiniForMultiSelect by remember(multiSelectChrome) {
+            derivedStateOf { multiSelectChrome.hasActiveSuppression }
+        }
+        LaunchedEffect(hideMiniForMultiSelect) {
+            if (hideMiniForMultiSelect) miniQueueOpen = false
+        }
         val rootPage = sceneStack.last() == ROOT.toString() && !searchPresented
         val hideDockForChat = rootPage && selected == DISCOVER_TAB && discoverPager.targetPage == 3
         val imeInsets = WindowInsets.ime
         val keyboardOpen by remember(imeInsets, density) { derivedStateOf { imeInsets.getBottom(density) > 0 } }
         val miniRetainedAvailable = currentSong != null || playerState.mode == PlayerMode.ROOM
         val miniAvailable = !keyboardOpen && miniRetainedAvailable
-        val showMini = miniAvailable && !hideDockForChat && !playerPresented && sceneStack.last() !in setOf("lib/video", "appearance-font") &&
+        val showMini = miniAvailable && !hideMiniForMultiSelect && !hideDockForChat && !playerPresented && sceneStack.last() !in setOf("lib/video", "appearance-font") &&
             !(settings.playlistRecordShelf && supportsPlaylistOverlay(sceneStack.last()))
         PreloadMusicCovers(listOf(currentSong?.cover.orEmpty()), 800)
         LaunchedEffect(sessionRevision) { songMenu = null; roomPending = emptySet() }
@@ -447,6 +454,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         fun navigateBack() {
             cancelPendingRoamingStart()
             if (roomDialogOpen || playerDialogOpen || miniQueueOpen || songMenu != null) return
+            if (!playerPresented && !searchOpen && multiSelectChrome.dispatchBack()) return
             if (backStack.size > 1) {
                 val route = backStack.last()
                 if (route == FEEDBACK_ROUTE) feedbackBackOverride.value?.let { it(); return }
@@ -765,6 +773,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     Modifier.navigationBarsPadding().padding(bottom = snackbarClearance))
             }) {
         CompositionLocalProvider(LocalSongMenu provides { songMenu = it },
+            LocalMultiSelectChrome provides multiSelectChrome,
             io.github.currencortex.music.ui.component.LocalMusicSnackbar provides musicSnackbar,
             LocalSongDownload provides { song -> downloadSongJson = io.github.currencortex.music.core.network.ApiJson.encodeToString(Song.serializer(), song) },
             LocalRoomSongRequest provides roomRequest,
@@ -811,13 +820,13 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         if (playerOpen) {
                             navigateBack()
                             true
-                        } else if (miniRetainedAvailable) {
+                        } else if (miniRetainedAvailable && !hideMiniForMultiSelect) {
                             if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER)
                             true
                         } else false
                     }
                     event.isCtrlPressed && event.key == Key.Q -> {
-                        if (!playerPresented && miniRetainedAvailable) {
+                        if (!playerPresented && miniRetainedAvailable && !hideMiniForMultiSelect) {
                             miniQueueOpen = !miniQueueOpen
                             true
                         } else false
@@ -825,6 +834,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     event.isAltPressed && event.key == Key.DirectionLeft -> {
                         when {
                             miniQueueOpen -> { miniQueueOpen = false; true }
+                            !playerPresented && !searchOpen && multiSelectChrome.dispatchBack() -> true
                             backStack.size > 1 -> { navigateBack(); true }
                             else -> false
                         }
@@ -890,7 +900,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val dockExpanded = (miniRoot || hasEmbyDock) && !keyboardOpen && !dockCollapsed
         val tabsShown = !keyboardOpen && !dockCollapsed && !wideLayout &&
             (showRootNavigation || hasEmbyDock && !playerPresented)
-        val snackbarSpace = if (settings.floatingBar && !wideLayout)
+        val snackbarSpace = if (hideMiniForMultiSelect)
+            multiSelectChrome.activeBottomBarHeight + 12.dp
+        else if (settings.floatingBar && !wideLayout)
             (if (miniRetainedAvailable) 64.dp else 0.dp) + (if (dockExpanded) 58.dp else 0.dp) + 12.dp
         else if (miniDockedInSideRail) 12.dp
         else (if (miniAvailable) miniHeight else 0.dp) + (if (tabsShown) 92.dp else 0.dp)
@@ -901,6 +913,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val rootTabSpace = if (!wideLayout && !keyboardOpen && !settings.floatingBar) 92.dp else 0.dp
         val ribbonEnabled = androidx.compose.runtime.rememberUpdatedState(settings.playlistDepthRibbon || settings.playlistRecordShelf)
         val availableMini = androidx.compose.runtime.rememberUpdatedState(miniAvailable)
+        val multiSelectHidesMini = androidx.compose.runtime.rememberUpdatedState(hideMiniForMultiSelect)
         val pageStack = remember(sceneStack) {
             sceneStack.mapIndexed { position, route -> MusicPageKey(route, position) as NavKey }.toMutableStateList()
         }
@@ -961,8 +974,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     Box(Modifier.fillMaxSize()
                         .then(if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
                         .padding(end = if (wideLayout) SideNavigationSpace else 0.dp,
-                        bottom = if (rootFloating) 0.dp else rootTabSpace + if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp)) {
-                        val scrollBottom = if (rootFloating)
+                        bottom = if (rootFloating || hideMiniForMultiSelect) 0.dp else rootTabSpace + if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp)) {
+                        val scrollBottom = if (hideMiniForMultiSelect) 0.dp
+                        else if (rootFloating)
                             (if (wideLayout) 0.dp else 92.dp) + if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp else 0.dp
                         val composerBottom = (scrollBottom - if (rootFloating && miniAvailable && settings.floatingBar && !wideLayout)
                             UnifiedMiniScrollClearance else 0.dp).coerceAtLeast(0.dp)
@@ -1740,7 +1754,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 val lastContent = remember(page) { mutableStateOf(content) }
                 SideEffect { if (content != null) lastContent.value = content }
                 val ribbonScene = ribbonEnabled.value && supportsPlaylistOverlay(page.route)
-                val miniSpace = if (availableMini.value && !miniDockedInSideRail && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font")) miniHeight else 0.dp
+                val miniSpace = if (availableMini.value && !multiSelectHidesMini.value && !miniDockedInSideRail && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font")) miniHeight else 0.dp
                 val pageEndInset = if (wideLayout && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font") && !ribbonScene) SideNavigationSpace else 0.dp
                 MusicNavigationPage(
                     route = page.route,
@@ -1782,13 +1796,13 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides pageBackOwner) { pageContent() }
         }
         val dockVisible by remember(keyboardOpen, sceneStack, settings.playlistRecordShelf, hideDockForChat) { derivedStateOf {
-            !hideDockForChat && sceneStack.last() !in setOf("lib/video", "appearance-font") && playerExpansion.value < .9999f &&
+            !hideMiniForMultiSelect && !hideDockForChat && sceneStack.last() !in setOf("lib/video", "appearance-font") && playerExpansion.value < .9999f &&
                 !(settings.playlistRecordShelf && supportsPlaylistOverlay(sceneStack.last()))
         } }
         val miniOverlay: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
         KeyboardDockOverlay(keyboardOpen) {
         val unifiedDock = settings.floatingBar && !wideLayout
-        val standardNavigation = !unifiedDock && !keyboardOpen && !wideLayout && (showRootNavigation || hasEmbyDock && !playerPresented)
+        val standardNavigation = !unifiedDock && !keyboardOpen && !wideLayout && !hideMiniForMultiSelect && (showRootNavigation || hasEmbyDock && !playerPresented)
         // When the tabs are absent or collapsed, the mini is the bottommost visible surface.
         val glowOnStandardBar = standardNavigation && !dockCollapsed
         val glow: (@Composable (Modifier) -> Unit)? = if (settings.navigationGlow && currentSong != null) {
@@ -1867,7 +1881,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             if (glowOnStandardBar) glow?.invoke(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(48.dp))
         }
         if (renderSideRail) {
-            val showSideMini = miniRetainedAvailable && miniDockedInSideRail
+            val showSideMini = miniRetainedAvailable && miniDockedInSideRail && !hideMiniForMultiSelect
             val homeInlineSearchVisible = rootPage && selected == HOME_TAB && !hasEmbyDock && !searchOpen
             val railActions = buildList {
                 if (backStack.size > 1) add(DuoSideAction("back", "返回", MusicIcons.Back, onClick = ::navigateBack))
@@ -1972,7 +1986,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 !showScale && launchPreview == null && memberFocus == null && libraryDialogSong == null && profileDialog == null && profileMessage == null &&
                 !roomDialogOpen && songMenu == null && !playerDialogOpen && !miniQueueOpen,
             // Only the tap target that reverses a closing sheet needs the moving dock bounds.
-            miniOpenBounds = if (miniAvailable && playerSheetMotion == PlayerSheetMotion.CLOSE) miniOpenBounds else null,
+            miniOpenBounds = if (miniAvailable && !hideMiniForMultiSelect && playerSheetMotion == PlayerSheetMotion.CLOSE) miniOpenBounds else null,
             onReopen = { if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER) },
             onBack = ::navigateBack, onSettled = { playerSheetMotion = PlayerSheetMotion.NONE }) {
             CompositionLocalProvider(LocalMusicPageActive provides !playerEffectsPresented) {
@@ -2036,7 +2050,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
             isBackEnabled = backStack.size > 1 && !playerPresented && !searchCoversScene && !predictiveBack && !showLogs &&
-                pendingPlay == null && !updateDialogVisible && updatePrompt == null && !announcementVisible && !showScale && launchPreview == null && memberFocus == null && libraryDialogSong == null && profileDialog == null && profileMessage == null && !roomDialogOpen && songMenu == null && downloadSongJson == null && !playerDialogOpen && !miniQueueOpen,
+                pendingPlay == null && !updateDialogVisible && updatePrompt == null && !announcementVisible && !showScale && launchPreview == null && memberFocus == null && libraryDialogSong == null && profileDialog == null && profileMessage == null && !roomDialogOpen && songMenu == null && downloadSongJson == null && !playerDialogOpen && !miniQueueOpen && !multiSelectChrome.hasBackHandler,
             onBackCompleted = ::navigateBack,
         )
         // With predictive back off the page dispatcher is disabled, so the ribbon/shelf
@@ -2046,6 +2060,14 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             supportsPlaylistOverlay(sceneStack.last()) && (settings.playlistDepthRibbon || settings.playlistRecordShelf) &&
             io.github.currencortex.music.feature.library.PlaylistOverlayVisibility.visible[sceneStack.last()] == true) {
             scope.launch { container.settings.edit { it.copy(playlistDepthRibbon = false, playlistRecordShelf = false) } }
+        }
+        // Exit active multi-select before popping routes in both predictive-back and legacy modes.
+        androidx.activity.compose.BackHandler(enabled = !playerPresented && !searchCoversScene && !showLogs &&
+            pendingPlay == null && !updateDialogVisible && updatePrompt == null && !announcementVisible && !showScale &&
+            launchPreview == null && memberFocus == null && libraryDialogSong == null && profileDialog == null &&
+            profileMessage == null && !roomDialogOpen && songMenu == null && downloadSongJson == null &&
+            !playerDialogOpen && !miniQueueOpen && multiSelectChrome.hasBackHandler) {
+            multiSelectChrome.dispatchBack()
         }
         ScaleDialog(showScale, settingsVm) { showScale = false }
         MemberDetailDialog(show = memberFocus != null, focus = shownMember, onDismiss = { memberFocus = null })

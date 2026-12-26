@@ -16,9 +16,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.ui.theme.MusicTextFormat
@@ -31,6 +35,8 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.qishui.qishuiCoverAtSize
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.squircle.squircleClip
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = MusicTextFormat.joinMetadata(song.artists, song.album), val compact: Boolean = false)
@@ -73,14 +79,27 @@ fun coverRequestUrl(url: String, pixels: Int): String {
 }
 
 /**
- * [leading] reserves a fixed slot before the cover, used by ranked chart lists. It stays
- * before [extraActions] so existing trailing-lambda call sites keep binding to extraActions.
+ * [leading] reserves a fixed slot before the cover, used by ranked chart lists. It and the
+ * optional multi-select parameters stay before [extraActions] so existing trailing-lambda call
+ * sites keep binding to extraActions.
  */
-@Composable fun SongRow(row: SongRowUi, onPlay: () -> Unit, onNext: () -> Unit, onQueue: () -> Unit,
-    leading: (@Composable () -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null) {
+@Composable fun SongRow(
+    row: SongRowUi,
+    onPlay: () -> Unit,
+    onNext: () -> Unit,
+    onQueue: () -> Unit,
+    leading: (@Composable () -> Unit)? = null,
+    selectionMode: Boolean = false,
+    selectionChecked: Boolean = false,
+    selectionEnabled: Boolean = true,
+    onSelect: (() -> Unit)? = null,
+    onMultiSelect: (() -> Unit)? = null,
+    extraActions: (@Composable () -> Unit)? = null,
+) {
     var menu by remember { mutableStateOf<SongMenu?>(null) }
     var coverBounds by remember { mutableStateOf(Rect.Zero) }
     val host = LocalSongMenu.current
+    val haptic = rememberCouiHaptic()
     val request = LocalRoomSongRequest.current.takeUnless {
         row.song.musicSource in setOf(
             io.github.currencortex.music.data.song.MusicSource.NAVIDROME,
@@ -92,34 +111,78 @@ fun coverRequestUrl(url: String, pixels: Int): String {
             io.github.currencortex.music.data.song.MusicSource.BILIBILI,
         )
     }
-    val primary = { if (request != null) request.request(row.song) else onPlay() }
+    val playAction = { if (request != null) request.request(row.song) else onPlay() }
+    val primary = {
+        if (selectionMode) {
+            haptic(CouiHapticEffect.Switch)
+            onSelect?.invoke()
+            Unit
+        } else {
+            playAction()
+        }
+    }
     fun openMenu(previewAnchor: Rect?) {
-        val value = SongMenu(row.song, primary, onNext, onQueue, request != null, extraActions, previewAnchor = previewAnchor)
+        val value = SongMenu(
+            song = row.song,
+            play = playAction,
+            next = onNext,
+            queue = onQueue,
+            roomRequest = request != null,
+            extra = extraActions,
+            previewAnchor = previewAnchor,
+            onMultiSelect = onMultiSelect,
+        )
         if (host == null) menu = value else host(value)
     }
     val pending = request?.pending?.invoke(row.song.id) == true
-    Row(Modifier.fillMaxWidth().testTag("song_row_${row.song.id}").combinedClickable(enabled = !pending, onClick = primary,
-        onLongClickLabel = "预览歌曲与操作", onLongClick = { if (!coverBounds.isEmpty) openMenu(coverBounds) }).padding(vertical = if (row.compact) 6.dp else 8.dp),
-        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            leading?.invoke()
-            MusicCover(row.song.cover, Modifier.size(if (row.compact) 48.dp else 52.dp).onGloballyPositioned { coordinates ->
-                coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
-                    coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
-            }, cornerRadius = if (row.compact) 8.dp else 22.dp)
-            Column(Modifier.weight(1f).padding(horizontal = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
-                Text(row.title,
-                    style = if (row.compact) MusicTheme.typography.trackTitleCompact else MusicTheme.typography.trackTitle,
-                    color = COUITheme.colorScheme.labelPrimary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (pending) "正在提交点歌…" else row.subtitle,
-                    style = MusicTheme.typography.trackSubtitle,
-                    color = COUITheme.colorScheme.labelSecondaryVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (!row.compact && row.song.hasMv) Text("MV",
-                    style = MusicTheme.typography.badgeMicro,
-                    color = COUITheme.colorScheme.primary)
-            }
+    val rowShape = remember { RoundedCornerShape(14.dp) }
+    val rowHighlight = if (selectionMode && selectionChecked) {
+        COUITheme.colorScheme.primary.copy(alpha = 0.08f)
+    } else {
+        Color.Transparent
+    }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .background(rowHighlight)
+            .testTag("song_row_${row.song.id}")
+            .combinedClickable(
+                enabled = if (selectionMode) selectionEnabled else !pending,
+                role = if (selectionMode) Role.Checkbox else Role.Button,
+                onClick = primary,
+                onLongClickLabel = "预览歌曲与操作",
+                onLongClick = if (selectionMode) null else ({ if (!coverBounds.isEmpty) openMenu(coverBounds) }),
+            )
+            .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) }
+            .padding(vertical = if (row.compact) 6.dp else 8.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        MultiSelectCheckbox(
+            visible = selectionMode,
+            checked = selectionChecked,
+            enabled = selectionEnabled,
+        )
+        if (!selectionMode) leading?.invoke()
+        MusicCover(row.song.cover, Modifier.size(if (row.compact) 48.dp else 52.dp).onGloballyPositioned { coordinates ->
+            coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
+                coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
+        }, cornerRadius = if (row.compact) 8.dp else 22.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(row.title,
+                style = if (row.compact) MusicTheme.typography.trackTitleCompact else MusicTheme.typography.trackTitle,
+                color = COUITheme.colorScheme.labelPrimary,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (pending) "正在提交点歌…" else row.subtitle,
+                style = MusicTheme.typography.trackSubtitle,
+                color = COUITheme.colorScheme.labelSecondaryVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!row.compact && row.song.hasMv) Text("MV",
+                style = MusicTheme.typography.badgeMicro,
+                color = COUITheme.colorScheme.primary)
+        }
+        if (!selectionMode) {
             Box(
                 Modifier
                     .size(if (row.compact) 48.dp else 40.dp)
@@ -140,6 +203,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                     tint = if (row.compact) COUITheme.colorScheme.labelPrimary else COUITheme.colorScheme.labelSecondary,
                 )
             }
+        }
     }
     menu?.let { SongActionsSheet(it) { menu = null } }
 }
