@@ -2,7 +2,6 @@ package io.github.currencortex.music.feature.search
 
 import android.content.Context
 import android.content.ContextWrapper
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -161,9 +160,6 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             keyboard?.hide()
             inputFocused = false
         }
-    }
-    BackHandler(enabled = selection.active && searchPageActive) {
-        if (!selectionBusy) selection.exit()
     }
     LaunchedEffect(sheet) {
         if (sheet != null && !bodyReady) {

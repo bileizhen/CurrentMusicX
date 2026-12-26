@@ -939,7 +939,17 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             if (!pageTransitionRunning) linkedPostViews.retain(backStack.toSet())
         }
         val currentPagePosition = (pageStack.lastOrNull() as? MusicPageKey)?.position ?: 0
-        val pageBackOwner = rememberNavigationEventDispatcherOwner(enabled = predictiveBack && !playerPresented)
+        val pageBackEnabled = shouldEnablePageBackDispatcher(
+            predictiveBack = predictiveBack,
+            playerPresented = playerPresented,
+            multiSelectActive = multiSelectChrome.hasBackHandler,
+        )
+        val pageBackOwner = rememberNavigationEventDispatcherOwner(enabled = pageBackEnabled)
+        // Synchronize immediately on composition commit so entering/exiting multi-select never
+        // leaves a frame where NavDisplay's predictive-back handler can start a doomed seek.
+        SideEffect {
+            pageBackOwner.navigationEventDispatcher.isEnabled = pageBackEnabled
+        }
         val overlayBackOwner = checkNotNull(LocalNavigationEventDispatcherOwner.current)
         val pageContent: @Composable () -> Unit = {
         Box(Modifier.fillMaxSize().then(if (launchBrand.active || launchPreview != null || playerPresented || miniQueueOpen || updateDialogVisible) Modifier.semantics { hideFromAccessibility() } else Modifier)) {
@@ -1225,7 +1235,12 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     }
                     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides overlayBackOwner) {
                     io.github.currencortex.music.feature.search.SearchSheetHost(searchOpen, searchSheet, predictiveBack,
-                        backEnabled = backStack.last() == SEARCH.toString() && !playerPresented && songMenu == null && !miniQueueOpen && libraryDialogSong == null,
+                        backEnabled = shouldEnableSearchSheetBack(
+                            topRouteIsSearch = backStack.last() == SEARCH.toString(),
+                            playerPresented = playerPresented,
+                            overlayBlocking = songMenu != null || miniQueueOpen || libraryDialogSong != null,
+                            multiSelectActive = multiSelectChrome.hasBackHandler,
+                        ),
                         onBack = ::navigateBack) {
                         val searchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         CompositionLocalProvider(LocalMusicBottomInset provides (if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp) + searchNavBottom) {
@@ -2044,13 +2059,24 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             val song = remember(raw) { io.github.currencortex.music.core.network.ApiJson.decodeFromString(Song.serializer(), raw) }
             io.github.currencortex.music.feature.download.SongDownloadDialog(song, container) { downloadSongJson = null }
         }
+        val rootOverlayBlockingBack = showLogs || pendingPlay != null || updateDialogVisible ||
+            updatePrompt != null || announcementVisible || showScale || launchPreview != null ||
+            memberFocus != null || libraryDialogSong != null || profileDialog != null ||
+            profileMessage != null || roomDialogOpen || songMenu != null ||
+            downloadSongJson != null || playerDialogOpen || miniQueueOpen
         // XBlocker pattern: intercept completion when prediction is disabled. Navigation 3
         // owns seeking, cancellation and settling otherwise. Popups are hosted after
         // navigation, once, and take precedence over returning to the parent page.
         NavigationBackHandler(
             state = rememberNavigationEventState(NavigationEventInfo.None),
-            isBackEnabled = backStack.size > 1 && !playerPresented && !searchCoversScene && !predictiveBack && !showLogs &&
-                pendingPlay == null && !updateDialogVisible && updatePrompt == null && !announcementVisible && !showScale && launchPreview == null && memberFocus == null && libraryDialogSong == null && profileDialog == null && profileMessage == null && !roomDialogOpen && songMenu == null && downloadSongJson == null && !playerDialogOpen && !miniQueueOpen && !multiSelectChrome.hasBackHandler,
+            isBackEnabled = shouldEnableLegacyRouteBackHandler(
+                backStackSize = backStack.size,
+                predictiveBack = predictiveBack,
+                playerPresented = playerPresented,
+                searchCoversScene = searchCoversScene,
+                overlayBlocking = rootOverlayBlockingBack,
+                multiSelectActive = multiSelectChrome.hasBackHandler,
+            ),
             onBackCompleted = ::navigateBack,
         )
         // With predictive back off the page dispatcher is disabled, so the ribbon/shelf
@@ -2062,13 +2088,20 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             scope.launch { container.settings.edit { it.copy(playlistDepthRibbon = false, playlistRecordShelf = false) } }
         }
         // Exit active multi-select before popping routes in both predictive-back and legacy modes.
-        androidx.activity.compose.BackHandler(enabled = !playerPresented && !searchCoversScene && !showLogs &&
-            pendingPlay == null && !updateDialogVisible && updatePrompt == null && !announcementVisible && !showScale &&
-            launchPreview == null && memberFocus == null && libraryDialogSong == null && profileDialog == null &&
-            profileMessage == null && !roomDialogOpen && songMenu == null && downloadSongJson == null &&
-            !playerDialogOpen && !miniQueueOpen && multiSelectChrome.hasBackHandler) {
-            multiSelectChrome.dispatchBack()
-        }
+        // pageBackOwner is disabled while multiSelectChrome.hasBackHandler is true (and
+        // SearchSheetHost disables its predictive-back handler), so NavDisplay/SearchSheetHost
+        // never start a predictive-back seek whose commit would return early without popping.
+        // Root-hosted dialogs/popups mount dynamically in Scaffold's COUIPopupHost ahead of this
+        // handler so Back still dismisses them first without exiting multi-select.
+        NavigationBackHandler(
+            state = rememberNavigationEventState(NavigationEventInfo.None),
+            isBackEnabled = shouldEnableMultiSelectBackHandler(
+                playerPresented = playerPresented,
+                overlayBlocking = rootOverlayBlockingBack,
+                multiSelectActive = multiSelectChrome.hasBackHandler,
+            ),
+            onBackCompleted = { multiSelectChrome.dispatchBack() },
+        )
         ScaleDialog(showScale, settingsVm) { showScale = false }
         MemberDetailDialog(show = memberFocus != null, focus = shownMember, onDismiss = { memberFocus = null })
         LogExportDialog(showLogs, container.logger) { showLogs = false }
@@ -2185,3 +2218,32 @@ internal fun shouldPromptNotificationPermission(
     alreadyPrompted: Boolean,
     permissionGranted: Boolean,
 ): Boolean = sdkInt >= 33 && !alreadyPrompted && !permissionGranted
+
+internal fun shouldEnablePageBackDispatcher(
+    predictiveBack: Boolean,
+    playerPresented: Boolean,
+    multiSelectActive: Boolean,
+): Boolean = predictiveBack && !playerPresented && !multiSelectActive
+
+internal fun shouldEnableSearchSheetBack(
+    topRouteIsSearch: Boolean,
+    playerPresented: Boolean,
+    overlayBlocking: Boolean,
+    multiSelectActive: Boolean,
+): Boolean = topRouteIsSearch && !playerPresented && !overlayBlocking && !multiSelectActive
+
+internal fun shouldEnableLegacyRouteBackHandler(
+    backStackSize: Int,
+    predictiveBack: Boolean,
+    playerPresented: Boolean,
+    searchCoversScene: Boolean,
+    overlayBlocking: Boolean,
+    multiSelectActive: Boolean,
+): Boolean = backStackSize > 1 && !playerPresented && !searchCoversScene && !predictiveBack &&
+    !overlayBlocking && !multiSelectActive
+
+internal fun shouldEnableMultiSelectBackHandler(
+    playerPresented: Boolean,
+    overlayBlocking: Boolean,
+    multiSelectActive: Boolean,
+): Boolean = !playerPresented && !overlayBlocking && multiSelectActive
