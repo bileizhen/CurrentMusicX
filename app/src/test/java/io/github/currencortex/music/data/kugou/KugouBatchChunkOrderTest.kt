@@ -314,8 +314,14 @@ class KugouBatchChunkOrderTest {
         val deleteUserIds = CopyOnWriteArrayList<Long>()
         val verCounter = AtomicInteger(1)
 
+        val likedItems = (1..150).joinToString(",") {
+            """{"hash":"${hashFor(it)}","name":"Artist $it - Track $it","timelen":200000,"mixsongid":${10_000 + it},"fileid":${1000 + it}}"""
+        }
+
         LocalHttpTestServer { request ->
             when (request.path) {
+                "/pubsongs/v2/get_other_list_file_nofilt" ->
+                    LocalHttpResponse(200, """{"status":1,"error_code":0,"data":{"count":150,"songs":[$likedItems]}}""")
                 "/cloudlist.service/v4/delete_songs" -> {
                     val root = Json.parseToJsonElement(request.body).jsonObject
                     deleteUserIds += root["userid"]!!.jsonPrimitive.longOrNull ?: -1L

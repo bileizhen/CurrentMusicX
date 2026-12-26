@@ -2042,7 +2042,9 @@ class KugouMusicRepository(
         synchronized(this) {
             ensureAccountSessionLocked(expected)
             targets.forEach { song ->
-                val fid = song.kugou?.fileId?.takeIf { it > 0 } ?: likedFileIds[song.id]?.takeIf { it > 0 }
+                // `song.kugou.fileId` belongs to the playlist the song was picked from, which is
+                // not necessarily "我喜欢", so only IDs read from the liked list are safe to delete.
+                val fid = likedFileIds[song.id]?.takeIf { it > 0 }
                 if (fid != null) directFileIds += fid else missing += song
             }
         }
