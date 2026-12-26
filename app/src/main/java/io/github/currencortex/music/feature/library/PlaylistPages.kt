@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.geometry.Rect
@@ -51,6 +50,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.R
 import io.github.currencortex.music.core.media.PlaybackMode
 import io.github.currencortex.music.core.media.PlayerMode
+import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.style.StyleArtwork
@@ -68,6 +68,8 @@ import io.github.suqi8.coui.kmp.effect.rememberSpringChainState
 import io.github.suqi8.coui.kmp.effect.springChain
 import io.github.suqi8.coui.kmp.effect.springChainItem
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 
 /** Cover-first library entrance; the existing create dialog and server ownership stay in the host. */
 @Composable internal fun PlaylistIndexBody(vm: LibraryViewModel,
@@ -307,7 +309,14 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     play: (List<Song>, Int) -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
     localMusic: LocalMusicPlaylistActions? = null,
     previewTracks: Set<Song> = emptySet(), cachedTracks: Set<Song>? = null, refreshCache: (() -> Unit)? = null,
-    playCompleteCache: ((List<Song>) -> Unit)? = null) {
+    playCompleteCache: ((List<Song>) -> Unit)? = null,
+    canRemoveOverride: Boolean? = null,
+    removeLabel: String = "移出歌单",
+    removeConfirmMessage: ((Int) -> String)? = null,
+    onRemoveSelectedOverride: (suspend (List<IndexedValue<Song>>) -> AppResult<Unit>)? = null,
+    allowLikeOverride: Boolean? = null,
+    allowAddToPlaylistOverride: Boolean? = null,
+    allowDownloadOverride: Boolean? = null) {
     fun refresh() {
         if (refreshCache != null) refreshCache()
         else if (localMusic == null) vm.reload(force = true)
@@ -338,15 +347,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val batch by library.batchFavorites.collectAsStateWithLifecycle()
     val musicSettings by vm.container.musicSettings.state.collectAsStateWithLifecycle()
     val binding by vm.container.bindingRepository.state.collectAsStateWithLifecycle()
-    val selectionAllowed = localMusic == null && playlistSupportsMultiSelect(vm.route)
-    var selecting by remember(vm.route, account.account?.id, binding?.profile?.uid, musicSettings.server) { mutableStateOf(false) }
-    var selectedKeys by remember(vm.route, account.account?.id, binding?.profile?.uid, musicSettings.server) { mutableStateOf(emptySet<String>()) }
-    fun exitSelection() { selecting = false; selectedKeys = emptySet() }
-    BackHandler(selecting) { if (!batch.running) exitSelection() }
-    LaunchedEffect(state.songs) {
-        val available = state.songs.filter(::supportsBatchFavorite).map(::favoriteSelectionKey).toSet()
-        selectedKeys = selectedKeys.intersect(available)
-    }
+    val selection = rememberMultiSelectState(vm.route, account.account?.id, binding?.profile?.uid, musicSettings.server)
+    val selectionBusy = selection.busy || batch.running
+    val selectionSupported = playlistSupportsMultiSelect(vm.route)
+    val selectionAllowed = selectionSupported && state.songs.isNotEmpty()
     val playback = vm.container.playerController.state.collectAsStateWithLifecycle()
     val queue = vm.container.playbackQueue.state.collectAsStateWithLifecycle()
     val playbackMode by remember(playback) { derivedStateOf(structuralEqualityPolicy()) { playback.value.mode } }
@@ -362,9 +366,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val editable = vm.editable(state.playlist, account.account?.id ?: 0)
     val removable = vm.removable(state.playlist, account.account?.id ?: 0)
     val qishuiPlaylist = state.playlist?.source == "qishui"
-    val canRemoveSongs = if (qishuiPlaylist) {
-        qishuiAccount.hasAccountSession && state.playlist?.nativeOwned == true && state.playlist?.nativeLiked != true
-    } else editable
+    val canRemoveSongs = vm.canRemoveSelectedSongs(state.playlist, account.account?.id ?: 0)
     val canRename = editable && !qishuiPlaylist
     val subscribable = vm.subscribable(state.playlist)
     val subscribed = state.playlist?.nativeSubscribed == true
@@ -472,6 +474,30 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         return
     }
     val songKeys = remember(songs) { playlistSongKeys(songs) }
+    val rowKeys = remember(songs) { buildSongSelectionKeys(songs) }
+    LaunchedEffect(rowKeys) {
+        selection.retain(rowKeys.toSet())
+    }
+    LaunchedEffect(state.songs.isEmpty(), selectionBusy) {
+        if (state.songs.isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
+    val selectionTitle = if (selection.selectedCount > 0) "已选择 ${selection.selectedCount} 首" else "选择歌曲"
+    val allSelected = selection.allSelected(rowKeys)
+    val isLikesCollection = isLikesCollectionRoute(vm.route)
+    val effectiveCanRemove = canRemoveOverride ?: canRemoveSongs
+    val effectiveRemoveLabel = if (canRemoveOverride != null) removeLabel
+        else if (state.playlist?.source == "bilibili") "移出收藏夹" else removeLabel
+    val effectiveRemoveConfirmMessage: (Int) -> String = removeConfirmMessage ?: { count ->
+        if (state.playlist?.source == "bilibili") "确定将已选的 $count 个视频从当前收藏夹移出吗？"
+        else "确定将已选的 $count 首歌曲从当前歌单移出吗？"
+    }
+    val effectiveOnRemove: (suspend (List<IndexedValue<Song>>) -> AppResult<Unit>)? =
+        onRemoveSelectedOverride ?: if (canRemoveSongs) {
+            { entries -> vm.removeSelectedTracks(entries.map { it.value }) }
+        } else null
+    val effectiveAllowLike = allowLikeOverride ?: (localMusic == null)
+    val effectiveAllowAddToPlaylist = allowAddToPlaylistOverride ?: (localMusic == null)
+    val effectiveAllowDownload = allowDownloadOverride ?: (localMusic == null)
     val locateRequests = LocalCurrentSongLocateRequests.current
     val pageActive = LocalMusicPageActive.current
     LaunchedEffect(locateRequests, pageActive, songs, currentSong) {
@@ -611,7 +637,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     PlaylistPageLayout(cover, list, heroHeightPx,
         if (localMusic != null) "local_music_screen" else "library_detail", toolbar = { progress ->
             GlassSearchToolbar(title, if (isDualPane) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
-                { if (selecting) { if (!batch.running) exitSelection() } else onBack() },
+                onBack,
                 searching, { searching = it }, query, { query = it },
                 action = if (!allowAlternateLayout) GlassToolbarAction(MusicIcons.Update, "刷新缓存歌单",
                     ::refresh, "playlist_cache_refresh") else GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
@@ -619,7 +645,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 }, "playlist_record_shelf_toggle"),
                 trailing = GlassToolbarAction(MusicIcons.More, "歌单操作", { menuOpen = true }, "playlist_more"),
                 modifier = Modifier.testTag("playlist_top_bar"), inputTag = "playlist_query", searchTag = "playlist_search_toggle",
-                placeholder = "搜索$collectionKind")
+                placeholder = "搜索$collectionKind",
+                selectionMode = selection.active,
+                selectionTitle = selectionTitle,
+                allSelected = allSelected,
+                selectionBusy = selectionBusy,
+                onSelectionClose = { if (!selectionBusy) selection.exit() },
+                onSelectionToggleAll = { selection.toggleSelectAll(rowKeys) })
         }, pinnedBackdrop = isDualPane, poster = poster, recordPlaceholder = cachedTracks != null, posterPull = pullMotion, posterTint = tint, initialHeroHeight = if (poster) posterSpace + 164.dp else 240.dp) { topInset ->
         // Track rows start below the artwork even while the hero itself is visible.
         // The hero and toolbar keep their own live sources.
@@ -731,27 +763,6 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     }
                 }
             }
-            if (selecting) item(key = "selection") {
-                Column(Modifier.fillMaxWidth().then(if (inWideCard) Modifier else Modifier.background(surface)).padding(16.dp).testTag("playlist_selection"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("已选择 ${MusicTextFormat.valueWithUnit(selectedKeys.size, "首")}", style = MusicTheme.typography.numericRank, color = COUITheme.colorScheme.labelPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        MusicTextAction("全选", { selectedKeys = selectedKeys + songs.filter(::supportsBatchFavorite).map(::favoriteSelectionKey) },
-                            Modifier.testTag("playlist_select_all"), enabled = !batch.running)
-                        MusicTextAction("取消", ::exitSelection, Modifier.testTag("playlist_selection_cancel"), enabled = !batch.running)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        listOf(true to "收藏", false to "取消收藏").forEach { (liked, label) ->
-                            GlassActionButton(label, {
-                                library.setSelectedFavorites(state.songs.filter { favoriteSelectionKey(it) in selectedKeys }, liked, ::exitSelection)
-                            }, Modifier.weight(1f).testTag(if (liked) "playlist_batch_favorite" else "playlist_batch_unfavorite"),
-                                enabled = selectedKeys.isNotEmpty() && !likeBusy)
-                        }
-                    }
-                    if (batch.running) Text("正在处理 ${batch.completed} / ${MusicTextFormat.valueWithUnit(batch.total, "首")}", style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
-                    else batch.error?.let { Text("已完成 ${batch.completed} / ${MusicTextFormat.valueWithUnit(batch.total, "首")}，$it。可重试或取消。", style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant) }
-                }
-            }
             if (resume != null) item(key = "resume") {
                 Row(Modifier.fillMaxWidth().then(itemBg).clickable(role = Role.Button) { vm.container.playerController.toggle() }
                     .padding(horizontal = if (inWideCard) 12.dp else 20.dp, vertical = 12.dp).testTag("playlist_resume"), verticalAlignment = Alignment.CenterVertically) {
@@ -814,6 +825,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
             itemsIndexed(songs, key = { index, _ -> songKeys[index] }, contentType = { _, _ -> "track" }) { index, song ->
+                val rowKey = rowKeys[index]
                 Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = tween(280), placementSpec = tween(300), fadeOutSpec = tween(160))
                     .then(itemBg)
                     .padding(horizontal = if (inWideCard) 6.dp else 16.dp)) {
@@ -832,16 +844,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 else -> statuses[song.id]?.liked == true
                             }, play = { play(songs, index) },
                             next = { vm.container.playerController.add(song, true) }, enqueue = { vm.container.playerController.add(song) },
-                            onMultiSelect = if (selectionAllowed && supportsBatchFavorite(song)) ({
+                            onMultiSelect = if (selectionAllowed) ({
                                 library.clearBatchFavoriteResult()
-                                selectedKeys = setOf(favoriteSelectionKey(song)); selecting = true
-                                scope.launch { list.animateScrollToItem(if (includeHero) 1 else 0) }
+                                selection.enter(rowKey)
                             }) else null,
-                            selectionMode = selecting, selectionChecked = favoriteSelectionKey(song) in selectedKeys,
-                            selectionEnabled = !batch.running && supportsBatchFavorite(song), onSelect = {
-                                val key = favoriteSelectionKey(song)
-                                selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
-                            },
+                            selectionMode = selection.active, selectionChecked = selection.isSelected(rowKey),
+                            selectionEnabled = !selectionBusy, onSelect = { selection.toggle(rowKey) },
                             cacheStatus = when {
                                 cachedTracks == null -> null
                                 song in cachedTracks -> "已缓存"
@@ -864,9 +872,15 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                     }
                                 }, modifier = Modifier.testTag("qishui_dislike_${song.id}"), chevron = false)
                             }
-                            if (canRemoveSongs) MusicDestinationRow("移出歌单", {
-                                dismiss(); library.action("已移出歌单") { vm.remove(song) }
-                            }, enabled = !busy, chevron = false)
+                            if (canRemoveSongs) MusicDestinationRow(
+                                if (state.playlist?.source == "bilibili") "移出收藏夹" else "移出歌单",
+                                {
+                                    dismiss()
+                                    library.action(if (state.playlist?.source == "bilibili") "已移出收藏夹" else "已移出歌单") { vm.remove(song) }
+                                },
+                                enabled = !busy,
+                                chevron = false,
+                            )
                         }
                     }
                 }
@@ -876,6 +890,26 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     { vm.reload(more = true) }, Modifier.fillMaxWidth().testTag("playlist_load_more"), enabled = !state.loading)
             }
         }
+        val multiSelectClearance = if (selection.active) MultiSelectBottomBarClearance else 0.dp
+        SongMultiSelectHost(
+            selection = selection,
+            songs = songs,
+            rowKeys = rowKeys,
+            library = library,
+            play = play,
+            modifier = Modifier.fillMaxSize(),
+            isLikesCollection = isLikesCollection,
+            canRemove = effectiveCanRemove,
+            removeLabel = effectiveRemoveLabel,
+            removeConfirmTitle = effectiveRemoveLabel,
+            removeConfirmMessage = effectiveRemoveConfirmMessage,
+            onRemoveSelected = effectiveOnRemove,
+            allowLike = effectiveAllowLike,
+            allowAddToPlaylist = effectiveAllowAddToPlaylist,
+            allowDownload = effectiveAllowDownload,
+            onAfterBatchLike = if (isLikesCollection) ({ vm.reload(force = true) }) else null,
+            scrimColor = surface,
+        ) {
         Box(Modifier.fillMaxSize().testTag("playlist_refresh")) {
             if (isDualPane) {
                 val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
@@ -1030,7 +1064,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             }
                         }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.labelPrimary.copy(alpha = .06f)))
-                        if (showAlbumColumn && songs.isNotEmpty() && !selecting) {
+                        if (showAlbumColumn && songs.isNotEmpty() && !selection.active) {
                             Row(
                                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 22.dp, top = 8.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1051,7 +1085,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             Modifier.weight(1f).fillMaxWidth().clipToBounds().testTag("playlist_tracks"),
                             state = list,
                             overscrollEffect = null,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp),
+                            contentPadding = PaddingValues(start = 6.dp, top = 6.dp, end = 6.dp, bottom = 6.dp + multiSelectClearance),
                         ) {
                             trackListContent(false, true, showAlbumColumn)
                         }
@@ -1059,7 +1093,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 }
             } else {
                 val tracksModifier = Modifier.fillMaxSize().clipToBounds().nestedScroll(pullMotion).testTag("playlist_tracks")
-                val padding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + searchClearance))
+                val padding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + searchClearance + multiSelectClearance))
                 // The poster owns the stretch. A second spring would move white labels off the gradient.
                 if (poster) LazyColumn(tracksModifier, state = list, overscrollEffect = null, contentPadding = padding) {
                     trackListContent(true, false, false)
@@ -1067,6 +1101,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     trackListContent(true, false, false)
                 }
             }
+        }
         }
     }
     }
@@ -1080,6 +1115,19 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
     }
     if (menuOpen) MusicChoiceDialog("${collectionKind}操作", onDismiss = { menuOpen = false }) {
+        if (selectionSupported) {
+            MusicDestinationRow(
+                "多选",
+                {
+                    menuOpen = false
+                    library.clearBatchFavoriteResult()
+                    selection.enter()
+                },
+                modifier = Modifier.testTag("playlist_menu_multi_select"),
+                enabled = state.songs.isNotEmpty() && !selectionBusy,
+                chevron = false,
+            )
+        }
         if (albumPage && state.loaded && state.title.isNotBlank()) {
             val album = favoriteAlbumFromRoute(
                 vm.route, state.title, state.description.lineSequence().firstOrNull().orEmpty(), cover,
@@ -1212,6 +1260,7 @@ private fun formatTrackDuration(durationMs: Long): String {
     cacheStatus: String? = null,
     extra: @Composable () -> Unit) {
     val host = LocalSongMenu.current
+    val haptic = rememberCouiHaptic()
     var menu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
     val room = LocalRoomSongRequest.current.takeUnless {
         song.privateLibrary || song.musicSource in setOf(io.github.currencortex.music.data.song.MusicSource.LOCAL,
@@ -1221,7 +1270,12 @@ private fun formatTrackDuration(durationMs: Long): String {
             io.github.currencortex.music.data.song.MusicSource.BILIBILI)
     }
     val pending = room?.pending?.invoke(song.id) == true
-    val primary = { if (selectionMode) onSelect() else if (room != null) room.request(song) else play() }
+    val primary = {
+        if (selectionMode) {
+            haptic(CouiHapticEffect.Switch)
+            onSelect()
+        } else if (room != null) room.request(song) else play()
+    }
     var coverBounds by remember(song.id, song.musicSource) { mutableStateOf(Rect.Zero) }
     fun openMenu(preview: Boolean) {
         val value = SongMenu(song, primary, next, enqueue, room != null, extra,
@@ -1232,9 +1286,11 @@ private fun formatTrackDuration(durationMs: Long): String {
     val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
     val rowShape = remember { RoundedCornerShape(14.dp) }
     val onPoster = LocalPosterSurface.current != null
-    val rowHighlight = if ((inWideCard || onPoster) && selected) {
-        colors.primary.copy(alpha = if (dark) .14f else .09f)
-    } else Color.Transparent
+    val rowHighlight = when {
+        selectionMode && selectionChecked -> colors.primary.copy(alpha = 0.08f)
+        (inWideCard || onPoster) && selected -> colors.primary.copy(alpha = if (dark) .14f else .09f)
+        else -> Color.Transparent
+    }
     Row(Modifier.fillMaxWidth()
         .clip(rowShape)
         .background(rowHighlight)
@@ -1243,13 +1299,20 @@ private fun formatTrackDuration(durationMs: Long): String {
             enabled = if (selectionMode) selectionEnabled else !pending,
             role = if (selectionMode) Role.Checkbox else Role.Button, onClick = primary,
             onLongClickLabel = "预览歌曲与操作", onLongClick = if (selectionMode) null else ({ openMenu(preview = true) }))
-        .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) }
+        .semantics {
+            if (selectionMode) {
+                toggleableState = ToggleableState(selectionChecked)
+                if (!selectionEnabled) disabled()
+            }
+        }
         .padding(horizontal = if (inWideCard) 8.dp else 4.dp, vertical = if (inWideCard) 8.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (selectionMode) Box(Modifier.padding(end = 12.dp).size(24.dp).border(1.dp, colors.primary, CircleShape),
-            contentAlignment = Alignment.Center) {
-            if (selectionChecked) Icon(MusicIcons.Check, "已选择", Modifier.size(18.dp), tint = colors.primary)
-        } else if (trackNumber != null) {
+        MultiSelectCheckbox(
+            visible = selectionMode,
+            checked = selectionChecked,
+            enabled = selectionEnabled,
+        )
+        if (!selectionMode && trackNumber != null) {
             Text(
                 trackNumber.toString(),
                 Modifier.width(30.dp),

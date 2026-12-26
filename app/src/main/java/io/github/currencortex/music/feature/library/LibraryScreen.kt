@@ -158,25 +158,36 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
 
 @Composable fun LibraryDialogs(vm: LibraryViewModel, navigate: (String) -> Unit) {
     val song by vm.selectedSong.collectAsStateWithLifecycle()
+    val selectedSongs by vm.selectedSongs.collectAsStateWithLifecycle()
     val lists by vm.availablePlaylists.collectAsStateWithLifecycle()
     val playlistError by vm.playlistError.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val chosen = song
-    if (chosen?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
-        key(chosen.id) { io.github.currencortex.music.feature.bilibili.BiliFavoriteDialog(vm, chosen, navigate) }
+    val songs = remember(song, selectedSongs) {
+        when {
+            selectedSongs.isNotEmpty() -> selectedSongs
+            song != null -> listOf(song!!)
+            else -> emptyList()
+        }
+    }
+    val chosen = songs.firstOrNull() ?: return
+    if (chosen.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
+        key(songs.map(::songTrackDedupeKey)) {
+            io.github.currencortex.music.feature.bilibili.BiliFavoriteDialog(vm, songs, navigate)
+        }
         return
     }
-    if (song != null) MusicDialog("收藏到歌单", onDismiss = { vm.selectedSong.value = null }) {
+    val dialogTitle = if (songs.size > 1) "添加到歌单（已选 ${songs.size} 首）" else "收藏到歌单"
+    MusicDialog(dialogTitle, onDismiss = { vm.dismissPlaylistPicker() }) {
         val colors = COUITheme.colorScheme
         if (busy && lists.isEmpty()) Text("正在读取歌单…", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
         if (!busy && lists.isEmpty() && playlistError == null) Text(
-            if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
+            if (chosen.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
                 "没有可编辑的汽水歌单，请先在汽水音乐 App 中创建"
             else "没有可编辑的歌单，请先创建歌单",
             style = MusicTheme.typography.bodySecondary,
             color = colors.labelSecondaryVariant,
         )
-        playlistError?.let { error -> Text(error, style = MusicTheme.typography.bodySecondary, color = colors.error); MusicDialogButton("重试", onClick = { vm.choosePlaylist(song!!) }, enabled = !busy) }
+        playlistError?.let { error -> Text(error, style = MusicTheme.typography.bodySecondary, color = colors.error); MusicDialogButton("重试", onClick = { vm.choosePlaylist(songs) }, enabled = !busy) }
         LazyColumn(Modifier.heightIn(max = 360.dp)) {
             items(lists, key = { "${it.source}-${it.id}" }) { playlist ->
                 MusicDestinationRow(playlist.name, { vm.addToPlaylist(playlist) },
