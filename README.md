@@ -24,24 +24,28 @@
 ## 界面预览
 
 <p align="center">
-  <a href=".github/img/home.jpg"><img src=".github/img/home.jpg" width="28%" alt="首页：每日推荐与底部迷你播放器"></a>
-  <a href=".github/img/player.jpg"><img src=".github/img/player.jpg" width="28%" alt="播放页：沉浸式封面和播放控件"></a>
-  <a href=".github/img/lyrics.jpg"><img src=".github/img/lyrics.jpg" width="28%" alt="歌词页：逐字高亮与中文翻译"></a>
+  <a href=".github/img/home.jpg"><img src=".github/img/home.jpg" width="28%" alt="首页：每日推荐与多平台入口"></a>
+  <a href=".github/img/discover.jpg"><img src=".github/img/discover.jpg" width="28%" alt="发现页：每日推荐与曲风分类"></a>
+  <a href=".github/img/player.jpg"><img src=".github/img/player.jpg" width="28%" alt="播放页：沉浸式封面与播放控件"></a>
 </p>
-<p align="center"><sub>首页 · 播放 · 歌词｜截自 1.3.1 版，点图可放大。</sub></p>
+<p align="center">
+  <a href=".github/img/lyrics.jpg"><img src=".github/img/lyrics.jpg" width="28%" alt="歌词页：逐字高亮与中文翻译"></a>
+  <a href=".github/img/mine.jpg"><img src=".github/img/mine.jpg" width="28%" alt="我的：个人主页与听歌统计"></a>
+</p>
+<p align="center"><sub>首页 · 发现 · 播放 · 歌词 · 我的｜截自 1.3.8 版，点图可放大。</sub></p>
 
 ## 主要功能
 
 | 功能 | 使用场景 |
 | --- | --- |
-| 音乐库 | 切换网易云音乐、QQ 音乐和酷狗音乐，扫描本地音乐，或连接 Navidrome / Emby。 |
+| 音乐库 | 在网易云音乐、QQ 音乐、酷狗音乐、汽水音乐和哔哩哔哩之间切换，扫描本地音乐，或连接 Navidrome / Emby。 |
 | 歌词 | 自动匹配逐字歌词和翻译；匹配不准时，可手动选词或导入歌词文件。 |
 | 一起听 | 通过网易云邀请好友，共享播放队列，同步切歌。 |
 
 ## 下载与使用
 
 1. 从发布页下载 APK，在 **Android 8.0 或更高版本**上安装。覆盖升级需要新旧版本签名一致。
-2. 在首页左上角选择音乐平台。酷狗音乐无需登录即可搜索歌曲、浏览榜单；登录后可同步「我喜欢」和云歌单。QQ 音乐支持手机号登录，也可用 QQ 或 QQ 音乐扫码。
+2. 在首页左上角选择音乐平台。QQ 音乐支持手机号登录，也可用 QQ 或 QQ 音乐扫码；汽水音乐用汽水音乐 App 扫码登录，未登录仍可浏览和搜索，登录后才能播放并同步「我喜欢」。酷狗音乐无需登录即可搜索歌曲、浏览榜单，登录后可同步「我喜欢」和云歌单。哔哩哔哩支持扫码登录，部分视频登录后才能播放。
 3. 音源和歌词可在「设置 → 音源与网络」分别选择。使用自己的服务器时，在同一页打开「自建曲库」连接 Navidrome 或 Emby，之后从「我的 → 音乐服务」进入。
 
 ## 从源码构建

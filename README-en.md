@@ -18,24 +18,28 @@
 ## Screenshots
 
 <p align="center">
-  <a href=".github/img/home.jpg"><img src=".github/img/home.jpg" width="28%" alt="Home with daily recommendations and the mini player"></a>
+  <a href=".github/img/home.jpg"><img src=".github/img/home.jpg" width="28%" alt="Home with daily recommendations and the platform switcher"></a>
+  <a href=".github/img/discover.jpg"><img src=".github/img/discover.jpg" width="28%" alt="Discover page with daily picks and genre categories"></a>
   <a href=".github/img/player.jpg"><img src=".github/img/player.jpg" width="28%" alt="Player with full-screen artwork and playback controls"></a>
-  <a href=".github/img/lyrics.jpg"><img src=".github/img/lyrics.jpg" width="28%" alt="Lyrics with word-by-word highlighting and a Chinese translation"></a>
 </p>
-<p align="center"><sub>Home · Player · Lyrics — captured on version 1.3.1. Select an image to enlarge it.</sub></p>
+<p align="center">
+  <a href=".github/img/lyrics.jpg"><img src=".github/img/lyrics.jpg" width="28%" alt="Lyrics with word-by-word highlighting and a Chinese translation"></a>
+  <a href=".github/img/mine.jpg"><img src=".github/img/mine.jpg" width="28%" alt="Profile page with listening stats"></a>
+</p>
+<p align="center"><sub>Home · Discover · Player · Lyrics · Profile — captured on version 1.3.8. Select an image to enlarge it.</sub></p>
 
 ## Features
 
 | Feature | What you can do |
 | --- | --- |
-| Library | Switch between NetEase Cloud Music, QQ Music, and KuGou Music, scan local audio, or connect a Navidrome or Emby server. |
+| Library | Switch between NetEase Cloud Music, QQ Music, KuGou Music, Qishui Music, and Bilibili, scan local audio, or connect a Navidrome or Emby server. |
 | Lyrics | Find word-timed lyrics and translations automatically. If the match is wrong, choose another result or import a lyric file. |
 | Listen together | Invite a friend through NetEase to share a queue and change tracks in sync. |
 
 ## Download and setup
 
 1. Download the APK from the release page and install it on **Android 8.0 or later**. To upgrade in place, both versions must use the same signing key.
-2. Choose a music platform at the top left of the home screen. On KuGou Music, search for tracks and browse charts without signing in, or sign in to sync liked tracks and cloud playlists. For QQ Music, sign in with a phone number or scan a QR code with QQ or QQ Music.
+2. Choose a music platform at the top left of the home screen. For QQ Music, sign in with a phone number or scan a QR code with QQ or QQ Music. On Qishui Music, scan to sign in with the Qishui Music app; you can browse and search while signed out, and sign-in is required to play tracks and sync your liked songs. On KuGou Music, search for tracks and browse charts without signing in, or sign in to sync liked tracks and cloud playlists. On Bilibili, sign in by QR code; some videos require sign-in to play.
 3. Choose audio and lyric sources separately under **Settings → Sources & Network**. To connect your own server, open **Self-hosted libraries** on that page and add Navidrome or Emby. Your library then appears under **Me → Music services**.
 
 ## Build from source
