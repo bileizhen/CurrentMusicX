@@ -12,6 +12,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -147,16 +149,33 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
         val expected = session(); editable(id, expected); api.request("DELETE", "playlists/$id", authenticated = true, expectedSession = expected); revision.update { it + 1 }
     }
     suspend fun add(id: Long, songs: List<Song>) {
+        if (songs.isEmpty()) return
         require(songs.none { it.musicSource == MusicSource.QQ_MUSIC }) { "QQ 音乐歌曲只能加入 QQ 歌单" }
         require(songs.none { it.musicSource == MusicSource.KUGOU }) { "酷狗音乐歌曲只能加入酷狗歌单" }
         val expected = session(); editable(id, expected)
-        api.request("POST", "playlists/$id/tracks", body = buildJsonObject { put("songs", JsonArray(songs.map(::metadata))) }, authenticated = true, expectedSession = expected)
-        revision.update { it + 1 }
+        try {
+            songs.distinctBy { it.id to it.musicSource }.chunked(TRACK_BATCH_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                api.request("POST", "playlists/$id/tracks", body = buildJsonObject { put("songs", JsonArray(chunk.map(::metadata))) }, authenticated = true, expectedSession = expected)
+            }
+        } finally {
+            revision.update { it + 1 }
+        }
     }
-    suspend fun remove(id: Long, song: Song) {
+    suspend fun remove(id: Long, song: Song) = removeAll(id, listOf(song))
+    suspend fun removeAll(id: Long, songs: List<Song>) {
+        if (songs.isEmpty()) return
         val expected = session(); editable(id, expected)
-        api.request("DELETE", "playlists/$id/tracks", body = buildJsonObject { put("songs", JsonArray(listOf(metadata(song)))) }, authenticated = true, expectedSession = expected)
-        revision.update { it + 1 }
+        try {
+            songs.distinctBy { it.id to it.musicSource }.chunked(TRACK_BATCH_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                api.request("DELETE", "playlists/$id/tracks", body = buildJsonObject { put("songs", JsonArray(chunk.map(::metadata))) }, authenticated = true, expectedSession = expected)
+            }
+        } finally {
+            revision.update { it + 1 }
+        }
     }
     suspend fun recordPlay(song: Song, expected: RequestSession = session()) {
         // CurrentMusic statistics must also be updated when the music library uses native Netease.
@@ -236,6 +255,7 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
         return url?.toHttpUrlOrNull()?.toString() ?: throw ApiException(ErrorKind.NotFound)
     }
     companion object {
+        internal const val TRACK_BATCH_SIZE = 100
         fun metadata(song: Song) = buildJsonObject {
             put("ncm_id", song.id); put("name", song.name); put("artists", song.artists)
             put("album", song.album); put("pic", song.cover); put("duration", song.durationMs); put("mv", song.mv)

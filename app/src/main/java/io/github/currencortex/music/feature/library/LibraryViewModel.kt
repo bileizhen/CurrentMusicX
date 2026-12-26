@@ -9,6 +9,7 @@ import io.github.currencortex.music.data.library.*
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.ui.component.distinctSelectedTracks
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import java.time.LocalDate
@@ -26,6 +27,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
     val message = MutableStateFlow<String?>(null)
     val busy = MutableStateFlow(false)
     val selectedSong = MutableStateFlow<Song?>(null)
+    val selectedSongs = MutableStateFlow<List<Song>>(emptyList())
     val availablePlaylists = MutableStateFlow<List<Playlist>>(emptyList())
     val playlistError = MutableStateFlow<String?>(null)
     val primaryLikeBusy = MutableStateFlow(false)
@@ -34,6 +36,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
     private val refreshRequest = MutableStateFlow(0)
     private var prefetchJob: Job? = null
     private var playlistLoad: Job? = null
+    private var onPlaylistAdded: (() -> Unit)? = null
     private var homeDay = LocalDate.now()
     init {
         viewModelScope.launch {
@@ -61,8 +64,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                     .collectLatest { account -> if (account != null) appResult { container.qishui.likedSongs() } }
             }
             launch { container.accountRepository.sessionRevision.drop(1).collect {
-                playlistLoad?.cancel(); selectedSong.value = null
-                availablePlaylists.value = emptyList(); playlistError.value = null
+                dismissPlaylistPicker()
             } }
             var identity: List<Any?>? = null
             combine(container.accountRepository.state.map { it.account?.id }.distinctUntilChanged(),
@@ -129,46 +131,86 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
         container.primaryLibrary.identity.value,
         container.neteaseSessions.state.value.profile?.uid,
     ).joinToString("|")
-    fun choosePlaylist(song: Song) {
-        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI) {
-            playlistLoad?.cancel()
-            selectedSong.value = song
+    fun dismissPlaylistPicker() {
+        playlistLoad?.cancel()
+        playlistLoad = null
+        selectedSong.value = null
+        selectedSongs.value = emptyList()
+        availablePlaylists.value = emptyList()
+        playlistError.value = null
+        onPlaylistAdded = null
+    }
+
+    internal fun notifyPlaylistAdded() {
+        val callback = onPlaylistAdded
+        dismissPlaylistPicker()
+        callback?.invoke()
+    }
+
+    fun choosePlaylist(song: Song) = choosePlaylist(listOf(song))
+
+    fun choosePlaylist(songs: List<Song>, onAdded: (() -> Unit)? = null) {
+        val distinct = distinctSelectedTracks(songs)
+        if (distinct.isEmpty()) return
+        if (distinct.all { it.emby != null }) {
+            message.value = "Emby 歌单当前仅支持浏览"
             return
         }
-        if (song.emby != null) { message.value = "Emby 歌单当前仅支持浏览"; return }
+        val source = singlePlaylistTargetSource(distinct)
+        if (source == null) {
+            message.value = if (distinct.any { !supportsAddToPlaylist(it) }) {
+                "所选歌曲暂不支持加入歌单"
+            } else {
+                "请只选择同一音源的歌曲加入歌单"
+            }
+            return
+        }
+        val anchor = distinct.first()
+        if (source == MusicSource.BILIBILI) {
+            playlistLoad?.cancel()
+            availablePlaylists.value = emptyList()
+            playlistError.value = null
+            onPlaylistAdded = onAdded
+            selectedSongs.value = distinct
+            selectedSong.value = anchor
+            return
+        }
         if (busy.value) return
-        selectedSong.value = song
+        playlistLoad?.cancel()
+        onPlaylistAdded = onAdded
+        selectedSongs.value = distinct
+        selectedSong.value = anchor
         availablePlaylists.value = emptyList()
         playlistError.value = null
         busy.value = true
         val expected = container.musicSession()
         playlistLoad = viewModelScope.launch {
             try {
-                if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
+                if (source == MusicSource.KUGOU) {
                     val owner = container.kugou.audioIdentity
                     val result = appResult { container.kugou.playlists().filter { it.nativeOwned && !it.nativeLiked } }
-                    if (owner == container.kugou.audioIdentity && selectedSong.value == song) when (result) {
+                    if (owner == container.kugou.audioIdentity && selectedSongs.value == distinct) when (result) {
                         is AppResult.Success -> availablePlaylists.value = result.value
                         is AppResult.Failure -> playlistError.value = result.message
                     }
                     return@launch
                 }
-                if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
+                if (source == MusicSource.QQ_MUSIC) {
                     val owner = container.qqMusic.audioIdentity
                     val result = appResult { container.qqMusic.playlists().filter { it.nativeOwned } }
-                    if (owner == container.qqMusic.audioIdentity && selectedSong.value == song) when (result) {
+                    if (owner == container.qqMusic.audioIdentity && selectedSongs.value == distinct) when (result) {
                         is AppResult.Success -> availablePlaylists.value = result.value
                         is AppResult.Failure -> playlistError.value = result.message
                     }
                     return@launch
                 }
-                if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
+                if (source == MusicSource.QISHUI) {
                     val owner = container.qishui.audioIdentity
                     val result = appResult {
                         if (!container.qishui.state.value.hasAccountSession) throw ApiException(ErrorKind.Unauthorized)
                         container.qishui.ownedPlaylists().filterNot { it.nativeLiked }
                     }
-                    if (owner == container.qishui.audioIdentity && selectedSong.value == song) when (result) {
+                    if (owner == container.qishui.audioIdentity && selectedSongs.value == distinct) when (result) {
                         is AppResult.Success -> availablePlaylists.value = result.value
                         is AppResult.Failure -> playlistError.value = result.message
                     }
@@ -177,12 +219,12 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                 // Direct NetEase is the primary destination. Do not hold its picker behind a
                 // slow legacy library; custom CurrentMusic playlists remain available with
                 // the explicitly selected CurrentMusic library.
-                if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME) {
+                if (source == MusicSource.NAVIDROME) {
                     val expectedNav = container.navidrome.session()
                     val result = appResult { container.navidrome.playlists().filter { it.owned }.map {
                         Playlist(it.id.hashCode().toLong(), it.name, "", it.cover, "navidrome", 0, it.count, emptyList(), remoteId = it.id)
                     } }
-                    if (expectedNav == container.navidrome.session() && selectedSong.value == song) when (result) {
+                    if (expectedNav == container.navidrome.session() && selectedSongs.value == distinct) when (result) {
                         is AppResult.Success -> availablePlaylists.value = result.value
                         is AppResult.Failure -> playlistError.value = result.kind.message
                     }
@@ -201,7 +243,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                     }
                     cloudDeferred.await() to nativeDeferred.await()
                 }
-                if (expected != container.musicSession()) return@launch
+                if (expected != container.musicSession() || selectedSongs.value != distinct) return@launch
                 val combined = (native as? AppResult.Success)?.value.orEmpty() + (current as? AppResult.Success)?.value.orEmpty()
                 availablePlaylists.value = combined
                 playlistError.value = if (combined.isNotEmpty() && native is AppResult.Success) null
@@ -212,21 +254,68 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
         }
     }
     fun addToPlaylist(playlist: Playlist) {
-        val song = selectedSong.value ?: return
-        if (playlist !in availablePlaylists.value) return
-        action("已加入歌单") {
-            if (playlist.source == "kugou") {
-                val listId = playlist.remoteId.toIntOrNull() ?: throw ApiException(ErrorKind.NotFound)
-                container.kugou.addToPlaylist(listId, listOf(song))
-            } else if (playlist.source == "qqmusic") container.qqMusic.addToPlaylist(playlist.remoteId, listOf(song))
-            else if (playlist.source == "qishui") {
-                if (!playlist.nativeOwned || playlist.nativeLiked) throw ApiException(ErrorKind.Forbidden)
-                container.qishui.addToPlaylist(playlist.remoteId, listOf(song))
-            }
-            else if (playlist.source == "navidrome") container.navidrome.add(playlist.remoteId, song)
-            else if (playlist.source == "netease") container.neteaseLibrary.add(playlist.id, song)
-            else container.libraryRepository.add(playlist.id, listOf(song))
-            if (!song.privateLibrary) container.libraryRepository.invalidate(); selectedSong.value = null
+        val raw = selectedSongs.value.ifEmpty { listOfNotNull(selectedSong.value) }
+        val distinct = distinctSelectedTracks(raw)
+        if (distinct.isEmpty() || playlist !in availablePlaylists.value || busy.value) return
+        busy.value = true
+        val expected = container.musicSession()
+        val expectedQq = container.qqMusic.audioIdentity
+        val expectedKugou = container.kugou.audioIdentity
+        val expectedQishui = container.qishui.audioIdentity
+        val expectedNav = container.navidrome.session()
+        val successText = if (distinct.size == 1) "已添加到「${playlist.name}」"
+            else "已添加 ${distinct.size} 首到「${playlist.name}」"
+        viewModelScope.launch {
+            try {
+                when (val result = appResult {
+                    when (playlist.source) {
+                        "kugou" -> {
+                            if (expectedKugou != container.kugou.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
+                            val listId = playlist.remoteId.toIntOrNull() ?: throw ApiException(ErrorKind.NotFound)
+                            container.kugou.addToPlaylist(listId, distinct)
+                        }
+                        "qqmusic" -> {
+                            if (expectedQq != container.qqMusic.audioIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+                            container.qqMusic.addToPlaylist(playlist.remoteId, distinct)
+                        }
+                        "qishui" -> {
+                            if (expectedQishui != container.qishui.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
+                            if (!playlist.nativeOwned || playlist.nativeLiked) throw ApiException(ErrorKind.Forbidden)
+                            container.qishui.addToPlaylist(playlist.remoteId, distinct)
+                        }
+                        "navidrome" -> {
+                            if (expectedNav != container.navidrome.session()) throw ApiException(ErrorKind.Unauthorized)
+                            container.navidrome.addAll(playlist.remoteId, distinct)
+                        }
+                        "netease" -> {
+                            if (expected != container.musicSession()) throw ApiException(ErrorKind.Unauthorized)
+                            container.neteaseLibrary.addAll(playlist.id, distinct)
+                        }
+                        else -> {
+                            if (expected != container.musicSession()) throw ApiException(ErrorKind.Unauthorized)
+                            container.libraryRepository.add(playlist.id, distinct)
+                        }
+                    }
+                    if (distinct.any { !it.privateLibrary }) container.libraryRepository.invalidate()
+                }) {
+                    is AppResult.Success -> {
+                        val sameOwner = when (playlist.source) {
+                            "kugou" -> expectedKugou == container.kugou.audioIdentity
+                            "qqmusic" -> expectedQq == container.qqMusic.audioIdentity
+                            "qishui" -> expectedQishui == container.qishui.audioIdentity
+                            "navidrome" -> expectedNav == container.navidrome.session()
+                            else -> expected == container.musicSession()
+                        }
+                        if (sameOwner) {
+                            container.errorNotices.showMessage(successText)
+                            notifyPlaylistAdded()
+                        } else {
+                            dismissPlaylistPicker()
+                        }
+                    }
+                    is AppResult.Failure -> container.errorNotices.show(result.message)
+                }
+            } finally { busy.value = false }
         }
     }
     private var likeUndoNotice: Long? = null
@@ -234,47 +323,118 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
         if (!batchFavorites.value.running) batchFavorites.value = BatchFavoriteState()
     }
 
-    fun setSelectedFavorites(songs: List<Song>, liked: Boolean, onSuccess: () -> Unit) {
-        if (primaryLikeBusy.value || songs.isEmpty() || songs.any { !supportsBatchFavorite(it) }) return
-        val selected = songs.distinctBy(::favoriteSelectionKey)
-        val expected = container.musicSession()
+    fun setSelectedFavorites(songs: List<Song>, liked: Boolean, onSuccess: () -> Unit = {}) {
+        if (primaryLikeBusy.value) return
+        val selected = distinctSelectedTracks(songs).filter(::supportsBatchLike)
+        if (selected.isEmpty()) return
+        val sources = selected.mapTo(mutableSetOf()) { it.musicSource }
+        val actionLabel = if (sources == setOf(MusicSource.BILIBILI)) {
+            if (liked) "点赞" else "取消点赞"
+        } else {
+            if (liked) "喜欢" else "取消喜欢"
+        }
+        val expectedMusic = container.musicSession()
+        val expectedQq = container.qqMusic.audioIdentity
+        val expectedKugou = container.kugou.audioIdentity
+        val expectedQishui = container.qishui.audioIdentity
+        val expectedBili = container.biliSession.revision.value
+        val expectedNav = container.navidrome.session()
+        val expectedEmby = container.emby.session()
+        var touchedNonPrivate = false
         primaryLikeBusy.value = true
-        batchFavorites.value = BatchFavoriteState(running = true, total = selected.size)
+        batchFavorites.value = BatchFavoriteState(running = true, completed = 0, total = selected.size, label = actionLabel)
         likeUndoNotice?.let(container.errorNotices::clear); likeUndoNotice = null
         viewModelScope.launch {
             try {
-                when (val result = appResult {
-                    val native = container.primaryLibrary.resolveLikeNetease()
-                    if (selected.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE } && !native)
-                        throw ApiException(ErrorKind.NeteaseBindingRequired)
-                    val uid = if (native) container.neteaseSongActions.boundUid(expected) else null
-                    val outcome = setBatchFavorites(selected, liked, checkOwner = {
-                        currentCoroutineContext().ensureActive()
-                        if (expected != container.musicSession() || native != container.primaryLibrary.resolveLikeNetease())
-                            throw ApiException(ErrorKind.NeteaseSessionChanged)
-                    }, write = { song, desired ->
-                        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE) {
-                            val id = io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song)
-                                ?: throw ApiException(ErrorKind.NotFound)
-                            container.neteaseSongActions.setLiked(id, desired, expected, song, expectedUid = uid)
-                        } else when (val write = container.libraryRepository.setLiked(song, desired, expected)) {
-                            is AppResult.Success -> Unit
-                            is AppResult.Failure -> throw ApiException(write.kind)
+                when (val result = dispatchBatchLikeBySource(
+                    songs = selected,
+                    liked = liked,
+                    dispatchGroup = { source, group, reportGroupDone ->
+                        when (source) {
+                            MusicSource.NETEASE -> {
+                                val native = container.primaryLibrary.resolveLikeNetease()
+                                if (!native) throw ApiException(ErrorKind.NeteaseBindingRequired)
+                                val uid = container.neteaseSongActions.boundUid(expectedMusic)
+                                val outcome = setBatchFavorites(
+                                    songs = group,
+                                    liked = liked,
+                                    checkOwner = {
+                                        currentCoroutineContext().ensureActive()
+                                        if (expectedMusic != container.musicSession() ||
+                                            native != container.primaryLibrary.resolveLikeNetease()
+                                        ) throw ApiException(ErrorKind.NeteaseSessionChanged)
+                                    },
+                                    write = { song, desired ->
+                                        val id = io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song)
+                                            ?: throw ApiException(ErrorKind.NotFound)
+                                        container.neteaseSongActions.setLiked(id, desired, expectedMusic, song, expectedUid = uid)
+                                    },
+                                    progress = reportGroupDone,
+                                )
+                                if (outcome is AppResult.Failure) throw ApiException(outcome.kind, outcome.status, outcome.message)
+                                touchedNonPrivate = true
+                            }
+                            MusicSource.QQ_MUSIC -> {
+                                if (expectedQq != container.qqMusic.audioIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
+                                container.qqMusic.setLikedBatch(group, liked) { done, _ -> reportGroupDone(done) }
+                                touchedNonPrivate = true
+                            }
+                            MusicSource.KUGOU -> {
+                                if (expectedKugou != container.kugou.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
+                                container.kugou.setLikedBatch(group, liked) { done, _ -> reportGroupDone(done) }
+                                touchedNonPrivate = true
+                            }
+                            MusicSource.QISHUI -> {
+                                if (expectedQishui != container.qishui.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
+                                container.qishui.setLikedBatch(group, liked) { done, _ -> reportGroupDone(done) }
+                                touchedNonPrivate = true
+                            }
+                            MusicSource.BILIBILI -> {
+                                container.bilibili.setLikedBatch(group, liked, expectedBili) { done, _ -> reportGroupDone(done) }
+                                touchedNonPrivate = true
+                            }
+                            MusicSource.NAVIDROME -> {
+                                if (expectedNav != container.navidrome.session()) throw ApiException(ErrorKind.Unauthorized)
+                                container.navidrome.setLikedBatch(group, liked)
+                                reportGroupDone(group.size)
+                            }
+                            MusicSource.EMBY -> {
+                                val access = container.emby.client.current()
+                                group.forEachIndexed { index, song ->
+                                    currentCoroutineContext().ensureActive()
+                                    if (expectedEmby != container.emby.session()) throw ApiException(ErrorKind.Unauthorized)
+                                    container.emby.setLiked(song, liked, access)
+                                    reportGroupDone(index + 1)
+                                }
+                            }
+                            else -> Unit
                         }
-                    }, progress = { count -> batchFavorites.update { it.copy(completed = count) } })
-                    when (outcome) {
-                        is AppResult.Success -> Unit
-                        is AppResult.Failure -> throw ApiException(outcome.kind)
+                    },
+                    onProgress = { completed, total ->
+                        batchFavorites.update { it.copy(completed = completed, total = total) }
+                    },
+                )) {
+                    is AppResult.Success -> {
+                        val sessionsStillMatch =
+                            (MusicSource.NETEASE !in sources || expectedMusic == container.musicSession()) &&
+                                (MusicSource.QQ_MUSIC !in sources || expectedQq == container.qqMusic.audioIdentity) &&
+                                (MusicSource.KUGOU !in sources || expectedKugou == container.kugou.audioIdentity) &&
+                                (MusicSource.QISHUI !in sources || expectedQishui == container.qishui.audioIdentity) &&
+                                (MusicSource.BILIBILI !in sources || container.biliSession.isSameAuthSession(expectedBili)) &&
+                                (MusicSource.NAVIDROME !in sources || expectedNav == container.navidrome.session()) &&
+                                (MusicSource.EMBY !in sources || expectedEmby == container.emby.session())
+                        if (sessionsStillMatch) {
+                            container.errorNotices.showMessage("已${actionLabel} ${result.value} 首歌曲")
+                            onSuccess()
+                        }
                     }
-                }) {
-                    is AppResult.Success -> if (expected == container.musicSession()) {
-                        message.value = "已${if (liked) "收藏" else "取消收藏"} ${selected.size} 首歌曲"
-                        onSuccess()
+                    is AppResult.Failure -> {
+                        batchFavorites.update { it.copy(error = result.message) }
+                        container.errorNotices.show(result.message)
                     }
-                    is AppResult.Failure -> batchFavorites.update { it.copy(error = result.kind.message) }
                 }
             } finally {
-                container.libraryRepository.invalidate()
+                if (touchedNonPrivate) container.libraryRepository.invalidate()
                 batchFavorites.update { it.copy(running = false) }
                 primaryLikeBusy.value = false
             }
@@ -597,8 +757,83 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         }
         else container.libraryRepository.delete(id)
     }
+    fun canRemoveSelectedSongs(
+        playlist: Playlist?,
+        accountId: Long = container.accountRepository.state.value.account?.id ?: 0L,
+    ): Boolean {
+        val target = playlist ?: return false
+        if (target.nativeLiked) return false
+        return when (target.source) {
+            "qishui" -> route.startsWith("qishui/playlist/") &&
+                container.qishui.state.value.hasAccountSession && target.nativeOwned
+            "bilibili" -> route.startsWith("bili/folder/") &&
+                container.biliSession.loggedIn && target.nativeOwned
+            "kugou" -> route.startsWith("kugou/user-playlist/") && editable(target, accountId)
+            "qqmusic" -> route.startsWith("qq/playlist/") && editable(target, accountId)
+            "netease" -> route.startsWith("lib/ncmplaylist/") && editable(target, accountId)
+            else -> route.startsWith("lib/playlist/") && target.editable(accountId)
+        }
+    }
+
+    suspend fun removeSelectedTracks(songs: List<Song>): AppResult<Unit> {
+        if (songs.isEmpty()) return AppResult.Success(Unit)
+        val playlist = state.value.playlist ?: return AppResult.Failure(ErrorKind.NotFound)
+        val accountId = container.accountRepository.state.value.account?.id ?: 0L
+        if (!canRemoveSelectedSongs(playlist, accountId)) return AppResult.Failure(ErrorKind.Forbidden)
+        val distinct = distinctSelectedTracks(songs)
+        val result = appResult<Unit> {
+            when (playlist.source) {
+                "qishui" -> container.qishui.removeFromPlaylist(playlist.remoteId.ifBlank { remotePlaylistId }, distinct)
+                "bilibili" -> {
+                    val mediaId = playlist.id.takeIf { it > 0L }
+                        ?: route.substringAfterLast('/').toLongOrNull()
+                        ?: throw ApiException(ErrorKind.NotFound)
+                    container.bilibili.removeFromFolder(mediaId, distinct, container.biliSession.revision.value)
+                }
+                "kugou" -> {
+                    val listId = playlist.remoteId.toIntOrNull()
+                        ?: remotePlaylistId.toIntOrNull()
+                        ?: throw ApiException(ErrorKind.NotFound)
+                    container.kugou.removeSongsFromPlaylist(listId, songs)
+                }
+                "qqmusic" -> container.qqMusic.removeFromPlaylist(playlist.remoteId.ifBlank { remotePlaylistId }, distinct)
+                "netease" -> container.primaryLibrary.removeAll(id, distinct, playlist.source)
+                else -> container.primaryLibrary.removeAll(id, distinct, playlist.source)
+            }
+        }
+        if (result is AppResult.Success) {
+            if (playlist.source == "qqmusic" || task?.isActive != true) reload(force = true)
+            val feedback = if (playlist.source == "bilibili") {
+                "已从收藏夹移出 ${distinct.size} 个视频"
+            } else {
+                val removedCount = if (playlist.source == "kugou") songs.size else distinct.size
+                "已从歌单移出 $removedCount 首歌曲"
+            }
+            container.errorNotices.showMessage(feedback)
+        }
+        return result
+    }
+
+    fun removeSelectedSongs(songs: List<Song>, onSuccess: () -> Unit = {}) {
+        if (songs.isEmpty()) return
+        viewModelScope.launch {
+            when (val result = removeSelectedTracks(songs)) {
+                is AppResult.Success -> onSuccess()
+                is AppResult.Failure -> container.errorNotices.show(result.message)
+            }
+        }
+    }
+
     suspend fun remove(song: Song) {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
+        if (playlist.source == "bilibili") {
+            if (!canRemoveSelectedSongs(playlist)) throw ApiException(ErrorKind.Forbidden)
+            val mediaId = playlist.id.takeIf { it > 0L }
+                ?: route.substringAfterLast('/').toLongOrNull()
+                ?: throw ApiException(ErrorKind.NotFound)
+            container.bilibili.removeFromFolder(mediaId, listOf(song), container.biliSession.revision.value)
+            return
+        }
         if (playlist.source == "qishui") {
             if (!container.qishui.state.value.hasAccountSession || !playlist.nativeOwned || playlist.nativeLiked)
                 throw ApiException(ErrorKind.Forbidden)
@@ -752,7 +987,8 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                         } }
                         val cover = page.cover.ifBlank { tracks.firstOrNull()?.cover.orEmpty() }
                         val playlist = if (kind == "later") null else Playlist(id, name, page.description,
-                            cover, "bilibili", 0L, maxOf(page.total, tracks.size), tracks, remoteId = route)
+                            cover, "bilibili", 0L, maxOf(page.total, tracks.size), tracks,
+                            nativeOwned = page.owned, remoteId = route)
                         previous.copy(title = name, description = page.description, cover = cover, songs = tracks,
                             more = page.hasMore, playlist = playlist, biliPage = number)
                     }

@@ -35,6 +35,7 @@ import io.github.currencortex.music.data.qqmusic.QqArtistDetail
 import io.github.currencortex.music.data.qqmusic.QqCatalogEntry
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.library.LibraryViewModel
+import io.github.currencortex.music.feature.library.SongMultiSelectHost
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicTextFormat
@@ -231,6 +232,27 @@ fun QqArtistScreen(
         else -> homeScroll
     }
     val playingSongs = if (tab == "home") detail?.songs?.take(5).orEmpty() else detail?.songs.orEmpty()
+    val batch by library.batchFavorites.collectAsStateWithLifecycle()
+    val selection = rememberMultiSelectState(vm.mid, tab)
+    val selectionBusy = selection.busy || batch.running
+    val visibleSongs = remember(tab, detail?.songs) {
+        when (tab) {
+            "home" -> detail?.songs?.take(5).orEmpty()
+            "songs" -> detail?.songs.orEmpty()
+            else -> emptyList()
+        }
+    }
+    val rowKeys = remember(visibleSongs) { buildSongSelectionKeys(visibleSongs) }
+    val canMultiSelect = (tab == "home" || tab == "songs") && visibleSongs.isNotEmpty()
+    LaunchedEffect(rowKeys) {
+        selection.retain(rowKeys.toSet())
+    }
+    LaunchedEffect(visibleSongs.isEmpty(), selectionBusy) {
+        if (visibleSongs.isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
+    LaunchedEffect(tab, briefOpen) {
+        if ((tab != "home" && tab != "songs") || briefOpen) selection.exit()
+    }
     LaunchedEffect(detail?.songs) {
         detail?.songs?.takeIf { it.isNotEmpty() }?.let(library::refreshSearchLikes)
     }
@@ -253,19 +275,51 @@ fun QqArtistScreen(
     val release = detail?.albums?.firstOrNull { it.id.isNotBlank() }?.let {
         io.github.currencortex.music.feature.artist.ArtistRelease(readableText(it.name), it.cover, qqRoute("album", it.id))
     }
-    io.github.currencortex.music.feature.artist.ArtistStage(tab == "home",
-        detail?.name.orEmpty().ifBlank { "QQ 歌手" }, detail?.cover.orEmpty(), summary, scroll, onBack, vm::reload,
-        { briefOpen = true }, canPlay && playingSongs.isNotEmpty(), { shuffle ->
+    io.github.currencortex.music.feature.artist.ArtistStage(
+        home = tab == "home",
+        title = detail?.name.orEmpty().ifBlank { "QQ 歌手" },
+        image = detail?.cover.orEmpty(),
+        summary = summary,
+        scroll = scroll,
+        back = { if (selection.active) { if (!selectionBusy) selection.exit() } else onBack() },
+        reload = vm::reload,
+        about = { briefOpen = true },
+        enabled = canPlay && playingSongs.isNotEmpty(),
+        start = { shuffle ->
             if (playingSongs.isNotEmpty()) {
                 vm.container.playerController.setMode(if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.LIST)
                 play(playingSongs, if (shuffle) playingSongs.indices.random() else 0)
             }
-        }, release, navigate, "qq_artist") { topInset, hero ->
+        },
+        release = release,
+        navigate = navigate,
+        prefix = "qq_artist",
+        selectionMode = selection.active,
+        selectionCount = selection.selectedCount,
+        allSelected = selection.allSelected(rowKeys),
+        selectionBusy = selectionBusy,
+        onSelectionClose = { if (!selectionBusy) selection.exit() },
+        onSelectionToggleAll = { selection.toggleSelectAll(rowKeys) },
+        onMultiSelect = if (canMultiSelect) ({
+            library.clearBatchFavoriteResult()
+            selection.enter()
+        }) else null,
+    ) { topInset, hero ->
+        val multiSelectClearance = if (selection.active) MultiSelectBottomBarClearance else 0.dp
+        SongMultiSelectHost(
+            selection = selection,
+            songs = visibleSongs,
+            rowKeys = rowKeys,
+            library = library,
+            play = play,
+            modifier = Modifier.fillMaxSize(),
+            scrimColor = COUITheme.colorScheme.background,
+        ) {
         MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize().padding(top = topInset)) {
             SpringLazyColumn(
                 Modifier.fillMaxSize().testTag("qq_artist_home"),
                 state = scroll,
-                contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
+                contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp + multiSelectClearance)),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 if (tab == "home") item("hero") { hero() }
@@ -273,7 +327,12 @@ fun QqArtistScreen(
                     MusicCategoryTabs(
                         listOf("home" to "音乐", "songs" to "歌曲", "albums" to "专辑", "mvs" to "MV"),
                         tab,
-                        { tab = it },
+                        { nextTab ->
+                            if (!selectionBusy) {
+                                if (selection.active) selection.exit()
+                                tab = nextTab
+                            }
+                        },
                         "qq_artist_tab",
                         Modifier.background(COUITheme.colorScheme.background),
                     )
@@ -289,7 +348,7 @@ fun QqArtistScreen(
                         QqArtistPlayHeader(
                             if (tab == "home") "播放热门歌曲" else "播放已加载歌曲",
                             playingSongs.size,
-                            canPlay,
+                            canPlay && !selection.active,
                         ) {
                             vm.container.playerController.setMode(PlaybackMode.LIST)
                             play(playingSongs, 0)
@@ -302,12 +361,24 @@ fun QqArtistScreen(
                             color = COUITheme.colorScheme.labelSecondaryVariant,
                         )
                     }
-                    itemsIndexed(playingSongs, key = { _, song -> "${tab}_song_${song.id}" }) { index, song ->
+                    itemsIndexed(visibleSongs, key = { _, song -> "${tab}_song_${song.id}" }) { index, song ->
+                        val rowKey = rowKeys[index]
                         SongRow(
                             SongRowUi(song),
-                            onPlay = { if (canPlay) play(playingSongs, index) },
+                            onPlay = { if (canPlay) play(visibleSongs, index) },
                             onNext = { vm.container.playerController.add(song, true) },
                             onQueue = { vm.container.playerController.add(song) },
+                            selectionMode = selection.active,
+                            selectionChecked = selection.isSelected(rowKey),
+                            selectionPrevChecked = rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                            selectionNextChecked = rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
+                            selectionInnerCorner = 4.dp,
+                            selectionEnabled = !selectionBusy,
+                            onSelect = { selection.toggle(rowKey) },
+                            onMultiSelect = {
+                                library.clearBatchFavoriteResult()
+                                selection.enter(rowKey)
+                            },
                         ) {
                             QqSongMenuActions(vm.container, library, song, navigate, menuScope)
                         }
@@ -327,7 +398,7 @@ fun QqArtistScreen(
                                 "加载更多歌曲",
                                 vm::loadMoreSongs,
                                 Modifier.fillMaxWidth().testTag("qq_artist_more_songs"),
-                                enabled = !state.songsLoading,
+                                enabled = !state.songsLoading && !selectionBusy,
                             )
                         } else if (!state.songsLoading && detail.songs.isNotEmpty()) {
                             item("songs_end") {
@@ -338,12 +409,13 @@ fun QqArtistScreen(
                         if (detail.songs.isNotEmpty()) item("all_songs") {
                             MusicTextAction(
                                 "全部 ${maxOf(detail.totalSong, detail.songs.size)}\u00A0首歌曲 ›",
-                                { tab = "songs" },
+                                { if (!selectionBusy) { if (selection.active) selection.exit(); tab = "songs" } },
                                 Modifier.fillMaxWidth().testTag("qq_artist_all_songs"),
+                                enabled = !selectionBusy,
                             )
                         }
                         item("albums_preview") {
-                            QqArtistSectionTitle("专辑", "查看全部") { tab = "albums" }
+                            QqArtistSectionTitle("专辑", "查看全部") { if (!selectionBusy) { if (selection.active) selection.exit(); tab = "albums" } }
                             when {
                                 state.albumsLoading && detail.albums.isEmpty() -> LoadingTextList(2)
                                 detail.albums.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -366,7 +438,7 @@ fun QqArtistScreen(
                             }
                         }
                         item("mvs_preview") {
-                            QqArtistSectionTitle("MV", "查看全部") { tab = "mvs" }
+                            QqArtistSectionTitle("MV", "查看全部") { if (!selectionBusy) { if (selection.active) selection.exit(); tab = "mvs" } }
                             when {
                                 state.mvsLoading && detail.mvs.isEmpty() -> LoadingTextList(2)
                                 detail.mvs.isNotEmpty() -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -385,7 +457,7 @@ fun QqArtistScreen(
                             }
                         }
                         item("biography") {
-                            QqArtistBiography(detail) { briefOpen = true }
+                            QqArtistBiography(detail) { if (!selectionBusy) briefOpen = true }
                         }
                     }
                 }
@@ -450,6 +522,7 @@ fun QqArtistScreen(
                     }
                 }
             }
+        }
         }
     }
     if (briefOpen) MusicDialog("歌手简介", { briefOpen = false }) {

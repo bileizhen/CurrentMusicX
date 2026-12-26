@@ -1,6 +1,7 @@
 package io.github.currencortex.music.feature.navidrome
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,6 +49,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val queue by vm.container.playbackQueue.state.collectAsStateWithLifecycle()
     val playback by vm.container.playerController.state.collectAsStateWithLifecycle()
     val likes by vm.repository.likes.collectAsStateWithLifecycle()
+    val batch by library.batchFavorites.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -60,6 +62,28 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     var name by remember { mutableStateOf("") }
     val settings = configuration || !account.configured
     val songDetail = state.page.kind in setOf("album", "playlist", "likes")
+    val shownSongs = remember(state.songs, filter) {
+        if (filter.isBlank()) state.songs else state.songs.filter { song ->
+            listOf(song.name, song.artists, song.album).any { it.contains(filter.trim(), ignoreCase = true) }
+        }
+    }
+    val selection = rememberMultiSelectState(state.page.key, account.revision)
+    val selectionBusy = selection.busy || batch.running
+    val rowKeys = remember(shownSongs) { buildSongSelectionKeys(shownSongs) }
+    LaunchedEffect(rowKeys) { selection.retain(rowKeys.toSet()) }
+    LaunchedEffect(settings) {
+        if (settings && selection.active) selection.exit()
+    }
+    LaunchedEffect(state.songs.isEmpty(), selectionBusy) {
+        if (state.songs.isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
+    fun enterMultiSelect(initialKey: String? = null) {
+        if (settings || shownSongs.isEmpty() || selectionBusy) return
+        focus.clearFocus()
+        keyboard?.hide()
+        library.clearBatchFavoriteResult()
+        selection.enter(initialKey)
+    }
     val searchBar: @Composable (Modifier) -> Unit = { modifier ->
         MusicSearchBar(if (songDetail) filter else query, {
             focus.clearFocus(); keyboard?.hide()
@@ -71,22 +95,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     fun closeDialog() { if (!busy) { dialog = ""; vm.clearError() } }
     fun action(kind: String) { target = state.page; name = if (kind == "rename") target.title else ""; vm.clearError(); dialog = kind }
     fun back() { focus.clearFocus(); keyboard?.hide(); when {
+        selection.active -> { if (!selectionBusy) selection.exit() }
         configuration -> { configuration = false; vm.clearError() }
         filterOpen -> { filterOpen = false; filter = "" }
         vm.nested -> vm.back()
         else -> onBack?.invoke()
     } }
-    BackHandler(configuration || filterOpen || vm.nested) { back() }
+    BackHandler(selection.active && !settings && dialog.isEmpty()) {
+        if (!selectionBusy) selection.exit()
+    }
+    BackHandler(!selection.active && (configuration || filterOpen || vm.nested)) { back() }
     LaunchedEffect(message) { message?.let { vm.container.errorNotices.showMessage(it); vm.message.value = null } }
     // The load error is a snackbar; the action error below stays inline because it has a 关闭.
     io.github.currencortex.music.ui.component.MusicSnackbarLoadError(state.error,
         active = io.github.currencortex.music.ui.component.LocalMusicPageActive.current,
         loading = state.loading, onAction = { vm.refresh() })
-    val shownSongs = remember(state.songs, filter) {
-        if (filter.isBlank()) state.songs else state.songs.filter { song ->
-            listOf(song.name, song.artists, song.album).any { it.contains(filter.trim(), ignoreCase = true) }
-        }
-    }
     val windowLayout = io.github.currencortex.music.ui.component.LocalMusicWindowLayout.current
     val browser: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { topInset ->
     BoxWithConstraints(Modifier.fillMaxSize().padding(top = topInset), contentAlignment = Alignment.TopCenter) {
@@ -100,21 +123,37 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         val compact = maxWidth > maxHeight && maxHeight < 500.dp
         val showSearch = !settings && (!songDetail || filterOpen)
         Column(Modifier.widthIn(max = if (settings) 840.dp else windowLayout.contentMaxWidth).fillMaxSize()) {
-            if (root) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (configuration || vm.nested) NavIcon(MusicIcons.Back, "返回曲库", ::back, "navidrome_back")
-                Column((if (compact && showSearch) Modifier.widthIn(max = 200.dp) else Modifier.weight(1f)).padding(horizontal = 8.dp)) {
-                    Text(if (settings) "Navidrome 账号" else if (vm.nested) when (state.page.kind) {
-                        "album" -> "专辑"; "artist" -> "艺术家"; "playlist" -> "歌单"; else -> state.page.title
-                    } else "我的曲库",
-                        style = if (compact) MusicTheme.typography.dialogTitle else MusicTheme.typography.pageTitle,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!settings && !vm.nested && !compact) NavHint(MusicTextFormat.joinMetadata(account.username, "Navidrome"))
-                }
-                if (compact && showSearch) searchBar(Modifier.weight(1f).padding(horizontal = 12.dp))
-                if (!settings && songDetail) NavIcon(MusicIcons.Search, "搜索当前列表", { filterOpen = !filterOpen; if (!filterOpen) filter = "" }, "navidrome_filter")
-                if (!settings) {
-                    NavIcon(MusicIcons.Settings, "曲库账号", { configuration = true; vm.clearError() }, "navidrome_account")
-                    NavIcon(MusicIcons.More, "曲库操作", { dialog = "menu"; vm.clearError() }, "navidrome_menu")
+            if (root) Crossfade(
+                targetState = selection.active && !settings,
+                animationSpec = tween(200),
+                label = "navidrome_root_top_bar",
+            ) { inSelection ->
+                if (inSelection) {
+                    MultiSelectTopBar(
+                        selectedCount = selection.selectedCount,
+                        allSelected = selection.allSelected(rowKeys),
+                        busy = selectionBusy,
+                        onClose = { if (!selectionBusy) selection.exit() },
+                        onToggleSelectAll = { selection.toggleSelectAll(rowKeys) },
+                    )
+                } else {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (configuration || vm.nested) NavIcon(MusicIcons.Back, "返回曲库", ::back, "navidrome_back")
+                        Column((if (compact && showSearch) Modifier.widthIn(max = 200.dp) else Modifier.weight(1f)).padding(horizontal = 8.dp)) {
+                            Text(if (settings) "Navidrome 账号" else if (vm.nested) when (state.page.kind) {
+                                "album" -> "专辑"; "artist" -> "艺术家"; "playlist" -> "歌单"; else -> state.page.title
+                            } else "我的曲库",
+                                style = if (compact) MusicTheme.typography.dialogTitle else MusicTheme.typography.pageTitle,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (!settings && !vm.nested && !compact) NavHint(MusicTextFormat.joinMetadata(account.username, "Navidrome"))
+                        }
+                        if (compact && showSearch) searchBar(Modifier.weight(1f).padding(horizontal = 12.dp))
+                        if (!settings && songDetail) NavIcon(MusicIcons.Search, "搜索当前列表", { filterOpen = !filterOpen; if (!filterOpen) filter = "" }, "navidrome_filter")
+                        if (!settings) {
+                            NavIcon(MusicIcons.Settings, "曲库账号", { configuration = true; vm.clearError() }, "navidrome_account")
+                            NavIcon(MusicIcons.More, "曲库操作", { dialog = "menu"; vm.clearError() }, "navidrome_menu")
+                        }
+                    }
                 }
             }
             if (settings) {
@@ -122,7 +161,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             } else {
                 if (showSearch && (!compact || !root)) searchBar(Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 if (!vm.nested) MusicCategoryTabs(listOf("albums" to "专辑", "artists" to "艺术家", "playlists" to "歌单", "likes" to "我喜欢"),
-                    state.page.kind, { focus.clearFocus(); keyboard?.hide(); vm.tab(it) }, "navidrome_tab", Modifier.padding(horizontal = 16.dp))
+                    state.page.kind, { if (!selectionBusy) { focus.clearFocus(); keyboard?.hide(); vm.tab(it) } }, "navidrome_tab", Modifier.padding(horizontal = 16.dp))
                 val positionKey = "${if (root) "home" else "route"}:${account.revision}:${state.page.key}"
                 val grid = remember(positionKey) { vm.position(positionKey).let { LazyGridState(it.index, it.offset) } }
                 val chain = rememberSpringChainState(grid)
@@ -138,9 +177,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 val entriesAsRows = state.page.kind in setOf("artists", "playlists")
                 val songKeys = remember(shownSongs) { playlistSongKeys(shownSongs) }
                 val canPlay = playback.mode == PlayerMode.LOCAL
+                val navBarBottom = if (root) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+                val multiSelectClearance = if (selection.active) MultiSelectBottomBarClearance + navBarBottom else 0.dp
                 Box(Modifier.weight(1f).clipToBounds().nestedScroll(motion)) {
                     LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().playlistPullSurface(motion).testTag("navidrome_grid").springChain(chain), state = grid,
-                        contentPadding = musicScrollPadding(PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp)),
+                        contentPadding = musicScrollPadding(PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + multiSelectClearance)),
                         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(if (entriesAsRows) 4.dp else 12.dp)) {
                         // The chain moves a whole grid row; full-span items own a row of their own.
                         var chainRow = 0
@@ -189,21 +230,36 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             item("play", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.springChainItem(chain, playRow)) {
                                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        MusicTransportButton("播放全部", { play(shownSongs, 0) }, Modifier.testTag("navidrome_play_all"), prominent = true, enabled = canPlay)
+                                        MusicTransportButton("播放全部", { play(shownSongs, 0) }, Modifier.testTag("navidrome_play_all"), prominent = true, enabled = canPlay && !selection.active)
                                         Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                                             Text("播放全部", style = MusicTheme.typography.sectionTitle)
                                             NavHint(playlistDurationLabel(shownSongs), tabular = true)
                                         }
-                                        MusicTextAction("随机播放", { play(shownSongs.shuffled(), 0) }, enabled = canPlay)
+                                        MusicTextAction("随机播放", { play(shownSongs.shuffled(), 0) }, enabled = canPlay && !selection.active)
                                     }
                                 }
                             }
                         }
                         val firstSongRow = takeFullRows(shownSongs.size)
                         itemsIndexed(shownSongs, key = { index, _ -> "song-${songKeys[index]}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, song ->
+                            val rowKey = rowKeys[index]
                             Box(Modifier.springChainItem(chain, firstSongRow + index).then(Modifier.animateItem(fadeInSpec = tween(220), placementSpec = tween(260), fadeOutSpec = tween(150)))) {
-                                PlaylistTrack(song, queue.current?.id == song.id, likes[song.id] == true,
-                                    { play(shownSongs, index) }, { vm.enqueue(song, true) }, { vm.enqueue(song) }) {
+                                PlaylistTrack(
+                                    song = song,
+                                    selected = queue.current?.id == song.id,
+                                    liked = likes[song.id] == true,
+                                    play = { play(shownSongs, index) },
+                                    next = { vm.enqueue(song, true) },
+                                    enqueue = { vm.enqueue(song) },
+                                    onMultiSelect = { enterMultiSelect(rowKey) },
+                                    selectionMode = selection.active,
+                                    selectionChecked = selection.isSelected(rowKey),
+                                    selectionPrevChecked = rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                                    selectionNextChecked = rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
+                                    selectionInnerCorner = 4.dp,
+                                    selectionEnabled = !selectionBusy,
+                                    onSelect = { selection.toggle(rowKey) },
+                                ) {
                                     LibrarySongActions(library, song, navigate)
                                     if (state.page.kind == "playlist" && state.owned) {
                                         val dismiss = LocalDismissSongMenu.current
@@ -223,7 +279,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         }
                         val firstArtistRow = takeFullRows(state.artists.size)
                         itemsIndexed(state.artists, key = { _, artist -> "search-artist-${artist.id}" }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { index, artist ->
-                            Box(Modifier.springChainItem(chain, firstArtistRow + index)) { NavEntryRow(artist) { vm.open("artist", artist) } }
+                            Box(Modifier.springChainItem(chain, firstArtistRow + index)) { NavEntryRow(artist, enabled = !selection.active) { vm.open("artist", artist) } }
                         }
                         if (state.albums.isNotEmpty()) {
                             val albumsHeadingRow = takeFullRow()
@@ -234,12 +290,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             val open = { vm.open(when (state.page.kind) { "artists" -> "artist"; "playlists" -> "playlist"; else -> "album" }, entry) }
                             val row = (firstEntryCell + if (entriesAsRows) index * columns else index) / columns
                             Box(Modifier.springChainItem(chain, row).then(Modifier.animateItem(fadeInSpec = tween(220), placementSpec = tween(260)))) {
-                                if (entriesAsRows) NavEntryRow(entry, open) else NavAlbumCard(entry, open)
+                                if (entriesAsRows) NavEntryRow(entry, enabled = !selection.active, open = open) else NavAlbumCard(entry, enabled = !selection.active, open = open)
                             }
                         }
                         val firstSearchAlbumCell = takeCells(state.albums.size)
                         itemsIndexed(state.albums, key = { _, entry -> "search-album-${entry.id}" }) { index, entry ->
-                            Box(Modifier.springChainItem(chain, (firstSearchAlbumCell + index) / columns)) { NavAlbumCard(entry) { vm.open("album", entry) } }
+                            Box(Modifier.springChainItem(chain, (firstSearchAlbumCell + index) / columns)) { NavAlbumCard(entry, enabled = !selection.active) { vm.open("album", entry) } }
                         }
                         if (!state.loaded && state.loading) {
                             if (state.page.kind in setOf("albums", "artist")) {
@@ -283,7 +339,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     }
     }
-    if (root) browser(0.dp)
+    val hostedBrowser: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { topInset ->
+        SongMultiSelectHost(
+            selection = selection,
+            songs = shownSongs,
+            rowKeys = rowKeys,
+            library = library,
+            play = play,
+            modifier = Modifier.fillMaxSize(),
+            isLikesCollection = state.page.kind == "likes",
+            canRemove = state.page.kind == "playlist" && state.owned,
+            onRemoveSelected = { _ ->
+                val targets = selection.selectedOccurrenceTargets(shownSongs, rowKeys) { it.navidrome?.id }
+                vm.removeSelectedFromPlaylist(state.page.id, targets)
+            },
+            allowDownload = account.download,
+            onAfterBatchLike = { if (state.page.kind == "likes") vm.refresh() },
+        ) {
+            browser(topInset)
+        }
+    }
+    if (root) hostedBrowser(0.dp)
     else MusicSubpage(if (settings) "Navidrome 账号" else if (vm.nested) state.page.title else "我的曲库",
         "navidrome_screen", ::back, backTag = "navidrome_back", actions = {
             if (!settings) {
@@ -293,13 +369,33 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 NavIcon(MusicIcons.Settings, "曲库账号", { configuration = true; vm.clearError() }, "navidrome_account")
                 NavIcon(MusicIcons.More, "曲库操作", { dialog = "menu"; vm.clearError() }, "navidrome_menu")
             }
-        }) { topInset ->
+        }, toolbar = if (selection.active && !settings) ({
+            MultiSelectTopBar(
+                selectedCount = selection.selectedCount,
+                allSelected = selection.allSelected(rowKeys),
+                busy = selectionBusy,
+                onClose = { if (!selectionBusy) selection.exit() },
+                onToggleSelectAll = { selection.toggleSelectAll(rowKeys) },
+            )
+        }) else null) { topInset ->
         if (settings) NavidromeAccountPage(vm, onConnected = { configuration = false },
             onDisconnect = { action("disconnect") }, topInset = topInset)
-        else browser(topInset)
+        else hostedBrowser(topInset)
     }
     SettingsUiScope {
     if (dialog == "menu") MusicChoiceDialog("曲库操作", { dialog = "" }) {
+        if (shownSongs.isNotEmpty()) {
+            MusicDestinationRow(
+                "多选",
+                {
+                    dialog = ""
+                    enterMultiSelect()
+                },
+                modifier = Modifier.testTag("navidrome_multi_select"),
+                enabled = !selectionBusy,
+                chevron = false,
+            )
+        }
         MusicDestinationRow("刷新曲库", { dialog = ""; vm.refresh() }, enabled = !state.loading, chevron = false)
         if (state.page.kind == "playlists") MusicDestinationRow("新建歌单", { action("create") }, enabled = !busy, chevron = false)
         if (state.page.kind == "playlist" && state.owned) {
@@ -330,8 +426,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         style = if (tabular) MusicTheme.typography.numericCounter else MusicTheme.typography.trackSubtitle,
         color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
-@Composable private fun NavEntryRow(entry: NavidromeEntry, open: () -> Unit) {
-    Row(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}").padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+@Composable private fun NavEntryRow(entry: NavidromeEntry, enabled: Boolean = true, open: () -> Unit) {
+    Row(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}").padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (entry.cover.isNotBlank()) MusicCover(entry.cover, Modifier.size(52.dp), cornerRadius = 12.dp)
         else Box(Modifier.size(52.dp).background(COUITheme.colorScheme.cardBackground, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
             Text(entry.name.take(1), style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.primary)
@@ -346,8 +442,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         Text("›", style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelTertiary)
     }
 }
-@Composable private fun NavAlbumCard(entry: NavidromeEntry, open: () -> Unit) {
-    Column(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+@Composable private fun NavAlbumCard(entry: NavidromeEntry, enabled: Boolean = true, open: () -> Unit) {
+    Column(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         MusicCover(entry.cover, Modifier.fillMaxWidth().aspectRatio(1f), pixels = 480, cornerRadius = 14.dp)
         Text(entry.name, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MusicTheme.typography.cardTitle)
         NavHint(entry.subtitle, Modifier.padding(bottom = 8.dp))

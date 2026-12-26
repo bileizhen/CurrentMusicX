@@ -64,7 +64,8 @@ class AudioCache(context: Context, directory: File,
     private val upstream: DataSource.Factory = QishuiCencDataSource.Factory(networkUpstream, cencKeyProvider)
     private val appContext = context.applicationContext
     private val localAware = DefaultDataSource.Factory(context.applicationContext, upstream)
-    private val writers = ConcurrentHashMap.newKeySet<CacheWriter>()
+    private val writers = ConcurrentHashMap<CacheWriter, String>()
+    private val writeGate = AudioCacheWriteGate()
     private val writeLock = Mutex()
     private val cacheTrackLock = Mutex()
     private val usageLock = Any()
@@ -76,17 +77,20 @@ class AudioCache(context: Context, directory: File,
     val entries = MutableStateFlow(0)
     val maxBytes = MutableStateFlow(initialMaxBytes)
     val clearing = MutableStateFlow(false)
-    private fun recordingUpstream(): DataSource.Factory = DataSource.Factory {
+    private fun recordingUpstream(
+        streamGuard: AudioCacheWriteGate.StreamGuard? = null,
+    ): DataSource.Factory = DataSource.Factory {
         val delegate = upstream.createDataSource()
         object : DataSource {
             override fun addTransferListener(transferListener: TransferListener) = delegate.addTransferListener(transferListener)
             override fun open(dataSpec: DataSpec): Long {
                 val openedLength = delegate.open(dataSpec)
                 val key = dataSpec.key?.takeIf { it.startsWith(PREFIX) }
-                if (key != null && capacityReady.isCompleted) {
+                if (key != null && capacityReady.isCompleted &&
+                    streamGuard?.isInvalidated != true && !clearing.value && !writeGate.isRemoving(key)) {
                     val totalLength = resolveTotalContentLength(dataSpec, openedLength, delegate.responseHeaders)
                     if (totalLength > 0L) {
-                        runCatching { recordContentLengthIfMissing(key, totalLength) }
+                        runCatching { recordContentLengthIfMissing(key, totalLength, streamGuard) }
                     }
                 }
                 return openedLength
@@ -97,14 +101,21 @@ class AudioCache(context: Context, directory: File,
             override fun close() = delegate.close()
         }
     }
-    private fun cachedFactory(block: Boolean = false, cacheOnly: Boolean = false) = CacheDataSource.Factory()
-        .setCache(cache)
-        .setCacheWriteDataSinkFactory(
-            if (cacheOnly) null
-            else CacheDataSink.Factory().setCache(cache).setFragmentSize(CACHE_FRAGMENT_BYTES),
-        )
-        .setUpstreamDataSourceFactory(if (cacheOnly) null else recordingUpstream())
-        .setFlags(if (block) CacheDataSource.FLAG_BLOCK_ON_CACHE else CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    private fun cachedFactory(
+        block: Boolean = false,
+        cacheOnly: Boolean = false,
+        streamGuard: AudioCacheWriteGate.StreamGuard? = null,
+    ): CacheDataSource.Factory {
+        val gatedCache = if (cacheOnly) cache else writeGate.wrapCache(cache, streamGuard)
+        val rawSinkFactory = if (cacheOnly) null
+            else CacheDataSink.Factory().setCache(cache).setFragmentSize(CACHE_FRAGMENT_BYTES)
+        val gatedSinkFactory = rawSinkFactory?.let { writeGate.wrapDataSinkFactory(it, streamGuard) }
+        return CacheDataSource.Factory()
+            .setCache(gatedCache)
+            .setCacheWriteDataSinkFactory(gatedSinkFactory)
+            .setUpstreamDataSourceFactory(if (cacheOnly) null else recordingUpstream(streamGuard))
+            .setFlags(if (block) CacheDataSource.FLAG_BLOCK_ON_CACHE else CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+    }
 
     /** Called on the resolver's IO dispatcher; the provider enforces current URI read access. */
     override fun validateLocalUri(uri: Uri) {
@@ -119,26 +130,53 @@ class AudioCache(context: Context, directory: File,
     val dataSourceFactory = DataSource.Factory { object : DataSource {
         private var delegate: DataSource? = null
         private var activeKey: String? = null
+        private var activeStreamGuard: AudioCacheWriteGate.StreamGuard? = null
+        private var invalidatedKey: String? = null
         private val listeners = mutableListOf<TransferListener>()
         override fun addTransferListener(listener: TransferListener) { listeners += listener; delegate?.addTransferListener(listener) }
         override fun open(dataSpec: DataSpec): Long {
-            activeKey = dataSpec.key?.takeIf { it.startsWith(PREFIX) }
+            val key = dataSpec.key?.takeIf { it.startsWith(PREFIX) }
+            activeKey = key
+            if (key != invalidatedKey) invalidatedKey = null
             val cacheOnlyUri = dataSpec.uri.scheme == "cache"
-            if (activeKey != null && cacheOnlyUri && !capacityReady.isCompleted) awaitCapacityReady()
-            val key = activeKey
-            if (key != null && !cacheOnlyUri && capacityReady.isCompleted &&
+            if (key != null && cacheOnlyUri && !capacityReady.isCompleted) awaitCapacityReady()
+            val bypassCache = key != null && !cacheOnlyUri &&
+                (clearing.value || invalidatedKey == key || writeGate.isRemoving(key))
+            val guard = if (key != null && !cacheOnlyUri && !bypassCache && capacityReady.isCompleted) {
+                writeGate.registerStream(key)
+            } else null
+            activeStreamGuard = guard
+            val cacheBlocked = bypassCache || guard?.isInvalidated == true
+            if (key != null && !cacheOnlyUri && !cacheBlocked && capacityReady.isCompleted &&
                 dataSpec.length == C.LENGTH_UNSET.toLong() &&
                 ContentMetadata.getContentLength(cache.getContentMetadata(key)) == C.LENGTH_UNSET.toLong()) {
-                runCatching { ensureContentLengthKnown(key, dataSpec.uri, dataSpec.position) }
+                runCatching { ensureContentLengthKnown(key, dataSpec.uri, dataSpec.position, guard) }
             }
-            val source = if (activeKey != null && capacityReady.isCompleted) {
+            val source = if (key != null && capacityReady.isCompleted) {
                 if (cacheOnlyUri) cachedFactory(cacheOnly = true).createDataSource()
-                else runCatching { cachedFactory().createDataSource() }.getOrElse { upstream.createDataSource() }
+                else if (cacheBlocked || guard?.isInvalidated == true) {
+                    guard?.release()
+                    activeStreamGuard = null
+                    if (guard?.isInvalidated == true) invalidatedKey = key
+                    upstream.createDataSource()
+                } else runCatching { cachedFactory(streamGuard = guard).createDataSource() }.getOrElse {
+                    guard?.release()
+                    activeStreamGuard = null
+                    upstream.createDataSource()
+                }
             } else localAware.createDataSource()
             delegate = source; listeners.forEach(source::addTransferListener)
-            return try { source.open(dataSpec) } catch (e: Cache.CacheException) {
+            return try { source.open(dataSpec) } catch (e: IOException) {
+                val invalidatedDuringOpen = guard?.isInvalidated == true || (key != null && writeGate.isRemoving(key))
+                if (cacheOnlyUri || (e !is Cache.CacheException && !invalidatedDuringOpen)) {
+                    throw e
+                }
                 runCatching { source.close() }
-                if (cacheOnlyUri) throw e
+                if (guard != null) {
+                    if (guard.isInvalidated && key != null) invalidatedKey = key
+                    guard.release()
+                    activeStreamGuard = null
+                }
                 val fallback = upstream.createDataSource()
                 delegate = fallback; listeners.forEach(fallback::addTransferListener)
                 fallback.open(dataSpec)
@@ -147,12 +185,22 @@ class AudioCache(context: Context, directory: File,
         override fun read(buffer: ByteArray, offset: Int, length: Int) = checkNotNull(delegate).read(buffer, offset, length)
         override fun getUri(): Uri? = delegate?.uri
         override fun getResponseHeaders(): Map<String, List<String>> = delegate?.responseHeaders.orEmpty()
-        override fun close() { try { delegate?.close() } finally {
-            delegate = null
-            activeKey?.takeIf { capacityReady.isCompleted }?.let { key ->
-                runCatching { forgetRedirect(key); updateUsage(key) }
-            }; activeKey = null
-        } }
+        override fun close() {
+            val key = activeKey
+            val guard = activeStreamGuard
+            try { delegate?.close() } finally {
+                delegate = null
+                activeStreamGuard = null
+                if (guard != null) {
+                    if (guard.isInvalidated && key != null) invalidatedKey = key
+                    guard.release()
+                }
+                key?.takeIf { capacityReady.isCompleted }?.let { closedKey ->
+                    runCatching { forgetRedirect(closedKey); updateUsage(closedKey) }
+                }
+                activeKey = null
+            }
+        }
     } }
 
     private val playIndex = CachePlayIndex(directory)
@@ -162,16 +210,17 @@ class AudioCache(context: Context, directory: File,
     internal suspend fun recordCachedPlay(key: String, song: Song) = withContext(Dispatchers.IO) {
         capacityReady.await()
         if (!key.startsWith(PREFIX) || song.video) return@withContext
-        if (clearing.value) return@withContext
+        val startSeq = writeGate.currentSequence()
+        if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext
         val prefix = key.substringBefore(":${song.id}:") + ":${song.id}:"
         if (!key.startsWith(prefix)) return@withContext
         val time = System.currentTimeMillis()
         synchronized(playIndex) {
-            if (clearing.value) return@withContext
+            if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext
             runCatching { playIndex.record(prefix, song, time) }
         }
         synchronized(cache) {
-            if (clearing.value) return@withContext
+            if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext
             cache.applyContentMetadataMutations(key, ContentMetadataMutations()
                 .set("cm.audio.song", ApiJson.encodeToString(song))
                 .set("cm.audio.playedAt", time))
@@ -277,23 +326,29 @@ class AudioCache(context: Context, directory: File,
 
     override fun rememberSelection(requestKey: String, sourceKey: String) {
         awaitCapacityReady()
-        cache.applyContentMetadataMutations(requestKey, ContentMetadataMutations()
-            .set("cm.audio.matchedKey", sourceKey.takeUnless { it == requestKey }.orEmpty()))
+        synchronized(cache) {
+            if (clearing.value || writeGate.isRemoving(requestKey) || writeGate.isRemoving(sourceKey)) return
+            cache.applyContentMetadataMutations(requestKey, ContentMetadataMutations()
+                .set("cm.audio.matchedKey", sourceKey.takeUnless { it == requestKey }.orEmpty()))
+        }
     }
     override fun rememberSource(key: String, source: AudioSource) {
         awaitCapacityReady()
-        val old = cachedSource(key)
-        if (old != null && (old.level != source.level || old.sampleRate != source.sampleRate || old.channelCount != source.channelCount ||
-                !old.format.equals(source.format, ignoreCase = true) || !old.md5.equals(source.md5, ignoreCase = true))) cache.removeResource(key)
-        val metadata = ContentMetadataMutations().set(SOURCE, ApiJson.encodeToString(source.copy(url = "cache://audio/${key.substringAfter(PREFIX)}")))
-        ContentMetadataMutations.setRedirectedUri(metadata, null)
-        if (source.size > 0L && ContentMetadata.getContentLength(cache.getContentMetadata(key)) <= 0L) {
-            val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
-            if (source.size >= maxCachedEnd) {
-                ContentMetadataMutations.setContentLength(metadata, source.size)
+        synchronized(cache) {
+            if (clearing.value || writeGate.isRemoving(key)) return
+            val old = cachedSource(key)
+            if (old != null && (old.level != source.level || old.sampleRate != source.sampleRate || old.channelCount != source.channelCount ||
+                    !old.format.equals(source.format, ignoreCase = true) || !old.md5.equals(source.md5, ignoreCase = true))) cache.removeResource(key)
+            val metadata = ContentMetadataMutations().set(SOURCE, ApiJson.encodeToString(source.copy(url = "cache://audio/${key.substringAfter(PREFIX)}")))
+            ContentMetadataMutations.setRedirectedUri(metadata, null)
+            if (source.size > 0L && ContentMetadata.getContentLength(cache.getContentMetadata(key)) <= 0L) {
+                val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
+                if (source.size >= maxCachedEnd) {
+                    ContentMetadataMutations.setContentLength(metadata, source.size)
+                }
             }
+            cache.applyContentMetadataMutations(key, metadata)
         }
-        cache.applyContentMetadataMutations(key, metadata)
         updateUsage(key)
     }
     override fun completeSource(key: String): AudioSource? = runCatching {
@@ -313,23 +368,39 @@ class AudioCache(context: Context, directory: File,
         return cache.getCachedBytes(key, 0, length)
     }
     private fun forgetRedirect(key: String) {
-        if (ContentMetadata.getRedirectedUri(cache.getContentMetadata(key)) == null) return
-        val metadata = ContentMetadataMutations()
-        ContentMetadataMutations.setRedirectedUri(metadata, null)
-        cache.applyContentMetadataMutations(key, metadata)
+        synchronized(cache) {
+            if (clearing.value || writeGate.isRemoving(key)) return
+            if (ContentMetadata.getRedirectedUri(cache.getContentMetadata(key)) == null) return
+            val metadata = ContentMetadataMutations()
+            ContentMetadataMutations.setRedirectedUri(metadata, null)
+            cache.applyContentMetadataMutations(key, metadata)
+        }
     }
 
-    private fun recordContentLengthIfMissing(key: String, totalLength: Long) {
+    private fun recordContentLengthIfMissing(
+        key: String,
+        totalLength: Long,
+        streamGuard: AudioCacheWriteGate.StreamGuard? = null,
+    ) {
         if (totalLength <= 0L) return
-        if (ContentMetadata.getContentLength(cache.getContentMetadata(key)) > 0L) return
-        val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
-        if (totalLength < maxCachedEnd) return
-        val metadata = ContentMetadataMutations()
-        ContentMetadataMutations.setContentLength(metadata, totalLength)
-        cache.applyContentMetadataMutations(key, metadata)
+        synchronized(cache) {
+            if (clearing.value || streamGuard?.isInvalidated == true || writeGate.isRemoving(key)) return
+            if (ContentMetadata.getContentLength(cache.getContentMetadata(key)) > 0L) return
+            val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
+            if (totalLength < maxCachedEnd) return
+            val metadata = ContentMetadataMutations()
+            ContentMetadataMutations.setContentLength(metadata, totalLength)
+            cache.applyContentMetadataMutations(key, metadata)
+        }
     }
 
-    private fun ensureContentLengthKnown(key: String, uri: Uri, position: Long = 0L) {
+    private fun ensureContentLengthKnown(
+        key: String,
+        uri: Uri,
+        position: Long = 0L,
+        streamGuard: AudioCacheWriteGate.StreamGuard? = null,
+    ) {
+        if (clearing.value || streamGuard?.isInvalidated == true || writeGate.isRemoving(key)) return
         if (ContentMetadata.getContentLength(cache.getContentMetadata(key)) > 0L) return
         // Only needed when opening a partially cached resource whose opening bytes are already on
         // disk: CacheDataSource serves the cached prefix without opening upstream, so it would
@@ -339,7 +410,7 @@ class AudioCache(context: Context, directory: File,
         if (knownSize != null) {
             val maxCachedEnd = cache.getCachedSpans(key).maxOfOrNull { it.position + it.length } ?: 0L
             if (knownSize >= maxCachedEnd) {
-                recordContentLengthIfMissing(key, knownSize)
+                recordContentLengthIfMissing(key, knownSize, streamGuard)
                 return
             }
         }
@@ -351,7 +422,7 @@ class AudioCache(context: Context, directory: File,
             val openedLength = probe.open(probeSpec)
             val totalLength = resolveTotalContentLength(probeSpec, openedLength, probe.responseHeaders)
             if (totalLength > 0L) {
-                recordContentLengthIfMissing(key, totalLength)
+                recordContentLengthIfMissing(key, totalLength, streamGuard)
             }
         } finally {
             runCatching { probe.close() }
@@ -380,16 +451,29 @@ class AudioCache(context: Context, directory: File,
         }
     }
 
-    private suspend fun runCacheWriter(key: String, url: String, position: Long = 0L, length: Long = C.LENGTH_UNSET.toLong()) {
+    private suspend fun runCacheWriter(
+        key: String,
+        url: String,
+        position: Long = 0L,
+        length: Long = C.LENGTH_UNSET.toLong(),
+        startSeq: Long = writeGate.currentSequence(),
+    ): Boolean {
+        if (clearing.value || writeGate.isBlocked(key, startSeq)) return false
+        val guard = writeGate.registerStream(key, sinceSequence = startSeq)
+        if (guard.isInvalidated) {
+            guard.release()
+            return false
+        }
         val spec = DataSpec.Builder().setUri(url).setKey(key).setPosition(position).setLength(length).build()
-        val writer = CacheWriter(cachedFactory(block = true).createDataSource(), spec, null, null)
-        writers += writer
+        val writer = CacheWriter(cachedFactory(block = true, streamGuard = guard).createDataSource(), spec, null, null)
+        writers[writer] = key
         try {
             coroutineScope {
                 val task = async(Dispatchers.IO) {
                     try { writer.cache() } catch (e: IOException) {
                         // A cancelled blocking writer may report InterruptedIOException.
                         currentCoroutineContext().ensureActive()
+                        if (clearing.value || guard.isInvalidated || writeGate.isBlocked(key, startSeq)) return@async
                         throw e
                     }
                 }
@@ -399,15 +483,22 @@ class AudioCache(context: Context, directory: File,
                     withContext(NonCancellable) { task.join() }
                 }
             }
-        } finally { writers -= writer; runCatching { forgetRedirect(key) }; updateUsage(key) }
+            return !clearing.value && !guard.isInvalidated && !writeGate.isBlocked(key, startSeq)
+        } finally {
+            writers.remove(writer)
+            guard.release()
+            runCatching { forgetRedirect(key) }
+            updateUsage(key)
+        }
     }
 
     // Releasing the only hole can drop all metadata before the first span arrives.
-    private fun releaseProbe(key: String, probe: CacheSpan, source: AudioSource) {
+    private fun releaseProbe(key: String, probe: CacheSpan, source: AudioSource, startSeq: Long) {
         synchronized(cache) {
             val before = cache.getContentMetadata(key)
             cache.releaseHoleSpan(probe)
-            if (clearing.value || !cache.getContentMetadata(key).get(SOURCE, "").isNullOrEmpty()) return
+            if (clearing.value || writeGate.isBlocked(key, startSeq) ||
+                !cache.getContentMetadata(key).get(SOURCE, "").isNullOrEmpty()) return
             val restored = ContentMetadataMutations().set(SOURCE,
                 ApiJson.encodeToString(source.copy(url = "cache://audio/${key.substringAfter(PREFIX)}")))
             val length = ContentMetadata.getContentLength(before)
@@ -423,7 +514,8 @@ class AudioCache(context: Context, directory: File,
     /** Fill uncached ranges of the actively playing track so offline/replay playback works seamlessly. */
     suspend fun cacheFullTrack(key: String, source: AudioSource): Boolean {
         capacityReady.await()
-        if (clearing.value || !key.startsWith(PREFIX)) return false
+        val startSeq = writeGate.currentSequence()
+        if (clearing.value || !key.startsWith(PREFIX) || writeGate.isBlocked(key, startSeq)) return false
         if (source.preview || source.url.startsWith("cache://") ||
             source.url.startsWith("content://") || source.url.startsWith("file://")) return false
         if (completeSource(key) != null) return true
@@ -431,11 +523,12 @@ class AudioCache(context: Context, directory: File,
         if (initialLimit != UNLIMITED_BYTES && source.size > 0L && source.size > initialLimit) return false
         return cacheTrackLock.withLock {
             withContext(Dispatchers.IO) {
-                if (clearing.value) return@withContext false
+                if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext false
                 if (completeSource(key) != null) return@withContext true
                 var contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(key))
                 if (contentLength <= 0L) {
                     delay(500)
+                    if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext false
                     contentLength = ContentMetadata.getContentLength(cache.getContentMetadata(key))
                 }
                 if (contentLength <= 0L && source.size > 0L) contentLength = source.size
@@ -445,19 +538,19 @@ class AudioCache(context: Context, directory: File,
                 if (contentLength <= 0L) {
                     val probe = runCatching { cache.startReadWriteNonBlocking(key, 0L, 1L) }.getOrNull()
                         ?: return@withContext false
-                    if (!probe.isCached) releaseProbe(key, probe, source)
-                    runCacheWriter(key, source.url, 0L, C.LENGTH_UNSET.toLong())
+                    if (!probe.isCached) releaseProbe(key, probe, source, startSeq)
+                    if (!runCacheWriter(key, source.url, 0L, C.LENGTH_UNSET.toLong(), startSeq)) return@withContext false
                     return@withContext completeSource(key) != null
                 }
                 for (pass in 0 until 4) {
                     currentCoroutineContext().ensureActive()
-                    if (clearing.value) return@withContext false
+                    if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext false
                     if (completeSource(key) != null) return@withContext true
                     var pos = 0L
                     var sawLockedSpan = false
                     while (pos < contentLength) {
                         currentCoroutineContext().ensureActive()
-                        if (clearing.value) return@withContext false
+                        if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext false
                         val cached = cache.getCachedLength(key, pos, contentLength - pos)
                         if (cached > 0L) {
                             pos += cached
@@ -476,9 +569,9 @@ class AudioCache(context: Context, directory: File,
                             pos += probe.length.coerceAtLeast(1L)
                             continue
                         }
-                        releaseProbe(key, probe, source)
+                        releaseProbe(key, probe, source, startSeq)
                         val writeLen = if (holeEnd == contentLength) C.LENGTH_UNSET.toLong() else holeEnd - pos
-                        runCacheWriter(key, source.url, pos, writeLen)
+                        if (!runCacheWriter(key, source.url, pos, writeLen, startSeq)) return@withContext false
                         val refreshedLen = ContentMetadata.getContentLength(cache.getContentMetadata(key))
                         if (refreshedLen > 0L) contentLength = refreshedLen
                         pos = holeEnd
@@ -495,32 +588,93 @@ class AudioCache(context: Context, directory: File,
     /** Only the next track's opening bytes, not a background whole-library download. */
     suspend fun preload(key: String, source: AudioSource, limit: Long = PRELOAD_BYTES) {
         capacityReady.await()
+        val startSeq = writeGate.currentSequence()
+        if (clearing.value || writeGate.isBlocked(key, startSeq)) return
         writeLock.withLock {
         withContext(Dispatchers.IO) {
-            if (clearing.value) return@withContext
+            if (clearing.value || writeGate.isBlocked(key, startSeq)) return@withContext
             if (source.url.startsWith("cache://") || source.url.startsWith("content://") || source.url.startsWith("file://")) return@withContext
-            runCacheWriter(key, source.url, 0L, limit)
+            runCacheWriter(key, source.url, 0L, limit, startSeq)
         }
         }
     }
-    suspend fun clear() {
-        capacityReady.await()
-        clearing.value = true
-        writers.forEach(CacheWriter::cancel)
-        try {
-            cacheTrackLock.withLock {
-                writeLock.withLock {
-                    withContext(Dispatchers.IO) {
-                        playIndex.clear()
-                        cache.keys.toList().forEach(cache::removeResource)
-                        refreshUsage()
-                    }
+
+    private fun removeResourceAndMetadata(key: String) {
+        cache.removeResource(key)
+        // SimpleCache.removeResource only deletes committed spans; acquiring and releasing a hole
+        // span triggers CachedContentIndex.maybeRemove so unlocked metadata-only keys are purged too.
+        if (cache.getCachedSpans(key).isEmpty()) {
+            runCatching {
+                cache.startReadWriteNonBlocking(key, 0L, 1L)?.let { span ->
+                    if (!span.isCached) cache.releaseHoleSpan(span)
                 }
             }
-        } finally { clearing.value = false }
+        }
+    }
+
+    /**
+     * Removes all cached renditions and play-index records matching any prefix in [prefixes].
+     * Coordinates with active playback [CacheDataSource] sinks and explicit [CacheWriter]s so
+     * in-flight streams stop writing spans for removed tracks without interrupting playback.
+     * Returns the number of distinct prefixes (tracks) that had cached data or index entries removed.
+     */
+    suspend fun removeTracks(prefixes: Set<String>): Int {
+        val valid = prefixes.filter { it.isNotBlank() }.toSet()
+        if (valid.isEmpty()) return 0
+        capacityReady.await()
+        return withContext(Dispatchers.IO) {
+            val removal = writeGate.beginRemoval(valid)
+            try {
+                writers.forEach { (writer, writerKey) ->
+                    if (matchesAnyPrefix(writerKey, valid)) writer.cancel()
+                }
+                cacheTrackLock.withLock {
+                    writeLock.withLock {
+                        if (clearing.value) return@withContext 0
+                        writeGate.abortMatching(valid)
+                        val matchingKeys = cache.keys.filter { key -> matchesAnyPrefix(key, valid) }
+                        matchingKeys.forEach(::removeResourceAndMetadata)
+                        val removedIndex = synchronized(playIndex) { playIndex.removeAll(valid) }
+                        val matchedPrefixes = valid.count { prefix -> matchingKeys.any { it.startsWith(prefix) } }
+                        val removedTracks = maxOf(matchedPrefixes, removedIndex)
+                        if (matchingKeys.isNotEmpty() || removedIndex > 0) {
+                            refreshUsage()
+                            playlistRevision.update { it + 1 }
+                        }
+                        removedTracks
+                    }
+                }
+            } finally {
+                removal.close()
+            }
+        }
+    }
+
+    suspend fun clear() {
+        capacityReady.await()
+        withContext(Dispatchers.IO) {
+            clearing.value = true
+            var clearScope: AutoCloseable? = null
+            try {
+                clearScope = writeGate.beginClear()
+                writers.keys.forEach(CacheWriter::cancel)
+                cacheTrackLock.withLock {
+                    writeLock.withLock {
+                        writeGate.abortAll()
+                        synchronized(playIndex) { playIndex.clear() }
+                        cache.keys.toList().forEach(::removeResourceAndMetadata)
+                        refreshUsage()
+                        playlistRevision.update { it + 1 }
+                    }
+                }
+            } finally {
+                clearScope?.close()
+                clearing.value = false
+            }
+        }
     }
     override fun close() {
-        writers.forEach(CacheWriter::cancel)
+        writers.keys.forEach(CacheWriter::cancel)
         if (cacheDelegate.isInitialized()) cache.release()
     }
     private fun awaitCapacityReady() {
@@ -539,6 +693,11 @@ class AudioCache(context: Context, directory: File,
                 .joinToString("") { "%02x".format(it) }
             return "$PREFIX$scope:$songId:"
         }
+        fun songKeyPrefix(request: AudioRequest): String = request.songPrefix
+        fun songKeyPrefix(song: Song, server: String, accountId: Long, providerIdentity: String = "netease"): String =
+            songKeyPrefix(server, accountId, song.id, providerIdentity)
+        internal fun matchesAnyPrefix(key: String, prefixes: Set<String>): Boolean =
+            prefixes.any { prefix -> prefix.isNotBlank() && key.startsWith(prefix) }
         fun key(server: String, accountId: Long, songId: Long, quality: AudioQuality, providerIdentity: String = "netease",
             supportsDolby: Boolean = false): String {
             val preference = if (quality == AudioQuality.AUTO && supportsDolby) ":prefer-dolby" else ""
@@ -633,5 +792,326 @@ private class DynamicLruCacheEvictor(initialMaxBytes: Long,
         maxBytes == Long.MAX_VALUE -> false
         requiredSpace > maxBytes -> true
         else -> currentSize > maxBytes - requiredSpace
+    }
+}
+
+/**
+ * Coordinates [AudioCache.removeTracks] and [AudioCache.clear] with active playback
+ * [CacheDataSource] streams and [CacheDataSink] writers so removing a track's cache
+ * cannot race with in-flight or subsequent writes from an already-playing stream.
+ *
+ * Lock ordering (strict DAG, deadlock-free):
+ *   cacheTrackLock -> writeLock -> sinkLock -> synchronized(cache) -> gateLock
+ *   synchronized(playIndex) -> gateLock
+ * [gateLock] is never held while invoking delegate I/O, [sinkLock], or [Cache] methods.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class AudioCacheWriteGate {
+    private val gateLock = Any()
+    private val removingCounts = mutableMapOf<String, Int>()
+    private var clearingAllCount = 0
+    private var sequence = 0L
+    private var clearingSequence = 0L
+    private var evictedSequenceFloor = 0L
+    private val removedPrefixSequence = LinkedHashMap<String, Long>()
+    private val activeGuards = LinkedHashSet<StreamGuard>()
+    private val activeSinks = LinkedHashSet<GatedDataSink>()
+
+    fun currentSequence(): Long = synchronized(gateLock) { sequence }
+
+    fun isRemoving(key: String): Boolean = synchronized(gateLock) {
+        isRemovingLocked(key)
+    }
+
+    fun isBlocked(key: String, sinceSequence: Long): Boolean = synchronized(gateLock) {
+        isBlockedLocked(key, sinceSequence)
+    }
+
+    private fun isRemovingLocked(key: String): Boolean {
+        if (clearingAllCount > 0) return true
+        return removingCounts.keys.any { prefix -> key.startsWith(prefix) }
+    }
+
+    private fun isBlockedLocked(key: String, sinceSequence: Long): Boolean {
+        if (isRemovingLocked(key)) return true
+        if (clearingSequence > sinceSequence) return true
+        if (sinceSequence < evictedSequenceFloor) return true
+        return removedPrefixSequence.entries.any { (prefix, removedAt) ->
+            removedAt > sinceSequence && key.startsWith(prefix)
+        }
+    }
+
+    private fun recordRemovedPrefixLocked(prefix: String, seq: Long) {
+        removedPrefixSequence.remove(prefix)
+        removedPrefixSequence[prefix] = seq
+        while (removedPrefixSequence.size > MAX_TRACKED_REMOVED_PREFIXES) {
+            val iterator = removedPrefixSequence.entries.iterator()
+            val oldest = iterator.next()
+            if (oldest.value > evictedSequenceFloor) {
+                evictedSequenceFloor = oldest.value
+            }
+            iterator.remove()
+        }
+    }
+
+    fun registerStream(key: String, sinceSequence: Long? = null): StreamGuard {
+        return synchronized(gateLock) {
+            val blocked = if (sinceSequence != null) {
+                isBlockedLocked(key, sinceSequence)
+            } else {
+                isRemovingLocked(key)
+            }
+            val guard = StreamGuard(key, initiallyInvalidated = blocked)
+            if (!blocked) {
+                activeGuards.add(guard)
+            }
+            guard
+        }
+    }
+
+    fun wrapDataSinkFactory(
+        delegateFactory: DataSink.Factory,
+        streamGuard: StreamGuard? = null,
+    ): DataSink.Factory = DataSink.Factory {
+        wrapDataSink(delegateFactory.createDataSink(), streamGuard)
+    }
+
+    fun wrapDataSink(
+        delegate: DataSink,
+        streamGuard: StreamGuard? = null,
+    ): GatedDataSink = GatedDataSink(delegate, streamGuard)
+
+    fun wrapCache(
+        delegate: Cache,
+        streamGuard: StreamGuard? = null,
+    ): Cache = GatedCache(delegate, streamGuard)
+
+    fun beginRemoval(prefixes: Set<String>): AutoCloseable {
+        val valid = prefixes.filter { it.isNotBlank() }.toSet()
+        if (valid.isEmpty()) return AutoCloseable { }
+        val matchingSinks = synchronized(gateLock) {
+            sequence++
+            val seq = sequence
+            valid.forEach { prefix ->
+                removingCounts[prefix] = (removingCounts[prefix] ?: 0) + 1
+                recordRemovedPrefixLocked(prefix, seq)
+            }
+            activeGuards.forEach { guard ->
+                if (AudioCache.matchesAnyPrefix(guard.key, valid)) {
+                    guard.invalidate()
+                }
+            }
+            activeSinks.filter { sink ->
+                val key = sink.activeKey
+                key != null && AudioCache.matchesAnyPrefix(key, valid)
+            }.onEach(GatedDataSink::markAborted)
+        }
+        matchingSinks.forEach(GatedDataSink::abort)
+        val closed = AtomicBoolean(false)
+        return AutoCloseable {
+            if (!closed.compareAndSet(false, true)) return@AutoCloseable
+            synchronized(gateLock) {
+                valid.forEach { prefix ->
+                    val next = (removingCounts[prefix] ?: 0) - 1
+                    if (next <= 0) removingCounts.remove(prefix) else removingCounts[prefix] = next
+                }
+            }
+        }
+    }
+
+    fun abortMatching(prefixes: Set<String>) {
+        val valid = prefixes.filter { it.isNotBlank() }.toSet()
+        if (valid.isEmpty()) return
+        val matchingSinks = synchronized(gateLock) {
+            activeGuards.forEach { guard ->
+                if (AudioCache.matchesAnyPrefix(guard.key, valid)) {
+                    guard.invalidate()
+                }
+            }
+            activeSinks.filter { sink ->
+                val key = sink.activeKey
+                key != null && AudioCache.matchesAnyPrefix(key, valid)
+            }.onEach(GatedDataSink::markAborted)
+        }
+        matchingSinks.forEach(GatedDataSink::abort)
+    }
+
+    fun beginClear(): AutoCloseable {
+        val allSinks = synchronized(gateLock) {
+            sequence++
+            clearingAllCount++
+            clearingSequence = sequence
+            evictedSequenceFloor = 0L
+            removedPrefixSequence.clear()
+            activeGuards.forEach(StreamGuard::invalidate)
+            activeSinks.toList().onEach(GatedDataSink::markAborted)
+        }
+        allSinks.forEach(GatedDataSink::abort)
+        val closed = AtomicBoolean(false)
+        return AutoCloseable {
+            if (!closed.compareAndSet(false, true)) return@AutoCloseable
+            synchronized(gateLock) {
+                clearingAllCount = (clearingAllCount - 1).coerceAtLeast(0)
+            }
+        }
+    }
+
+    fun abortAll() {
+        val allSinks = synchronized(gateLock) {
+            activeGuards.forEach(StreamGuard::invalidate)
+            activeSinks.toList().onEach(GatedDataSink::markAborted)
+        }
+        allSinks.forEach(GatedDataSink::abort)
+    }
+
+    internal inner class StreamGuard internal constructor(
+        val key: String,
+        initiallyInvalidated: Boolean,
+    ) {
+        @Volatile
+        private var invalidated: Boolean = initiallyInvalidated
+
+        val isInvalidated: Boolean
+            get() = invalidated
+
+        internal fun invalidate() {
+            invalidated = true
+        }
+
+        fun release() {
+            synchronized(gateLock) {
+                activeGuards.remove(this)
+            }
+        }
+    }
+
+    internal inner class GatedDataSink internal constructor(
+        private val delegate: DataSink,
+        private val streamGuard: StreamGuard? = null,
+    ) : DataSink {
+        private val sinkLock = Any()
+        @Volatile private var aborted = streamGuard?.isInvalidated == true
+        private var delegateOpen = false
+        internal var activeKey: String? = streamGuard?.key
+
+        val isAborted: Boolean
+            get() = aborted || streamGuard?.isInvalidated == true
+
+        override fun open(dataSpec: DataSpec) {
+            openForKey(dataSpec.key) { delegate.open(dataSpec) }
+        }
+
+        internal fun openForKey(key: String?, openDelegate: () -> Unit) {
+            synchronized(sinkLock) {
+                if (aborted || streamGuard?.isInvalidated == true) {
+                    aborted = true
+                    return
+                }
+                val resolvedKey = key ?: streamGuard?.key
+                val allowed = synchronized(gateLock) {
+                    if (aborted || streamGuard?.isInvalidated == true) {
+                        false
+                    } else if (clearingAllCount > 0 || (resolvedKey != null && isRemovingLocked(resolvedKey))) {
+                        false
+                    } else {
+                        activeKey = resolvedKey
+                        activeSinks.add(this)
+                        true
+                    }
+                }
+                if (!allowed) {
+                    aborted = true
+                    return
+                }
+                try {
+                    openDelegate()
+                    delegateOpen = true
+                } catch (t: Throwable) {
+                    synchronized(gateLock) { activeSinks.remove(this) }
+                    throw t
+                }
+            }
+        }
+
+        override fun write(buffer: ByteArray, offset: Int, length: Int) {
+            synchronized(sinkLock) {
+                if (aborted || streamGuard?.isInvalidated == true || !delegateOpen) return
+                delegate.write(buffer, offset, length)
+            }
+        }
+
+        override fun close() {
+            synchronized(sinkLock) {
+                try {
+                    if (delegateOpen) {
+                        delegateOpen = false
+                        delegate.close()
+                    }
+                } finally {
+                    synchronized(gateLock) { activeSinks.remove(this) }
+                }
+            }
+        }
+
+        internal fun markAborted() {
+            aborted = true
+        }
+
+        internal fun abort() {
+            aborted = true
+            synchronized(sinkLock) {
+                try {
+                    if (delegateOpen) {
+                        delegateOpen = false
+                        runCatching { delegate.close() }
+                    }
+                } finally {
+                    synchronized(gateLock) { activeSinks.remove(this) }
+                }
+            }
+        }
+    }
+
+    internal inner class GatedCache internal constructor(
+        private val delegate: Cache,
+        private val streamGuard: StreamGuard? = null,
+    ) : Cache by delegate {
+        private fun isWriteBlocked(key: String): Boolean =
+            streamGuard?.isInvalidated == true || isRemoving(key)
+
+        override fun startReadWriteNonBlocking(key: String, position: Long, length: Long): CacheSpan? {
+            if (isWriteBlocked(key)) return null
+            val span = delegate.startReadWriteNonBlocking(key, position, length) ?: return null
+            if (isWriteBlocked(key)) {
+                if (!span.isCached) delegate.releaseHoleSpan(span)
+                return null
+            }
+            return span
+        }
+
+        @Throws(InterruptedException::class, Cache.CacheException::class)
+        override fun startReadWrite(key: String, position: Long, length: Long): CacheSpan {
+            if (isWriteBlocked(key)) {
+                throw Cache.CacheException("Cache write blocked by removal")
+            }
+            val span = delegate.startReadWrite(key, position, length)
+            if (isWriteBlocked(key)) {
+                if (!span.isCached) delegate.releaseHoleSpan(span)
+                throw Cache.CacheException("Cache write blocked by removal")
+            }
+            return span
+        }
+
+        @Throws(Cache.CacheException::class)
+        override fun applyContentMetadataMutations(key: String, mutations: ContentMetadataMutations) {
+            synchronized(delegate) {
+                if (isWriteBlocked(key)) return
+                delegate.applyContentMetadataMutations(key, mutations)
+            }
+        }
+    }
+
+    private companion object {
+        private const val MAX_TRACKED_REMOVED_PREFIXES = 1024
     }
 }

@@ -1,5 +1,16 @@
 package io.github.currencortex.music.feature.search
 
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import io.github.currencortex.music.CurrentMusicApplication
+import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.data.bilibili.biliCreatorRoute
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,22 +34,35 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.currentStateAsState
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import io.github.currencortex.music.core.media.PlayerController
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.settings.MusicPlatform
+import io.github.currencortex.music.feature.library.LibraryViewModel
+import io.github.currencortex.music.feature.library.SongMultiSelectHost
+import io.github.currencortex.music.feature.library.resolveMultiSelectQueueCapabilities
 import io.github.currencortex.music.feature.qqmusic.qqRoute
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.util.viewModelFactory
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.SelectAll
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun SearchScreen(vm: SearchViewModel, player: PlayerController,
@@ -66,13 +90,46 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val keyboard = LocalSoftwareKeyboardController.current
     val requester = remember { FocusRequester() }
     val bottomInset = LocalMusicBottomInset.current
-    DisposableEffect(roomName != null) {
-        vm.setNeteaseRoomMode(roomName != null)
-        onDispose { if (roomName != null) vm.setNeteaseRoomMode(false) }
+    val context = LocalContext.current
+    val appContainer = remember(context) {
+        runCatching { (context.applicationContext as? CurrentMusicApplication)?.container }.getOrNull()
     }
-    val categories = searchCategoriesFor(platform, roomName != null)
+    val viewModelStoreOwner = remember(context) { context.findViewModelStoreOwner() }
+        ?: LocalViewModelStoreOwner.current
+    val libraryVm: LibraryViewModel? = if (appContainer != null && viewModelStoreOwner != null) {
+        viewModel<LibraryViewModel>(
+            viewModelStoreOwner = viewModelStoreOwner,
+            factory = viewModelFactory { LibraryViewModel(appContainer) },
+        )
+    } else null
+    val isRoom = roomName != null
+    DisposableEffect(isRoom) {
+        vm.setNeteaseRoomMode(isRoom)
+        onDispose { if (isRoom) vm.setNeteaseRoomMode(false) }
+    }
+    val categories = searchCategoriesFor(platform, isRoom)
     val category = state.category.takeIf { it in categories } ?: categories.first()
     val page = state.pages[category] ?: SearchCategoryPage()
+    val activePlatform = when {
+        isRoom -> MusicPlatform.NETEASE
+        kugouMusic -> MusicPlatform.KUGOU
+        qqMusic -> MusicPlatform.QQ_MUSIC
+        qishuiMusic -> MusicPlatform.QISHUI
+        bilibiliMusic -> MusicPlatform.BILIBILI
+        else -> MusicPlatform.NETEASE
+    }
+    val visibleSongs = page.songs
+    val rowKeys = remember(visibleSongs) { buildSongSelectionKeys(visibleSongs) }
+    val selection = rememberMultiSelectState(isRoom, activePlatform, ownerRevision, category, state.submitted)
+    val batch = if (libraryVm != null) libraryVm.batchFavorites.collectAsStateWithLifecycle().value else null
+    val selectionBusy = selection.busy || batch?.running == true
+    val parentPageActive = LocalMusicPageActive.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val searchPageActive = if (sheet != null) {
+        sheet.isOpen && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    } else {
+        parentPageActive
+    }
     val lyricScroll = rememberLazyListState()
     val songScroll = rememberLazyListState()
     val artistScroll = rememberLazyListState()
@@ -88,6 +145,22 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     var inputFocused by remember { mutableStateOf(false) }
     val targetBounds = remember { object { var rect: Rect? = null } }
     var bodyReady by remember(sheet != null) { mutableStateOf(sheet == null) }
+    LaunchedEffect(rowKeys) {
+        selection.retain(rowKeys.toSet())
+    }
+    LaunchedEffect(visibleSongs.isEmpty(), selectionBusy) {
+        if (visibleSongs.isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
+    LaunchedEffect(sheet?.isOpen) {
+        if (sheet != null && !sheet.isOpen && selection.active) selection.exit()
+    }
+    LaunchedEffect(selection.active) {
+        if (selection.active) {
+            focus.clearFocus()
+            keyboard?.hide()
+            inputFocused = false
+        }
+    }
     LaunchedEffect(sheet) {
         if (sheet != null && !bodyReady) {
             // Mount the search bar first so frame 0 stays light; compose landing cards once flight begins.
@@ -95,7 +168,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             bodyReady = true
         }
     }
-    LaunchedEffect(roomName != null, ownerRevision, qqMusic, kugouMusic, qishuiMusic, bilibiliMusic) {
+    LaunchedEffect(isRoom, ownerRevision, qqMusic, kugouMusic, qishuiMusic, bilibiliMusic) {
         if (state.category !in categories) vm.select(categories.first())
         // The app's platform flag can update before the ViewModel has cleared the previous
         // owner's results. Wait for the matching owner revision before starting landing work.
@@ -106,15 +179,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             bilibiliMusic -> MusicPlatform.BILIBILI
             else -> MusicPlatform.NETEASE
         }
-        if (roomName == null && expectedPlatform == platform) vm.loadLanding()
+        if (!isRoom && expectedPlatform == platform) vm.loadLanding()
     }
     LaunchedEffect(autoFocus, sheet) {
-        if (autoFocus) {
+        if (autoFocus && !selection.active) {
             if (sheet != null) {
                 // Wait until the search bar is nearly settled at the top before launching IMM / soft
                 // keyboard so IME window creation never stalls the search bar's upward flight.
                 snapshotFlow { !sheet.isOpen || sheet.progress >= 0.78f }.first { it }
-                if (!sheet.isOpen) {
+                if (!sheet.isOpen || selection.active) {
                     onFocused()
                     return@LaunchedEffect
                 }
@@ -127,10 +200,23 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     }
     LaunchedEffect(state.submitted) { lyricScroll.scrollToItem(0); songScroll.scrollToItem(0); artistScroll.scrollToItem(0); albumScroll.scrollToItem(0); playlistScroll.scrollToItem(0) }
+    fun enterMultiSelect(initialKey: String? = null) {
+        if (selectionBusy || visibleSongs.isEmpty()) return
+        focus.clearFocus()
+        keyboard?.hide()
+        inputFocused = false
+        libraryVm?.clearBatchFavoriteResult()
+        selection.enter(initialKey)
+    }
     val categoryTabs = remember(categories, platform) { categories.map { it.route to it.labelFor(platform) } }
     val categoryStrip: @Composable () -> Unit = {
         MusicCategoryTabs(categoryTabs, category.route,
-            { key -> focus.clearFocus(); keyboard?.hide(); vm.select(SearchCategory.entries.first { it.route == key }) },
+            { key ->
+                if (!selectionBusy) {
+                    focus.clearFocus(); keyboard?.hide()
+                    vm.select(SearchCategory.entries.first { it.route == key })
+                }
+            },
             "search_category", Modifier.padding(vertical = 4.dp))
     }
     // Visible song and lyric rows request their own covers at the same size.
@@ -138,17 +224,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         PreloadMusicCovers(remember(page.entries) { page.entries.take(8).map { it.cover }.distinct() })
     LaunchedEffect(page.songs) { if (page.songs.isNotEmpty()) onResults(page.songs) }
     fun submit(keyword: String = state.query) { focus.clearFocus(); keyboard?.hide(); vm.search(keyword) }
-    fun back() { focus.clearFocus(); keyboard?.hide(); onBack?.invoke() }
-    val colors = COUITheme.colorScheme
-    val showSuggestions = inputFocused && state.query.isNotBlank() && state.query.trim() != state.submitted && suggestions.query == state.query.trim()
-    val activePlatform = when {
-        roomName != null -> MusicPlatform.NETEASE
-        kugouMusic -> MusicPlatform.KUGOU
-        qqMusic -> MusicPlatform.QQ_MUSIC
-        qishuiMusic -> MusicPlatform.QISHUI
-        bilibiliMusic -> MusicPlatform.BILIBILI
-        else -> MusicPlatform.NETEASE
+    fun back() {
+        if (selection.active) {
+            if (!selectionBusy) selection.exit()
+            return
+        }
+        focus.clearFocus()
+        keyboard?.hide()
+        onBack?.invoke()
     }
+    val playSelected: (List<Song>, Int) -> Unit = { selectedSongs, index ->
+        if (selectedSongs.isNotEmpty()) {
+            val ordered = if (index in selectedSongs.indices && index > 0) {
+                selectedSongs.drop(index) + selectedSongs.take(index)
+            } else selectedSongs
+            if (onPlayAll != null) onPlayAll(ordered)
+            else if (ordered.size == 1) onPlay(ordered.first())
+            else player.playList(ordered, 0)
+        }
+    }
+    val colors = COUITheme.colorScheme
+    val showSuggestions = !selection.active && inputFocused && state.query.isNotBlank() && state.query.trim() != state.submitted && suggestions.query == state.query.trim()
     val searchPlaceholder = when (activePlatform) {
         MusicPlatform.QQ_MUSIC -> "搜索 QQ 音乐歌曲、歌手、专辑、歌单"
         MusicPlatform.KUGOU -> "搜索酷狗音乐歌曲、歌手、专辑、歌单"
@@ -205,7 +301,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }
         }
     }
-    SettingsUiScope {
+    val multiSelectClearance = if (selection.active) MultiSelectBottomBarClearance else 0.dp
+    val screenBody: @Composable () -> Unit = {
     Box(Modifier.fillMaxSize()) {
     BoxWithConstraints(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter)) {
         val entryColumns = when {
@@ -224,38 +321,53 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             enableGlowBackdrop = sheet == null,
             headerScrimAlpha = { sheet?.progress ?: 1f },
             topBar = {
-            Column(Modifier.fillMaxWidth().statusBarsPadding().testTag("search_toolbar")) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (onBack != null && sheet == null) {
-                    GlassIconButton(::back, "返回", Modifier.testTag(if (roomName != null) "room_search_back" else "search_back")) {
-                        Icon(MusicIcons.Back, null)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                }
-                Box(Modifier.weight(1f).height(48.dp).onPlaced { targetBounds.rect = it.boundsInRoot() }) {
-                    MusicSearchBar(state.query, { if (state.query.isBlank()) { requester.requestFocus(); keyboard?.show() } else submit() },
-                        Modifier.fillMaxSize().graphicsLayer {
-                            val source = sheet?.source
-                            val end = targetBounds.rect
-                            val p = sheet?.progress ?: 1f
-                            if (source != null) {
-                                if (end != null && end.width > 0f && end.height > 0f) {
-                                    translationX = (source.left - end.left) * (1f - p)
-                                    translationY = (source.top - end.top) * (1f - p)
-                                } else if (p < 0.05f) {
-                                    alpha = 0f
+                Crossfade(
+                    targetState = selection.active,
+                    animationSpec = tween(200),
+                    label = "search_top_bar_selection",
+                ) { inSelection ->
+                    if (inSelection) {
+                        MultiSelectTopBar(
+                            selectedCount = selection.selectedCount,
+                            allSelected = selection.allSelected(rowKeys),
+                            busy = selectionBusy,
+                            onClose = { if (!selectionBusy) selection.exit() },
+                            onToggleSelectAll = { selection.toggleSelectAll(rowKeys) },
+                        )
+                    } else {
+                        Column(Modifier.fillMaxWidth().statusBarsPadding().testTag("search_toolbar")) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (onBack != null && sheet == null) {
+                                    GlassIconButton(::back, "返回", Modifier.testTag(if (roomName != null) "room_search_back" else "search_back")) {
+                                        Icon(MusicIcons.Back, null)
+                                    }
+                                    Spacer(Modifier.width(12.dp))
+                                }
+                                Box(Modifier.weight(1f).height(48.dp).onPlaced { targetBounds.rect = it.boundsInRoot() }) {
+                                    MusicSearchBar(state.query, { if (state.query.isBlank()) { requester.requestFocus(); keyboard?.show() } else submit() },
+                                        Modifier.fillMaxSize().graphicsLayer {
+                                            val source = sheet?.source
+                                            val end = targetBounds.rect
+                                            val p = sheet?.progress ?: 1f
+                                            if (source != null) {
+                                                if (end != null && end.width > 0f && end.height > 0f) {
+                                                    translationX = (source.left - end.left) * (1f - p)
+                                                    translationY = (source.top - end.top) * (1f - p)
+                                                } else if (p < 0.05f) {
+                                                    alpha = 0f
+                                                }
+                                            }
+                                        }.testTag("search_header_field"), onInput = vm::input, requester = requester,
+                                        placeholder = searchPlaceholder,
+                                        onInputFocus = { inputFocused = it }, onCancel = ::back,
+                                        leadingContent = searchLeading,
+                                        expansionOverride = sheetExpansion)
                                 }
                             }
-                        }.testTag("search_header_field"), onInput = vm::input, requester = requester,
-                        placeholder = searchPlaceholder,
-                        onInputFocus = { inputFocused = it }, onCancel = ::back,
-                        leadingContent = searchLeading,
-                        expansionOverride = sheetExpansion)
+                        }
+                    }
                 }
-            }
-
-            }
-        }) { topInset ->
+            }) { topInset ->
             Box(
                 Modifier
                     .fillMaxSize()
@@ -281,14 +393,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     ),
             ) {
             if (bodyReady && !showSuggestions) SpringLazyColumn(Modifier.fillMaxSize().testTag("search_screen").then(bodyMotionModifier),
-                state = scroll, contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 32.dp + bottomInset),
+                state = scroll, contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 32.dp + bottomInset + multiSelectClearance),
                 verticalArrangement = Arrangement.spacedBy(if (state.searched) 6.dp else 16.dp)) {
                 item(key = "search_categories") {
                     categoryStrip()
                 }
                 if (roomName != null) item {
                     Text(
-                        MusicTextFormat.joinMetadata(roomName, "点击歌曲提交点歌"),
+                        MusicTextFormat.joinMetadata(roomName, if (selection.active) "选择歌曲批量点歌" else "点击歌曲提交点歌"),
                         style = MusicTheme.typography.bodyCompact,
                         color = colors.labelSecondaryVariant,
                     )
@@ -305,7 +417,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             MusicTextAction("重试", vm::retry, Modifier.testTag("search_retry"), enabled = !page.loading)
         } }
         if (page.loading && page.count == 0) item { LoadingSongList(4, searchActions = quickActions != null) }
-        if (state.searched && page.loaded) item {
+        if (state.searched && page.loaded) item(key = "search_results_header") {
             val count = when (category) {
                 SearchCategory.SONG -> MusicTextFormat.valueWithUnit(page.total, "首歌曲")
                 SearchCategory.LYRIC -> MusicTextFormat.valueWithUnit(page.total, "首歌词匹配歌曲")
@@ -313,9 +425,50 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 SearchCategory.ALBUM -> MusicTextFormat.valueWithUnit(page.total, "张专辑")
                 SearchCategory.PLAYLIST -> MusicTextFormat.valueWithUnit(page.total, "个歌单")
             }
-            if (roomName == null && page.songs.isNotEmpty() && onPlayAll != null)
-                SearchResultsToolbar(page.songs.size, page.total, { onPlayAll(page.songs) }, { page.songs.forEach { player.add(it) } })
-            else Text("找到 $count", Modifier.padding(vertical = 12.dp), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
+            if (roomName == null && page.songs.isNotEmpty() && onPlayAll != null) {
+                AnimatedVisibility(
+                    visible = !selection.active,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+                ) {
+                    SearchResultsToolbar(
+                        count = page.songs.size,
+                        total = page.total,
+                        onPlayAll = { onPlayAll(page.songs) },
+                        onQueueAll = { player.addAll(page.songs) },
+                        onMultiSelect = { enterMultiSelect() },
+                    )
+                }
+            } else if (page.songs.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = !selection.active,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+                    exit = shrinkVertically(tween(160)) + fadeOut(tween(120)),
+                ) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "找到 $count",
+                            Modifier.weight(1f).padding(vertical = 12.dp),
+                            style = MusicTheme.typography.numericCounter,
+                            color = colors.labelSecondaryVariant,
+                        )
+                        GlassIconButton(
+                            onClick = { enterMultiSelect() },
+                            description = "多选",
+                            modifier = Modifier.testTag("search_multi_select"),
+                        ) {
+                            Icon(
+                                COUIIcons.SelectAll,
+                                null,
+                                Modifier.size(21.dp),
+                                tint = colors.labelSecondaryVariant,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Text("找到 $count", Modifier.padding(vertical = 12.dp), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
+            }
         }
         if (state.searched && page.loaded && !page.loading && page.error == null && page.count == 0) item {
             Text("没有找到${category.labelFor(platform)}，试试其他关键词", style = MusicTheme.typography.bodySecondary,
@@ -369,9 +522,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 renderCatalogEntry(entry, Modifier.fillMaxWidth())
             }
         }
-        val renderSongEntry: @Composable (Song, Modifier) -> Unit = { song, mod ->
+        val renderSongEntry: @Composable (Song, String, Boolean, Boolean, Dp, Modifier) -> Unit =
+            { song, rowKey, prevChecked, nextChecked, innerCorner, mod ->
             Column(mod.testTag("search_song_${song.id}")) {
-                SearchResultSongRow(song, state.submitted, playing.first == song.id && playing.second,
+                SearchResultSongRow(
+                    song = song,
+                    query = state.submitted,
+                    active = playing.first == song.id && playing.second,
                     onPlay = { onPlay(song) },
                     onCreator = if (bilibiliMusic) ({ navigate(song.biliCreatorRoute()) }) else null,
                     onNext = { from -> if (player.add(song, next = true)) onQueuedNext(song, from) },
@@ -379,29 +536,47 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     lyric = page.matchedLyrics[song.id].takeIf { category == SearchCategory.LYRIC },
                     quickActions = quickActions?.let { actions -> { playNext -> actions(song, category != SearchCategory.LYRIC, playNext) } },
                     extraActions = { actions?.invoke(song) },
-                    compactActions = category == SearchCategory.LYRIC, retryLyric = { vm.retryLyricContext(song.id) })
+                    compactActions = category == SearchCategory.LYRIC,
+                    retryLyric = { vm.retryLyricContext(song.id) },
+                    selectionMode = selection.active,
+                    selectionChecked = selection.isSelected(rowKey),
+                    selectionPrevChecked = prevChecked,
+                    selectionNextChecked = nextChecked,
+                    selectionInnerCorner = innerCorner,
+                    selectionEnabled = !selectionBusy,
+                    onSelect = { selection.toggle(rowKey) },
+                    onMultiSelect = { enterMultiSelect(rowKey) },
+                )
             }
         }
         if (songColumns > 1 && page.songs.isNotEmpty()) {
-            itemsIndexed(songRows, key = { _, row -> "song-row-${row.first().id}" }, contentType = { _, _ -> "song_row" }) { _, row ->
+            itemsIndexed(songRows, key = { _, row -> "song-row-${row.first().id}" }, contentType = { _, _ -> "song_row" }) { rowIndex, row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    row.forEach { song ->
+                    row.forEachIndexed { colIndex, song ->
+                        val flatIndex = rowIndex * songColumns + colIndex
                         Box(Modifier.weight(1f).background(colors.cardBackground, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp)) {
-                            renderSongEntry(song, Modifier.fillMaxWidth())
+                            renderSongEntry(song, rowKeys[flatIndex], false, false, 0.dp, Modifier.fillMaxWidth())
                         }
                     }
                     repeat(songColumns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         } else {
-            itemsIndexed(page.songs, key = { _, song -> song.id }, contentType = { _, _ -> category }) { _, song ->
-                renderSongEntry(song, Modifier.fillMaxWidth())
+            itemsIndexed(page.songs, key = { _, song -> song.id }, contentType = { _, _ -> category }) { index, song ->
+                renderSongEntry(
+                    song,
+                    rowKeys[index],
+                    rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                    rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
+                    4.dp,
+                    Modifier.fillMaxWidth(),
+                )
             }
         }
         if (page.loading && page.count > 0) item { LoadingSongList(2, searchActions = quickActions != null) }
         if (page.more && page.error == null) item {
-            MusicTextAction("加载更多", { vm.search(more = true) }, Modifier.fillMaxWidth().testTag("search_load_more"), enabled = !page.loading)
+            MusicTextAction("加载更多", { vm.search(more = true) }, Modifier.fillMaxWidth().testTag("search_load_more"), enabled = !page.loading && !selectionBusy)
         }
             }
                 if (bodyReady && showSuggestions) SearchSuggestionsContent(state.query.trim(), suggestions, ::submit,
@@ -413,4 +588,100 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
     }
     }
+    SettingsUiScope {
+        CompositionLocalProvider(LocalMusicPageActive provides searchPageActive) {
+            if (libraryVm != null) {
+                SongMultiSelectHost(
+                    selection = selection,
+                    songs = visibleSongs,
+                    rowKeys = rowKeys,
+                    library = libraryVm,
+                    play = playSelected,
+                    modifier = Modifier.fillMaxSize(),
+                    isLikesCollection = false,
+                    canRemove = false,
+                    allowLike = !isRoom,
+                    allowAddToPlaylist = !isRoom,
+                    allowDownload = !isRoom,
+                    scrimColor = colors.background,
+                    content = screenBody,
+                )
+            } else {
+                val selectedSongs = remember(visibleSongs, rowKeys, selection.selectedKeys) {
+                    selection.selectedSongs(visibleSongs, rowKeys)
+                }
+                val roomRequest = LocalRoomSongRequest.current
+                val playerState by player.state.collectAsStateWithLifecycle()
+                val inRoom = isRoom || playerState.mode == PlayerMode.ROOM || roomRequest != null
+                val roomAttached = playerState.mode == PlayerMode.ROOM && player.external != null
+                val roomSupportsNext = roomAttached && player.supportsEnqueueNext
+                val queueCaps = remember(selectedSongs, inRoom, roomAttached, roomSupportsNext) {
+                    resolveMultiSelectQueueCapabilities(
+                        selectedSongs = selectedSongs,
+                        inRoom = inRoom,
+                        roomAttached = roomAttached,
+                        roomSupportsNext = roomSupportsNext,
+                    )
+                }
+                val fallbackActions = listOf(
+                    MultiSelectAction(
+                        id = "play",
+                        label = "播放",
+                        icon = MusicIcons.Play,
+                        enabled = queueCaps.playEnabled,
+                        onClick = {
+                            if (!inRoom && selectedSongs.isNotEmpty()) {
+                                playSelected(selectedSongs, 0)
+                                selection.exit()
+                            }
+                        },
+                    ),
+                    MultiSelectAction(
+                        id = "play_next",
+                        label = "下一首",
+                        icon = MusicIcons.NextTrack,
+                        enabled = queueCaps.playNextEnabled,
+                        onClick = {
+                            if (queueCaps.playNextEnabled && player.addAll(selectedSongs, next = true)) {
+                                selection.exit()
+                            }
+                        },
+                    ),
+                    MultiSelectAction(
+                        id = "enqueue",
+                        label = "加入队列",
+                        icon = MusicIcons.List,
+                        enabled = queueCaps.enqueueEnabled,
+                        onClick = {
+                            if (queueCaps.enqueueEnabled && player.addAll(selectedSongs, next = false)) {
+                                selection.exit()
+                            }
+                        },
+                    ),
+                )
+                MultiSelectChromeEffect(
+                    active = selection.active,
+                    onBack = { if (!selection.busy) selection.exit() },
+                )
+                MultiSelectContainer(
+                    active = selection.active,
+                    actions = fallbackActions,
+                    modifier = Modifier.fillMaxSize(),
+                    busy = selection.busy,
+                    busyMessage = selection.busyMessage,
+                    scrimColor = colors.background,
+                    content = screenBody,
+                )
+            }
+        }
+    }
+}
+
+private fun Context.findViewModelStoreOwner(): ViewModelStoreOwner? {
+    var current: Context? = this
+    while (current != null) {
+        if (current is ViewModelStoreOwner) return current
+        current = (current as? ContextWrapper)?.baseContext
+    }
+    return null
 }

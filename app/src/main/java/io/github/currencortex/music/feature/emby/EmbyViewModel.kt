@@ -6,6 +6,7 @@ import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.emby.*
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.ui.component.songTrackDedupeKey
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -91,6 +92,45 @@ class EmbyViewModel(val container: AppContainer) : ViewModel() {
         repository.toggleLike(song)
         cache.keys.filter { it.kind == "likes" }.toList().forEach(cache::remove)
         if (state.value.route.kind == "likes") refresh()
+    }
+    suspend fun setLikedBatch(
+        songs: List<Song>,
+        liked: Boolean,
+        onProgress: ((Int, Int) -> Unit)? = null,
+    ): AppResult<Int> {
+        val targets = songs.distinctBy(::songTrackDedupeKey)
+        if (targets.isEmpty()) return AppResult.Success(0)
+        if (busy.value) return AppResult.Failure(ErrorKind.Unknown, message = "正在处理其他操作，请稍候")
+        busy.value = true
+        error.value = null
+        var updated = 0
+        return try {
+            val result = appResult {
+                val expected = repository.client.current()
+                targets.forEachIndexed { index, song ->
+                    currentCoroutineContext().ensureActive()
+                    repository.setLiked(song, liked, expected)
+                    updated = index + 1
+                    onProgress?.invoke(updated, targets.size)
+                }
+                targets.size
+            }
+            if (result is AppResult.Failure && updated > 0) {
+                AppResult.Failure(
+                    result.kind,
+                    status = result.status,
+                    message = "已完成 $updated/${targets.size} 首，${result.message}",
+                )
+            } else {
+                result
+            }
+        } finally {
+            busy.value = false
+            if (updated > 0) {
+                cache.keys.filter { it.kind == "likes" }.toList().forEach(cache::remove)
+                if (state.value.route.kind == "likes") refresh()
+            }
+        }
     }
     fun enqueue(song: Song, next: Boolean) {
         if (container.playerController.state.value.mode != io.github.currencortex.music.core.media.PlayerMode.LOCAL) {

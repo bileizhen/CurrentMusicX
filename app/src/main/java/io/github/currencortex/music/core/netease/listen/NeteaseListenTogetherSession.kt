@@ -5,7 +5,6 @@ import io.github.currencortex.music.core.netease.NeteaseSession
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.netease.listen.*
-import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,8 +62,10 @@ class NeteaseListenTogetherSession internal constructor(private val repo: Listen
         if (generation != epoch) throw CancellationException("Listen session replaced")
     }
 
-    private fun operation(kind: ListenTogetherOperation = ListenTogetherOperation.SYNC, block: suspend (Long) -> Unit) {
-        if (state.value.busy) return
+    override val supportsEnqueueNext: Boolean get() = true
+
+    private fun startOperation(kind: ListenTogetherOperation = ListenTogetherOperation.SYNC, block: suspend (Long) -> Unit): Boolean {
+        if (state.value.busy) return false
         val epoch = generation
         state.update { it.copy(busy = true, error = null, operation = kind) }
         scope.launch {
@@ -77,6 +78,11 @@ class NeteaseListenTogetherSession internal constructor(private val repo: Listen
             } }
             finally { if (generation == epoch) state.update { it.copy(busy = false, operation = ListenTogetherOperation.NONE) } }
         }
+        return true
+    }
+
+    private fun operation(kind: ListenTogetherOperation = ListenTogetherOperation.SYNC, block: suspend (Long) -> Unit) {
+        startOperation(kind, block)
     }
 
     fun create() = operation(ListenTogetherOperation.CREATE) { epoch ->
@@ -402,16 +408,32 @@ class NeteaseListenTogetherSession internal constructor(private val repo: Listen
         publishQueue(current)
     }
 
-    override fun enqueue(song: Song, next: Boolean) = command { current ->
-        val id = songId(song) ?: error("双人一起听仅支持网易云歌曲")
-        synchronize(current, members = false); valid(current)
-        if (id in current.queue.songIds) return@command
-        check(current.queue.songIds.size < MAX_QUEUE) { "一起听队列已满，请先移除歌曲" }
-        current.songs[id] = song
-        val ids = current.queue.songIds.toMutableList()
-        val position = if (next) (ids.indexOf(current.loadedSongId) + 1).coerceIn(0, ids.size) else ids.size
-        ids.add(position, id)
-        replaceQueue(current, ids)
+    override fun enqueue(song: Song, next: Boolean) {
+        enqueueAll(listOf(song), next)
+    }
+
+    override fun enqueueAll(songs: List<Song>, next: Boolean): Boolean {
+        if (songs.isEmpty() || active == null || state.value.busy) return false
+        val mapped = songs.mapNotNull { song -> songId(song)?.let { id -> id to song } }
+        if (mapped.size != songs.size) {
+            state.update { it.copy(error = "双人一起听仅支持网易云歌曲") }
+            return false
+        }
+        val unique = LinkedHashMap<Long, Song>(mapped.size).apply {
+            mapped.forEach { (id, song) -> putIfAbsent(id, song) }
+        }
+        return startCommand { current ->
+            synchronize(current, members = false); valid(current)
+            val existing = current.queue.songIds
+            val toAdd = unique.keys.filterNot { it in existing }
+            if (toAdd.isEmpty()) return@startCommand
+            check(existing.size + toAdd.size <= MAX_QUEUE) { "一起听队列已满，请先移除歌曲" }
+            toAdd.forEach { id -> unique[id]?.let { current.songs[id] = it } }
+            val ids = existing.toMutableList()
+            val position = if (next) (ids.indexOf(current.loadedSongId) + 1).coerceIn(0, ids.size) else ids.size
+            ids.addAll(position, toAdd)
+            replaceQueue(current, ids)
+        }
     }
 
     fun removeSong(id: Long) = command { current ->
@@ -456,7 +478,14 @@ class NeteaseListenTogetherSession internal constructor(private val repo: Listen
         if (result.refreshPlaylist) synchronize(current, members = true)
     }
 
-    private fun command(block: suspend (Active) -> Unit) = operation { active?.let { valid(it); block(it) } }
+    private fun startCommand(block: suspend (Active) -> Unit): Boolean {
+        if (active == null) return false
+        return startOperation { active?.let { valid(it); block(it) } }
+    }
+
+    private fun command(block: suspend (Active) -> Unit) {
+        startCommand(block)
+    }
     override fun play(playing: Boolean) = command { current ->
         val target = current.loadedSongId.takeIf { it > 0 } ?: current.queue.songIds.firstOrNull()
             ?: error("请先点一首网易云歌曲")
@@ -539,7 +568,7 @@ class NeteaseListenTogetherSession internal constructor(private val repo: Listen
         is IllegalStateException, is IllegalArgumentException -> error.message ?: "无法执行一起听操作"
         else -> "一起听连接失败，请重试"
     }
-    private fun songId(song: Song?): Long? = song?.takeIf { !it.video && it.musicSource == MusicSource.NETEASE && it.navidrome == null }
+    private fun songId(song: Song?): Long? = song?.takeIf { it.supportsRoomQueue() }
         ?.let { it.externalIds.neteaseId?.toLongOrNull() ?: it.id }?.takeIf { it > 0 }
     private companion object { const val MAX_QUEUE = 1000 }
 }

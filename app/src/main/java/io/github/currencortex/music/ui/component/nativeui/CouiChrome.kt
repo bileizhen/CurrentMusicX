@@ -27,9 +27,12 @@ import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
 import io.github.suqi8.coui.kmp.blur.MaterialBlurStyle
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults
+import io.github.suqi8.coui.kmp.blur.ViewBlurStyle
 import io.github.suqi8.coui.kmp.blur.couiMaterialBlur
+import io.github.suqi8.coui.kmp.blur.couiViewBlur
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.effect.MaterialBackdropProvider
 import io.github.suqi8.coui.kmp.effect.MaterialBlurBlendMode
 import io.github.suqi8.coui.kmp.effect.MaterialBlurProvider
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -53,6 +56,33 @@ internal fun rememberCouiGlowBackdrop(
 ): LayerBackdrop? {
     if (!enabled || !isCouiMaterialBlurActive()) return null
     return rememberLayerBackdrop(backgroundColor = background)
+}
+
+/**
+ * Bridges a page backdrop to COUI 17 material controls (`LocalMaterialBackdrop` — floating bars,
+ * toolbars, FABs, and material buttons). Callers must never sample a backdrop that records the
+ * control itself.
+ */
+@Composable
+fun rememberCouiMaterialBackdrop(backdrop: Backdrop?): MaterialBackdropProvider? {
+    val activeBackdrop = backdrop?.takeIf { isCouiMaterialBlurActive() }
+    return remember(activeBackdrop) {
+        activeBackdrop?.let { resolvedBackdrop ->
+            MaterialBackdropProvider { spec, shape ->
+                Modifier.couiViewBlur(
+                    backdrop = resolvedBackdrop,
+                    style = ViewBlurStyle(
+                        blurRadiusPx = spec.blurRadiusPx,
+                        layer1 = spec.layer1,
+                        mode1 = spec.mode1,
+                        layer2 = spec.layer2,
+                        mode2 = spec.mode2,
+                    ),
+                    shape = shape,
+                )
+            }
+        }
+    }
 }
 
 /**

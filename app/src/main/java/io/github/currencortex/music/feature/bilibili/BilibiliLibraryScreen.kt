@@ -118,19 +118,29 @@ internal fun BiliPlaylistIndex(vm: LibraryViewModel, route: String, navigate: (S
 
 @Composable
 internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (String) -> Unit) {
+    BiliFavoriteDialog(vm, listOf(song), navigate)
+}
+
+@Composable
+internal fun BiliFavoriteDialog(vm: LibraryViewModel, songs: List<Song>, navigate: (String) -> Unit) {
+    val distinctSongs = remember(songs) { distinctSelectedTracks(songs) }
+    val singleSong = distinctSongs.firstOrNull() ?: return
+    val isBatch = distinctSongs.size > 1
+    val dialogTitle = if (isBatch) "添加到收藏夹（已选 ${distinctSongs.size} 首）" else "收藏到收藏夹"
+    val selectionKey = remember(distinctSongs) { distinctSongs.map(::songTrackDedupeKey) }
     val account = vm.container.biliSession
     val repository = vm.container.bilibili
     val revision by account.revision.collectAsStateWithLifecycle()
     val authRevision = remember(revision) { account.authRevision }
-    val dismiss = { vm.selectedSong.value = null }
-    val ownerAuth = remember(song.id) { authRevision }
-    val owner = remember(song.id) { revision }
+    val dismiss = { vm.dismissPlaylistPicker() }
+    val ownerAuth = remember(selectionKey) { authRevision }
+    val owner = remember(selectionKey) { revision }
     if (ownerAuth != authRevision) {
         LaunchedEffect(authRevision) { dismiss() }
         return
     }
     if (!account.loggedIn) {
-        MusicDialog("收藏到收藏夹", dismiss) {
+        MusicDialog(dialogTitle, dismiss) {
             Text("登录哔哩哔哩后即可选择收藏夹", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogButton("登录哔哩哔哩", { dismiss(); navigate("bili/account") })
         }
@@ -140,20 +150,22 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
     var original by remember { mutableStateOf<BiliFolderSelection?>(null) }
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     var busy by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var newFolder by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(retry) {
+    LaunchedEffect(retry, selectionKey) {
         error = null
-        when (val result = appResult { repository.folders(song, owner) }) {
+        progress = null
+        when (val result = appResult { repository.folders(if (isBatch) null else singleSong, owner) }) {
             is AppResult.Failure -> error = result.message
             is AppResult.Success -> {
                 original = result.value
-                selected = result.value.folders.filter { it.selected }.map { it.id }.toSet()
+                selected = if (isBatch) emptySet() else result.value.folders.filter { it.selected }.map { it.id }.toSet()
             }
         }
     }
-    MusicDialog("收藏到收藏夹", { if (!busy) dismiss() }) {
+    MusicDialog(dialogTitle, { if (!busy) dismiss() }) {
         val snapshot = original
         error?.let { Text(it, color = COUITheme.colorScheme.error, style = MusicTheme.typography.bodyCompact) }
         if (snapshot == null) {
@@ -186,19 +198,26 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
         }
         val name = newFolder
         if (name == null) {
+            val activeProgress = progress
             val selectionHint = when {
+                busy && isBatch && activeProgress != null ->
+                    "正在添加 ${activeProgress.first} / ${activeProgress.second}…"
+                isBatch && selected.isNotEmpty() ->
+                    "已选 ${selected.size}\u00A0个收藏夹，将添加 ${distinctSongs.size}\u00A0首"
+                isBatch -> "请选择要添加到的收藏夹（支持多选）"
                 selected.isNotEmpty() -> "已选 ${selected.size}\u00A0个收藏夹"
                 snapshot.folders.any { it.selected } -> "未选择收藏夹，点击「完成」将取消收藏"
                 else -> "请选择要收藏到的收藏夹（支持多选）"
             }
             Text(selectionHint,
-                style = if (selected.isNotEmpty()) MusicTheme.typography.numericCounter else COUITheme.textStyles.description,
+                style = if (selected.isNotEmpty() || activeProgress != null) MusicTheme.typography.numericCounter else COUITheme.textStyles.description,
                 color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicTextAction("新建收藏夹", { newFolder = "" }, Modifier.testTag("bili_favorite_new_folder"), enabled = !busy)
         } else {
             TextField(name, { newFolder = it.take(20) }, label = "私密收藏夹名称", singleLine = true, modifier = Modifier.fillMaxWidth())
         }
-        val hasChanges = snapshot.folders.any { it.selected != (it.id in selected) }
+        val canConfirm = if (isBatch) selected.isNotEmpty()
+            else snapshot.folders.any { it.selected != (it.id in selected) }
         MusicDialogActions {
             MusicDialogButton(
                 "取消",
@@ -223,20 +242,36 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
                                         newFolder = null
                                     }
                                 }
-                            } else {
-                                when (val result = appResult { repository.saveFolders(song, snapshot, selected, owner) }) {
+                            } else if (isBatch) {
+                                progress = 0 to distinctSongs.size
+                                when (val result = appResult {
+                                    repository.addToFolders(distinctSongs, selected.toList(), owner) { done, total ->
+                                        progress = done to total
+                                    }
+                                }) {
                                     is AppResult.Failure -> error = result.message
                                     is AppResult.Success -> {
-                                        vm.message.value = if (selected.isEmpty()) "已取消收藏" else "已收藏到所选收藏夹"
-                                        dismiss()
+                                        vm.container.errorNotices.showMessage("已添加 ${distinctSongs.size} 首到所选收藏夹")
+                                        vm.notifyPlaylistAdded()
+                                    }
+                                }
+                            } else {
+                                when (val result = appResult { repository.saveFolders(singleSong, snapshot, selected, owner) }) {
+                                    is AppResult.Failure -> error = result.message
+                                    is AppResult.Success -> {
+                                        vm.container.errorNotices.showMessage(if (selected.isEmpty()) "已取消收藏" else "已收藏到所选收藏夹")
+                                        vm.notifyPlaylistAdded()
                                     }
                                 }
                             }
-                        } finally { busy = false }
+                        } finally {
+                            busy = false
+                            progress = null
+                        }
                     }
                 },
                 Modifier.weight(1f).testTag("bili_favorite_confirm"),
-                enabled = !busy && (name?.isNotBlank() ?: hasChanges),
+                enabled = !busy && (name?.isNotBlank() ?: canConfirm),
             )
         }
     }

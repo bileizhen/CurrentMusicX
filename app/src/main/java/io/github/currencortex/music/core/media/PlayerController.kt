@@ -19,11 +19,21 @@ internal const val SKIP_EXPLICIT = 0
 internal const val SKIP_FORWARD = 1
 internal const val SKIP_BACKWARD = -1
 
-class PlayerController(private val context: Context, override val queue: PlaybackQueue, private val scope: CoroutineScope,
+class PlayerController internal constructor(
+    override val queue: PlaybackQueue,
+    private val scope: CoroutineScope,
     private val autoSkip: AutoSkipPolicy? = null,
-    private val createController: suspend () -> MediaController = {
-        MediaController.Builder(context, SessionToken(context, ComponentName(context, MusicService::class.java))).buildAsync().await()
-    }) : ExternalPlayer {
+    private val createController: suspend () -> MediaController,
+) : ExternalPlayer {
+    constructor(
+        context: Context,
+        queue: PlaybackQueue,
+        scope: CoroutineScope,
+        autoSkip: AutoSkipPolicy? = null,
+        createController: suspend () -> MediaController = {
+            MediaController.Builder(context, SessionToken(context, ComponentName(context, MusicService::class.java))).buildAsync().await()
+        },
+    ) : this(queue, scope, autoSkip, createController)
     override val state = MutableStateFlow(PlayerState())
     /** Real automatic/repeat boundaries; seeking backward is not a finished song. */
     internal val completedTracks = MutableStateFlow(0L)
@@ -33,6 +43,15 @@ class PlayerController(private val context: Context, override val queue: Playbac
     private var beforeExternal: QueueSnapshot? = null
     override var external: ExternalPlayback? = null
         private set
+
+    /** Whether the current playback mode supports inserting tracks immediately after the active track. */
+    val supportsEnqueueNext: Boolean
+        get() = state.value.mode != PlayerMode.ROOM || external?.supportsEnqueueNext == true
+
+    internal fun attachExternalForTest(mode: PlayerMode, controls: ExternalPlayback) {
+        external = controls
+        state.value = state.value.copy(mode = mode)
+    }
     private var generation = 0L
     private var transportGeneration = 0L
     internal val commandRevision: Long get() = transportGeneration
@@ -313,11 +332,23 @@ class PlayerController(private val context: Context, override val queue: Playbac
     /** Reports a local queue change or a dispatched room request. */
     fun add(song: Song, next: Boolean = false): Boolean {
         if (state.value.mode == PlayerMode.ROOM) {
-            val room = external ?: return false
-            room.enqueue(song, next)
-            return true
+            return addAll(listOf(song), next)
         }
         return queue.add(song, next)
+    }
+    /** Reports an atomic local batch queue change or dispatches an atomic/ordered room batch. */
+    fun addAll(songs: List<Song>, next: Boolean = false): Boolean {
+        if (songs.isEmpty()) return false
+        if (state.value.mode == PlayerMode.ROOM) {
+            val room = external ?: return false
+            if (next && !room.supportsEnqueueNext) return false
+            if (songs.any { !it.supportsRoomQueue() }) {
+                state.value = state.value.copy(error = "一起听房间仅支持网易云歌曲")
+                return false
+            }
+            return room.enqueueAll(songs, next)
+        }
+        return queue.addAll(songs, next)
     }
     fun move(from: Int, to: Int, expectedSongs: List<Song>) { if (localOnly()) queue.move(from, to, expectedSongs) }
     fun remove(index: Int) { if (!localOnly()) return; if (queue.remove(index)) { if (queue.state.value.current == null) clear() else load(state.value.playing) } }

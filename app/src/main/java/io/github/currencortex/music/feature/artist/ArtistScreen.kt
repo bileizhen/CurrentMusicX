@@ -18,6 +18,7 @@ import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
+import io.github.currencortex.music.feature.library.SongMultiSelectHost
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicTextFormat
@@ -45,6 +46,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val hotSongs = state.overview?.songs?.takeIf { it.isNotEmpty() } ?: state.songs.take(50)
     val previewAlbums = state.overview?.albums?.takeIf { it.isNotEmpty() } ?: state.albums.take(6)
     val playingSongs = if (tab == "home") hotSongs else state.songs
+    val batch by library.batchFavorites.collectAsPageState()
+    val selection = rememberMultiSelectState(vm.id, vm.kugou, vm.qishuiId, vm.biliId, tab)
+    val selectionBusy = selection.busy || batch.running
+    val visibleSongs = remember(tab, hotSongs, state.songs) {
+        when (tab) {
+            "home" -> hotSongs.take(5)
+            "songs" -> state.songs
+            else -> emptyList()
+        }
+    }
+    val rowKeys = remember(visibleSongs) { buildSongSelectionKeys(visibleSongs) }
+    val canMultiSelect = (tab == "home" || tab == "songs") && visibleSongs.isNotEmpty()
+    LaunchedEffect(rowKeys) {
+        selection.retain(rowKeys.toSet())
+    }
+    LaunchedEffect(visibleSongs.isEmpty(), selectionBusy) {
+        if (visibleSongs.isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
+    LaunchedEffect(tab, encyclopedia) {
+        if ((tab != "home" && tab != "songs") || encyclopedia) selection.exit()
+    }
     LaunchedEffect(state.songs, hotSongs, vm.kugou, vm.songsOnly) {
         val all = (state.songs + hotSongs).distinctBy { song ->
             when {
@@ -88,28 +110,68 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val release = previewAlbums.firstOrNull { it.id > 0 }?.takeUnless { vm.songsOnly }?.let {
         ArtistRelease(it.name, it.cover, if (vm.kugou) "kugou/album/${it.id}" else "lib/album/${it.id}")
     }
-    ArtistStage(tab == "home", title, artist?.cover.orEmpty(), summary, scroll, onBack, vm::reload,
-        { if (vm.songsOnly) info = true else encyclopedia = true },
-        room == null && playback.mode == PlayerMode.LOCAL && playingSongs.isNotEmpty(), { shuffle ->
+    ArtistStage(
+        home = tab == "home",
+        title = title,
+        image = artist?.cover.orEmpty(),
+        summary = summary,
+        scroll = scroll,
+        back = { if (selection.active) { if (!selectionBusy) selection.exit() } else onBack() },
+        reload = vm::reload,
+        about = { if (vm.songsOnly) info = true else encyclopedia = true },
+        enabled = room == null && playback.mode == PlayerMode.LOCAL && playingSongs.isNotEmpty(),
+        start = { shuffle ->
             if (playingSongs.isNotEmpty()) {
                 vm.container.playerController.setMode(if (shuffle) PlaybackMode.SHUFFLE else PlaybackMode.LIST)
                 play(playingSongs, if (shuffle) playingSongs.indices.random() else 0)
             }
-        }, release, navigate) { topInset, hero ->
+        },
+        release = release,
+        navigate = navigate,
+        selectionMode = selection.active,
+        selectionCount = selection.selectedCount,
+        allSelected = selection.allSelected(rowKeys),
+        selectionBusy = selectionBusy,
+        onSelectionClose = { if (!selectionBusy) selection.exit() },
+        onSelectionToggleAll = { selection.toggleSelectAll(rowKeys) },
+        onMultiSelect = if (canMultiSelect) ({
+            library.clearBatchFavoriteResult()
+            selection.enter()
+        }) else null,
+    ) { topInset, hero ->
+        val multiSelectClearance = if (selection.active) MultiSelectBottomBarClearance else 0.dp
+        SongMultiSelectHost(
+            selection = selection,
+            songs = visibleSongs,
+            rowKeys = rowKeys,
+            library = library,
+            play = play,
+            modifier = Modifier.fillMaxSize(),
+            scrimColor = COUITheme.colorScheme.background,
+        ) {
         BoxWithConstraints(Modifier.fillMaxSize().padding(top = topInset)) {
             val wideColumns = if (maxWidth >= 980.dp) 3 else if (maxWidth >= 680.dp) 2 else 1
             val albumRows = remember(albums, wideColumns) { albums.chunked(wideColumns) }
             val mvRows = remember(state.mvs, wideColumns) { state.mvs.chunked(wideColumns) }
             MusicPullToRefresh(state.loading, vm::reload, Modifier.fillMaxSize()) {
                 SpringLazyColumn(Modifier.fillMaxSize().testTag("artist_home"), state = scroll,
-                    contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp)),
+                    contentPadding = musicScrollPadding(PaddingValues(16.dp, 8.dp, 16.dp, 32.dp + multiSelectClearance)),
                     verticalArrangement = Arrangement.spacedBy(if (vm.songsOnly) 6.dp else 16.dp)) {
                 if (tab == "home") item("hero") { hero() }
                 stickyHeader("tabs") {
                     MusicCategoryTabs(
                         if (vm.songsOnly) listOf("home" to "主页", "songs" to "歌曲")
                         else listOf("home" to "音乐", "songs" to "歌曲", "albums" to "专辑", "mvs" to "MV"),
-                        tab, { tab = it }, "artist_tab", Modifier.background(COUITheme.colorScheme.background))
+                        tab,
+                        { nextTab ->
+                            if (!selectionBusy) {
+                                if (selection.active) selection.exit()
+                                tab = nextTab
+                            }
+                        },
+                        "artist_tab",
+                        Modifier.background(COUITheme.colorScheme.background),
+                    )
                 }
                 state.error?.let { error -> item("main_error") {
                     ArtistSectionError(error, if (vm.songsOnly) "重试歌曲" else "重试艺人主页", vm::reload, state.loading)
@@ -123,20 +185,35 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (tab == "home" || tab == "songs") {
                     if (tab != "home" && playingSongs.isNotEmpty()) item("play") {
                         ArtistPlayHeader(if (vm.biliId != null) "播放已加载歌曲" else if (tab == "home") "播放热门歌曲" else "播放已加载歌曲", playingSongs.size,
-                            room == null && playback.mode == PlayerMode.LOCAL) {
+                            room == null && playback.mode == PlayerMode.LOCAL && !selection.active) {
                             vm.container.playerController.setMode(PlaybackMode.LIST); play(playingSongs, 0)
                         }
                     }
                     if (room != null) item("room") { Text("点击歌曲，为当前房间点歌", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant) }
-                    val visibleSongs = if (tab == "home") hotSongs.take(5) else state.songs
                     itemsIndexed(visibleSongs, key = { index, song ->
                         if (vm.qishui) "song_${song.externalIds.qishuiId?.ifBlank { song.id.toString() } ?: song.id}_$index"
                         else if (vm.kugou) "song_${song.kugou?.hash?.ifBlank { song.id.toString() } ?: song.id}_$index"
                         else "song_${song.id}"
                     }) { index, song ->
+                        val rowKey = rowKeys[index]
                         Box(Modifier.testTag("artist_song_${song.id}")) {
-                            SongRow(SongRowUi(song), { play(playingSongs, index) }, { vm.container.playerController.add(song, true) },
-                                { vm.container.playerController.add(song) }) { LibrarySongActions(library, song, navigate) }
+                            SongRow(
+                                row = SongRowUi(song),
+                                onPlay = { play(playingSongs, index) },
+                                onNext = { vm.container.playerController.add(song, true) },
+                                onQueue = { vm.container.playerController.add(song) },
+                                selectionMode = selection.active,
+                                selectionChecked = selection.isSelected(rowKey),
+                                selectionPrevChecked = rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                                selectionNextChecked = rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
+                                selectionInnerCorner = 4.dp,
+                                selectionEnabled = !selectionBusy,
+                                onSelect = { selection.toggle(rowKey) },
+                                onMultiSelect = {
+                                    library.clearBatchFavoriteResult()
+                                    selection.enter(rowKey)
+                                },
+                            ) { LibrarySongActions(library, song, navigate) }
                         }
                     }
                     if (!state.loading && playingSongs.isEmpty() && state.error == null) item("songs_empty") { ArtistEmpty("暂无歌曲") }
@@ -144,16 +221,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         if (state.songsLoading) item("songs_loading") { LoadingSongList(2) }
                         state.songsError?.let { error -> item("songs_error") { ArtistSectionError(error, "重试歌曲", vm::moreSongs, state.songsLoading) } }
                         if (state.moreSongs && state.songsError == null) item("songs_more") {
-                            MusicTextAction("加载更多歌曲", vm::moreSongs, Modifier.fillMaxWidth().testTag("artist_more_songs"), enabled = !state.songsLoading)
+                            MusicTextAction("加载更多歌曲", vm::moreSongs, Modifier.fillMaxWidth().testTag("artist_more_songs"), enabled = !state.songsLoading && !selectionBusy)
                         }
                     } else {
                         if (state.songs.isNotEmpty()) item("all_songs") {
                             val label = if (vm.songsOnly) "查看全部歌曲 ›"
                                 else "全部 ${MusicTextFormat.valueWithUnit(maxOf(state.displayArtist?.songTotal ?: 0, state.songs.size), "首歌曲")} ›"
-                            MusicTextAction(label, { tab = "songs" }, Modifier.fillMaxWidth().testTag("artist_all_songs"))
+                            MusicTextAction(label, { if (!selectionBusy) { if (selection.active) selection.exit(); tab = "songs" } }, Modifier.fillMaxWidth().testTag("artist_all_songs"), enabled = !selectionBusy)
                         }
                         if (!vm.songsOnly) item("albums_preview") {
-                            ArtistSectionTitle("专辑", "查看全部") { tab = "albums" }
+                            ArtistSectionTitle("专辑", "查看全部") { if (!selectionBusy) { if (selection.active) selection.exit(); tab = "albums" } }
                             if (state.albumsLoading && previewAlbums.isEmpty()) LoadingTextList(2)
                             else if (previewAlbums.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(previewAlbums.take(6), key = { it.id }) { ArtistAlbumCard(it, Modifier.width(152.dp), navigate, kugou = vm.kugou) }
@@ -161,14 +238,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             state.albumsError?.let { ArtistSectionError(it, "重试专辑", vm::moreAlbums, state.albumsLoading) }
                         }
                         if (!vm.songsOnly) item("mvs_preview") {
-                            ArtistSectionTitle("MV", "查看全部") { tab = "mvs" }
+                            ArtistSectionTitle("MV", "查看全部") { if (!selectionBusy) { if (selection.active) selection.exit(); tab = "mvs" } }
                             if (state.mvsLoading && state.mvs.isEmpty()) LoadingTextList(2)
                             else if (state.mvs.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 items(state.mvs.take(6), key = { it.videoKey() }) { ArtistMvCard(it, Modifier.width(256.dp), navigate, kugou = vm.kugou) }
                             } else if (state.mvsError == null) ArtistEmpty("暂无 MV")
                             state.mvsError?.let { ArtistSectionError(it, "重试 MV", vm::moreMvs, state.mvsLoading) }
                         }
-                        if (!vm.songsOnly) item("encyclopedia") { ArtistBiographyPreview(state) { encyclopedia = true } }
+                        if (!vm.songsOnly) item("encyclopedia") { ArtistBiographyPreview(state) { if (!selectionBusy) encyclopedia = true } }
                         if (vm.songsOnly && !state.displayArtist?.description.isNullOrBlank()) item("artist_intro") {
                             ArtistSectionTitle("简介")
                             Text(
@@ -235,6 +312,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                 }
             }
+        }
         }
         }
     }

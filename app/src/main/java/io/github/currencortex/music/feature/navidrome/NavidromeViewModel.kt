@@ -144,6 +144,43 @@ class NavidromeViewModel(val container: AppContainer) : ViewModel() {
         if (expected != repository.session()) throw io.github.currencortex.music.core.navidrome.navidromeUnauthorized()
         repository.remove(target.playlist.id, index)
     }, done)
+    suspend fun removeSelectedFromPlaylist(
+        playlistId: String,
+        targets: List<Pair<String, Int>>,
+    ): AppResult<Unit> {
+        if (targets.isEmpty()) return AppResult.Success(Unit)
+        if (busy.value) return AppResult.Failure(ErrorKind.Unknown, message = "正在处理其他操作，请稍候")
+        busy.value = true
+        message.value = null
+        actionError.value = null
+        return try {
+            val expected = repository.session()
+            when (val result = appResult {
+                if (expected != repository.session()) {
+                    throw io.github.currencortex.music.core.navidrome.navidromeUnauthorized()
+                }
+                val removed = repository.removeAll(playlistId, targets)
+                if (expected != repository.session()) {
+                    throw io.github.currencortex.music.core.navidrome.navidromeUnauthorized()
+                }
+                removed
+            }) {
+                is AppResult.Success -> {
+                    val removed = result.value
+                    message.value = "已移出 $removed 首歌曲"
+                    browser.invalidateLibraries()
+                    if (account.value.configured && state.value.page.kind == "playlist" &&
+                        state.value.page.id == playlistId && !state.value.loading) {
+                        refresh()
+                    }
+                    AppResult.Success(Unit)
+                }
+                is AppResult.Failure -> result
+            }
+        } finally {
+            busy.value = false
+        }
+    }
     fun clearError() { actionError.value = null }
     private fun action(success: String?, block: suspend () -> Unit, done: (Boolean) -> Unit = {}) {
         if (busy.value) return

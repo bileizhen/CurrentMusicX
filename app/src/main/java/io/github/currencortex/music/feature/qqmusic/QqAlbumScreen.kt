@@ -42,6 +42,7 @@ import io.github.currencortex.music.feature.library.FavoriteAlbumAction
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.feature.library.PlaylistPageLayout
 import io.github.currencortex.music.feature.library.PlaylistTrack
+import io.github.currencortex.music.feature.library.SongMultiSelectHost
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicInk
@@ -244,6 +245,7 @@ fun QqAlbumScreen(
     val qqLikes by vm.container.qqMusic.likedState.collectAsStateWithLifecycle()
     val playback by vm.container.playerController.state.collectAsStateWithLifecycle()
     val queue by vm.container.playbackQueue.state.collectAsStateWithLifecycle()
+    val batch by library.batchFavorites.collectAsStateWithLifecycle()
     val bottom = LocalMusicBottomInset.current
     val detail = state.detail
     val list = rememberLazyListState()
@@ -263,6 +265,20 @@ fun QqAlbumScreen(
             val needle = MusicSearchQuery(query)
             source.filter { needle.matches(*it.displayNames.toTypedArray(), it.artists, it.album) }
         }
+    }
+    val selection = rememberMultiSelectState(vm.mid, account.revision)
+    val selectionBusy = selection.busy || batch.running
+    val rowKeys = remember(songs) { buildSongSelectionKeys(songs) }
+    LaunchedEffect(rowKeys) { selection.retain(rowKeys.toSet()) }
+    LaunchedEffect(detail?.songs.orEmpty().isEmpty(), selectionBusy) {
+        if (detail?.songs.orEmpty().isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
+    val selectionTitle = if (selection.selectedCount > 0) "已选择 ${selection.selectedCount} 首" else "选择歌曲"
+    val allSelected = selection.allSelected(rowKeys)
+    fun enterMultiSelect(initialKey: String? = null) {
+        if (songs.isEmpty() || selectionBusy) return
+        library.clearBatchFavoriteResult()
+        selection.enter(initialKey)
     }
     val canPlay = playback.mode == PlayerMode.LOCAL
     val current = queue.current
@@ -324,11 +340,32 @@ fun QqAlbumScreen(
             inputTag = "qq_album_query",
             searchTag = "qq_album_search",
             placeholder = "搜索专辑歌曲",
+            selectionMode = selection.active,
+            selectionTitle = selectionTitle,
+            allSelected = allSelected,
+            selectionBusy = selectionBusy,
+            onSelectionClose = { if (!selectionBusy) selection.exit() },
+            onSelectionToggleAll = { selection.toggleSelectAll(rowKeys) },
         )
     }) { topInset ->
+        val multiSelectClearance = if (selection.active) MultiSelectBottomBarClearance else 0.dp
+        SongMultiSelectHost(
+            selection = selection,
+            songs = songs,
+            rowKeys = rowKeys,
+            library = library,
+            play = play,
+            modifier = Modifier.fillMaxSize(),
+            isLikesCollection = false,
+            canRemove = false,
+            allowLike = true,
+            allowAddToPlaylist = true,
+            allowDownload = true,
+            scrimColor = COUITheme.colorScheme.background,
+        ) {
         LazyColumn(Modifier.fillMaxSize().nestedScroll(pull).testTag("qq_album_tracks"),
             state = list, overscrollEffect = null,
-            contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottom))) {
+            contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 32.dp + bottom + multiSelectClearance))) {
             item("hero") {
                 Column(Modifier.fillMaxWidth().onSizeChanged { heroHeightPx = it.height }
                     .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp).testTag("qq_album_hero"),
@@ -346,7 +383,7 @@ fun QqAlbumScreen(
                         Text(it, Modifier.clickable { infoOpen = true }, color = MusicInk.PosterSubtitle,
                             style = MusicTheme.typography.numericCounter, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    PosterControls(canPlay && songs.isNotEmpty(), { start(false) }, { start(true) }, posterInk(tint.value),
+                    PosterControls(canPlay && songs.isNotEmpty() && !selection.active, { start(false) }, { start(true) }, posterInk(tint.value),
                         if (state.subscribed == true) MusicIcons.StarFilled else MusicIcons.Add, subscriptionLabel,
                         !account.loggedIn || (!state.subscriptionLoading && !state.writeLoading && !state.loading),
                         ::subscriptionAction, "qq_album_subscribe", tagPrefix = "qq_album")
@@ -386,7 +423,8 @@ fun QqAlbumScreen(
                         color = COUITheme.colorScheme.labelSecondaryVariant,
                     )
                 }
-                itemsIndexed(songs, key = { _, song -> "qq_album_song_${song.id}" }) { index, song ->
+                itemsIndexed(songs, key = { index, _ -> "qq_album_song_${rowKeys[index]}" }) { index, song ->
+                    val rowKey = rowKeys[index]
                     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                         PlaylistTrack(
                             song = song,
@@ -397,6 +435,13 @@ fun QqAlbumScreen(
                             play = { play(songs, index) },
                             next = { vm.container.playerController.add(song, true) },
                             enqueue = { vm.container.playerController.add(song) },
+                            onMultiSelect = { enterMultiSelect(rowKey) },
+                            selectionMode = selection.active,
+                            selectionChecked = selection.isSelected(rowKey),
+                            selectionPrevChecked = rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                            selectionNextChecked = rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
+                            selectionEnabled = !selectionBusy,
+                            onSelect = { selection.toggle(rowKey) },
                         ) {
                             QqSongMenuActions(vm.container, library, song, navigate, menuScope)
                         }
@@ -437,8 +482,21 @@ fun QqAlbumScreen(
                 }
             }
         }
+        }
     }
     if (menuOpen) MusicChoiceDialog("专辑操作", onDismiss = { menuOpen = false }) {
+        if (songs.isNotEmpty()) {
+            MusicDestinationRow(
+                "多选",
+                {
+                    menuOpen = false
+                    enterMultiSelect()
+                },
+                modifier = Modifier.testTag("qq_album_menu_multi_select"),
+                enabled = !selectionBusy,
+                chevron = false,
+            )
+        }
         FavoriteAlbumAction(vm.container, detail?.takeIf { it.mid.isNotBlank() }?.let {
             FavoriteAlbum(
                 MusicSource.QQ_MUSIC, it.mid, it.title, it.singerNames, cover,
