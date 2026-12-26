@@ -66,6 +66,20 @@ private fun imageBlock(match: MatchResult): MarkdownBlock {
     else MarkdownBlock(MarkdownKind.TEXT, alt.ifBlank { "图片地址不可用" })
 }
 
+/**
+ * The marker run opening a fenced code block, or null. Text after a backtick fence cannot contain
+ * backticks, so a one-line ```code``` stays inline instead of swallowing everything after it.
+ */
+private fun openingFence(line: String): String? {
+    val mark = line.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
+    val run = line.takeWhile { it == mark }
+    return run.takeIf { it.length >= 3 && (mark == '~' || '`' !in line.substring(it.length)) }
+}
+
+/** A closing fence uses the same marker and is at least as long as the opening one. */
+private fun closesFence(line: String, fence: String): Boolean =
+    line.length >= fence.length && line.all { it == fence[0] }
+
 internal fun markdownBlocks(markdown: String): List<MarkdownBlock> {
     val blocks = mutableListOf<MarkdownBlock>()
     var fence: String? = null
@@ -109,13 +123,14 @@ internal fun markdownBlocks(markdown: String): List<MarkdownBlock> {
     for (raw in markdown.replace("\r\n", "\n").lines()) {
         if (fence != null) {
             val line = raw.trim()
-            if (line.startsWith(fence) && line.removePrefix(fence).isBlank()) {
+            if (closesFence(line, fence)) {
                 blocks += MarkdownBlock(MarkdownKind.CODE, code.joinToString("\n")); code.clear(); fence = null
             } else code += raw
             continue
         }
         val line = visibleLine(raw).trim()
-        if (line.startsWith("```") || line.startsWith("~~~")) { fence = line.take(3); continue }
+        fence = openingFence(line)
+        if (fence != null) continue
         var cursor = 0
         for (image in imageSyntax.findAll(line)) {
             appendText(line.substring(cursor, image.range.first).trim())
@@ -210,7 +225,7 @@ private fun ReleaseNoteImage(url: String, alt: String, compact: Boolean = false)
     }
 }
 
-private val inlineSyntax = Regex("""\*\*(.+?)\*\*|\[([^]]+)]\(([^)]+)\)|`([^`]+)`|(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)|<(https?://[^\s<>]+)>|(https?://[^\s<>]+)""")
+private val inlineSyntax = Regex("""\*\*(.+?)\*\*|\[([^]]+)]\(([^)]+)\)|`+([^`]+)`+|(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)|<(https?://[^\s<>]+)>|(https?://[^\s<>]+)""")
 
 /** GitHub-generated notes use bare PR URLs; retain their targets with compact readable labels. */
 private fun webLinkLabel(url: String): String {
