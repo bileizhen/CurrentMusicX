@@ -12,8 +12,12 @@ import kotlinx.coroutines.ensureActive
 
 internal data class LocalDocument(val id: String, val name: String, val mime: String) {
     val directory get() = mime == DocumentsContract.Document.MIME_TYPE_DIR
-    val audio get() = mime.startsWith("audio/") || name.substringAfterLast('.', "").lowercase() in
-        setOf("mp3", "flac", "aac", "m4a", "ogg", "opus", "wav", "aiff", "aif", "ape", "amr")
+    private val extension get() = name.substringAfterLast('.', "").lowercase()
+    /** Android reports M3U and PLS playlists as audio/x-mpegurl, audio/mpegurl and audio/x-scpls. */
+    private val playlist get() = extension in setOf("m3u", "m3u8", "pls") ||
+        mime.lowercase() in setOf("audio/x-mpegurl", "audio/mpegurl", "audio/x-scpls")
+    val audio get() = !playlist && (mime.startsWith("audio/") || extension in
+        setOf("mp3", "flac", "aac", "m4a", "ogg", "opus", "wav", "aiff", "aif", "ape", "amr"))
 }
 
 /** Walk only descendants returned for the granted tree; never fall back to a device-wide scan. */
