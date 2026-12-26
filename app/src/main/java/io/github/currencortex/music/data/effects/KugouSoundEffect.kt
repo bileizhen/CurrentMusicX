@@ -457,6 +457,12 @@ internal object KugouVpfParser {
         }
     }
 
+    /**
+     * Presets store 18 floats per equalizer; the 10 native bands use every other slot, and the two
+     * lowest bands share the first one. Slot 18 would already be the compressor switch.
+     */
+    private fun equalizerBandOffset(band: Int): Int = (band - 1).coerceAtLeast(0) * 8
+
     private fun errorSize(): Nothing = throw IllegalArgumentException("VPF 文件大小无效")
 
     private fun parseFreestyleBlock(buf: ByteBuffer, blockStart: Int): IntArray {
@@ -481,7 +487,7 @@ internal object KugouVpfParser {
         cmd1(BASE_PARAM + 0x39, eqOn)   // 0x1003b
         if (eqOn != 0) {
             for (band in 0 until 10) {
-                val lin = readFloat(0xafc + band * 8)
+                val lin = readFloat(0xafc + equalizerBandOffset(band))
                 val dbScaled = if (lin > 0f) (20.0 * log10(lin.toDouble()) * 100.0).toInt() else 0
                 cmd2(BASE_PARAM + 0x0e, band, dbScaled) // 0x10010
                 cmd2(BASE_PARAM + 0x3a, band, dbScaled) // 0x1003c
@@ -572,8 +578,7 @@ internal object KugouVpfParser {
         cmd1(BASE_PARAM + 0x39, eqOn) // 0x1003b
         if (eqOn != 0) {
             for (band in 0 until 10) {
-                val rel = if (band == 0) 0x260 else 0x260 + (band - 1) * 8
-                val lin = readFloat(rel)
+                val lin = readFloat(0x260 + equalizerBandOffset(band))
                 val dbScaled = if (lin > 0f) (20.0 * log10(lin.toDouble()) * 100.0).toInt() else 0
                 cmd2(BASE_PARAM + 0x0e, band, dbScaled) // 0x10010
                 cmd2(BASE_PARAM + 0x3a, band, dbScaled) // 0x1003c
