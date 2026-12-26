@@ -159,6 +159,9 @@ class KugouSoundEffectsController internal constructor(
                 loggedIn = owner.loggedIn,
                 unavailableReason = ENGINE_MISSING,
             )
+            if (previousOwner != null && previousOwner.ownerKey != owner.ownerKey) {
+                clearForeignSaved(owner.ownerKey, generation)
+            }
             return
         }
         mutableState.value = mutableState.value.copy(
@@ -181,6 +184,12 @@ class KugouSoundEffectsController internal constructor(
                 val clearedActiveToken = activeToken
                 clearActiveOnly(message)
                 persist(null, clearedActiveToken)
+            } else {
+                val preToken = generation
+                val cleared = clearForeignSaved(owner.ownerKey, preToken)
+                if (cleared && preToken == generation && activeChoice == null && pending?.isActive != true) {
+                    clearMemory()
+                }
             }
         }
 
@@ -197,7 +206,12 @@ class KugouSoundEffectsController internal constructor(
                     throw cancelled
                 } catch (_: Exception) {
                     if (token == generation && !closed && activeChoice == null && engineAvailable.value) {
-                        mutableState.value = mutableState.value.copy(error = RESTORE_INCOMPLETE)
+                        val currentOwner = account ?: owner
+                        if (isForeignAccountScoped(saved, currentOwner.ownerKey)) {
+                            persist(null, token)
+                        } else {
+                            mutableState.value = mutableState.value.copy(error = RESTORE_INCOMPLETE)
+                        }
                     }
                     return@launch
                 }
@@ -231,6 +245,24 @@ class KugouSoundEffectsController internal constructor(
         if (!closed && token > lastSavedGeneration) {
             lastSavedGeneration = token
         }
+    }
+
+    private fun isForeignAccountScoped(saved: SavedKugouSoundEffect, ownerKey: String): Boolean {
+        val builtin = KugouSoundEffect.byId(saved.effectId)
+        return (builtin == null || builtin.privilege > 0) && saved.ownerKey != ownerKey
+    }
+
+    private suspend fun clearForeignSaved(ownerKey: String, token: Long): Boolean = persistence.withLock {
+        if (closed || token < lastSavedGeneration) return@withLock false
+        val saved = readSaved() ?: return@withLock false
+        if (!isForeignAccountScoped(saved, ownerKey)) return@withLock false
+        if (activeChoice?.id == saved.effectId && (activeChoice?.privilege ?: 0) == 0) return@withLock false
+        if (pending?.isActive == true && requestedPrivilege == 0 && mutableState.value.requestedId == saved.effectId) {
+            return@withLock false
+        }
+        writeSaved(null)
+        if (token > lastSavedGeneration) lastSavedGeneration = token
+        true
     }
 
     fun select(effect: KugouSoundEffect) = select(KugouEffectChoice.BuiltIn(effect))
