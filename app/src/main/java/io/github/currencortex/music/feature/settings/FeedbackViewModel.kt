@@ -12,16 +12,17 @@ import io.github.currencortex.music.core.network.RequestSession
 import io.github.currencortex.music.data.feedback.FEEDBACK_CONTENT_LENGTH
 import io.github.currencortex.music.data.feedback.FeedbackOwner
 import io.github.currencortex.music.data.feedback.FeedbackMedia
-import io.github.currencortex.music.data.feedback.FeedbackMediaLimits
-import io.github.currencortex.music.data.feedback.FeedbackMediaReceipt
 import io.github.currencortex.music.data.feedback.MediaSlot
-import io.github.currencortex.music.data.feedback.FeedbackAttachmentCapabilities
+import io.github.currencortex.music.data.feedback.FeedbackProgress
+import io.github.currencortex.music.data.feedback.FeedbackProgressClient
+import io.github.currencortex.music.data.feedback.FeedbackRecord
 import io.github.currencortex.music.data.feedback.FeedbackMediaStore
 import io.github.currencortex.music.data.feedback.FeedbackReceipt
 import io.github.currencortex.music.data.feedback.FeedbackRepository
 import io.github.currencortex.music.data.feedback.FeedbackStatus
 import io.github.currencortex.music.data.feedback.FeedbackSubmission
 import io.github.currencortex.music.data.feedback.feedbackContentLength
+import io.github.currencortex.music.data.feedback.feedbackRefreshBatch
 import io.github.currencortex.music.data.feedback.trimFeedbackContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -32,7 +33,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.UUID
 
 internal data class FeedbackAttempt(
     val requestId: String,
@@ -46,22 +46,59 @@ internal data class FeedbackAttempt(
     val attachAudioDiagnostics: Boolean = false,
     val accepted: Boolean = false,
     val anonymous: Boolean = true,
-    val media: List<MediaSlot> = emptyList(),
+    val autoTitle: Boolean = false,
+    val approvedMedia: Map<Int, String> = emptyMap(),
+    val attribution: String? = null,
 ) {
+    val template get() = if (content.startsWith("[Feature] ")) FeedbackTemplate.FEATURE else FeedbackTemplate.BUG
+    fun draftForEdit(): FeedbackDraft {
+        val draft = FeedbackDraft.fromContent(content)
+        return if (autoTitle) draft.copy(values = draft.values - "title") else draft
+    }
+
     val hasAttachments get() = attachLogs || attachAudioDiagnostics
     val canEdit get() = !busy && receipt?.status in setOf(FeedbackStatus.FAILED, FeedbackStatus.REJECTED)
     val canRetry get() = !busy && error != null && (receipt == null || receipt.status.pending)
     val queryOnly get() = accepted || receipt != null
 }
 
+private fun String.summary(limit: Int) =
+    if (length <= limit) this else take(limit).dropLastWhile { it.isHighSurrogate() } + "…"
+
+internal fun FeedbackAttempt.feedbackTitle() = content.trimFeedbackContent()
+    .removePrefix("[Bug] ").removePrefix("[Feature] ").lineSequence().first().trim().summary(120)
+
+internal fun FeedbackAttempt.record(published: FeedbackReceipt): FeedbackRecord {
+    require(published.status == FeedbackStatus.PUBLISHED)
+    val title = feedbackTitle()
+    val draft = FeedbackDraft.fromContent(content)
+    val description = draft.values[draft.descriptionId]?.trim()
+        ?.takeIf { it.isNotEmpty() && it != title && it != content }?.summary(320)
+    val export = exportLogs && !published.hasDiagnostics
+    return FeedbackRecord(
+        requestId = requestId, issueNumber = requireNotNull(published.issueNumber), startedAt = startedAt,
+        title = title, suggestion = template == FeedbackTemplate.FEATURE, hasDiagnostics = published.hasDiagnostics,
+        mediaCount = published.mediaCount, exportAppLogs = export && attachLogs,
+        exportAudio = export && attachAudioDiagnostics, description = description,
+    )
+}
+
 internal data class FeedbackUsername(val username: String, val attribution: String)
 
 private val FeedbackStatus.pending get() = this == FeedbackStatus.PROCESSING || this == FeedbackStatus.PUBLISHING
 
-internal class FeedbackViewModel(private val container: AppContainer) : ViewModel() {
+internal class FeedbackViewModel(
+    private val container: AppContainer,
+    private val fetchProgress: suspend (Int) -> FeedbackProgress = FeedbackProgressClient()::fetch,
+) : ViewModel() {
     private val repository = FeedbackRepository(container.apiClient)
     private val store = container.feedbackStore
     private val mediaStore = container.feedbackMediaStore
+    val history = store.history.state
+    private val syncing = MutableStateFlow<Map<FeedbackOwner, Set<String>>>(emptyMap())
+    val refreshing = syncing.asStateFlow()
+    private val failures = MutableStateFlow<Map<FeedbackOwner, Set<String>>>(emptyMap())
+    val refreshFailures = failures.asStateFlow()
     private val attempts = MutableStateFlow<Map<FeedbackOwner, FeedbackAttempt>>(emptyMap())
     val state = attempts.asStateFlow()
     private val forms = MutableStateFlow<Map<FeedbackOwner, FeedbackFormState>>(emptyMap())
@@ -94,52 +131,87 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
             ?.takeIf { !session.token.isNullOrBlank() }
             ?.let { FeedbackOwner(session.server, it.id) }
 
-    suspend fun media(owner: FeedbackOwner, requestId: String): List<MediaSlot> = mediaStore.list(owner, requestId)
-
-    fun saveMedia(owner: FeedbackOwner, requestId: String, media: MediaSlot) {
+    fun refresh(owner: FeedbackOwner, record: FeedbackRecord) {
+        val id = record.requestId
+        if (owner() != owner || id in syncing.value[owner].orEmpty()) return
+        syncing.update { it + (owner to (it[owner].orEmpty() + id)) }
+        failures.update { it + (owner to (it[owner].orEmpty() - id)) }
         viewModelScope.launch {
-            runCatching {
-                mediaStore.write(owner, requestId, media)
-                val current = attempts.value[owner]
-                if (current?.requestId == requestId) setAttempt(owner, current.copy(media = mediaStore.list(owner, requestId)))
+            try {
+                val progress = try {
+                    fetchProgress(record.issueNumber)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    store.history.recordRefreshFailure(owner, id)
+                    throw error
+                }
+                store.history.updateProgress(owner, id, progress)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failures.update { it + (owner to (it[owner].orEmpty() + id)) }
+            } finally {
+                syncing.update { it + (owner to (it[owner].orEmpty() - id)) }
             }
         }
     }
 
-    suspend fun replaceFormMedia(owner: FeedbackOwner, requestId: String) {
-        val current = forms.value[owner] ?: return
-        forms.update { it + (owner to current.copy(media = mediaStore.list(owner, requestId))) }
+    suspend fun forget(owner: FeedbackOwner, record: FeedbackRecord) {
+        if (owner() == owner) store.history.remove(owner, record.requestId)
     }
 
-    fun removeMedia(owner: FeedbackOwner, requestId: String, slotNumber: Int) {
+    fun changeMedia(owner: FeedbackOwner, requestId: String, slot: Int, read: (suspend () -> MediaSlot)? = null) {
+        val form = forms.value[owner] ?: return
+        if (owner() != owner || form.requestId != requestId || attempts.value[owner] != null) return
+        editForm(owner) { it.copy(mediaChanges = it.mediaChanges + 1, mediaError = false, mediaConsent = false) }
         viewModelScope.launch {
-            mediaStore.delete(owner, requestId, slotNumber)
-            replaceFormMedia(owner, requestId)
-            val current = attempts.value[owner]
-            if (current?.requestId == requestId) setAttempt(owner, current.copy(media = mediaStore.list(owner, requestId)))
+            var failed = false
+            try {
+                if (read == null) mediaStore.delete(owner, requestId, slot)
+                else mediaStore.write(owner, requestId, read())
+                val media = mediaStore.list(owner, requestId).map { it.copy(bytesBase64 = "") }
+                editForm(owner) { it.copy(media = media) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                failed = true
+            } finally {
+                editForm(owner) { it.copy(mediaChanges = it.mediaChanges - 1, mediaError = it.mediaError || failed) }
+            }
         }
     }
 
-    suspend fun uploadMedia(owner: FeedbackOwner, requestId: String, slot: String): FeedbackMediaReceipt? {
-        val session = container.projectSession()
-        val slotNumber = if (slot == "video-1") 3 else slot.substringAfterLast('-').toIntOrNull()?.minus(1) ?: return null
-        val media = mediaStore.read(owner, requestId, slotNumber) ?: return null
-        val limits = repository.attachmentCapabilities(session)?.media ?: return null
-        val receipt = repository.uploadMedia(session, requestId, slot, media.contentType,
-            FeedbackMediaStore.decode(media.bytesBase64), limits)
-        mediaStore.write(owner, requestId, media.copy(uploadedSha256 = receipt.sha256))
-        return receipt
+    suspend fun restore(owner: FeedbackOwner): Boolean {
+        val records = try {
+            store.history.load(owner)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+        restoreSubmission(owner, records.orEmpty())
+        return records != null
     }
 
-    suspend fun restore(owner: FeedbackOwner) {
+    private suspend fun restoreSubmission(owner: FeedbackOwner, records: List<FeedbackRecord>) {
+        if (owner() != owner) return
+        // GitHub's public API has a shared quota. Refresh only a few stale entries on each visit.
+        feedbackRefreshBatch(records, syncing.value[owner].orEmpty()).forEach { refresh(owner, it) }
         if (attempts.value[owner] != null) return
         val saved = store.read(owner) ?: return
+        // A process death after archiving but before clearing the retry payload is harmless.
+        if (records.any { it.requestId == saved.requestId }) {
+            store.clear(owner)
+            return
+        }
         val session = container.projectSession()
         if (owner(session) != owner || attempts.value[owner] != null) return
         val attempt = FeedbackAttempt(saved.requestId, saved.content, saved.startedAt, exportLogs = saved.exportLogs,
             attachLogs = saved.includeAppLogs ?: (saved.diagnosticsZip != null || saved.exportLogs),
             attachAudioDiagnostics = saved.includeAudioDiagnostics, accepted = saved.accepted,
-            anonymous = saved.anonymous, media = mediaStore.list(owner, saved.requestId))
+            anonymous = saved.anonymous, autoTitle = saved.autoTitle, approvedMedia = saved.approvedMedia,
+            attribution = saved.attribution)
         if (attempt.expired()) {
             if (saved.diagnosticsZip != null) store.write(owner, saved.copy(diagnosticsZip = null, accepted = true))
             setAttempt(owner, attempt.unconfirmed("回执已过期，请先检查 Issues 列表。"))
@@ -152,14 +224,22 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
         val session = container.projectSession()
         if (owner(session) != owner || attempts.value[owner] != null || content.feedbackContentLength() !in FEEDBACK_CONTENT_LENGTH)
             return
+        val form = forms.value[owner] ?: return
+        if (requestId != form.requestId || form.mediaChanges != 0) return
         val text = content.trimFeedbackContent()
+        if (text.startsWith("[Bug] ") && form.media.isNotEmpty() && !form.mediaConsent) return
         if ((attachLogs || attachAudioDiagnostics) && !text.startsWith("[Bug] ")) return
         if (attachAudioDiagnostics && FeedbackDraft.fromContent(text).values["module"] != FEEDBACK_AUDIO_OUTPUT_MODULE) return
         // 诊断 ZIP 走 multipart 且字段白名单固定，置于正文的用户名署名只能随纯文字请求携带；带附件时直接拒绝，避免静默丢弃署名。
         // 界面已禁用该组合的提交按钮，此 guard 仅作防御兜底。
         if (!anonymous && (attachLogs || attachAudioDiagnostics)) return
-        val attempt = FeedbackAttempt(requestId, text, attachLogs = attachLogs, anonymous = anonymous)
-        run(owner, session, attempt.copy(attachAudioDiagnostics = attachAudioDiagnostics))
+        val approved = if (form.template == FeedbackTemplate.BUG && form.mediaConsent)
+            form.media.associate { it.slot to it.sha256 } else emptyMap()
+        val attempt = FeedbackAttempt(requestId, text, attachLogs = attachLogs, anonymous = anonymous,
+            attachAudioDiagnostics = attachAudioDiagnostics, approvedMedia = approved,
+            autoTitle = form.drafts[form.template]?.values?.get("title").isNullOrBlank(),
+            attribution = if (anonymous) null else username.value?.attribution ?: return)
+        run(owner, session, attempt)
     }
 
     fun retry(owner: FeedbackOwner) {
@@ -177,18 +257,67 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
         run(owner, session, attempt.copy(busy = true, error = null))
     }
 
-    fun clear(owner: FeedbackOwner) {
+    fun continueEditing(owner: FeedbackOwner, onReady: () -> Unit) {
         val attempt = attempts.value[owner]?.takeUnless { it.busy } ?: return
+        if (owner() != owner) return
         setAttempt(owner, attempt.copy(busy = true))
         viewModelScope.launch {
             try {
+                val previous = forms.value[owner] ?: FeedbackFormState()
+                val next = previous.afterSubmission(attempt.template)
+                val form = if (attempt.canEdit) {
+                    val draft = previous.drafts[attempt.template] ?: attempt.draftForEdit()
+                    val edited = next.copy(template = draft.template, drafts = next.drafts + (draft.template to draft),
+                        anonymous = attempt.anonymous)
+                    if (draft.template == FeedbackTemplate.FEATURE) edited else {
+                        // A new request must use fresh upload slots and get consent again.
+                        val media = mediaStore.list(owner, attempt.requestId)
+                        for (item in media) mediaStore.write(owner, edited.requestId, item.copy(uploadedSha256 = null))
+                        edited.copy(attachLogs = attempt.attachLogs, attachAudioDiagnostics = attempt.attachAudioDiagnostics,
+                            media = media.map { it.copy(bytesBase64 = "", uploadedSha256 = null) })
+                    }
+                } else next
                 store.clear(owner)
+                editForm(owner) { form }
                 attempts.update { it - owner }
+                if (owner() == owner) onReady()
+                mediaStore.delete(owner, attempt.requestId)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                setAttempt(owner, attempt.copy(error = "无法清除本地回执，请重试。"))
+                if (attempts.value[owner]?.requestId == attempt.requestId)
+                    setAttempt(owner, attempt.copy(error = "无法更新本地回执，请重试。"))
             }
+        }
+    }
+
+    fun savePublished(owner: FeedbackOwner) {
+        val attempt = attempts.value[owner]?.takeUnless { it.busy } ?: return
+        if (attempt.receipt?.status != FeedbackStatus.PUBLISHED) return
+        setAttempt(owner, attempt.copy(busy = true))
+        viewModelScope.launch { archive(owner, attempt, attempt.receipt) }
+    }
+
+    private suspend fun archive(owner: FeedbackOwner, attempt: FeedbackAttempt, receipt: FeedbackReceipt) {
+        val record = attempt.record(receipt)
+        try {
+            store.history.publish(owner, record)
+            store.clear(owner)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            setAttempt(owner, attempt.copy(receipt = receipt, busy = false, error = "反馈已发布，保存记录失败。请重试保存，无需再次提交。"))
+            return
+        }
+        editForm(owner) { it.afterSubmission(attempt.template) }
+        attempts.update { it - owner }
+        refresh(owner, record)
+        try {
+            mediaStore.delete(owner, attempt.requestId)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The public issue has already been recorded. Never retry submission on a cleanup error.
         }
     }
 
@@ -219,35 +348,49 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
                                 includeAudioDiagnostics = attempt.attachAudioDiagnostics,
                                 anonymous = attempt.anonymous,
                                 // 署名快照随回执落盘：重试复用首次确认的署名，不受期间昵称变更影响，也不会超限。
-                                attribution = if (attempt.anonymous) null else username.value?.attribution,
+                                attribution = attempt.attribution,
+                                autoTitle = attempt.autoTitle,
+                                approvedMedia = attempt.approvedMedia,
                             ).also { store.write(owner, it) }
                         }
                         attempt = attempt.copy(exportLogs = submission.exportLogs)
                         val zip = submission.diagnosticsZip?.let { Base64.decode(it, Base64.NO_WRAP) }
                         preparing = false
-                        val media = mediaStore.list(owner, submission.requestId)
-                        if (media.isNotEmpty()) {
-                            media.filter { it.uploadedSha256 == null }.forEach { item ->
-                                uploadMedia(owner, submission.requestId, localToApiMedia(item).slot)
+                        val media = if (submission.content.startsWith("[Bug] "))
+                            mediaStore.list(owner, submission.requestId) else emptyList()
+                        // Compare the exact local files to the manifest the user approved before any upload.
+                        require(submission.approvedMedia == media.associate { it.slot to it.sha256 }) {
+                            "附件发生变化，请重新检查后授权。"
+                        }
+                        val uploaded = if (media.isEmpty()) emptyList() else {
+                            val limits = repository.attachmentCapabilities(session)?.media
+                                ?: throw ApiException(ErrorKind.Unknown, 415)
+                            media.map { item ->
+                                val local = localToApiMedia(item)
+                                if (item.uploadedSha256 != null) local else {
+                                    val upload = repository.uploadMedia(session, submission.requestId, local.slot,
+                                        item.contentType, FeedbackMediaStore.decode(item.bytesBase64), limits)
+                                    mediaStore.write(owner, submission.requestId, item.copy(uploadedSha256 = upload.sha256))
+                                    upload.media
+                                }
                             }
                         }
-                        val refreshedMedia = mediaStore.list(owner, submission.requestId)
-                        val uploaded = refreshedMedia.filter { it.uploadedSha256 != null }
-                        if (uploaded.size != refreshedMedia.size) throw ApiException(ErrorKind.Unknown, 409, "附件尚未上传完成")
                         // 非匿名署名只随纯文字请求发送：正文保存的仍是未署名原文，发送时追加回执里快照的署名。
                         val signed = submission.attribution
                         repository.submit(session, submission.requestId, submission.content, zip, limits,
-                            uploaded.map(::localToApiMedia), signed)
+                            uploaded, signed)
                     }
                 }
                 attempt = attempt.copy(accepted = true)
                 finishLocalUpload(owner, attempt.requestId)
                 val pollUntil = SystemClock.elapsedRealtime() + POLLING_WINDOW_MS
                 while (true) {
+                    if (receipt.status == FeedbackStatus.PUBLISHED) {
+                        archive(owner, attempt, receipt)
+                        return@launch
+                    }
                     val pending = receipt.status.pending
-                    val editable = receipt.status in setOf(FeedbackStatus.FAILED, FeedbackStatus.REJECTED)
-                    attempt = attempt.copy(receipt = receipt, busy = pending,
-                        content = attempt.content.takeIf { pending || editable }.orEmpty())
+                    attempt = attempt.copy(receipt = receipt, busy = pending)
                     setAttempt(owner, attempt)
                     if (!pending) break
                     if (SystemClock.elapsedRealtime() >= pollUntil) {
@@ -263,9 +406,12 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
             } catch (error: Exception) {
                 val status = (error as? ApiException)?.status
                 val updated = when {
+                    status in setOf(415, 422) && !attempt.queryOnly && !lookupOnly ->
+                        attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
+                            error = "当前线路不支持该附件，或文件格式、尺寸、时长不符合要求。请更换或移除附件。")
                     status in setOf(400, 413) && !attempt.queryOnly && !lookupOnly ->
                         attempt.copy(receipt = FeedbackReceipt(FeedbackStatus.REJECTED), busy = false,
-                            error = if (status == 413) "诊断包超过大小上限。可减少附件后重新提交。"
+                            error = if (status == 413) "附件超过大小上限。可减少附件后重新提交。"
                                 else "此反馈未被接受，请检查内容和诊断附件后重新提交。")
                     // 仓库层本地校验失败（正文超限等参数错误）本地拦截、无回执；置 REJECTED 使 canEdit 为真，
                     // 用户可缩短正文后重新提交——且只在尚未产生回执（非 queryOnly）时成立，不掩盖服务端已接收后的异常。
@@ -307,7 +453,7 @@ internal class FeedbackViewModel(private val container: AppContainer) : ViewMode
     }
 
     private fun FeedbackAttempt.unconfirmed(message: String) = copy(
-        receipt = FeedbackReceipt(FeedbackStatus.UNCONFIRMED), content = "", busy = false, error = message,
+        receipt = FeedbackReceipt(FeedbackStatus.UNCONFIRMED), busy = false, error = message,
     )
 
     private fun localToApiMedia(media: MediaSlot): FeedbackMedia = FeedbackMedia(

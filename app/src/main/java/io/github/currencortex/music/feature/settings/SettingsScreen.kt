@@ -373,7 +373,7 @@ fun SettingsScreen(
             COUIIcons.Link, colors.blue) { io.github.currencortex.music.ui.util.openAppLinkSettings(context) },
         SettingsDestination("logs", "导出日志", "保存或分享脱敏诊断文件", COUIIcons.File,
             colors.azure, onLogs),
-        SettingsDestination("feedback", "意见反馈", "报告问题或提出改进建议", COUIIcons.Messages,
+        SettingsDestination("feedback", stringResource(R.string.feedback_center), stringResource(R.string.feedback_entry), COUIIcons.Messages,
             colors.blue, onFeedback),
         SettingsDestination("support", "支持开发者", "自愿赞助项目开发与维护", COUIIcons.Favorites,
             colors.red, onSupport),
@@ -510,7 +510,7 @@ fun SettingsScreen(
                                                 }
                                                 item {
                                                     ArrowPreference(
-                                                        title = "意见反馈",
+                                                        title = stringResource(R.string.feedback_center),
                                                         startAction = { SettingIcon(COUIIcons.Messages, colors.blue) },
                                                         onClick = onFeedback,
                                                         modifier = Modifier.testTag("open_feedback").settingsSelectedHighlight(selectedKey == "feedback", colors.primary),
