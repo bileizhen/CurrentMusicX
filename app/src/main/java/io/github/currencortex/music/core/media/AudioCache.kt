@@ -64,7 +64,7 @@ class AudioCache(context: Context, directory: File,
     private val upstream: DataSource.Factory = QishuiCencDataSource.Factory(networkUpstream, cencKeyProvider)
     private val appContext = context.applicationContext
     private val localAware = DefaultDataSource.Factory(context.applicationContext, upstream)
-    private val writers = ConcurrentHashMap.newKeySet<CacheWriter>()
+    private val writers = ConcurrentHashMap<CacheWriter, String>()
     private val writeLock = Mutex()
     private val cacheTrackLock = Mutex()
     private val usageLock = Any()
@@ -383,7 +383,7 @@ class AudioCache(context: Context, directory: File,
     private suspend fun runCacheWriter(key: String, url: String, position: Long = 0L, length: Long = C.LENGTH_UNSET.toLong()) {
         val spec = DataSpec.Builder().setUri(url).setKey(key).setPosition(position).setLength(length).build()
         val writer = CacheWriter(cachedFactory(block = true).createDataSource(), spec, null, null)
-        writers += writer
+        writers[writer] = key
         try {
             coroutineScope {
                 val task = async(Dispatchers.IO) {
@@ -399,7 +399,7 @@ class AudioCache(context: Context, directory: File,
                     withContext(NonCancellable) { task.join() }
                 }
             }
-        } finally { writers -= writer; runCatching { forgetRedirect(key) }; updateUsage(key) }
+        } finally { writers.remove(writer); runCatching { forgetRedirect(key) }; updateUsage(key) }
     }
 
     // Releasing the only hole can drop all metadata before the first span arrives.
@@ -503,10 +503,40 @@ class AudioCache(context: Context, directory: File,
         }
         }
     }
+    /**
+     * Removes all cached renditions and play-index records matching any prefix in [prefixes].
+     * Returns the number of distinct prefixes (tracks) that had cached data or index entries removed.
+     */
+    suspend fun removeTracks(prefixes: Set<String>): Int {
+        val valid = prefixes.filter { it.isNotBlank() }.toSet()
+        if (valid.isEmpty()) return 0
+        capacityReady.await()
+        writers.forEach { (writer, writerKey) ->
+            if (matchesAnyPrefix(writerKey, valid)) writer.cancel()
+        }
+        return cacheTrackLock.withLock {
+            writeLock.withLock {
+                withContext(Dispatchers.IO) {
+                    if (clearing.value) return@withContext 0
+                    val matchingKeys = cache.keys.filter { key -> matchesAnyPrefix(key, valid) }
+                    matchingKeys.forEach(cache::removeResource)
+                    val removedIndex = synchronized(playIndex) { playIndex.removeAll(valid) }
+                    val matchedPrefixes = valid.count { prefix -> matchingKeys.any { it.startsWith(prefix) } }
+                    val removedTracks = maxOf(matchedPrefixes, removedIndex)
+                    if (matchingKeys.isNotEmpty() || removedIndex > 0) {
+                        refreshUsage()
+                        playlistRevision.update { it + 1 }
+                    }
+                    removedTracks
+                }
+            }
+        }
+    }
+
     suspend fun clear() {
         capacityReady.await()
         clearing.value = true
-        writers.forEach(CacheWriter::cancel)
+        writers.keys.forEach(CacheWriter::cancel)
         try {
             cacheTrackLock.withLock {
                 writeLock.withLock {
@@ -520,7 +550,7 @@ class AudioCache(context: Context, directory: File,
         } finally { clearing.value = false }
     }
     override fun close() {
-        writers.forEach(CacheWriter::cancel)
+        writers.keys.forEach(CacheWriter::cancel)
         if (cacheDelegate.isInitialized()) cache.release()
     }
     private fun awaitCapacityReady() {
@@ -539,6 +569,11 @@ class AudioCache(context: Context, directory: File,
                 .joinToString("") { "%02x".format(it) }
             return "$PREFIX$scope:$songId:"
         }
+        fun songKeyPrefix(request: AudioRequest): String = request.songPrefix
+        fun songKeyPrefix(song: Song, server: String, accountId: Long, providerIdentity: String = "netease"): String =
+            songKeyPrefix(server, accountId, song.id, providerIdentity)
+        internal fun matchesAnyPrefix(key: String, prefixes: Set<String>): Boolean =
+            prefixes.any { prefix -> prefix.isNotBlank() && key.startsWith(prefix) }
         fun key(server: String, accountId: Long, songId: Long, quality: AudioQuality, providerIdentity: String = "netease",
             supportsDolby: Boolean = false): String {
             val preference = if (quality == AudioQuality.AUTO && supportsDolby) ":prefer-dolby" else ""

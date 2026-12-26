@@ -36,7 +36,8 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
 data class BilibiliSearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolean,
-    val title: String = "", val cover: String = "", val description: String = "")
+    val title: String = "", val cover: String = "", val description: String = "",
+    val owned: Boolean = false)
 
 data class BiliHome(val picks: List<Song>, val chart: List<Song>, val latest: List<Song>)
 data class BiliFolder(val id: Long, val name: String, val count: Int, val selected: Boolean,
@@ -79,6 +80,16 @@ internal fun parseBiliFolders(data: JsonObject, requireFavState: Boolean): List<
             cover = cover,
         )
     }
+
+internal fun parseBiliFolderOwned(route: String, info: JsonObject?, currentMid: Long?): Boolean {
+    if (!route.startsWith("bili/folder/") || currentMid == null || currentMid <= 0L) return false
+    val ownerMid = (info?.get("upper") as? JsonObject)?.get("mid")?.jsonPrimitive?.longOrNull
+        ?: info?.get("mid")?.jsonPrimitive?.longOrNull
+    return ownerMid == currentMid
+}
+
+internal fun biliBatchDelResources(aids: List<Long>): String =
+    aids.filter { it > 0L }.distinct().joinToString(",") { "$it:2" }
 
 internal fun biliFolderDealParams(
     aid: Long,
@@ -201,6 +212,26 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             eldest: MutableMap.MutableEntry<String, BiliPlayback.AudioCapabilities>?,
         ): Boolean = size > 32
     }
+    private val aidCacheLock = Any()
+    private val aidCache = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 512
+    }
+
+    private fun rememberAid(bvid: String, aid: Long?) {
+        if (aid != null && aid > 0L && bvid.matches(BVID)) {
+            synchronized(aidCacheLock) { aidCache[bvid] = aid }
+        }
+    }
+
+    private fun resolveAid(song: Song, cookie: String): Long {
+        val bvid = requireBvid(song)
+        synchronized(aidCacheLock) { aidCache[bvid] }?.let { return it }
+        val resolved = BiliPlayback.videoInfo(bvid, cookie)?.aid?.toLongOrNull()
+            ?: runCatching { api("/x/web-interface/view?bvid=$bvid", cookie)["aid"]?.jsonPrimitive?.longOrNull }.getOrNull()
+            ?: throw ApiException(ErrorKind.NotFound, userMessage = "无法获取视频信息，请重试")
+        rememberAid(bvid, resolved)
+        return resolved
+    }
 
     private fun capabilityKey(bvid: String, cid: String?, identity: String): String =
         "$identity:$bvid:${cid.orEmpty()}"
@@ -256,6 +287,10 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val history = row["history"] as? JsonObject
         val bvid = (history?.get("bvid") ?: row["bvid"])?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.matches(BVID) } ?: return null
+        val aid = row["aid"]?.jsonPrimitive?.longOrNull
+            ?: history?.get("oid")?.jsonPrimitive?.longOrNull
+            ?: row["id"]?.jsonPrimitive?.longOrNull?.takeIf { row["type"]?.jsonPrimitive?.intOrNull == 2 }
+        rememberAid(bvid, aid)
         val title = row["title"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank) ?: return null
         val owner = (row["owner"] ?: row["upper"]) as? JsonObject
         val author = (owner?.get("name") ?: row["author_name"])?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -423,6 +458,152 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         data.getValue("id").jsonPrimitive.long
     }
 
+    suspend fun setLikedBatch(
+        songs: List<Song>,
+        liked: Boolean,
+        revision: Long,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+    ): Int = withContext(Dispatchers.IO) {
+        val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
+        if (targets.isEmpty()) return@withContext 0
+        writes.withLock {
+            requireLoggedIn()
+            val cookie = session.cookieHeader()
+            val csrf = session.cookies["bili_jct"].orEmpty()
+            requireRevision(revision)
+            targets.forEachIndexed { index, song ->
+                currentCoroutineContext().ensureActive()
+                requireRevision(revision)
+                val bvid = requireBvid(song)
+                if (!BiliAuth.setLiked(cookie, bvid, liked, csrf))
+                    throw ApiException(ErrorKind.Server, userMessage = "视频点赞操作失败，请重试")
+                val before = videoStates.value[song.id]?.takeIf { session.isSameAuthSession(it.revision) }
+                    ?: BiliVideoState(revision)
+                publish(song, before.copy(revision = revision, liked = liked))
+                onProgress?.invoke(index + 1, targets.size)
+            }
+            targets.size
+        }
+    }
+
+    suspend fun addToFolders(
+        songs: List<Song>,
+        folderIds: List<Long>,
+        revision: Long,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+    ): Int = withContext(Dispatchers.IO) {
+        val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
+        val folders = folderIds.filter { it > 0L }.distinct()
+        if (targets.isEmpty() || folders.isEmpty()) return@withContext 0
+        writes.withLock {
+            requireLoggedIn()
+            val cookie = session.cookieHeader()
+            val csrf = session.cookies["bili_jct"].orEmpty()
+            requireRevision(revision)
+            val addIds = folders.joinToString(",")
+            var completed = 0
+            try {
+                targets.forEach { song ->
+                    currentCoroutineContext().ensureActive()
+                    requireRevision(revision)
+                    val aid = resolveAid(song, cookie)
+                    requireRevision(revision)
+                    api(
+                        "/x/v3/fav/resource/deal",
+                        cookie,
+                        linkedMapOf(
+                            "rid" to aid.toString(),
+                            "type" to "2",
+                            "add_media_ids" to addIds,
+                            "del_media_ids" to "",
+                            "platform" to "web",
+                            "csrf" to csrf,
+                        ),
+                    )
+                    val before = videoStates.value[song.id]?.takeIf { session.isSameAuthSession(it.revision) }
+                        ?: BiliVideoState(revision)
+                    publish(song, before.copy(revision = revision, favorite = true))
+                    completed++
+                    onProgress?.invoke(completed, targets.size)
+                }
+            } finally {
+                if (completed > 0) libraryRevision.update { it + 1 }
+            }
+            completed
+        }
+    }
+
+    suspend fun removeFromFolder(
+        mediaId: Long,
+        songs: List<Song>,
+        revision: Long,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+    ): Int = withContext(Dispatchers.IO) {
+        require(mediaId > 0L)
+        val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
+        if (targets.isEmpty()) return@withContext 0
+        writes.withLock {
+            requireLoggedIn()
+            val cookie = session.cookieHeader()
+            val csrf = session.cookies["bili_jct"].orEmpty()
+            requireRevision(revision)
+            val resolved = targets.map { song ->
+                currentCoroutineContext().ensureActive()
+                requireRevision(revision)
+                song to resolveAid(song, cookie)
+            }
+            var completed = 0
+            try {
+                resolved.chunked(BATCH_DEL_CHUNK_SIZE).forEach { chunk ->
+                    currentCoroutineContext().ensureActive()
+                    requireRevision(revision)
+                    val resources = biliBatchDelResources(chunk.map { it.second })
+                    try {
+                        api(
+                            "/x/v3/fav/resource/batch-del",
+                            cookie,
+                            linkedMapOf(
+                                "media_id" to mediaId.toString(),
+                                "resources" to resources,
+                                "platform" to "web",
+                                "csrf" to csrf,
+                            ),
+                        )
+                        completed += chunk.size
+                        onProgress?.invoke(completed, targets.size)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (failure: ApiException) {
+                        if (failure.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden) ||
+                            failure.status in setOf(-403, 10003)
+                        ) throw failure
+                        chunk.forEach { (_, aid) ->
+                            currentCoroutineContext().ensureActive()
+                            requireRevision(revision)
+                            api(
+                                "/x/v3/fav/resource/deal",
+                                cookie,
+                                linkedMapOf(
+                                    "rid" to aid.toString(),
+                                    "type" to "2",
+                                    "add_media_ids" to "",
+                                    "del_media_ids" to mediaId.toString(),
+                                    "platform" to "web",
+                                    "csrf" to csrf,
+                                ),
+                            )
+                            completed++
+                            onProgress?.invoke(completed, targets.size)
+                        }
+                    }
+                }
+            } finally {
+                if (completed > 0) libraryRevision.update { it + 1 }
+            }
+            completed
+        }
+    }
+
     suspend fun saveFolders(song: Song, original: BiliFolderSelection, selected: Set<Long>, revision: Long) =
         withContext(Dispatchers.IO) {
             writes.withLock {
@@ -465,7 +646,8 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         BilibiliSearchPage(songs, total, more,
             (info?.get("title") ?: info?.get("name"))?.jsonPrimitive?.contentOrNull.orEmpty(),
             secureUrl(info?.get("cover")?.jsonPrimitive?.contentOrNull.orEmpty()),
-            info?.get("intro")?.jsonPrimitive?.contentOrNull.orEmpty())
+            info?.get("intro")?.jsonPrimitive?.contentOrNull.orEmpty(),
+            owned = parseBiliFolderOwned(route, info, session.profile?.mid))
     }
 
     suspend fun allPlaylistTracks(route: String, revision: Long): List<Song> {
@@ -807,6 +989,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
 
     companion object {
         private const val PAGE_SIZE = 30
+        internal const val BATCH_DEL_CHUNK_SIZE = 20
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36"
         private val BVID = Regex("BV[0-9A-Za-z]{10}")
     }

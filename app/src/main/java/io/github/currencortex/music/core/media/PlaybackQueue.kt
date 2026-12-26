@@ -221,6 +221,61 @@ class PlaybackQueue {
         state.value = resetHistory(s.copy(songs = songs, index = index, completeCacheOnly = completeCacheOnly))
         return true
     }
+    /**
+     * Atomically inserts or appends [songs] in their exact given order.
+     * When [next] is true, inserts `[s1, s2, ...]` immediately after the current track without
+     * reversing order, keeping a single copy of each requested track (consistent with [add]).
+     */
+    fun addAll(songs: List<Song>, next: Boolean = false): Boolean {
+        if (songs.isEmpty()) return false
+        val s = state.value
+        val completeCacheOnly = s.completeCacheOnly && songs.all { incoming -> s.songs.any { sameTrack(it, incoming) } }
+        if (!next) {
+            state.value = resetHistory(
+                s.copy(
+                    songs = s.songs + songs,
+                    index = s.index.coerceAtLeast(0),
+                    completeCacheOnly = completeCacheOnly,
+                ),
+            )
+            return true
+        }
+
+        val ordered = ArrayList<Song>(songs.size)
+        for (incoming in songs) {
+            if (ordered.none { sameTrack(it, incoming) }) ordered.add(incoming)
+        }
+        val remaining = ArrayList<Song>(s.songs.size + ordered.size)
+        val preserved = HashMap<Int, Song>(ordered.size)
+        var currentIndex = -1
+        for ((index, entry) in s.songs.withIndex()) {
+            if (index == s.index) {
+                currentIndex = remaining.size
+                remaining.add(entry)
+                continue
+            }
+            val match = ordered.indexOfFirst { sameTrack(entry, it) }
+            if (match >= 0) {
+                preserved.putIfAbsent(match, entry)
+            } else {
+                remaining.add(entry)
+            }
+        }
+        val current = s.current
+        val toInsert = ArrayList<Song>(ordered.size)
+        ordered.forEachIndexed { idx, incoming ->
+            if (current == null || !sameTrack(current, incoming)) {
+                toInsert.add(preserved[idx] ?: incoming)
+            }
+        }
+        if (toInsert.isNotEmpty()) {
+            remaining.addAll(currentIndex + 1, toInsert)
+        }
+        val nextIndex = currentIndex.coerceAtLeast(0)
+        if (nextIndex == s.index && remaining == s.songs && completeCacheOnly == s.completeCacheOnly) return false
+        state.value = resetHistory(s.copy(songs = remaining, index = nextIndex, completeCacheOnly = completeCacheOnly))
+        return true
+    }
     /** Move one occurrence without restarting playback or losing shuffle navigation history. */
     fun move(from: Int, to: Int, expectedSongs: List<Song>): Boolean {
         val s = state.value

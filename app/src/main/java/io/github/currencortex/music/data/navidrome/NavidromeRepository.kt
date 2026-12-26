@@ -141,6 +141,26 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
     }
     suspend fun toggleLike(song: Song): Boolean = changeLike(song, null)
     suspend fun setLiked(song: Song, liked: Boolean): Boolean = changeLike(song, liked)
+    suspend fun setLikedBatch(songs: List<Song>, liked: Boolean): Int {
+        val targets = songs.filter(::accepts).distinctBy { it.navidrome?.id }
+        if (targets.isEmpty()) return 0
+        val access = client.current()
+        val endpoint = if (liked) "star" else "unstar"
+        var completed = 0
+        try {
+            targets.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                client.ensure(access)
+                val params = chunk.map { "id" to track(it).id }
+                client.request(endpoint, params, access)
+                likes.update { current -> current + chunk.associate { it.id to liked } }
+                completed += chunk.size
+            }
+        } finally {
+            if (completed > 0) changed()
+        }
+        return completed
+    }
     private suspend fun changeLike(song: Song, desired: Boolean?): Boolean {
         val ref = track(song); val access = client.current()
         val current = client.request("getSong", listOf("id" to ref.id), access)["song"]?.jsonObject ?: throw ApiException(ErrorKind.NotFound)
@@ -149,11 +169,54 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
         if (before != next) client.request(if (next) "star" else "unstar", listOf("id" to ref.id), access)
         likes.update { it + (song.id to next) }; changed(); return next
     }
-    suspend fun add(playlist: String, song: Song) { val ref = track(song)
-        client.request("updatePlaylist", listOf("playlistId" to playlist, "songIdToAdd" to ref.id)); changed()
+    suspend fun add(playlist: String, song: Song) = addAll(playlist, listOf(song))
+    suspend fun addAll(playlist: String, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val access = client.current()
+        val refs = songs.map(::track)
+        var added = false
+        try {
+            refs.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                client.ensure(access)
+                val params = buildList(chunk.size + 1) {
+                    add("playlistId" to playlist)
+                    chunk.forEach { ref -> add("songIdToAdd" to ref.id) }
+                }
+                client.request("updatePlaylist", params, access)
+                added = true
+            }
+        } finally {
+            if (added) changed()
+        }
     }
     suspend fun remove(playlist: String, index: Int) {
         client.request("updatePlaylist", listOf("playlistId" to playlist, "songIndexToRemove" to "$index")); changed()
+    }
+    suspend fun removeAll(playlist: String, targets: List<Pair<String, Int>>): Int {
+        if (targets.isEmpty()) return 0
+        val access = client.current()
+        val fresh = playlist(playlist)
+        client.ensure(access)
+        val indices = resolveNavidromeRemovalIndices(fresh, targets)
+        if (indices.isEmpty()) throw ApiException(ErrorKind.NotFound)
+        var removed = 0
+        try {
+            // Descending chunks guarantee removing higher indices never shifts lower indices.
+            indices.chunked(BATCH_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                client.ensure(access)
+                val params = buildList(chunk.size + 1) {
+                    add("playlistId" to playlist)
+                    chunk.forEach { index -> add("songIndexToRemove" to "$index") }
+                }
+                client.request("updatePlaylist", params, access)
+                removed += chunk.size
+            }
+        } finally {
+            if (removed > 0) changed()
+        }
+        return removed
     }
     suspend fun create(name: String) { require(name.trim().isNotEmpty())
         client.request("createPlaylist", listOf("name" to name.trim())); changed()
@@ -194,4 +257,22 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
             it.copy(metadata = it.metadata.copy(source = "Navidrome"))
         }
     }
+    companion object {
+        internal const val BATCH_CHUNK_SIZE = 50
+    }
+}
+
+internal fun resolveNavidromeRemovalIndices(
+    freshSongs: List<Song>,
+    targets: List<Pair<String, Int>>,
+): List<Int> {
+    if (targets.isEmpty()) return emptyList()
+    val positionsById = HashMap<String, MutableList<Int>>()
+    freshSongs.forEachIndexed { index, song ->
+        val remoteId = song.navidrome?.id?.takeIf(String::isNotBlank) ?: return@forEachIndexed
+        positionsById.getOrPut(remoteId) { mutableListOf() }.add(index)
+    }
+    return targets.mapNotNull { (remoteId, occurrence) ->
+        positionsById[remoteId]?.getOrNull(occurrence)
+    }.distinct().sortedDescending()
 }
