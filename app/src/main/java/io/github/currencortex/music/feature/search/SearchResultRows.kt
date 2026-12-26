@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -26,6 +27,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,7 +48,11 @@ import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.extended.SelectAll
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
+import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 
 /** Only literal query matches receive accent ink; metadata stays readable in both themes. */
 internal fun searchMatchText(text: String, query: String, accent: Color): AnnotatedString {
@@ -76,38 +83,111 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     return (if (start > 0) "…" else "") + text.substring(start, end) + (if (end < text.length) "…" else "")
 }
 
-@Composable internal fun SearchResultSongRow(song: Song, query: String, active: Boolean, onPlay: () -> Unit,
-    onNext: (Rect) -> Unit, onQueue: () -> Unit, lyric: SearchLyricContext? = null,
-    quickActions: (@Composable (playNext: () -> Unit) -> Unit)? = null, extraActions: (@Composable () -> Unit)? = null,
-    compactActions: Boolean = false, onCreator: (() -> Unit)? = null, retryLyric: () -> Unit = {}) {
+@Composable internal fun SearchResultSongRow(
+    song: Song,
+    query: String,
+    active: Boolean,
+    onPlay: () -> Unit,
+    onNext: (Rect) -> Unit,
+    onQueue: () -> Unit,
+    lyric: SearchLyricContext? = null,
+    quickActions: (@Composable (playNext: () -> Unit) -> Unit)? = null,
+    extraActions: (@Composable () -> Unit)? = null,
+    compactActions: Boolean = false,
+    onCreator: (() -> Unit)? = null,
+    retryLyric: () -> Unit = {},
+    selectionMode: Boolean = false,
+    selectionChecked: Boolean = false,
+    selectionEnabled: Boolean = true,
+    onSelect: (() -> Unit)? = null,
+    onMultiSelect: (() -> Unit)? = null,
+) {
     val colors = COUITheme.colorScheme
+    val haptic = rememberCouiHaptic()
     val request = LocalRoomSongRequest.current
     val pending = request?.pending?.invoke(song.id) == true
-    val primary = { if (request != null) request.request(song) else onPlay() }
+    val playAction = { if (request != null) request.request(song) else onPlay() }
+    val primary = {
+        if (selectionMode) {
+            if (selectionEnabled) {
+                haptic(CouiHapticEffect.Switch)
+                onSelect?.invoke()
+            }
+            Unit
+        } else {
+            playAction()
+        }
+    }
     val host = LocalSongMenu.current
     var coverBounds by remember(song.id) { mutableStateOf(Rect.Zero) }
     val density = LocalDensity.current
     var localMenu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
+    LaunchedEffect(selectionMode) { if (selectionMode) localMenu = null }
     val playNext = { onNext(coverBounds) }
     val openMenu = {
-        val menu = SongMenu(song, primary, playNext, onQueue, request != null, extraActions, previewAnchor = coverBounds,
-            queueAsNext = true)
+        val menu = SongMenu(
+            song = song,
+            play = playAction,
+            next = playNext,
+            queue = onQueue,
+            roomRequest = request != null,
+            extra = extraActions,
+            previewAnchor = coverBounds,
+            onMultiSelect = onMultiSelect,
+            queueAsNext = true,
+        )
         if (host == null) localMenu = menu else host(menu)
     }
-    ElasticPress(Modifier.fillMaxWidth().testTag("search_result_row_${song.id}")
-        .onGloballyPositioned { coordinates ->
-            val side = with(density) { 52.dp.toPx() }
-            val top = if (compactActions) with(density) { 10.dp.toPx() } else (coordinates.size.height - side) / 2
-            coverBounds = Rect(coordinates.localToWindow(Offset(0f, top)), Size(side, side))
-        }.combinedClickable(enabled = !pending, role = Role.Button,
-            interactionSource = remember { MutableInteractionSource() }, indication = null,
-            onClick = primary, onLongClickLabel = "预览歌曲与操作",
-            onLongClick = { if (!coverBounds.isEmpty) openMenu() }), enabled = !pending) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 72.dp)
-        .padding(vertical = 10.dp), verticalAlignment = if (compactActions) Alignment.Top else Alignment.CenterVertically) {
+    val rowEnabled = if (selectionMode) selectionEnabled else !pending
+    val rowShape = remember { RoundedCornerShape(14.dp) }
+    val rowHighlight = if (selectionMode && selectionChecked) {
+        colors.primary.copy(alpha = 0.08f)
+    } else {
+        Color.Transparent
+    }
+    ElasticPress(
+        Modifier
+            .fillMaxWidth()
+            .testTag("search_result_row_${song.id}")
+            .onGloballyPositioned { coordinates ->
+                val side = with(density) { 52.dp.toPx() }
+                val top = if (compactActions) with(density) { 10.dp.toPx() } else (coordinates.size.height - side) / 2
+                coverBounds = Rect(coordinates.localToWindow(Offset(0f, top)), Size(side, side))
+            }
+            .combinedClickable(
+                enabled = rowEnabled,
+                role = if (selectionMode) Role.Checkbox else Role.Button,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = primary,
+                onLongClickLabel = "预览歌曲与操作",
+                onLongClick = if (selectionMode) null else ({ if (!coverBounds.isEmpty) openMenu() }),
+            )
+            .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) },
+        enabled = rowEnabled,
+    ) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .background(rowHighlight)
+            .heightIn(min = 72.dp)
+            .padding(vertical = 10.dp),
+        verticalAlignment = if (compactActions) Alignment.Top else Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = if (compactActions) Modifier.height(52.dp) else Modifier,
+            contentAlignment = Alignment.Center,
+        ) {
+            MultiSelectCheckbox(
+                visible = selectionMode,
+                checked = selectionChecked,
+                enabled = selectionEnabled,
+            )
+        }
         MusicCover(song.cover, Modifier.size(52.dp).testTag("search_result_cover_${song.id}"), cornerRadius = 10.dp)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(end = if (compactActions) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+        Column(Modifier.weight(1f).padding(end = if (compactActions || selectionMode) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             val subtitle = if (pending) "正在提交点歌…" else MusicTextFormat.joinMetadata(song.artists, song.album)
             val subtitleBlock = @Composable {
                 if (subtitle.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -116,7 +196,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                     Text(searchMatchText(subtitle, query, colors.primary), style = MusicTheme.typography.trackSubtitle,
                         color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("search_result_subtitle_${song.id}")
-                            .then(if (onCreator == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onCreator)))
+                            .then(if (selectionMode || onCreator == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onCreator)))
                 }
             }
             val lyricBlock = @Composable {
@@ -140,7 +220,8 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                     }
                     status?.let { Text(it, style = MusicTheme.typography.trackSubtitle, color = colors.labelTertiary) }
                     if (match.retryable) Text("重试前后文", style = MusicTheme.typography.actionLink, color = colors.primary,
-                        modifier = Modifier.clickable(role = Role.Button, onClick = retryLyric)
+                        modifier = Modifier
+                            .then(if (selectionMode) Modifier else Modifier.clickable(role = Role.Button, onClick = retryLyric))
                             .testTag("retry_lyric_${song.id}").padding(vertical = 8.dp))
                 }
             }
@@ -152,8 +233,10 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                         SearchSongTitles(song, query, active)
                         subtitleBlock()
                     }
-                    quickActions?.let { actions ->
-                        GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions(playNext) }
+                    if (!selectionMode) {
+                        quickActions?.let { actions ->
+                            GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions(playNext) }
+                        }
                     }
                 }
                 lyricBlock()
@@ -163,7 +246,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                 lyricBlock()
             }
         }
-        if (!compactActions) {
+        if (!compactActions && !selectionMode) {
             quickActions?.let { actions ->
                 GlassButtonGroup(Modifier.testTag("search_quick_actions_${song.id}")) { actions(playNext) }
             }
@@ -253,7 +336,13 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         grouped = true, onClick = onPlayNext)
 }
 
-@Composable internal fun SearchResultsToolbar(count: Int, total: Int, onPlayAll: () -> Unit, onQueueAll: () -> Unit) {
+@Composable internal fun SearchResultsToolbar(
+    count: Int,
+    total: Int,
+    onPlayAll: () -> Unit,
+    onQueueAll: () -> Unit,
+    onMultiSelect: (() -> Unit)? = null,
+) {
     val colors = COUITheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onPlayAll)
@@ -273,7 +362,26 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                 )
             }
         }
-        SearchResultIconAction(MusicIcons.List, "将已加载的 $count 首歌曲加入队列", Modifier.testTag("search_queue_all"), onClick = onQueueAll)
+        if (onMultiSelect != null) {
+            GlassButtonGroup(Modifier.testTag("search_results_actions")) {
+                SearchResultIconAction(
+                    MusicIcons.List,
+                    "将已加载的 $count 首歌曲加入队列",
+                    Modifier.testTag("search_queue_all"),
+                    grouped = true,
+                    onClick = onQueueAll,
+                )
+                SearchResultIconAction(
+                    COUIIcons.SelectAll,
+                    "多选",
+                    Modifier.testTag("search_multi_select"),
+                    grouped = true,
+                    onClick = onMultiSelect,
+                )
+            }
+        } else {
+            SearchResultIconAction(MusicIcons.List, "将已加载的 $count 首歌曲加入队列", Modifier.testTag("search_queue_all"), onClick = onQueueAll)
+        }
     }
 }
 
