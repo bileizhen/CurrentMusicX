@@ -2,10 +2,13 @@ package io.github.currencortex.music.feature.library
 
 import androidx.compose.runtime.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.currencortex.music.core.media.AudioCache
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.CACHED_PLAYLIST_LIMIT
+import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.ui.component.distinctSelectedTracks
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import kotlinx.coroutines.flow.*
 
@@ -56,7 +59,25 @@ internal fun CachedPlaylistScreen(vm: LibraryDetailViewModel, library: LibraryVi
             songs = tracks, loading = songs == null, loaded = songs != null),
         vm, library, onBack, navigate, play, onRename = {}, onDelete = {},
         previewTracks = remember(entries) { entries.filter { it.preview }.map { it.song }.toSet() },
-        cachedTracks = complete, refreshCache = { refresh.value++ }, playCompleteCache = playComplete)
+        cachedTracks = complete, refreshCache = { refresh.value++ }, playCompleteCache = playComplete,
+        canRemoveOverride = true,
+        removeLabel = "移除缓存",
+        removeConfirmMessage = { "确定从本地缓存中移除已选的 $it 首歌曲吗？" },
+        onRemoveSelectedOverride = { selectedEntries ->
+            appResult<Unit> {
+                val distinct = distinctSelectedTracks(selectedEntries.map { it.value })
+                val prefixes = distinct.mapNotNull { song ->
+                    runCatching {
+                        AudioCache.songKeyPrefix(container.audioRequest(song, AudioQuality.AUTO))
+                    }.getOrNull()?.takeIf(String::isNotBlank)
+                }.toSet()
+                val removed = container.audioCache.removeTracks(prefixes)
+                refresh.value++
+                val count = if (removed > 0) removed else distinct.size
+                container.errorNotices.showMessage("已移除 $count 首歌曲的本地缓存")
+                Unit
+            }
+        })
 }
 
 internal fun cacheSubtitle(song: Song, status: String): String {

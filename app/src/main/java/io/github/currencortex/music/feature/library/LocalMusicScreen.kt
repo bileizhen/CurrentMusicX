@@ -146,7 +146,10 @@ internal suspend fun scanLocalMusic(context: Context): List<Song> {
         }, { scopeOpen = true }, {
             context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 android.net.Uri.parse("package:${context.packageName}")))
-        }, error, { scopeOpen = true }))
+        }, error, { scopeOpen = true }),
+        allowLikeOverride = false,
+        allowAddToPlaylistOverride = false,
+        allowDownloadOverride = false)
     if (scopeOpen) io.github.currencortex.music.ui.component.MusicDialog("扫描范围", onDismiss = { scopeOpen = false }) {
         io.github.currencortex.music.ui.component.MusicDestinationRow("选择文件夹", {
             scopeOpen = false
