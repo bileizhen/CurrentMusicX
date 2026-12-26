@@ -45,6 +45,8 @@ import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.currencortex.music.ui.util.viewModelFactory
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable
@@ -53,7 +55,13 @@ internal fun PostDetailDialog(vm: PostsViewModel, state: PostsState, navigate: (
     val close = { if (!state.busy) vm.detail(null) }
     Dialog(close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
         dismissOnBackPress = !state.busy, dismissOnClickOutside = false)) {
-        CompositionLocalProvider(LocalGlassBackdrop provides null, LocalMusicBottomInset provides 0.dp, LocalDensity provides density) {
+        CompositionLocalProvider(
+            LocalGlassBackdrop provides null,
+            LocalPanelMaterialBlur provides null,
+            LocalPopupMaterialBlur provides null,
+            LocalMusicBottomInset provides 0.dp,
+            LocalDensity provides density,
+        ) {
             // The platform Dialog window is above the root Scaffold. Give this window its own
             // popup host and keep the detail's overlays inside it; otherwise the comment menu
             // renders behind the window and its taps never reach the menu.

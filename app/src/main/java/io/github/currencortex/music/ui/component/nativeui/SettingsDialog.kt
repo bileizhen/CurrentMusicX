@@ -8,11 +8,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import io.github.currencortex.music.ui.component.LocalMusicDialogBackdrop
-import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.effect.LocalCOUIMaterialEffectEnabled
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
-import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 
 /**
@@ -38,16 +36,11 @@ import io.github.suqi8.coui.kmp.overlay.OverlayDialog
     renderInRootScaffold: Boolean = true,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
-    val blur = if (renderInRootScaffold) {
-        rememberCouiPanelBlur(LocalMusicDialogBackdrop.current, MaterialBlurDefaults::dialog)
-    } else null
     OverlayDialog(
         show = show,
         title = title,
         summary = summary,
-        backgroundModifier = blur?.backgroundModifier ?: Modifier,
-        backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
-        materialStroke = blur != null,
+        materialBlur = renderInRootScaffold && LocalCOUIMaterialEffectEnabled.current,
         renderInRootScaffold = renderInRootScaffold,
         onDismissRequest = onDismissRequest,
     ) {

@@ -46,7 +46,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val scrollBehavior = COUIScrollBehavior()
     val glow = rememberCouiTopBarGlow(
         backdrop = glowBackdrop,
-        scrollOffsetPx = { scrollBehavior.glowScrollOffsetPx() },
+        scrollOffsetPx = { scrollBehavior.state.glowScrollOffsetPx },
         baseColor = bgColor,
         isDark = COUITheme.isDark,
         rootBackgroundActive = rootBgActive,

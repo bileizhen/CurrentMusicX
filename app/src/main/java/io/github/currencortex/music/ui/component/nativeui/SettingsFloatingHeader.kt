@@ -180,18 +180,20 @@ internal val SettingsToolbarHeight=72.dp
                             }
                         })
                     } else if (rootBgActive) {
-                        val progress = if (glowThresholdPx > 0f) (contentScrolledPx / glowThresholdPx).coerceIn(0f, 1f) else 0f
-                        Box(Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(
-                                background.copy(alpha = 0.22f + 0.56f * progress),
-                                background.copy(alpha = 0.08f + 0.36f * progress),
-                                Color.Transparent,
-                            )),
-                        ))
+                        Box(Modifier.fillMaxSize().drawBehind {
+                            val progress = if (glowThresholdPx > 0f) (contentScrolledPx / glowThresholdPx).coerceIn(0f, 1f) else 0f
+                            drawRect(
+                                Brush.verticalGradient(listOf(
+                                    background.copy(alpha = 0.22f + 0.56f * progress),
+                                    background.copy(alpha = 0.08f + 0.36f * progress),
+                                    Color.Transparent,
+                                )),
+                            )
+                        })
                     } else if (glowBackdrop != null) {
                         TopAppBarGlow(
                             backdrop = glowBackdrop,
-                            scrollOffsetPx = contentScrolledPx,
+                            scrollOffsetPx = { contentScrolledPx },
                             isDark = COUITheme.isDark,
                             baseColor = background,
                             enabled = true,

@@ -24,15 +24,12 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
-import io.github.currencortex.music.ui.component.LocalMusicDialogBackdrop
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
-import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
-import io.github.suqi8.coui.kmp.layout.BottomSheetDefaults
 import io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -66,17 +63,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val colors = COUITheme.colorScheme
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val blur = rememberCouiPanelBlur(LocalMusicDialogBackdrop.current, MaterialBlurDefaults::bottomSheet)
     val height = (LocalWindowInfo.current.containerDpSize.height -
         WindowInsets.statusBars.asPaddingValues().calculateTopPadding()) * .9f
     fun pick(color: Color) { draft = color; hex = hexDigits(color) }
     fun dismiss() { focus.clearFocus(); keyboard?.hide(); visible = false }
     OverlayBottomSheet(show = visible, title = title,
         modifier = Modifier.height(height).testTag("${tag}_sheet"),
-        backgroundModifier = blur?.backgroundModifier ?: Modifier,
-        backgroundColor = blur?.backgroundColor ?: BottomSheetDefaults.backgroundColor(), cornerRadius = 32.dp,
+        cornerRadius = 32.dp,
         insideMargin = DpSize(16.dp, 0.dp), outsideMargin = DpSize.Zero,
-        enablePullUp = true, materialStroke = blur != null,
+        enablePullUp = true,
         startAction = {
             IconButton(onClick = ::dismiss, modifier = Modifier.testTag("${tag}_cancel")) {
                 Icon(MusicIcons.Close, contentDescription = "取消", modifier = Modifier.size(24.dp), tint = colors.labelPrimary)

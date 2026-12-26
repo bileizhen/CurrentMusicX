@@ -17,10 +17,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 fun rememberBlurBackdrop(enableBlur: Boolean): LayerBackdrop? {
     if (!enableBlur || android.os.Build.VERSION.SDK_INT < 33 || !androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated || !isRenderEffectSupported()) return null
     val surfaceColor = COUITheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = surfaceColor)
 }
 
 @Composable

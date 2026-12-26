@@ -39,6 +39,7 @@ import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun PostEditorScreen(vm: PostsViewModel, state: PostsState) {
@@ -56,7 +57,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     fun close() { if (!state.busy) { if (state.picker) vm.picker(false) else vm.editor(false) } }
     Dialog(::close, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
         dismissOnBackPress = !state.busy, dismissOnClickOutside = false)) {
-        CompositionLocalProvider(LocalGlassBackdrop provides null, LocalMusicBottomInset provides 0.dp, LocalDensity provides appDensity) {
+        CompositionLocalProvider(
+            LocalGlassBackdrop provides null,
+            LocalPanelMaterialBlur provides null,
+            LocalMusicBottomInset provides 0.dp,
+            LocalDensity provides appDensity,
+        ) {
             val focus = LocalFocusManager.current
             MusicSubpage(if (state.picker) "添加音乐" else "发布动态", "post_editor", onBack = ::close,
                 backTag = "post_editor_close", modifier = Modifier.background(colors.background).imePadding(), actions = {

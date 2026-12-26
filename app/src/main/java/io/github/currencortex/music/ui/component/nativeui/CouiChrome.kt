@@ -4,17 +4,16 @@ package io.github.currencortex.music.ui.component.nativeui
 import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,13 +52,13 @@ internal fun rememberCouiGlowBackdrop(
     enabled: Boolean = true,
 ): LayerBackdrop? {
     if (!enabled || !isCouiMaterialBlurActive()) return null
-    return rememberLayerBackdrop {
-        drawRect(background)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = background)
 }
 
-/** Bridges a page backdrop to COUI 17 popup blur (`LocalPopupMaterialBlur`). */
+/**
+ * Bridges a page backdrop to COUI 17 popup blur (`LocalPopupMaterialBlur`) and
+ * panel blur (`LocalPanelMaterialBlur`).
+ */
 @Composable
 internal fun rememberCouiPopupMaterialBlur(backdrop: Backdrop?): MaterialBlurProvider? {
     val activeBackdrop = backdrop?.takeIf { isCouiMaterialBlurActive() }
@@ -83,38 +82,6 @@ internal fun rememberCouiPopupMaterialBlur(backdrop: Backdrop?): MaterialBlurPro
                 )
             }
         }
-    }
-}
-
-/** COUI 17 blurred dialog/bottom-sheet panel configuration. */
-@Immutable
-internal data class CouiPanelBlur(
-    val backgroundModifier: Modifier,
-    val backgroundColor: Color,
-    val materialStroke: Boolean,
-)
-
-/**
- * Returns COUI 17 material blur for an `OverlayDialog` or `OverlayBottomSheet`, or `null`
- * when blur is disabled / unsupported so COUI keeps its native opaque panel fill.
- */
-@Composable
-internal fun rememberCouiPanelBlur(
-    backdrop: Backdrop?,
-    style: (isDark: Boolean) -> MaterialBlurStyle,
-    isDark: Boolean = COUITheme.isDark,
-): CouiPanelBlur? {
-    if (backdrop == null || !isCouiMaterialBlurActive()) return null
-    val blurStyle = remember(isDark, style) { style(isDark) }
-    return remember(backdrop, blurStyle) {
-        CouiPanelBlur(
-            backgroundModifier = Modifier.couiMaterialBlur(
-                backdrop = backdrop,
-                style = blurStyle,
-            ),
-            backgroundColor = Color.Transparent,
-            materialStroke = true,
-        )
     }
 }
 
@@ -158,7 +125,7 @@ internal fun Modifier.couiPressScale(
 @Composable
 internal fun rememberCouiTopBarGlow(
     backdrop: LayerBackdrop?,
-    scrollOffsetPx: @Composable () -> Float,
+    scrollOffsetPx: () -> Float,
     baseColor: Color = COUITheme.colorScheme.background,
     isDark: Boolean = COUITheme.isDark,
     rootBackgroundActive: Boolean = false,
@@ -166,19 +133,21 @@ internal fun rememberCouiTopBarGlow(
     if (rootBackgroundActive) {
         val thresholdPx = with(LocalDensity.current) { TopAppBarGlowDefaults.AlphaScrollThreshold.toPx() }
         return {
-            val progress = if (thresholdPx > 0f) (scrollOffsetPx() / thresholdPx).coerceIn(0f, 1f) else 0f
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                baseColor.copy(alpha = 0.22f + 0.56f * progress),
-                                baseColor.copy(alpha = 0.08f + 0.36f * progress),
-                                Color.Transparent,
+                    .drawBehind {
+                        val progress = if (thresholdPx > 0f) (scrollOffsetPx() / thresholdPx).coerceIn(0f, 1f) else 0f
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(
+                                    baseColor.copy(alpha = 0.22f + 0.56f * progress),
+                                    baseColor.copy(alpha = 0.08f + 0.36f * progress),
+                                    Color.Transparent,
+                                ),
                             ),
-                        ),
-                    ),
+                        )
+                    },
             )
         }
     }
@@ -186,7 +155,7 @@ internal fun rememberCouiTopBarGlow(
     return {
         TopAppBarGlow(
             backdrop = backdrop,
-            scrollOffsetPx = scrollOffsetPx(),
+            scrollOffsetPx = scrollOffsetPx,
             isDark = isDark,
             baseColor = baseColor,
             enabled = true,
