@@ -297,7 +297,7 @@ private fun PostDetailPage(
                 menuComment = null
                 openRoute(io.github.currencortex.music.feature.settings.FEEDBACK_ROUTE)
             })
-            SettingsHint("举报时将复制评论信息，请在意见反馈中粘贴并说明原因。")
+            SettingsHint("举报时将复制评论信息，请在「问题反馈」中选择「提交反馈」，粘贴并说明原因。")
         }
     }
     blocking?.let { comment ->

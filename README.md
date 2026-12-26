@@ -8,18 +8,14 @@
 **流声音乐，让每一份热爱，都有回响。**
 
 **简体中文** · [English](README-en.md)
-<p>
-  <a href="https://github.com/bileizhen/CurrentMusicX/releases">
-    <img alt="Downloads" src="https://img.shields.io/github/downloads/bileizhen/CurrentMusicX/total?style=social" />
-  </a>
-  <a href="https://github.com/bileizhen/CurrentMusicX/releases/latest">
-    <img alt="Stable release" src="https://img.shields.io/github/v/release/bileizhen/CurrentMusicX?label=Release" />
-  </a>
-  <img alt="Android 8+" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white" />
-  <a href="https://qm.qq.com/q/TwdlgEQMk6">
-    <img alt="QQ群" src="https://img.shields.io/badge/QQ群-946064821-blue" />
-  </a>
-</p>
+
+  [![Downloads](https://img.shields.io/github/downloads/bileizhen/CurrentMusicX/total?style=social)](https://github.com/bileizhen/CurrentMusicX/releases)
+  [![Stable release](https://img.shields.io/github/v/release/bileizhen/CurrentMusicX?label=Release)](https://github.com/bileizhen/CurrentMusicX/releases/latest)
+  ![Language: Kotlin](https://img.shields.io/badge/Language-Kotlin-7F52FF?style=flat&amp;logo=kotlin&amp;logoColor=white)
+  [![COUI](https://img.shields.io/badge/UI-COUI%202.3.0-0A59F7.svg)](https://github.com/suqi8/coui)
+  [![Android Min SDK](<https://img.shields.io/badge/Android-8.0%2B%20-brightgreen.svg?logo=android>)](https://android.com)
+  [![QQ群](https://img.shields.io/badge/QQ群-946064821-blue)](https://qm.qq.com/q/TwdlgEQMk6)
+
 
 **[下载 APK](https://github.com/bileizhen/CurrentMusicX/releases/latest)** · [更新记录](https://github.com/bileizhen/CurrentMusicX/releases) · [反馈问题](https://github.com/bileizhen/CurrentMusicX/issues)
 
