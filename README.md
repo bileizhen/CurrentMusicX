@@ -11,7 +11,7 @@
 
   [![Downloads](https://img.shields.io/github/downloads/bileizhen/CurrentMusicX/total?style=social)](https://github.com/bileizhen/CurrentMusicX/releases)
   [![Stable release](https://img.shields.io/github/v/release/bileizhen/CurrentMusicX?label=Release)](https://github.com/bileizhen/CurrentMusicX/releases/latest)
-  ![Language: Kotlin](https://img.shields.io/badge/Language-Kotlin-7F52FF?style=flat&amp;logo=kotlin&amp;logoColor=white)
+  [![Language: Kotlin](https://img.shields.io/badge/Language-Kotlin-7F52FF?style=flat&amp;logo=kotlin&amp;logoColor=white)](https://kotlinlang.org/)
   [![COUI](https://img.shields.io/badge/UI-COUI%202.3.0-0A59F7.svg)](https://github.com/suqi8/coui)
   [![Android Min SDK](<https://img.shields.io/badge/Android-8.0%2B%20-brightgreen.svg?logo=android>)](https://android.com)
   [![QQ群](https://img.shields.io/badge/QQ群-946064821-blue)](https://qm.qq.com/q/TwdlgEQMk6)
