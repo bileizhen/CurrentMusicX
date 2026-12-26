@@ -578,13 +578,15 @@ class MusicRepository(private val api: ApiClient,
                 val song = fallbackSong?.takeIf { it.name.isNotBlank() }
                     ?: throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源需要歌曲信息才能匹配播放")
                 try {
-                    serverAudioSources.resolveQqmusicMatch(
-                        source = source,
-                        title = song.name,
-                        artist = song.artists,
-                        durationMs = song.durationMs,
-                        level = serverQqPlaybackLevel(quality),
-                        session = owner,
+                    validateServerAudioDto(
+                        serverAudioSources.resolveQqmusicMatch(
+                            source = source,
+                            title = song.name,
+                            artist = song.artists,
+                            durationMs = song.durationMs,
+                            level = serverQqPlaybackLevel(quality),
+                            session = owner,
+                        )
                     )
                 } catch (error: ApiException) {
                     if (shouldFallbackToServerYtmusic(error, source, song)) {

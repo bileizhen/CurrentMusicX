@@ -8,6 +8,11 @@ import io.github.currencortex.music.core.alt.BiliSessionStore
 import io.github.currencortex.music.core.download.DownloadedSongRecord
 import io.github.currencortex.music.core.security.TokenStore
 import io.github.currencortex.music.validateBilibiliAudioRequest
+import io.github.currencortex.music.validateQqAudioRequest
+import io.github.currencortex.music.data.settings.AudioProvider
+import io.github.currencortex.music.data.settings.AudioSourceAccess
+import io.github.currencortex.music.data.song.ServerAudioSource
+import io.github.currencortex.music.data.song.ServerAudioSourceOwner
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.core.network.RequestSession
@@ -592,5 +597,146 @@ class AudioSourceResolverTest {
         assertFalse(resolved.source.preview)
         assertEquals("https://m801.music.126.net/full.flac", resolved.source.url)
         assertEquals(AudioQuality.JYMASTER.value, resolved.source.level)
+    }
+
+    @Test
+    fun `qq server audio source validation checks project session and active source`() {
+        val qqSong = song.copy(musicSource = MusicSource.QQ_MUSIC)
+        val owner = ServerAudioSourceOwner(session.server, 7L)
+        val qqServer = ServerAudioSource("currentmusic-engine", "流声引擎", listOf("qqmusic"))
+        val otherServer = ServerAudioSource("other-engine", "其他音源", listOf("qqmusic"))
+        val neteaseOnlyServer = ServerAudioSource("ncm-engine", "网易音源", listOf("netease"))
+        val serverAccess = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = qqServer,
+            serverSourceOwner = owner,
+        )
+        val usesServer: (AudioSourceAccess) -> Boolean = { access ->
+            access.provider == AudioProvider.SERVER &&
+                access.serverSource?.let { it.supportsQqmusic() || it.supportsYtmusic() } == true
+        }
+        val personalSession = RequestSession("https://y.qq.com/", "qq-cookie")
+        var qqSessionCalls = 0
+        val serverRequest = AudioRequest(
+            qqSong.id,
+            AudioQuality.QQ_MASTER,
+            7L,
+            session,
+            "qqmusic:${serverAccess.identity}",
+            qqSong,
+        )
+
+        assertTrue(
+            validateQqAudioRequest(
+                request = serverRequest,
+                projectSession = session,
+                accountId = 7L,
+                access = serverAccess,
+                usesServerForQq = usesServer,
+                qqMusicSession = { qqSessionCalls++; personalSession },
+                qqAccountIdentity = { "qq:10001" },
+                resolveIdentity = { id, access -> if (usesServer(access)) "qqmusic:${access.identity}" else id },
+            )
+        )
+        assertEquals(0, qqSessionCalls)
+
+        assertFalse(
+            validateQqAudioRequest(
+                request = serverRequest,
+                projectSession = RequestSession(session.server, "other-token"),
+                accountId = 7L,
+                access = serverAccess,
+                usesServerForQq = usesServer,
+                qqMusicSession = { personalSession },
+                qqAccountIdentity = { "qq:10001" },
+                resolveIdentity = { id, access -> if (usesServer(access)) "qqmusic:${access.identity}" else id },
+            )
+        )
+        assertFalse(
+            validateQqAudioRequest(
+                request = serverRequest,
+                projectSession = session,
+                accountId = 8L,
+                access = serverAccess,
+                usesServerForQq = usesServer,
+                qqMusicSession = { personalSession },
+                qqAccountIdentity = { "qq:10001" },
+                resolveIdentity = { id, access -> if (usesServer(access)) "qqmusic:${access.identity}" else id },
+            )
+        )
+
+        for (changedAccess in listOf(
+            AudioSourceAccess(provider = AudioProvider.SERVER, serverSource = otherServer, serverSourceOwner = owner),
+            AudioSourceAccess(provider = AudioProvider.SERVER, serverSource = neteaseOnlyServer, serverSourceOwner = owner),
+            AudioSourceAccess(provider = AudioProvider.NETEASE),
+        )) {
+            try {
+                validateQqAudioRequest(
+                    request = serverRequest,
+                    projectSession = session,
+                    accountId = 7L,
+                    access = changedAccess,
+                    usesServerForQq = usesServer,
+                    qqMusicSession = { personalSession },
+                    qqAccountIdentity = { "qq:10001" },
+                    resolveIdentity = { id, access -> if (usesServer(access)) "qqmusic:${access.identity}" else id },
+                )
+                fail("Expected AudioSourceChanged for access=$changedAccess")
+            } catch (e: ApiException) {
+                assertEquals(ErrorKind.AudioSourceChanged, e.kind)
+            }
+        }
+    }
+
+    @Test
+    fun `qq server quality aliases participate in ranking matching and cache selection`() = runBlocking {
+        assertEquals("qq_master", canonicalAudioQualityLevel("master"))
+        assertEquals("qq_studio", canonicalAudioQualityLevel("atmos2"))
+        assertEquals("qq_surround", canonicalAudioQualityLevel("atmos"))
+        assertEquals("exhigh", canonicalAudioQualityLevel("ogg320"))
+        assertEquals("higher", canonicalAudioQualityLevel("ogg192"))
+        assertEquals("standard", canonicalAudioQualityLevel("m4a"))
+
+        assertEquals(AudioQuality.QQ_MASTER, AudioQuality.from("master"))
+        assertEquals(AudioQuality.QQ_STUDIO, AudioQuality.from("atmos2"))
+        assertEquals(AudioQuality.QQ_SURROUND, AudioQuality.from("atmos"))
+        assertEquals(AudioQuality.EXHIGH, AudioQuality.from("ogg320"))
+        assertEquals(AudioQuality.HIGHER, AudioQuality.from("ogg192"))
+        assertEquals(AudioQuality.STANDARD, AudioQuality.from("m4a"))
+
+        assertTrue(audioQualityRank("master") > audioQualityRank("lossless"))
+        assertTrue(audioQualityRank("atmos2") > audioQualityRank("hires"))
+        assertTrue(audioQualityRank("ogg320") == audioQualityRank("exhigh"))
+        assertTrue(audioQualityRank("ogg192") == audioQualityRank("higher"))
+        assertTrue(audioQualityRank("m4a") == audioQualityRank("standard"))
+        assertTrue(isSpatialAudioLevel("atmos"))
+
+        val masterDownload = AudioSource("content://dl/master.flac", "master", 96000, 2, "flac", source = "download")
+        val atmosDownload = AudioSource("content://dl/atmos.flac", "atmos", 48000, 6, "flac", source = "download")
+        val ogg320Download = AudioSource("content://dl/320.ogg", "ogg320", 48000, 2, "ogg", source = "download")
+        assertTrue(downloadSatisfiesRequest(masterDownload, AudioQuality.QQ_MASTER))
+        assertTrue(downloadSatisfiesRequest(masterDownload, AudioQuality.LOSSLESS))
+        assertTrue(downloadSatisfiesRequest(atmosDownload, AudioQuality.QQ_SURROUND))
+        assertFalse(downloadSatisfiesRequest(atmosDownload, AudioQuality.LOSSLESS))
+        assertTrue(downloadSatisfiesRequest(ogg320Download, AudioQuality.EXHIGH))
+        assertTrue(cachedSatisfiesOnlineRequest(masterDownload.copy(source = "currentmusic-engine:qqmusic"), AudioQuality.QQ_MASTER))
+
+        val cache = FakeAudioCacheStore()
+        val qqSong = song.copy(musicSource = MusicSource.QQ_MUSIC)
+        val provider = "qqmusic:server-source:currentmusic-engine"
+        val stdReq = AudioRequest(qqSong.id, AudioQuality.STANDARD, 7L, session, provider, qqSong)
+        val masterReq = AudioRequest(qqSong.id, AudioQuality.QQ_MASTER, 7L, session, provider, qqSong)
+        cache.putComplete(stdReq.key, AudioSource("https://cdn.example/std.m4a", "m4a", 44100, 2, "m4a"))
+        cache.putComplete(masterReq.key, AudioSource("https://cdn.example/master.flac", "master", 96000, 2, "flac"))
+
+        val resolver = AudioSourceResolver(
+            cache = cache,
+            currentSession = { session },
+            currentProvider = { provider },
+            load = { _, _, _ -> throw IOException("offline") },
+        )
+        val offline = resolver.resolveOfflineFallback(AudioRequest(qqSong.id, AudioQuality.LOSSLESS, 7L, session, provider, qqSong))
+        assertNotNull(offline)
+        assertEquals("master", offline!!.source.level)
     }
 }

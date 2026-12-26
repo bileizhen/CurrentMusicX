@@ -601,18 +601,19 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         { audioSession() },
         currentProvider = { audioSettings.access().identity },
         validateRequest = { request -> request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC }?.let {
-            qqMusic.selectOwner()
-            if (request.session != qqMusic.session() ||
-                request.accountId != (accountRepository.state.value.account?.id ?: 0L)) false
-            else {
-                val accountIdentity = qqMusic.audioIdentity
-                if (request.providerIdentity.substringBefore(":lx:") != accountIdentity) false
-                else {
-                    if (request.providerIdentity != qqAudioIdentity(accountIdentity, audioSettings.access()))
-                        throw ApiException(ErrorKind.AudioSourceChanged)
-                    true
-                }
-            }
+            validateQqAudioRequest(
+                request = request,
+                projectSession = projectSession(),
+                accountId = accountRepository.state.value.account?.id ?: 0L,
+                access = audioSettings.access(),
+                usesServerForQq = ::usesServerAudioSourceForQq,
+                qqMusicSession = {
+                    qqMusic.selectOwner()
+                    qqMusic.session()
+                },
+                qqAccountIdentity = { qqMusic.audioIdentity },
+                resolveIdentity = ::qqAudioIdentity,
+            )
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI }?.let {
             validateBilibiliAudioRequest(request, biliSession)
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU }?.let {
@@ -1384,6 +1385,33 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         bannerVideoCache.close()
         trackLoudnessStore.close()
     }
+}
+
+internal fun validateQqAudioRequest(
+    request: io.github.currencortex.music.core.media.AudioRequest,
+    projectSession: RequestSession,
+    accountId: Long,
+    access: AudioSourceAccess,
+    usesServerForQq: (AudioSourceAccess) -> Boolean,
+    qqMusicSession: () -> RequestSession,
+    qqAccountIdentity: () -> String,
+    resolveIdentity: (String, AudioSourceAccess) -> String,
+): Boolean {
+    if (request.providerIdentity.startsWith("qqmusic:${io.github.currencortex.music.data.song.SERVER_AUDIO_SOURCE_IDENTITY_PREFIX}")) {
+        if (request.session != projectSession || request.accountId != accountId) return false
+        if (!usesServerForQq(access) || request.providerIdentity != "qqmusic:${access.identity}") {
+            throw ApiException(ErrorKind.AudioSourceChanged)
+        }
+        return true
+    }
+    val expectedSession = qqMusicSession()
+    if (request.session != expectedSession || request.accountId != accountId) return false
+    val accountIdentity = qqAccountIdentity()
+    if (request.providerIdentity.substringBefore(":lx:") != accountIdentity) return false
+    if (request.providerIdentity != resolveIdentity(accountIdentity, access)) {
+        throw ApiException(ErrorKind.AudioSourceChanged)
+    }
+    return true
 }
 
 internal fun validateBilibiliAudioRequest(

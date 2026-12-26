@@ -735,4 +735,58 @@ class ServerAudioSourcesTest {
         assertEquals("qqmusic", requests[1].queryParameter("platform"))
         assertEquals("Reply", requests[1].queryParameter("title"))
     }
+
+    @Test
+    fun neteaseTrackFallsBackToYtmusicWhenQqPrimaryMatchReturnsNullUrlOrTrial() = runBlocking {
+        val qqYtOnly = ServerAudioSource(
+            id = "currentmusic-engine",
+            name = "流声引擎",
+            platforms = listOf("qqmusic", "ytmusic"),
+        )
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = qqYtOnly,
+            serverSourceOwner = owner,
+        )
+        val song = Song(
+            id = 186001L,
+            name = "Reply",
+            artists = "livetune",
+            durationMs = 269_000L,
+            musicSource = MusicSource.NETEASE,
+        )
+        for (qqPayload in listOf(
+            """{"url":null,"level":"matched","provider":"qqmusic"}""",
+            """{"url":"https://music.example.test/cm/qqmusic/media/trial","level":"matched","provider":"qqmusic","freeTrialInfo":{"start":0,"end":30}}""",
+        )) {
+            val requests = mutableListOf<okhttp3.HttpUrl>()
+            val api = buildApi { url ->
+                requests += url
+                when (url.queryParameter("platform")) {
+                    "qqmusic" -> 200 to qqPayload
+                    "ytmusic" -> 200 to """
+                        {
+                          "url": "https://music.example.test/cm/ytmusic/media/yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+                          "level": "matched",
+                          "quality": "high",
+                          "format": "m4a",
+                          "bitrate": 128000,
+                          "durationMs": 269000,
+                          "expi": 300,
+                          "provider": "ytmusic",
+                          "matchSource": "ytmusic",
+                          "source": "currentmusic-engine:ytmusic"
+                        }
+                    """.trimIndent()
+                    else -> 404 to """{"code":"not_found"}"""
+                }
+            }
+            val repo = MusicRepository(api = api, audioAccess = { access }, qqMusic = null, kugou = null)
+            val audio = repo.source(song, AudioQuality.AUTO, session = session)
+            assertEquals("ytmusic", audio.matchSource)
+            assertEquals(2, requests.size)
+            assertEquals("qqmusic", requests[0].queryParameter("platform"))
+            assertEquals("ytmusic", requests[1].queryParameter("platform"))
+        }
+    }
 }
