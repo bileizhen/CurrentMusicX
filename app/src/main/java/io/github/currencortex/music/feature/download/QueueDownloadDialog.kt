@@ -95,9 +95,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         val server = container.accountRepository.server
                         val access = container.audioSettings.access()
                         val uid = if (container.nativeNetease != null) container.neteaseSessions.state.value.profile?.uid ?: 0L else -1L
-                        container.qqMusic.selectOwner()
+                        val qqViaServer = container.usesServerAudioSourceForQq(access)
+                        if (!qqViaServer) container.qqMusic.selectOwner()
                         val qq = container.qqMusic.state.value
-                        if (downloadable.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC })
+                        if (!qqViaServer && downloadable.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC })
                             check(qq.loggedIn) { "请先登录 QQ 音乐" }
                         if (downloadable.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI } &&
                             access.provider != io.github.currencortex.music.data.settings.AudioProvider.LX)
@@ -128,10 +129,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                                 }
                             }
-                            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC)
-                                container.songDownloads.start(song, quality, account, server, container.qqAudioIdentity(access),
-                                    navidromeRevision = qq.revision.toString(),
-                                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
+                                if (qqViaServer) {
+                                    container.songDownloads.start(song, quality, account, server, container.qqAudioIdentity(access),
+                                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                                } else {
+                                    container.songDownloads.start(song, quality, account, server, container.qqAudioIdentity(access),
+                                        navidromeRevision = qq.revision.toString(),
+                                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                                }
+                            }
                             else if (song.emby != null) {
                                 val emby = container.emby.state.value
                                 container.songDownloads.start(song, quality, 0L, emby.server, "emby:" + emby.identity,

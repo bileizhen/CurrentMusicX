@@ -570,4 +570,169 @@ class ServerAudioSourcesTest {
         assertEquals(2, requests.size)
         assertEquals("ytmusic", requests[1].queryParameter("platform"))
     }
+
+    @Test
+    fun qqmusicPlatformHelpersSupportAllTiersAndLabels() {
+        val fullSource = ServerAudioSource(
+            id = "currentmusic-engine",
+            name = "流声引擎",
+            platforms = listOf("netease", "qqmusic", "kugou", "ytmusic"),
+        )
+        assertTrue(fullSource.supported())
+        assertTrue(fullSource.supportsQqmusic())
+        assertEquals("支持网易云、QQ 音乐、酷狗概念版、YouTube Music 曲库", fullSource.platformSummary())
+
+        val qqOnly = ServerAudioSource("qq-engine", "QQ 音源", listOf("qqmusic"))
+        assertTrue(qqOnly.supported())
+        assertTrue(qqOnly.supportsQqmusic())
+        assertEquals("支持QQ 音乐曲库", qqOnly.platformSummary())
+
+        assertEquals("auto", serverQqPlaybackLevel(AudioQuality.AUTO))
+        assertEquals("master", serverQqPlaybackLevel(AudioQuality.QQ_MASTER))
+        assertEquals("master", serverQqPlaybackLevel(AudioQuality.JYMASTER))
+        assertEquals("atmos2", serverQqPlaybackLevel(AudioQuality.QQ_STUDIO))
+        assertEquals("atmos2", serverQqPlaybackLevel(AudioQuality.JYEFFECT))
+        assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.QQ_SURROUND))
+        assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.SKY))
+        assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.VIVID))
+        assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.DOLBY))
+        assertEquals("hires", serverQqPlaybackLevel(AudioQuality.HIRES))
+        assertEquals("lossless", serverQqPlaybackLevel(AudioQuality.LOSSLESS))
+        assertEquals("exhigh", serverQqPlaybackLevel(AudioQuality.EXHIGH))
+        assertEquals("ogg192", serverQqPlaybackLevel(AudioQuality.HIGHER))
+        assertEquals("standard", serverQqPlaybackLevel(AudioQuality.STANDARD))
+
+        val qqSong = Song(
+            id = 0L,
+            name = "Reply",
+            artists = "livetune",
+            musicSource = MusicSource.QQ_MUSIC,
+            qqMusic = QqMusicTrackRef(mid = "004UgE7o1Gvsui"),
+        )
+        assertEquals("004UgE7o1Gvsui", serverQqTrackId(qqSong))
+
+        val extSong = Song(
+            id = 123L,
+            name = "Reply",
+            musicSource = MusicSource.NETEASE,
+            externalIds = SongExternalIds(qqMusicId = "004UgE7o1Gvsui"),
+        )
+        assertEquals("004UgE7o1Gvsui", serverQqTrackId(extSong))
+
+        assertEquals("臻品母带", AudioSource("https://music.example.test/m", "master", 0, 0).qualityLabel)
+        assertEquals("臻品音质 2.0", AudioSource("https://music.example.test/a2", "atmos2", 0, 0).qualityLabel)
+        assertEquals("臻品全景声", AudioSource("https://music.example.test/a", "atmos", 0, 0).qualityLabel)
+        assertEquals("OGG 320k", AudioSource("https://music.example.test/o3", "ogg320", 0, 0).qualityLabel)
+        assertEquals("OGG 192k", AudioSource("https://music.example.test/o1", "ogg192", 0, 0).qualityLabel)
+        assertEquals("M4A 96k", AudioSource("https://music.example.test/m4a", "m4a", 0, 0).qualityLabel)
+        assertEquals(
+            "QQ 音乐匹配",
+            AudioSource("https://music.example.test/q", "matched", 0, 0, matchSource = "qqmusic").qualityLabel,
+        )
+        assertEquals("QQ 音乐", formatMatchPlatform("qqmusic"))
+    }
+
+    @Test
+    fun qqSongRoutesThroughServerAudioSourceWithoutLocalQqLogin() = runBlocking {
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        val api = buildApi { url ->
+            requests += url
+            200 to """
+                {
+                  "url": "https://music.example.test/cm/qqmusic/media/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+                  "level": "master",
+                  "quality": "master",
+                  "type": "flac",
+                  "br": 6100000,
+                  "size": 205223732,
+                  "durationMs": 269000,
+                  "expi": 480,
+                  "provider": "qqmusic",
+                  "source": "currentmusic-engine:qqmusic",
+                  "sourceId": "004UgE7o1Gvsui"
+                }
+            """.trimIndent()
+        }
+        val fullSource = ServerAudioSource(
+            id = "currentmusic-engine",
+            name = "流声引擎",
+            platforms = listOf("netease", "qqmusic", "kugou", "ytmusic"),
+        )
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = fullSource,
+            serverSourceOwner = owner,
+        )
+        // qqMusic repository intentionally null to prove personal QQ session is never touched.
+        val repo = MusicRepository(api = api, audioAccess = { access }, qqMusic = null)
+        val song = Song(
+            id = 0L,
+            name = "Reply",
+            artists = "livetune",
+            durationMs = 269_000L,
+            musicSource = MusicSource.QQ_MUSIC,
+            qqMusic = QqMusicTrackRef(mid = "004UgE7o1Gvsui"),
+        )
+
+        val audio = repo.source(song, AudioQuality.QQ_MASTER, session = session)
+        assertEquals("https://music.example.test/cm/qqmusic/media/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", audio.url)
+        assertEquals("master", audio.level)
+        assertEquals("flac", audio.format)
+        assertEquals(6_100_000L, audio.bitrate)
+        assertEquals(480L, audio.validForSeconds)
+        assertEquals(AudioProvider.SERVER, audio.provider)
+        assertEquals("qqmusic", requests.single().queryParameter("platform"))
+        assertEquals("004UgE7o1Gvsui", requests.single().queryParameter("id"))
+        assertEquals("master", requests.single().queryParameter("level"))
+    }
+
+    @Test
+    fun neteaseFallbackPrefersQqmusicBeforeYtmusic() = runBlocking {
+        val requests = mutableListOf<okhttp3.HttpUrl>()
+        val api = buildApi { url ->
+            requests += url
+            when (url.queryParameter("platform")) {
+                "qqmusic" -> 200 to """
+                    {
+                      "url": "https://music.example.test/cm/qqmusic/media/qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+                      "level": "matched",
+                      "quality": "master",
+                      "format": "flac",
+                      "bitrate": 6100000,
+                      "durationMs": 269000,
+                      "expi": 480,
+                      "provider": "qqmusic",
+                      "matchSource": "qqmusic",
+                      "source": "currentmusic-engine:qqmusic"
+                    }
+                """.trimIndent()
+                else -> 502 to """{"code":"playback_match_failed","error":"unavailable"}"""
+            }
+        }
+        val fullSource = ServerAudioSource(
+            id = "currentmusic-engine",
+            name = "流声引擎",
+            platforms = listOf("netease", "qqmusic", "kugou", "ytmusic"),
+        )
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = fullSource,
+            serverSourceOwner = owner,
+        )
+        val repo = MusicRepository(api = api, audioAccess = { access }, qqMusic = null, kugou = null)
+        val song = Song(
+            id = 186001L,
+            name = "Reply",
+            artists = "livetune",
+            durationMs = 269_000L,
+            musicSource = MusicSource.NETEASE,
+        )
+
+        val audio = repo.source(song, AudioQuality.AUTO, session = session)
+        assertEquals("matched", audio.level)
+        assertEquals("qqmusic", audio.matchSource)
+        assertEquals(2, requests.size)
+        assertEquals("qqmusic", requests[1].queryParameter("platform"))
+        assertEquals("Reply", requests[1].queryParameter("title"))
+    }
 }

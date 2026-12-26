@@ -10,11 +10,18 @@ import java.util.Locale
 
 internal const val SERVER_AUDIO_SOURCE_IDENTITY_PREFIX = "server-source:"
 internal const val SERVER_PLATFORM_NETEASE = "netease"
+internal const val SERVER_PLATFORM_QQMUSIC = "qqmusic"
 internal const val SERVER_PLATFORM_KUGOU = "kugou"
 internal const val SERVER_PLATFORM_YTMUSIC = "ytmusic"
-internal val SERVER_KNOWN_PLATFORMS = listOf(SERVER_PLATFORM_NETEASE, SERVER_PLATFORM_KUGOU, SERVER_PLATFORM_YTMUSIC)
+internal val SERVER_KNOWN_PLATFORMS = listOf(
+    SERVER_PLATFORM_NETEASE,
+    SERVER_PLATFORM_QQMUSIC,
+    SERVER_PLATFORM_KUGOU,
+    SERVER_PLATFORM_YTMUSIC,
+)
 
 private val audioSourceId = Regex("[a-z][a-z0-9-]{0,63}")
+private val qqSongMidPattern = Regex("[A-Za-z0-9]{1,64}")
 private val kugouHashPattern = Regex("[a-fA-F0-9]{32}")
 private val kugouRecordPattern = Regex("[a-fA-F0-9]{32}-[1-9][0-9]{0,14}")
 private val kugouAlbumAudioIdPattern = Regex("[1-9][0-9]{0,14}")
@@ -28,6 +35,8 @@ data class ServerAudioSource(val id: String, val name: String, val platforms: Li
 
     internal fun supportsNetease(): Boolean = supportsPlatform(SERVER_PLATFORM_NETEASE)
 
+    internal fun supportsQqmusic(): Boolean = supportsPlatform(SERVER_PLATFORM_QQMUSIC)
+
     internal fun supportsKugou(): Boolean = supportsPlatform(SERVER_PLATFORM_KUGOU)
 
     internal fun supportsYtmusic(): Boolean = supportsPlatform(SERVER_PLATFORM_YTMUSIC)
@@ -38,6 +47,7 @@ data class ServerAudioSource(val id: String, val name: String, val platforms: Li
 
     internal fun supportedPlatformLabels(): List<String> = buildList {
         if (supportsNetease()) add("网易云")
+        if (supportsQqmusic()) add("QQ 音乐")
         if (supportsKugou()) add("酷狗概念版")
         if (supportsYtmusic()) add("YouTube Music")
     }
@@ -61,6 +71,25 @@ data class ServerAudioSourceOwner(val server: String, val accountId: Long)
 
 @Serializable
 internal data class ImportedServerAudioSource(val owner: ServerAudioSourceOwner, val source: ServerAudioSource)
+
+internal fun serverQqTrackId(song: Song): String? {
+    val mid = song.qqMusic?.mid?.trim()?.takeIf(qqSongMidPattern::matches)
+    if (mid != null) return mid
+    return song.externalIds.qqMusicId?.trim()?.takeIf(qqSongMidPattern::matches)
+}
+
+internal fun serverQqPlaybackLevel(quality: AudioQuality): String = when (quality) {
+    AudioQuality.AUTO -> "auto"
+    AudioQuality.QQ_MASTER, AudioQuality.JYMASTER -> "master"
+    AudioQuality.QQ_STUDIO, AudioQuality.JYEFFECT -> "atmos2"
+    AudioQuality.QQ_SURROUND, AudioQuality.SKY, AudioQuality.VIVID, AudioQuality.DOLBY -> "atmos"
+    AudioQuality.HIRES -> "hires"
+    AudioQuality.LOSSLESS -> "lossless"
+    AudioQuality.EXHIGH -> "exhigh"
+    AudioQuality.HIGHER -> "ogg192"
+    AudioQuality.STANDARD -> "standard"
+    else -> "auto"
+}
 
 internal fun serverKugouHasHash(song: Song): Boolean {
     val hash = song.kugou?.hash?.trim()
@@ -112,6 +141,39 @@ class ServerAudioSources(private val api: ApiClient) {
             put("level", quality.value)
             if (refresh) put("refresh", "1")
             if (quality == AudioQuality.AUTO && supportsDolby) put("supportsDolby", "1")
+        }
+        val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,
+            expectedSession = session, projectOnly = true)
+        return api.decode(value)
+    }
+
+    suspend fun resolveQqmusic(source: ServerAudioSource, songMid: String, level: String, session: RequestSession,
+        refresh: Boolean = false): SongUrlDto {
+        require(source.supported() && source.supportsQqmusic())
+        val cleanId = songMid.trim()
+        require(qqSongMidPattern.matches(cleanId))
+        val query = buildMap {
+            put("platform", SERVER_PLATFORM_QQMUSIC)
+            put("id", cleanId)
+            put("level", level)
+            if (refresh) put("refresh", "1")
+        }
+        val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,
+            expectedSession = session, projectOnly = true)
+        return api.decode(value)
+    }
+
+    suspend fun resolveQqmusicMatch(source: ServerAudioSource, title: String, artist: String, durationMs: Long,
+        level: String, session: RequestSession): SongUrlDto {
+        require(source.supported() && source.supportsQqmusic())
+        val cleanTitle = title.trim().take(200)
+        require(cleanTitle.isNotEmpty())
+        val query = buildMap {
+            put("platform", SERVER_PLATFORM_QQMUSIC)
+            put("title", cleanTitle)
+            artist.trim().take(200).takeIf(String::isNotEmpty)?.let { put("artist", it) }
+            if (durationMs > 0L) put("durationMs", durationMs.toString())
+            put("level", level)
         }
         val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,
             expectedSession = session, projectOnly = true)

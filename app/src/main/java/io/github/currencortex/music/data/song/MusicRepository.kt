@@ -65,8 +65,14 @@ class MusicRepository(private val api: ApiClient,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false, forDownload: Boolean = false): AudioSource {
         if (song.musicSource == MusicSource.QQ_MUSIC) {
             val access = audioAccess()
-            return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
-                else requireNotNull(qqMusic).source(song, quality)
+            val serverSource = access.serverSource
+            return when {
+                access.provider == AudioProvider.LX -> lxSource(song, quality, access)
+                access.provider == AudioProvider.SERVER && serverSource != null &&
+                    (serverSource.supportsQqmusic() || serverSource.supportsYtmusic()) ->
+                    serverQqSource(song, quality, session, access, refresh, forDownload)
+                else -> requireNotNull(qqMusic).source(song, quality)
+            }
         }
         if (song.musicSource == MusicSource.KUGOU) {
             val access = audioAccess()
@@ -74,7 +80,7 @@ class MusicRepository(private val api: ApiClient,
             return when {
                 access.provider == AudioProvider.LX -> lxSource(song, quality, access)
                 access.provider == AudioProvider.SERVER && serverSource != null &&
-                    (serverSource.supportsKugou() || serverSource.supportsYtmusic()) ->
+                    (serverSource.supportsKugou() || serverSource.supportsQqmusic() || serverSource.supportsYtmusic()) ->
                     serverKugouSource(song, quality, session, access, refresh, forDownload)
                 else -> requireNotNull(kugou).source(song, quality)
             }
@@ -104,6 +110,52 @@ class MusicRepository(private val api: ApiClient,
         }
         return dto
     }
+    private suspend fun serverQqSource(song: Song, quality: AudioQuality, session: RequestSession?,
+        access: AudioSourceAccess, refresh: Boolean, forDownload: Boolean): AudioSource {
+        val source = requireNotNull(access.serverSource)
+        val owner = session ?: throw ApiException(ErrorKind.Unauthorized)
+        if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
+        val ytmusicFormat = if (forDownload) "m4a" else "auto"
+        val dto = if (source.supportsQqmusic()) {
+            val qqMid = serverQqTrackId(song)
+            val level = serverQqPlaybackLevel(quality)
+            try {
+                if (qqMid != null) {
+                    validateServerAudioDto(serverAudioSources.resolveQqmusic(source, qqMid, level, owner, refresh))
+                } else if (song.name.isNotBlank()) {
+                    validateServerAudioDto(serverAudioSources.resolveQqmusicMatch(source, song.name, song.artists, song.durationMs, level, owner))
+                } else {
+                    throw ApiException(ErrorKind.NotFound)
+                }
+            } catch (error: ApiException) {
+                if (shouldFallbackToServerYtmusic(error, source, song)) {
+                    tryServerYtmusicFallback(source, song, quality, owner, access, ytmusicFormat)?.let {
+                        return buildServerAudioSource(it, quality, access, defaultSource = "currentmusic-engine:ytmusic")
+                    }
+                }
+                throw error
+            }
+        } else if (source.supportsYtmusic()) {
+            if (song.name.isBlank()) {
+                throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源需要歌曲信息才能匹配播放")
+            }
+            validateServerAudioDto(
+                serverAudioSources.resolveYtmusicMatch(
+                    source = source,
+                    title = song.name,
+                    artist = song.artists,
+                    durationMs = song.durationMs,
+                    level = serverYtmusicPlaybackLevel(quality),
+                    session = owner,
+                    format = ytmusicFormat,
+                )
+            )
+        } else {
+            throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源暂不支持此平台")
+        }
+        val defaultSource = if (source.supportsQqmusic()) "currentmusic-engine:qqmusic" else "currentmusic-engine:ytmusic"
+        return buildServerAudioSource(dto, quality, access, defaultSource = defaultSource)
+    }
     private suspend fun serverKugouSource(song: Song, quality: AudioQuality, session: RequestSession?,
         access: AudioSourceAccess, refresh: Boolean, forDownload: Boolean): AudioSource {
         val source = requireNotNull(access.serverSource)
@@ -117,6 +169,11 @@ class MusicRepository(private val api: ApiClient,
                 val id = kugouId ?: throw ApiException(ErrorKind.NotFound)
                 validateServerAudioDto(serverAudioSources.resolveKugou(source, id, level, owner, refresh))
             } catch (error: ApiException) {
+                if (shouldFallbackToServerQq(error, source, song)) {
+                    tryServerQqFallback(source, song, quality, owner, access)?.let {
+                        return buildServerAudioSource(it, quality, access, defaultSource = "currentmusic-engine:qqmusic")
+                    }
+                }
                 if (shouldFallbackToServerYtmusic(error, source, song)) {
                     tryServerYtmusicFallback(source, song, quality, owner, access, ytmusicFormat)?.let {
                         return buildServerAudioSource(it, quality, access, defaultSource = "currentmusic-engine:ytmusic")
@@ -157,6 +214,29 @@ class MusicRepository(private val api: ApiClient,
                 }
                 throw finalError
             }
+        } else if (source.supportsQqmusic()) {
+            if (song.name.isBlank()) {
+                throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源需要歌曲信息才能匹配播放")
+            }
+            try {
+                validateServerAudioDto(
+                    serverAudioSources.resolveQqmusicMatch(
+                        source = source,
+                        title = song.name,
+                        artist = song.artists,
+                        durationMs = song.durationMs,
+                        level = serverQqPlaybackLevel(quality),
+                        session = owner,
+                    )
+                )
+            } catch (error: ApiException) {
+                if (shouldFallbackToServerYtmusic(error, source, song)) {
+                    tryServerYtmusicFallback(source, song, quality, owner, access, ytmusicFormat)?.let {
+                        return buildServerAudioSource(it, quality, access, defaultSource = "currentmusic-engine:ytmusic")
+                    }
+                }
+                throw error
+            }
         } else if (source.supportsYtmusic()) {
             if (song.name.isBlank()) {
                 throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源需要歌曲信息才能匹配播放")
@@ -177,6 +257,34 @@ class MusicRepository(private val api: ApiClient,
         }
         val defaultSource = if (source.supportsKugou()) "currentmusic-engine:kugou" else "currentmusic-engine:ytmusic"
         return buildServerAudioSource(dto, quality, access, defaultSource = defaultSource)
+    }
+    private fun shouldFallbackToServerQq(error: ApiException, source: ServerAudioSource, song: Song?): Boolean =
+        source.supportsQqmusic() &&
+            song != null && song.name.isNotBlank() &&
+            error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
+    private suspend fun tryServerQqFallback(source: ServerAudioSource, song: Song, quality: AudioQuality,
+        owner: RequestSession, access: AudioSourceAccess): SongUrlDto? {
+        return try {
+            val dto = validateServerAudioDto(
+                serverAudioSources.resolveQqmusicMatch(
+                    source = source,
+                    title = song.name,
+                    artist = song.artists,
+                    durationMs = song.durationMs,
+                    level = serverQqPlaybackLevel(quality),
+                    session = owner,
+                )
+            )
+            if (audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
+            dto
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: ApiException) {
+            if (error.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden, ErrorKind.AudioSourceChanged)) throw error
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
     private fun shouldFallbackToServerYtmusic(error: ApiException, source: ServerAudioSource, song: Song?): Boolean =
         source.supportsYtmusic() &&
@@ -438,7 +546,7 @@ class MusicRepository(private val api: ApiClient,
 
         val serverSource = access.serverSource
         val imported = !nativeCloud && access.provider == AudioProvider.SERVER &&
-            serverSource != null && (serverSource.supportsNetease() || serverSource.supportsYtmusic())
+            serverSource != null && (serverSource.supportsNetease() || serverSource.supportsQqmusic() || serverSource.supportsYtmusic())
         val ytmusicFormat = if (forDownload) "m4a" else "auto"
         val dto = if (imported) {
             val source = requireNotNull(serverSource)
@@ -456,8 +564,31 @@ class MusicRepository(private val api: ApiClient,
                         throw ApiException(ErrorKind.Parse)
                     primary
                 } catch (error: ApiException) {
-                    if (shouldFallbackToServerYtmusic(error, source, fallbackSong)) {
+                    val qqHit = if (shouldFallbackToServerQq(error, source, fallbackSong)) {
+                        tryServerQqFallback(source, requireNotNull(fallbackSong), quality, owner, access)
+                    } else null
+                    if (qqHit != null) {
+                        qqHit
+                    } else if (shouldFallbackToServerYtmusic(error, source, fallbackSong)) {
                         tryServerYtmusicFallback(source, requireNotNull(fallbackSong), quality, owner, access, ytmusicFormat)
+                            ?: throw error
+                    } else throw error
+                }
+            } else if (source.supportsQqmusic()) {
+                val song = fallbackSong?.takeIf { it.name.isNotBlank() }
+                    ?: throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源需要歌曲信息才能匹配播放")
+                try {
+                    serverAudioSources.resolveQqmusicMatch(
+                        source = source,
+                        title = song.name,
+                        artist = song.artists,
+                        durationMs = song.durationMs,
+                        level = serverQqPlaybackLevel(quality),
+                        session = owner,
+                    )
+                } catch (error: ApiException) {
+                    if (shouldFallbackToServerYtmusic(error, source, song)) {
+                        tryServerYtmusicFallback(source, song, quality, owner, access, ytmusicFormat)
                             ?: throw error
                     } else throw error
                 }

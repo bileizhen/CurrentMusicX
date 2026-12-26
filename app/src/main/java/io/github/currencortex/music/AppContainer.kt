@@ -430,16 +430,23 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     internal fun qqAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
         qqAudioIdentity(qqMusic.audioIdentity, access)
 
-    private fun qqAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
-        if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
+    internal fun usesServerAudioSourceForQq(access: AudioSourceAccess = audioSettings.access()): Boolean =
+        access.provider == AudioProvider.SERVER &&
+            access.serverSource?.let { it.supportsQqmusic() || it.supportsYtmusic() } == true
+
+    private fun qqAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String = when {
+        access.provider == AudioProvider.LX -> "$accountIdentity:${access.identity}"
+        usesServerAudioSourceForQq(access) -> "qqmusic:${access.identity}"
+        else -> accountIdentity
+    }
 
     internal fun usesServerAudioSourceForNetease(access: AudioSourceAccess = audioSettings.access()): Boolean =
         access.provider == AudioProvider.SERVER &&
-            access.serverSource?.let { it.supportsNetease() || it.supportsYtmusic() } == true
+            access.serverSource?.let { it.supportsNetease() || it.supportsQqmusic() || it.supportsYtmusic() } == true
 
     internal fun usesServerAudioSourceForKugou(access: AudioSourceAccess = audioSettings.access()): Boolean =
         access.provider == AudioProvider.SERVER &&
-            access.serverSource?.let { it.supportsKugou() || it.supportsYtmusic() } == true
+            access.serverSource?.let { it.supportsKugou() || it.supportsQqmusic() || it.supportsYtmusic() } == true
 
     internal fun kugouAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
         kugouAudioIdentity(kugou.audioIdentity, access)
@@ -470,9 +477,14 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
+            val access = audioSettings.access()
+            if (usesServerAudioSourceForQq(access)) {
+                return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
+                    projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song)
+            }
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
-                qqMusic.session(), qqAudioIdentity(), song)
+                qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             val access = audioSettings.access()
@@ -525,9 +537,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         MusicSource.QISHUI -> songDownloads.ownerKey(song, 0L, "qishui://account",
             qishuiAudioIdentity(), qishui.state.value.revision.toString())
         MusicSource.QQ_MUSIC -> {
-            qqMusic.selectOwner()
-            songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
-                accountRepository.server, qqAudioIdentity(), qqMusic.state.value.revision.toString())
+            val access = audioSettings.access()
+            if (usesServerAudioSourceForQq(access)) {
+                songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
+                    accountRepository.server, qqAudioIdentity(qqMusic.audioIdentity, access))
+            } else {
+                qqMusic.selectOwner()
+                songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
+                    accountRepository.server, qqAudioIdentity(qqMusic.audioIdentity, access), qqMusic.state.value.revision.toString())
+            }
         }
         MusicSource.KUGOU -> {
             val access = audioSettings.access()

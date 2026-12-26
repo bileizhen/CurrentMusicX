@@ -622,12 +622,12 @@ internal fun acceptedResolvedLevels(platform: QualityProbePlatform, tier: Qualit
         QualityProbeTier.MASTER -> setOf("jymaster")
     }
     QualityProbePlatform.QQ_MUSIC -> when (tier) {
-        QualityProbeTier.STANDARD -> setOf("standard")
-        QualityProbeTier.HIGH -> setOf("exhigh", "higher")
+        QualityProbeTier.STANDARD -> setOf("standard", "m4a")
+        QualityProbeTier.HIGH -> setOf("exhigh", "higher", "ogg320", "ogg192")
         QualityProbeTier.LOSSLESS -> setOf("lossless", "qq_ogg_640")
-        QualityProbeTier.FLAC_24BIT -> setOf("flac24bit")
+        QualityProbeTier.FLAC_24BIT -> setOf("flac24bit", "hires", "atmos2", "qq_studio")
         QualityProbeTier.HIRES -> setOf("hires")
-        QualityProbeTier.MASTER -> setOf("qq_master")
+        QualityProbeTier.MASTER -> setOf("qq_master", "master")
     }
     QualityProbePlatform.KUGOU -> when (tier) {
         QualityProbeTier.STANDARD -> setOf("standard")
@@ -657,6 +657,14 @@ internal fun acceptedResolvedLevels(platform: LxPlatform, tier: QualityProbeTier
 
 internal fun serverProbeLevelFor(platform: QualityProbePlatform, tier: QualityProbeTier): String? = when (platform) {
     QualityProbePlatform.NETEASE -> directAudioQualityFor(LxPlatform.NETEASE, tier)?.value
+    QualityProbePlatform.QQ_MUSIC -> when (tier) {
+        QualityProbeTier.STANDARD -> "standard"
+        QualityProbeTier.HIGH -> "exhigh"
+        QualityProbeTier.LOSSLESS -> "lossless"
+        QualityProbeTier.HIRES -> "hires"
+        QualityProbeTier.MASTER -> "master"
+        else -> null
+    }
     QualityProbePlatform.KUGOU -> when (tier) {
         QualityProbeTier.STANDARD -> "standard"
         QualityProbeTier.HIGH -> "exhigh"
@@ -836,6 +844,7 @@ internal class AppAudioQualityProbeExecutor(
             )
         val supportedPlatforms = buildList {
             if (serverSource.supportsNetease()) add(QualityProbePlatform.NETEASE)
+            if (serverSource.supportsQqmusic()) add(QualityProbePlatform.QQ_MUSIC)
             if (serverSource.supportsKugou()) add(QualityProbePlatform.KUGOU)
             if (serverSource.supportsYtmusic()) add(QualityProbePlatform.YTMUSIC)
         }
@@ -959,6 +968,35 @@ internal class AppAudioQualityProbeExecutor(
                         )
                         val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
                         evaluateResolvedSource(QualityProbePlatform.NETEASE, tier, dto.url, dto.effectiveLevel, preview)
+                    }
+                    QualityProbePlatform.QQ_MUSIC -> {
+                        val qqMid = serverQqTrackId(song)
+                        val dto = if (qqMid != null) {
+                            container.serverAudioSources.resolveQqmusic(
+                                source = serverSource,
+                                songMid = qqMid,
+                                level = level,
+                                session = session,
+                                refresh = true,
+                            )
+                        } else {
+                            container.serverAudioSources.resolveQqmusicMatch(
+                                source = serverSource,
+                                title = song.name,
+                                artist = song.artists,
+                                durationMs = song.durationMs,
+                                level = level,
+                                session = session,
+                            )
+                        }
+                        val preview = dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull
+                        evaluateResolvedSource(
+                            QualityProbePlatform.QQ_MUSIC,
+                            tier,
+                            dto.url,
+                            dto.quality.ifBlank { dto.level },
+                            preview = preview,
+                        )
                     }
                     QualityProbePlatform.KUGOU -> {
                         val kugouId = serverKugouTrackId(song)
