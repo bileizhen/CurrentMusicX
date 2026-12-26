@@ -17,11 +17,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 
 internal data class PlayerSheetTextFrame(val progress: Float, val bounds: Rect, val start: Rect, val end: Rect)
@@ -84,7 +84,9 @@ internal val LocalPlayerSheetText = staticCompositionLocalOf<PlayerSheetTextTran
 
 /** The mini retains native layout/accessibility while the overlay owns the moving pixels. */
 @Composable internal fun MiniPlayerSongText(text: String, modifier: Modifier, subtitle: Boolean = false,
-    color: Color, fontSize: TextUnit, fontWeight: FontWeight = FontWeight.Normal, lyricTrackKey: String? = null) {
+    color: Color,
+    style: TextStyle = if (subtitle) MusicTheme.typography.miniPlayerSubtitle else MusicTheme.typography.miniPlayerTitle,
+    lyricTrackKey: String? = null) {
     val transfer = LocalPlayerSheetText.current
     val queue = LocalMiniQueueTransition.current
     val snapshot = remember(transfer, subtitle) { PlayerSharedTextSnapshot(text) }
@@ -100,7 +102,7 @@ internal val LocalPlayerSheetText = staticCompositionLocalOf<PlayerSheetTextTran
         .playerMotionDiagnostics { this[PlayerMiniTextVisible] = transfer?.moving(subtitle) != true && queue?.textMoving(subtitle) != true }
         .graphicsLayer { alpha = if (transfer?.moving(subtitle) == true || queue?.textMoving(subtitle) == true) 0f else 1f }
         .then(miniLyricDissolve(lyricTrackKey, text, color, snapshot)),
-        color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = color, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis,
         onTextLayout = {
             snapshot.layout = it
             if (transfer != null && (transfer.progress() <= 0f || transfer.progress() >= 1f)) transfer.captureLayouts()

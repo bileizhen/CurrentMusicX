@@ -21,13 +21,13 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.R
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.GlassActionButton
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -142,7 +142,8 @@ internal fun AccountQrLogin(
                 .forEachIndexed { index, label ->
                     if (index > 0) Spacer(Modifier.weight(1f).height(2.dp)
                         .background(if (index <= step) colors.primary else colors.labelPrimary.copy(alpha = .10f), CircleShape))
-                    Text(stringResource(label), fontSize = 13.sp,
+                    Text(stringResource(label),
+                        style = if (index <= step) MusicTheme.typography.actionLink else MusicTheme.typography.bodyCompact,
                         color = if (index <= step) colors.primary else colors.labelSecondaryVariant)
                 }
         }
@@ -156,8 +157,8 @@ internal fun AccountQrLogin(
             })
         }
         Text(message, Modifier.testTag(statusTag).semantics { liveRegion = LiveRegionMode.Polite },
-            color = if (failed) colors.error else colors.labelSecondaryVariant, fontSize = 13.sp,
-            lineHeight = 19.sp, textAlign = TextAlign.Center)
+            color = if (failed) colors.error else colors.labelSecondaryVariant,
+            style = MusicTheme.typography.bodyCompact, textAlign = TextAlign.Center)
         GlassActionButton(stringResource(R.string.music_account_refresh_qr), onRefresh,
             Modifier.testTag(refreshTag), primary = failed, enabled = enabled && !loading && !confirmed, fillWidth = false)
     }

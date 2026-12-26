@@ -8,9 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -28,10 +26,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -39,6 +35,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -91,15 +90,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Row(Modifier.fillMaxWidth().testTag("playlist_import_actions")
                 .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (connected) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("网易云 · ${account.profile?.nickname.orEmpty()}", fontSize = 11.sp,
+                if (connected) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                    Text(MusicTextFormat.joinMetadata("网易云", account.profile?.nickname), style = COUITheme.textStyles.caption,
                         color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     if (state.mode != PlaylistImportMode.IMAGES) Row(Modifier.fillMaxWidth().heightIn(min = 32.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("加入「我喜欢」", Modifier.weight(1f), fontSize = 13.sp,
+                        Text("加入「我喜欢」", Modifier.weight(1f), style = MusicTheme.typography.bodyCompact,
                             color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         GlassSwitch(state.importStar, vm::importStar, enabled = editable, modifier = Modifier.testTag("playlist_import_star"))
-                    } else Text("保存到所选歌单", fontSize = 13.sp, color = colors.labelSecondaryVariant,
+                    } else Text("保存到所选歌单", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 GlassActionButton(if (!connected) "登录网易云后导入" else if (state.busy) "正在提交…" else "开始导入", {
@@ -116,7 +115,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
             if (!connected) item {
                 Text(if (account.stale) "网易云登录已过期，请重新登录后导入。" else "登录网易云后即可导入歌单。",
-                    fontSize = 14.sp, color = colors.labelSecondaryVariant)
+                    style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
             }
             run {
                 if (state.task == null) {
@@ -135,31 +134,50 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             if (state.links.size < 10) item {
                                 ImportTextAction("＋ 添加其他链接", vm::addLink, editable, Modifier.testTag("playlist_import_add_link"))
                             }
-                            item { Text("最多 10 个链接，支持歌单、个人主页和文章。", fontSize = 12.sp, color = colors.labelSecondaryVariant) }
+                            item {
+                                Text(
+                                    "最多 ${MusicTextFormat.valueWithUnit(10, "个链接")}，支持歌单、个人主页和文章。",
+                                    style = COUITheme.textStyles.description,
+                                    color = colors.labelSecondaryVariant,
+                                )
+                            }
                         }
                         PlaylistImportMode.TEXT -> item {
                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 ImportStep(1, "粘贴歌曲文字")
-                                Text("每行一首，使用“歌名 - 歌手”更容易识别。", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                                Text("每行一首，使用“歌名 - 歌手”更容易识别。", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                                 BasicTextField(state.text, vm::text, enabled = editable,
-                                    textStyle = TextStyle(fontSize = 15.sp, color = colors.labelPrimary), cursorBrush = SolidColor(colors.primary),
+                                    textStyle = MusicTheme.typography.bodyPrimary.copy(color = colors.labelPrimary), cursorBrush = SolidColor(colors.primary),
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp).clip(RoundedCornerShape(20.dp))
                                         .background(colors.cardBackground).padding(18.dp).testTag("playlist_import_text"),
-                                    decorationBox = { inner -> if (state.text.isEmpty()) Text("歌名 - 歌手\n歌名 - 歌手", fontSize = 15.sp, color = colors.labelSecondaryVariant); inner() })
-                                Text("支持多首歌曲，网易云会自动匹配。", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                                    decorationBox = { inner -> if (state.text.isEmpty()) Text("歌名 - 歌手\n歌名 - 歌手", style = MusicTheme.typography.bodyPrimary, color = colors.labelTertiary); inner() })
+                                Text("支持多首歌曲，网易云会自动匹配。", style = COUITheme.textStyles.description, color = colors.labelSecondaryVariant)
                             }
                         }
                         PlaylistImportMode.IMAGES -> {
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     ImportStep(1, "选择歌单图片")
-                                    Text("选择歌单截图或歌曲列表图片，最多 9 张，每张不超过 8 MB。",
-                                        fontSize = 14.sp, color = colors.labelSecondaryVariant)
-                                    Text("点击开始导入后，会将所选图片上传到网易云识别，并将歌曲加入你选择的歌单。",
-                                        fontSize = 14.sp, color = colors.labelSecondaryVariant)
+                                    Text(
+                                        "选择歌单截图或歌曲列表图片，最多 ${MusicTextFormat.valueWithUnit(9, "张")}，每张不超过 ${MusicTextFormat.valueWithUnit(8, "MB")}。",
+                                        Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                        style = MusicTheme.typography.bodySecondary,
+                                        color = colors.labelSecondaryVariant,
+                                    )
+                                    Text(
+                                        "点击开始导入后，会将所选图片上传到网易云识别，并将歌曲加入你选择的歌单。",
+                                        Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                        style = MusicTheme.typography.bodySecondary,
+                                        color = colors.labelSecondaryVariant,
+                                    )
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Text(if (state.imagesLoading) "正在读取图片…" else "已选择 ${state.images.size} / 9 张",
-                                            Modifier.weight(1f).testTag("playlist_import_image_count"), fontSize = 14.sp)
+                                        Text(
+                                            if (state.imagesLoading) "正在读取图片…"
+                                            else "已选择 ${state.images.size} / ${MusicTextFormat.valueWithUnit(9, "张")}",
+                                            Modifier.weight(1f).testTag("playlist_import_image_count"),
+                                            style = MusicTheme.typography.numericCounter,
+                                            color = colors.labelPrimary,
+                                        )
                                         MusicTextAction(if (state.images.isEmpty()) "选择图片" else "重新选择",
                                             { imagePicker.launch(arrayOf("image/*")) },
                                             Modifier.testTag("playlist_import_pick_images"), enabled = editable)
@@ -169,8 +187,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             itemsIndexed(state.images) { index, image ->
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    Text("${index + 1}. ${image.fileName}", Modifier.weight(1f), fontSize = 14.sp,
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${index + 1}. ${image.fileName}", Modifier.weight(1f), style = MusicTheme.typography.bodySecondary,
+                                        color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     MusicTextAction("删除", { vm.removeImage(index) },
                                         Modifier.testTag("playlist_import_remove_image_$index"), enabled = editable)
                                 }
@@ -182,10 +200,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                         MusicTextAction(if (state.targetsLoading) "读取中…" else "刷新", vm::loadTargets,
                                             Modifier.testTag("playlist_import_reload_targets"), enabled = editable && !state.targetsLoading)
                                     }
-                                    Text("请选择一个你可编辑的网易云歌单。", fontSize = 13.sp, color = colors.labelSecondaryVariant)
-                                    state.targetsError?.let { Text(it, fontSize = 13.sp, color = colors.error) }
+                                    Text("请选择一个你可编辑的网易云歌单。", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
+                                    state.targetsError?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = colors.error) }
                                     if (state.targetsLoaded && state.targets.isEmpty()) Text("暂无可编辑的歌单，请先在网易云创建歌单，再返回刷新。",
-                                        fontSize = 14.sp, modifier = Modifier.testTag("playlist_import_targets_empty"))
+                                        style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant,
+                                        modifier = Modifier.testTag("playlist_import_targets_empty"))
                                     if (state.targets.isNotEmpty()) LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp).selectableGroup()
                                         .testTag("playlist_import_targets")) {
                                         items(state.targets, key = { it.id }) { target ->
@@ -194,8 +213,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                                 role = Role.RadioButton, onClick = { vm.target(target.id) })
                                                 .testTag("playlist_import_target_${target.id}").padding(vertical = 12.dp),
                                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                                Text(target.name, Modifier.weight(1f), fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                                Text(if (selected) "✓" else "○", color = if (selected) colors.primary else colors.labelSecondaryVariant)
+                                                Text(target.name, Modifier.weight(1f), style = MusicTheme.typography.trackTitle, color = colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                                Text(if (selected) "✓" else "○", style = MusicTheme.typography.buttonPrimary, color = if (selected) colors.primary else colors.labelSecondaryVariant)
                                             }
                                         }
                                     }
@@ -206,8 +225,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             item {
                                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     ImportStep(1, "选择本地歌曲")
-                                    Text("扫描后选择要匹配的歌曲。开始导入时仅发送所选歌曲信息，不上传音频文件。",
-                                        fontSize = 14.sp, color = colors.labelSecondaryVariant)
+                                    Text(
+                                        "扫描后选择要匹配的歌曲。开始导入时仅发送所选歌曲信息，不上传音频文件。",
+                                        Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                        style = MusicTheme.typography.bodySecondary,
+                                        color = colors.labelSecondaryVariant,
+                                    )
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         MusicTextAction(if (state.scanning) "扫描中…" else if (state.scanned) "重新扫描" else "扫描本地音乐", {
                                             permissionError = null
@@ -217,10 +240,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                         if (state.localSongs.isNotEmpty()) MusicTextAction(if (state.selected.size == state.localSongs.size) "取消全选" else "全选",
                                             vm::selectAll, enabled = editable)
                                     }
-                                    permissionError?.let { Text(it, fontSize = 13.sp, color = colors.error) }
-                                    if (state.scanned) Text("已选择 ${state.selected.size} / ${state.localSongs.size} 首", fontSize = 13.sp,
-                                        modifier = Modifier.testTag("playlist_import_local_count"))
-                                    if (state.scanned && state.localSongs.isEmpty()) Text("没有找到本地音乐。", fontSize = 14.sp)
+                                    permissionError?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = colors.error) }
+                                    if (state.scanned) Text(
+                                        "已选择 ${state.selected.size} / ${MusicTextFormat.valueWithUnit(state.localSongs.size, "首")}",
+                                        style = MusicTheme.typography.numericCounter,
+                                        color = colors.labelSecondaryVariant,
+                                        modifier = Modifier.testTag("playlist_import_local_count"),
+                                    )
+                                    if (state.scanned && state.localSongs.isEmpty()) Text("没有找到本地音乐。", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
                                 }
                             }
                             if (state.localSongs.isNotEmpty()) item {
@@ -231,11 +258,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                             .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                             Box(Modifier.size(28.dp).clip(CircleShape).background(if (selected) colors.primary else colors.cardBackground), contentAlignment = Alignment.Center) {
-                                                Text(if (selected) "✓" else "", color = colors.labelOnColor, fontSize = 16.sp)
+                                                Text(if (selected) "✓" else "", color = colors.labelOnColor, style = MusicTheme.typography.buttonPrimary)
                                             }
-                                            Column(Modifier.weight(1f)) {
-                                                Text(song.name, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                Text(song.artists, fontSize = 12.sp, color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                                                Text(song.name, style = MusicTheme.typography.trackTitle, color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(song.artists, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
                                     }
@@ -247,9 +274,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (state.task != null) item {
                     SettingsGroup { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(if (state.result?.finished == true) "导入结果" else "导入处理中",
-                            fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                        state.message?.let { Text(it, fontSize = 14.sp, modifier = Modifier.testTag("playlist_import_status")) }
-                        Text("任务已提交到网易云，离开页面不会撤回任务。", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                            style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary)
+                        state.message?.let { Text(it, style = MusicTheme.typography.bodySecondary, color = colors.labelPrimary, modifier = Modifier.testTag("playlist_import_status")) }
+                        Text("任务已提交到网易云，离开页面不会撤回任务。", style = COUITheme.textStyles.description, color = colors.labelSecondaryVariant)
                         if (state.result?.finished != true) MusicDialogButton(if (state.busy) "正在查询进度…" else "刷新进度", vm::refresh,
                             Modifier.testTag("playlist_import_refresh"), enabled = !state.busy)
                         state.result?.playlistIds.orEmpty().forEachIndexed { index, id ->
@@ -259,7 +286,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         if (state.result?.finished == true) MusicDialogButton("继续导入", vm::newImport, enabled = !state.busy)
                     } }
                 }
-                state.error?.let { error -> item { Text(error, fontSize = 14.sp, color = colors.error, modifier = Modifier.testTag("playlist_import_error")) } }
+                state.error?.let { error -> item { Text(error, style = MusicTheme.typography.bodySecondary, color = colors.error, modifier = Modifier.testTag("playlist_import_error")) } }
             }
         }
 
@@ -276,16 +303,16 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val colors = COUITheme.colorScheme
     Column(modifier.clip(RoundedCornerShape(18.dp)).background(colors.cardBackground)
         .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(label, Modifier.weight(1f), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.labelSecondaryVariant)
+            Text(label, Modifier.weight(1f), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
             ImportTextAction("粘贴", onPaste, enabled)
             onRemove?.let { ImportTextAction("删除", it, enabled, Modifier.testTag("${tag}_remove")) }
         }
         BasicTextField(value, onValue, enabled = enabled, singleLine = true,
             modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp).testTag(tag),
-            textStyle = TextStyle(color = colors.labelPrimary, fontSize = 15.sp), cursorBrush = SolidColor(colors.primary),
-            decorationBox = { inner -> if (value.isEmpty()) Text("粘贴链接或整段分享内容", fontSize = 14.sp,
-                color = colors.labelSecondaryVariant.copy(alpha = .65f), maxLines = 1, overflow = TextOverflow.Ellipsis); inner() })
+            textStyle = MusicTheme.typography.bodyPrimary.copy(color = colors.labelPrimary), cursorBrush = SolidColor(colors.primary),
+            decorationBox = { inner -> if (value.isEmpty()) Text("粘贴链接或整段分享内容", style = MusicTheme.typography.bodySecondary,
+                color = colors.labelTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis); inner() })
     }
 }

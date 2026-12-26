@@ -1,6 +1,7 @@
 package io.github.currencortex.music.feature.lyrics.desktop
 
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
 
 // Treat the source's explicit instrumental message as a status, never infer it from missing lyrics.
 internal fun desktopIslandStatusLine(line: io.github.currencortex.music.feature.lyrics.model.LyricLine?): Boolean =
@@ -12,7 +13,7 @@ internal val desktopIslandTranslationBottomPadding = 2.dp
 internal val desktopIslandDrawingSpace = 4.dp
 internal fun desktopLineSpacing() = (-8).dp
 internal fun desktopGlowSpread(spread: Float): Float = .5f + (spread - .5f) * .2f
-internal fun desktopSubtitleSize(font: Float) = (font * .72f).coerceAtLeast(10f)
+internal fun desktopSubtitleSize(font: Float) = LyricsTypographyMetrics.desktopSubtitleSizeSp(font)
 
 /** Preview the first real cue before singing, then retain the last cue through silence; never manufacture an interlude caption. */
 internal fun desktopIslandLineIndex(document: io.github.currencortex.music.feature.lyrics.model.LyricsDocument,

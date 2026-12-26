@@ -16,15 +16,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import io.github.currencortex.music.data.support.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.currencortex.music.ui.util.showMusicMessage
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -57,8 +60,13 @@ import kotlinx.coroutines.launch
         if (!state.signedIn) item("login") {
             SettingsGroup {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("请先登录 CurrentMusic 账号", fontSize = 17.sp)
-                    Text("登录后确认账号、获取官方捐赠码，并查看仅本人可见的捐赠记录。", fontSize = 14.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        Text("请先登录 CurrentMusic 账号", style = MusicTheme.typography.subsectionTitle)
+                        Text("登录后确认账号、获取官方捐赠码，并查看仅本人可见的捐赠记录。",
+                            style = MusicTheme.typography.bodySecondary,
+                            color = COUITheme.colorScheme.labelSecondaryVariant,
+                            modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+                    }
                     SettingsActionButton("登录 CurrentMusic", onLogin, Modifier.testTag("donation_login"), primary = true)
                 }
             }
@@ -71,17 +79,21 @@ import kotlinx.coroutines.launch
             if (state.step != 2) state.error?.let { error -> item("error") { SettingsHint(error, error = true) } }
             val info = state.info
             if (info != null) {
-                item("steps") { SettingsHint("第 ${state.step + 1} 步 / 3 · ${listOf("确认账号", "扫码捐赠", "登记交易单号")[state.step]}") }
+                item("steps") { SettingsHint(MusicTextFormat.joinMetadata("第 ${state.step + 1} 步 / 3", listOf("确认账号", "扫码捐赠", "登记交易单号")[state.step])) }
                 when (state.step) {
                     0 -> item("account") {
                         SettingsSection("确认捐赠账号") {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("用户名：${info.profile.username}")
-                                Text("昵称：${info.profile.nickname.orEmpty().ifBlank { "未设置" }}")
-                                Text("邮箱：${info.profile.email.orEmpty().ifBlank { "未绑定" }}")
-                                Text("手机号：${info.profile.phone.orEmpty().ifBlank { "未绑定" }}")
-                                info.profile.created_at?.let { Text("注册时间：${donationDate(it)}") }
-                                Text("以上信息来自当前账号，将随捐赠记录交由站长核对。", fontSize = 13.sp)
+                                val tabularBody = MusicTheme.typography.bodySecondary.copy(fontFeatureSettings = "tnum, lnum, kern")
+                                Text("用户名：${info.profile.username}", style = MusicTheme.typography.bodySecondary)
+                                Text("昵称：${info.profile.nickname.orEmpty().ifBlank { "未设置" }}", style = MusicTheme.typography.bodySecondary)
+                                Text("邮箱：${info.profile.email.orEmpty().ifBlank { "未绑定" }}", style = MusicTheme.typography.bodySecondary)
+                                Text("手机号：${info.profile.phone.orEmpty().ifBlank { "未绑定" }}", style = tabularBody)
+                                info.profile.created_at?.let { Text("注册时间：${donationDate(it)}", style = tabularBody) }
+                                Text("以上信息来自当前账号，将随捐赠记录交由站长核对。",
+                                    style = MusicTheme.typography.bodyCompact,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                                 SettingsActionButton("确认账号，查看捐赠码", vm::confirmAccount,
                                     Modifier.testTag("donation_confirm_account"), primary = true)
                             }
@@ -123,8 +135,13 @@ import kotlinx.coroutines.launch
                                 }
                                 if (state.qr == null || decodeFailed) SettingsActionButton("重新获取捐赠码", vm::loadQr,
                                     enabled = !state.qrLoading)
-                                Text("请使用对应支付应用扫码。金额由你自行决定；同一部手机可保存图片后从扫一扫的相册选择。", fontSize = 14.sp)
-                                Text("支付完成后，请在账单详情中找到交易单号，返回这里登记。", fontSize = 13.sp)
+                                Text("请使用对应支付应用扫码。金额由你自行决定；同一部手机可保存图片后从扫一扫的相册选择。",
+                                    style = MusicTheme.typography.bodySecondary,
+                                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+                                Text("支付完成后，请在账单详情中找到交易单号，返回这里登记。",
+                                    style = MusicTheme.typography.bodyCompact,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                                 SettingsActionButton("已完成扫码，登记捐赠", vm::showForm,
                                     Modifier.testTag("donation_show_form"), primary = true, enabled = decoded)
                                 SettingsActionButton("返回确认账号", vm::previous)
@@ -134,7 +151,7 @@ import kotlinx.coroutines.launch
                     2 -> item("form") {
                         SettingsSection("登记捐赠") {
                             Column(Modifier.fillMaxWidth().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("捐赠账号：${info.profile.username}")
+                                Text("捐赠账号：${info.profile.username}", style = MusicTheme.typography.bodySecondary)
                                 TextField(state.input.amount, { vm.edit(state.input.copy(amount = it.take(16))) },
                                     label = "捐赠金额（元）", singleLine = true, enabled = !state.busy,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -143,11 +160,17 @@ import kotlinx.coroutines.launch
                                     label = "交易单号", singleLine = true, enabled = !state.busy,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
                                     modifier = Modifier.fillMaxWidth().testTag("donation_transaction"))
-                                Text("在支付应用的账单详情中查看。请输入 6 至 ${info.transactionLimit} 位数字、字母或 ._-", fontSize = 12.sp)
+                                Text("在支付应用的账单详情中查看。请输入 6 至 ${info.transactionLimit} 位数字、字母或 ._-",
+                                    style = MusicTheme.typography.bodyCompact,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                                 if (info.noteLimit > 0) TextField(state.input.note, { vm.edit(state.input.copy(note = it.take(info.noteLimit))) },
                                     label = "备注（可选，最多 ${info.noteLimit} 字）", enabled = !state.busy,
                                     modifier = Modifier.fillMaxWidth().testTag("donation_note"))
-                                Text("提交的是你填写的金额与交易单号，仅供站长核对；提交成功不代表支付已被自动验证。", fontSize = 13.sp)
+                                Text("提交的是你填写的金额与交易单号，仅供站长核对；提交成功不代表支付已被自动验证。",
+                                    style = MusicTheme.typography.bodyCompact,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                                 state.error?.let { SettingsHint(it, error = true) }
                                 SettingsActionButton(if (state.busy) "正在提交…" else "提交捐赠记录", vm::submit,
                                     Modifier.testTag("donation_submit"), primary = true,
@@ -159,16 +182,21 @@ import kotlinx.coroutines.launch
                 }
                 item("history_header") {
                     SettingsSection("本人捐赠记录") {
-                        SettingsHint("已登记 ${info.mine.count} 次 · 累计 ¥${donationMoney(info.mine.totalCents)}")
+                        SettingsHint(MusicTextFormat.joinMetadata("已登记 ${MusicTextFormat.valueWithUnit(info.mine.count, "次")}", "累计 ¥${donationMoney(info.mine.totalCents)}"))
                         if (info.mine.items.isEmpty()) SettingsHint("暂无捐赠记录")
                     }
                 }
                 items(info.mine.items, key = { "donation_${it.id}" }) { record ->
                     SettingsGroup {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("¥${donationMoney(record.amount_cents)} · ${donationDate(record.created_at)}")
-                            Text("交易单号：${record.txn_id}", fontSize = 13.sp)
-                            record.note?.takeIf { it.isNotBlank() }?.let { Text(it, fontSize = 13.sp) }
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                            Text(MusicTextFormat.joinMetadata("¥${donationMoney(record.amount_cents)}", donationDate(record.created_at)),
+                                style = MusicTheme.typography.trackTitle.copy(fontFeatureSettings = "tnum, lnum, kern"))
+                            Text("交易单号：${record.txn_id}", style = MusicTheme.typography.codeInline,
+                                color = COUITheme.colorScheme.labelSecondaryVariant)
+                            record.note?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant,
+                                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+                            }
                         }
                     }
                 }

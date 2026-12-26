@@ -17,14 +17,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.profile.*
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.suqi8.coui.kmp.basic.*
@@ -75,15 +77,15 @@ private fun Decoration.label() = name.ifBlank { id }.removePrefix("key-").ifBlan
                                 Box(Modifier.fillMaxSize(), Alignment.Center) { avatar(id, 26.dp) }
                             }
                         }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(name, Modifier.testTag("decoration_preview_name"), fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                            Text(name, Modifier.testTag("decoration_preview_name"), style = MusicTheme.typography.subsectionTitle,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(if (changed) "正在试戴" else "当前装扮", Modifier.weight(1f), fontSize = 11.sp,
+                                Text(if (changed) "正在试戴" else "当前装扮", Modifier.weight(1f), style = MusicTheme.typography.navLabel,
                                     color = colors.primary, maxLines = 1)
-                                if (!catalog.unlocked) Text("${catalog.listenMs.coerceAtLeast(0) / 60000} / ${catalog.minListenMs.coerceAtLeast(0) / 60000} 分钟解锁",
-                                    fontSize = 11.sp, color = hint)
+                                if (!catalog.unlocked) Text("${catalog.listenMs.coerceAtLeast(0) / 60000} / ${MusicTextFormat.valueWithUnit(catalog.minListenMs.coerceAtLeast(0) / 60000, "分钟")}解锁",
+                                    style = MusicTheme.typography.numericTimer, color = hint)
                             }
                             if (!catalog.unlocked) {
                                 val progress = if (catalog.minListenMs > 0) (catalog.listenMs.toFloat() / catalog.minListenMs).coerceIn(0f, 1f) else 0f
@@ -99,22 +101,22 @@ private fun Decoration.label() = name.ifBlank { id }.removePrefix("key-").ifBlan
             if (catalog != null) {
                 MusicSearchBar(state.query, { focus.clearFocus() }, onInput = query, placeholder = "搜索挂件名称或 ID",
                     inputTag = "decoration_query", modifier = Modifier.testTag("decoration_search"))
-                Row(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (state.query.isBlank()) "全部挂件" else "搜索结果", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (state.query.isBlank()) "全部挂件" else "搜索结果", style = MusicTheme.typography.cardTitle)
                     val count = catalog.decorations.count { it.name.contains(state.query.trim(), true) || it.id.contains(state.query.trim(), true) }
-                    Text("$count 款", fontSize = 12.sp, color = hint)
+                    Text(MusicTextFormat.valueWithUnit(count, "款"), style = MusicTheme.typography.numericCounter, color = hint)
                 }
             }
             when {
                 catalog == null -> Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
-                    Text(if (state.loading) "正在加载挂件…" else state.error ?: "暂无可用挂件", fontSize = 14.sp, color = hint)
+                    Text(if (state.loading) "正在加载挂件…" else state.error ?: "暂无可用挂件", style = MusicTheme.typography.bodySecondary, color = hint, textAlign = TextAlign.Center)
                     if (!state.loading) MusicTextAction("重新加载", reload)
                 }
                 else -> {
                     val matches = catalog.decorations.filter { it.name.contains(state.query.trim(), true) || it.id.contains(state.query.trim(), true) }
-                    state.error?.let { Text("更新失败，可刷新重试", fontSize = 12.sp, color = hint, modifier = Modifier.padding(bottom = 8.dp)) }
+                    state.error?.let { Text("更新失败，可刷新重试", style = MusicTheme.typography.trackSubtitle, color = hint, modifier = Modifier.padding(bottom = 8.dp)) }
                     if (matches.isEmpty() && state.query.isNotBlank()) Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.Center, Alignment.CenterHorizontally) {
-                        Text("没有找到相关挂件", fontSize = 15.sp)
+                        Text("没有找到相关挂件", style = MusicTheme.typography.bodyPrimary, textAlign = TextAlign.Center)
                         MusicTextAction("清除搜索", { focus.clearFocus(); query("") })
                     } else BoxWithConstraints(Modifier.weight(1f)) {
                         // The chain moves a whole grid row, so cells share their row number. This
@@ -145,12 +147,12 @@ private fun Decoration.label() = name.ifBlank { id }.removePrefix("key-").ifBlan
                                 }
                             }
                             if (matches.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                                Text("暂时没有上架的挂件", Modifier.padding(vertical = 20.dp), fontSize = 13.sp, color = hint)
+                                Text("暂时没有上架的挂件", Modifier.padding(vertical = 20.dp), style = MusicTheme.typography.bodyCompact, color = hint)
                             }
                         }
                     }
                     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        message?.let { Text(it, fontSize = 12.sp, color = colors.primary,
+                        message?.let { Text(it, style = MusicTheme.typography.trackSubtitle, color = colors.primary,
                             modifier = Modifier.testTag("decoration_status")) }
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -182,9 +184,10 @@ private fun Decoration.label() = name.ifBlank { id }.removePrefix("key-").ifBlan
             avatar(item.id, 30.dp)
             SettingsSelectionCheck(selected, Modifier.align(Alignment.TopEnd).size(18.dp))
         }
-        Text(item.label(), fontSize = 12.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        Text(item.label(), style = if (selected) MusicTheme.typography.chipLabel else MusicTheme.typography.trackSubtitle,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (worn) (if (item.id.isEmpty()) "当前" else "已佩戴") else if (selected) "试戴中" else "", fontSize = 10.sp, lineHeight = 14.sp,
+        Text(if (worn) (if (item.id.isEmpty()) "当前" else "已佩戴") else if (selected) "试戴中" else "",
+            style = COUITheme.textStyles.caption,
             color = if (selected) colors.primary else colors.labelSecondaryVariant)
     }
 }

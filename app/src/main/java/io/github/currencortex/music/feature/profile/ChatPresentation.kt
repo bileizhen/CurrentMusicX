@@ -8,11 +8,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.GlassIconButton
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -31,10 +33,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun ChatEmptyState(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
         Icon(MusicIcons.Headphones, null, Modifier.size(36.dp), tint = COUITheme.colorScheme.primary)
-        Text("还没有消息", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-        Text("从一首喜欢的歌聊起", fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+        Text(MusicTextFormat.stripTrailingTitlePeriod("还没有消息"), style = MusicTheme.typography.subsectionTitle, textAlign = TextAlign.Center)
+        Text("从一首喜欢的歌聊起", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant, textAlign = TextAlign.Center)
     }
 }
 

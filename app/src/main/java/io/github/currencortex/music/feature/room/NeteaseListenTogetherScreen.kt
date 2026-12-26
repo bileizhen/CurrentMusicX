@@ -19,10 +19,9 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.media.ListenTogetherPair
@@ -35,6 +34,11 @@ import io.github.currencortex.music.data.netease.listen.ListenTogetherInvitation
 import io.github.currencortex.music.feature.player.NeteaseSongsCollectionDialog
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -72,6 +76,8 @@ internal data class NeteaseListenTogetherActions(
     val cmRoom by container.roomSession.state.collectAsStateWithLifecycle()
     val clipboard = LocalClipboard.current
     val context = LocalContext.current
+    val customTypeface = LocalCustomTypeface.current
+    val isWenkai = LocalAppearanceFontProfile.current.isWenkai
     val scope = rememberCoroutineScope()
     val archiveController = remember(container, account.revision) {
         ListenTogetherHistoryController(container.listenTogetherHistory, scope, container.musicRepository::details)
@@ -133,7 +139,7 @@ internal data class NeteaseListenTogetherActions(
                             try {
                                 val expected = fateController.shareSession(report)
                                 container.listenTogetherFate.checkSession(expected)
-                                val file = ListenTogetherFateSharing.create(context, report)
+                                val file = ListenTogetherFateSharing.create(context, report, customTypeface, isWenkai)
                                 try {
                                     container.listenTogetherFate.checkSession(expected)
                                     if (fateController.state.value.report === report) {
@@ -173,7 +179,7 @@ internal data class NeteaseListenTogetherActions(
                         reportSharing = true
                         shareJob = scope.launch {
                             try {
-                                val file = ListenTogetherReportSharing.create(context, report)
+                                val file = ListenTogetherReportSharing.create(context, report, customTypeface, isWenkai)
                                 try {
                                     kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                     if (archiveController.state.value.report === report && fateController.state.value.partnerUid == null)
@@ -277,23 +283,26 @@ internal data class NeteaseListenTogetherActions(
                         leading = { Icon(MusicIcons.Headphones, null, tint = colors.primary) })
                 }
             }
-            if (showAccountCard) item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("网易云账号", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text(accountSummary, Modifier.testTag("netease_listen_account"), fontSize = 13.sp, color = colors.labelSecondaryVariant)
+            if (showAccountCard) item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+                Text("网易云账号", style = MusicTheme.typography.subsectionTitle)
+                Text(accountSummary, Modifier.testTag("netease_listen_account"), style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                 if (!ready) {
-                    Text("登录后，与网易云音乐好友同步听同一首歌。", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                    Text("登录后，与网易云音乐好友同步听同一首歌。", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                     if (onBinding != null) MusicTextAction(if (account.stale) "重新登录网易云" else "登录网易云", onBinding,
                         Modifier.testTag("netease_listen_login"))
                 }
             } } }
-            if (currentMusicRoomActive) item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("正在使用 CurrentMusic 房间", fontWeight = FontWeight.SemiBold)
-                Text("请先退出当前房间，再开启网易云双人一起听。", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+            if (currentMusicRoomActive) item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                Text("正在使用 CurrentMusic 房间", style = MusicTheme.typography.subsectionTitle)
+                Text("请先退出当前房间，再开启网易云双人一起听。", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant,
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                 MusicTextAction("返回房间", onBack)
             } } }
             state.error?.let { error -> item { SettingsGroup(Modifier.fillMaxWidth().testTag("netease_listen_error")) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(error, fontSize = 14.sp, color = colors.error)
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                    Text(error, style = MusicTheme.typography.bodySecondary, color = colors.error,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                     Row { MusicTextAction("重试同步", actions.refresh, Modifier.testTag("netease_listen_retry"), enabled = ready && !state.busy)
                         MusicTextAction("知道了", actions.dismissError) }
                 }
@@ -301,10 +310,11 @@ internal data class NeteaseListenTogetherActions(
             if (state.active) {
                 if (requestedRoomId != null && requestedRoomId != state.room?.roomId && invite.isNotBlank()) item {
                     SettingsGroup(Modifier.fillMaxWidth().testTag("netease_listen_pending_invitation")) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("收到一起听邀请", fontWeight = FontWeight.SemiBold)
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                            Text("收到一起听邀请", style = MusicTheme.typography.subsectionTitle)
                             Text("请先退出当前会话，再确认加入邀请中的会话。邀请链接已保留。",
-                                fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                                style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant,
+                                modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                         }
                     }
                 }
@@ -313,10 +323,10 @@ internal data class NeteaseListenTogetherActions(
                     val pair = ListenTogetherPair(participants.map { ListenTogetherParticipant(it.userId, it.nickname, it.avatarUrl) })
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         ListeningPairArtwork(pair, Modifier.size(84.dp, 52.dp))
-                        Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(if (participants.size >= 2) "正在一起听" else "等待好友加入", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                            Text(participants.joinToString(" · ") { it.nickname.ifBlank { "网易云用户" } }.ifBlank { account.profile?.nickname.orEmpty() },
-                                fontSize = 13.sp, color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                            Text(if (participants.size >= 2) "正在一起听" else "等待好友加入", style = COUITheme.textStyles.headlineM)
+                            Text(MusicTextFormat.joinMetadata(participants.map { it.nickname.ifBlank { "网易云用户" } }).ifBlank { account.profile?.nickname.orEmpty() },
+                                style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             AnimatedContent(when {
                                 state.operation == ListenTogetherOperation.LEAVE -> "正在退出一起听…"
                                 state.busy -> "正在同步…"
@@ -326,7 +336,7 @@ internal data class NeteaseListenTogetherActions(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     if (state.busy || !state.connected) ListenProgress(size = 12.dp)
                                     else Box(Modifier.size(5.dp).background(colors.primary, CircleShape))
-                                    Text(message, Modifier.testTag("netease_listen_connection"), fontSize = 11.sp, color = colors.primary)
+                                    Text(message, Modifier.testTag("netease_listen_connection"), style = MusicTheme.typography.navLabel, color = colors.primary)
                                 }
                             }
                         }
@@ -344,9 +354,11 @@ internal data class NeteaseListenTogetherActions(
                     } },
                         enabled = !invitation.isNullOrBlank() && !copying && !state.busy, primary = true,
                         modifier = Modifier.fillMaxWidth().testTag("netease_listen_copy"))
-                    Text(clipboardMessage ?: "好友可在网易云音乐打开链接加入。", Modifier.fillMaxWidth().padding(top = 8.dp),
-                        fontSize = 11.sp, color = if (clipboardMessage == null) colors.labelSecondaryVariant else colors.primary,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Text(MusicTextFormat.stripTrailingTitlePeriod(clipboardMessage ?: "好友可在网易云音乐打开链接加入"),
+                        Modifier.fillMaxWidth().padding(top = 8.dp),
+                        style = COUITheme.textStyles.caption,
+                        color = if (clipboardMessage == null) colors.labelSecondaryVariant else colors.primary,
+                        textAlign = TextAlign.Center)
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         SettingsActionButton(if (state.operation == ListenTogetherOperation.REFRESH) "正在同步…" else "刷新同步",
@@ -360,13 +372,13 @@ internal data class NeteaseListenTogetherActions(
                             transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(120)) }) { song ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         MusicCover(song?.cover.orEmpty(), Modifier.size(56.dp), cornerRadius = 12.dp)
-                        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(Modifier.weight(1f).padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("正在播放", Modifier.weight(1f), fontSize = 11.sp, color = colors.labelSecondaryVariant)
-                                Text("${state.queueCount} 首", fontSize = 11.sp, color = colors.labelSecondaryVariant)
+                                Text("正在播放", Modifier.weight(1f), style = COUITheme.textStyles.caption, color = colors.labelSecondaryVariant)
+                                Text(MusicTextFormat.valueWithUnit(state.queueCount, "首"), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
                             }
-                            Text(song?.name ?: "等待选择歌曲", maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                            song?.artists?.takeIf(String::isNotBlank)?.let { Text(it, fontSize = 12.sp, color = colors.labelSecondaryVariant,
+                            Text(song?.name ?: "等待选择歌曲", maxLines = 2, overflow = TextOverflow.Ellipsis, style = COUITheme.textStyles.headlineXS)
+                            song?.artists?.takeIf(String::isNotBlank)?.let { Text(it, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         } }
                         }
@@ -377,24 +389,26 @@ internal data class NeteaseListenTogetherActions(
                     }
                 } } }
             } else {
-                if (state.availableRoom != null) item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("发现已有一起听会话", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("恢复后在本机继续同步播放。", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                if (state.availableRoom != null) item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+                    Text("发现已有一起听会话", style = MusicTheme.typography.sectionTitle)
+                    Text("恢复后在本机继续同步播放。", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                     SettingsActionButton(if (state.operation == ListenTogetherOperation.RESTORE) "正在恢复…" else "恢复一起听",
                         actions.resume, Modifier.fillMaxWidth().testTag("netease_listen_resume"), enabled = canStart)
                 } } }
-                item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("和好友听同一首歌", fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
-                    Text("创建双人会话，复制邀请链接，与好友同步播放、暂停和切歌。", fontSize = 14.sp, color = colors.labelSecondaryVariant)
+                item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+                    Text("和好友听同一首歌", style = COUITheme.textStyles.headlineM)
+                    Text("创建双人会话，复制邀请链接，与好友同步播放、暂停和切歌。", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                     SettingsActionButton(if (state.operation == ListenTogetherOperation.CREATE) "正在创建…" else "创建一起听",
                         actions.create, Modifier.fillMaxWidth().testTag("netease_listen_create"), primary = true, enabled = canStart)
                 } } }
                 item { SettingsGroup(Modifier.fillMaxWidth()) { Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("加入好友", fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    Text("加入好友", style = MusicTheme.typography.sectionTitle)
                     TextField(invite, { invite = it; inputError = null; clipboardMessage = null }, label = "网易云一起听邀请链接",
                         enabled = !state.busy, modifier = Modifier.fillMaxWidth().testTag("netease_listen_invite"))
-                    inputError?.let { Text(it, Modifier.testTag("netease_listen_invite_error"), fontSize = 12.sp, color = colors.error) }
-                    clipboardMessage?.let { Text(it, fontSize = 12.sp, color = colors.labelSecondaryVariant) }
+                    inputError?.let { Text(it, Modifier.testTag("netease_listen_invite_error"), style = MusicTheme.typography.trackSubtitle, color = colors.error) }
+                    clipboardMessage?.let { Text(it, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         MusicTextAction(if (pasting) "正在粘贴…" else "粘贴邀请", {
                             scope.launch {
@@ -414,7 +428,8 @@ internal data class NeteaseListenTogetherActions(
                         }, Modifier.testTag("netease_listen_join"), enabled = canStart && invite.isNotBlank())
                     }
                     if (state.operation == ListenTogetherOperation.JOIN) ListenLoadingLabel("正在连接好友的会话…", Modifier.testTag("netease_listen_join_loading"))
-                    Text("请使用网易云音乐的邀请链接；CurrentMusic 六位房间号请返回房间页加入。", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    Text("请使用网易云音乐的邀请链接；CurrentMusic 六位房间号请返回房间页加入。", style = COUITheme.textStyles.description,
+                        color = colors.labelSecondaryVariant, modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                 } } }
                 if (ready && onHistory != null) item {
                     SettingsGroup { MusicDestinationRow("一起听记录", onHistory, summary = "历史、排行与缘分报告") }

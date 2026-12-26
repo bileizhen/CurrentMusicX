@@ -8,11 +8,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -30,10 +30,13 @@ fun SupportScreen(onBack: () -> Unit, afdianUrl: String = SupportConfig.afdianUr
             SettingsGroup {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Image(appIcon, "CurrentMusic 图标", Modifier.size(64.dp))
-                    Text("CurrentMusic", fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                    Text("CurrentMusic", style = MusicTheme.typography.pageTitle)
                     Text("CurrentMusic 由独立开发者持续维护。如果你喜欢这款音乐播放器，欢迎通过自愿赞助支持项目的开发与维护。",
-                        fontSize = 15.sp, lineHeight = 23.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
-                    Text("开发者 · bileizhen", fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                        style = MusicTheme.typography.bodyReading,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+                    Text("开发者 · bileizhen", style = MusicTheme.typography.bodyCompact,
+                        color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
             }
         }
@@ -46,7 +49,8 @@ fun SupportScreen(onBack: () -> Unit, afdianUrl: String = SupportConfig.afdianUr
         item("afdian") {
             SettingsSection("爱发电") {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("通过爱发电支持 CurrentMusic 的持续开发。", fontSize = 15.sp, lineHeight = 22.sp)
+                    Text("通过爱发电支持 CurrentMusic 的持续开发。", style = MusicTheme.typography.bodyPrimary,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
                     val available = supportHttpsUrl(afdianUrl) != null
                     SettingsActionButton(if (available) "前往爱发电" else "暂未开放", {
                         if (gate.acquire()) when (openSupportLink(context, afdianUrl)) {

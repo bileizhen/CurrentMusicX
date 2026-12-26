@@ -19,11 +19,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -36,6 +33,9 @@ import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
 import io.github.currencortex.music.feature.update.MarkdownText
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import io.github.suqi8.coui.kmp.basic.*
@@ -78,20 +78,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             if (!state.draft.isEmpty) item(key = "draft") {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(if (state.draftRestored) "已恢复此设备上的草稿" else "草稿保留在此设备",
-                                        Modifier.weight(1f), fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                                        Modifier.weight(1f), style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                                     MusicTextAction("丢弃草稿", { discard = true }, enabled = !state.busy)
                                 }
                             }
                             if (!preview || state.draft.title.isNotBlank()) item(key = "title") {
                                 SettingsGroup {
-                                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                                         if (preview) {
-                                            Text(state.draft.title.trim(), fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                                            Text(state.draft.title.trim(), style = COUITheme.textStyles.headlineM)
                                         } else {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Text("标题（选填）", Modifier.weight(1f), fontSize = 15.sp)
+                                                Text("标题（选填）", Modifier.weight(1f), style = MusicTheme.typography.preferenceTitle)
                                                 val title = state.draft.title
-                                                Text("${title.codePointCount(0, title.length)}/$POST_TITLE_LIMIT", fontSize = 12.sp,
+                                                Text("${title.codePointCount(0, title.length)}/$POST_TITLE_LIMIT",
+                                                    style = MusicTheme.typography.numericCounter,
                                                     color = colors.labelSecondaryVariant)
                                             }
                                             BasicTextField(state.draft.title, { value ->
@@ -99,9 +100,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                                     vm.draftTitle(value)
                                             }, Modifier.fillMaxWidth().semantics { contentDescription = "帖子标题" }.testTag("post_title"),
                                                 singleLine = true, enabled = !state.busy,
-                                                textStyle = TextStyle(fontSize = 18.sp, color = colors.labelPrimary),
+                                                textStyle = MusicTheme.typography.sectionTitle.copy(color = colors.labelPrimary),
                                                 cursorBrush = SolidColor(colors.primary), decorationBox = { input ->
-                                                    Box { if (state.draft.title.isEmpty()) Text("添加标题", color = colors.labelSecondaryVariant); input() }
+                                                    Box { if (state.draft.title.isEmpty()) Text("添加标题", style = MusicTheme.typography.sectionTitle, color = colors.labelSecondaryVariant); input() }
                                                 })
                                         }
                                     }
@@ -112,26 +113,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically) {
                                         Text(if (preview) "正文预览" else "写下此刻", Modifier.weight(1f),
-                                            fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                                        Text("${text.text.postCharacterCount()}/$POST_CONTENT_LIMIT", fontSize = 12.sp,
+                                            style = MusicTheme.typography.trackTitle)
+                                        Text("${text.text.postCharacterCount()}/$POST_CONTENT_LIMIT",
+                                            style = MusicTheme.typography.numericCounter,
                                             color = colors.labelSecondaryVariant)
                                     }
                                     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp).heightIn(min = 176.dp)) {
                                         if (preview) {
-                                            if (text.text.isBlank()) Text("还没有内容", color = colors.labelSecondaryVariant)
-                                            else MarkdownText(text.text, Modifier.testTag("post_preview"), compact = true, allowImages = false)
+                                            if (text.text.isBlank()) Text("还没有内容", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
+                                            else MarkdownText(text.text, Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("post_preview"), compact = true, allowImages = false)
                                         } else BasicTextField(text, {
                                             if (it.text.codePointCount(0, it.text.length) <= POST_CONTENT_LIMIT) {
                                                 text = it
                                                 vm.draft(it.text)
                                             }
                                         },
-                                            Modifier.fillMaxWidth().heightIn(min = 176.dp).focusRequester(requester)
+                                            Modifier.fillMaxWidth().widthIn(max = MusicTypographySpacing.ProseMaxWidth).heightIn(min = 176.dp).focusRequester(requester)
                                                 .semantics { contentDescription = "帖子正文" }.testTag("post_draft"), enabled = !state.busy,
-                                            textStyle = TextStyle(fontSize = 16.sp, lineHeight = 25.sp, color = colors.labelPrimary),
+                                            textStyle = MusicTheme.typography.bodyReading.copy(color = colors.labelPrimary),
                                             cursorBrush = SolidColor(colors.primary), decorationBox = { input ->
-                                                Box { if (text.text.isEmpty()) Text("最近在听什么？", fontSize = 16.sp,
-                                                    lineHeight = 25.sp, color = colors.labelSecondaryVariant); input() }
+                                                Box { if (text.text.isEmpty()) Text("最近在听什么？", style = MusicTheme.typography.bodyReading,
+                                                    color = colors.labelSecondaryVariant); input() }
                                             })
                                     }
                                     if (!preview) {
@@ -148,7 +150,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                                     }
                                                 },
                                                     tool.label, Modifier.testTag("post_tool_${tool.name.lowercase()}"), enabled = !state.busy, surface = false) {
-                                                    Text(tool.glyph, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary)
+                                                    Text(tool.glyph, style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                                                 }
                                             }
                                         }
@@ -156,11 +158,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 }
                             }
                             item(key = "attachments") {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.SectionGapBelow)) {
                                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Text("分享音乐", Modifier.weight(1f), fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                        Text("分享音乐", Modifier.weight(1f), style = MusicTheme.typography.sectionTitle)
                                         Text("${state.draft.attachments.size}/5", Modifier.testTag("post_attachment_count"),
-                                            fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                                            style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
                                     }
                                     SettingsGroup {
                                         state.draft.attachments.forEach { card ->
@@ -171,7 +173,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                                 }
                                             }
                                         }
-                                        SettingsPreference("添加音乐", if (state.draft.attachments.isEmpty()) "单曲、专辑、歌手或歌单" else "还可添加 ${5 - state.draft.attachments.size} 项",
+                                        SettingsPreference("添加音乐", if (state.draft.attachments.isEmpty()) "单曲、专辑、歌手或歌单" else "还可添加 ${MusicTextFormat.valueWithUnit(5 - state.draft.attachments.size, "项")}",
                                             Modifier.testTag("post_add_attachment"), enabled = !state.busy && state.draft.attachments.size < 5,
                                             onClick = { focus.clearFocus(); vm.picker(true) },
                                             leading = { Icon(MusicIcons.Add, null, Modifier.size(22.dp), tint = colors.primary) },
@@ -193,7 +195,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     }
     if (discard) MusicDialog("丢弃草稿？", { discard = false }) {
-        Text("将清除这篇草稿的标题、正文和音乐附件。")
+        Text("将清除这篇草稿的标题、正文和音乐附件。", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
         MusicDialogButton("丢弃", { discard = false; vm.discardDraft() })
     }
 }
@@ -208,28 +210,32 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Modifier.fillMaxWidth().padding(16.dp), onInput = vm::attachmentQuery,
             placeholder = "搜索${postAttachmentLabel(state.attachmentType)}", inputTag = "post_attachment_query",
             submitTag = "post_attachment_search", onCancel = { vm.attachmentQuery("") })
-        Text("已添加 ${state.draft.attachments.size}/5 · 点击条目添加或移除", Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-            fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+        Text(MusicTextFormat.joinMetadata("已添加 ${state.draft.attachments.size}/5", "点击条目添加或移除"),
+            Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+            style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
         LazyColumn(Modifier.weight(1f).testTag("post_attachment_results"), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (!state.attachmentSearched && current != null) item { Text("正在播放", fontSize = 13.sp) }
+            if (!state.attachmentSearched && current != null) item {
+                Text("正在播放", style = MusicTheme.typography.actionLink, color = COUITheme.colorScheme.labelSecondaryVariant)
+            }
             if (!state.attachmentSearched && current != null) item { AttachmentChoice(current, state, vm) }
-            if (!state.attachmentSearched) item { Text("输入关键词，搜索想分享的音乐内容。", fontSize = 13.sp,
+            if (!state.attachmentSearched) item { Text("输入关键词，搜索想分享的音乐内容。", style = MusicTheme.typography.bodyCompact,
                 color = COUITheme.colorScheme.labelSecondaryVariant) }
             items(state.attachmentResults, key = { "${it.type}:${it.id}" }) { AttachmentChoice(it, state, vm) }
             if (state.attachmentLoading) item { LoadingTextList(3, leading = true) }
             if (state.attachmentSearched && !state.attachmentLoading && state.attachmentError == null && state.attachmentResults.isEmpty()) item {
-                Text("没有找到相关内容，换个关键词试试。", Modifier.padding(vertical = 20.dp), fontSize = 14.sp)
+                Text("没有找到相关内容，换个关键词试试。", Modifier.padding(vertical = 20.dp),
+                    style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
             state.attachmentError?.let { error -> item {
-                Text(error, fontSize = 13.sp)
+                Text(error, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error)
                 MusicTextAction("重试", vm::retryAttachments, Modifier.testTag("post_attachment_retry"))
             } }
             if (state.attachmentMore && !state.attachmentLoading && state.attachmentError == null) item {
                 MusicTextAction("加载更多", { vm.searchAttachments(true) }, Modifier.testTag("post_attachment_more"))
             }
         }
-        state.message?.let { Text(it, Modifier.padding(horizontal = 20.dp), fontSize = 13.sp, color = COUITheme.colorScheme.primary) }
+        state.message?.let { Text(it, Modifier.padding(horizontal = 20.dp), style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.primary) }
     }
 }
 

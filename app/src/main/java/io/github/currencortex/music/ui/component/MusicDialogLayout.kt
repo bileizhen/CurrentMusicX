@@ -7,6 +7,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonColors
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
@@ -70,7 +71,7 @@ fun MusicDialogButton(text: String, onClick: () -> Unit, modifier: Modifier = Mo
         Text(
             text = text,
             textAlign = TextAlign.Center,
-            style = textStyle ?: COUITheme.textStyles.buttonL,
+            style = textStyle ?: MusicTheme.typography.buttonPrimary,
         )
     }
 }

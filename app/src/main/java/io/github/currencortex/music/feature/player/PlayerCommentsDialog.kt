@@ -24,17 +24,18 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.song.NeteaseComment
 import io.github.currencortex.music.data.song.CommentSort
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.DecoratedAvatar
 import io.github.currencortex.music.ui.component.MusicOverlayDialog
 import io.github.currencortex.music.ui.component.MusicPlaceholder
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -79,10 +80,10 @@ import kotlinx.coroutines.flow.drop
         CompositionLocalProvider(LocalContentColor provides colors.labelPrimary, LocalIndication provides indication) {
         Column(Modifier.fillMaxWidth().heightIn(max = maxHeight), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                state.total?.let { Text(" $it", Modifier.weight(1f), fontSize = 13.sp, color = colors.labelSecondaryVariant) }
+                Text(MusicTextFormat.stripTrailingTitlePeriod(title), style = MusicTheme.typography.dialogTitle, color = colors.labelPrimary)
+                state.total?.let { Text(" $it", Modifier.weight(1f), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant) }
                     ?: Spacer(Modifier.weight(1f))
-                CommentAction(if (state.loading) "刷新中…" else "刷新", "refresh_comments", !state.loading && !composer.sending && state.busy.isEmpty(), reload)
+                CommentAction(if (state.loading) "刷新中…" else "刷新", "refresh_comments", !state.loading && !composer.sending && state.busy.isEmpty(), onClick = reload)
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = close)
                     .semantics { contentDescription = "关闭评论"; role = Role.Button }.testTag("close_comments"), contentAlignment = Alignment.Center) {
                     Icon(io.github.currencortex.music.ui.component.MusicIcons.Close, null, Modifier.size(20.dp), tint = colors.labelSecondaryVariant)
@@ -121,7 +122,8 @@ import kotlinx.coroutines.flow.drop
                             like = { like(comment) }, delete = { deleting = comment }, showReply = !readOnly,
                             interactive = !readOnly) { reply(comment); focusReply++ }
                         if (state.enhanced == true && comment.replyCount > 0) {
-                            CommentAction(if (expandedReplies) "收起回复" else "查看 ${comment.replyCount} 条回复", "replies_${comment.id}") {
+                            CommentAction(if (expandedReplies) "收起回复" else "查看 ${MusicTextFormat.valueWithUnit(comment.replyCount, "条回复")}",
+                                "replies_${comment.id}", tabular = !expandedReplies) {
                                 expandedReplies = !expandedReplies
                                 if (expandedReplies && state.replies[comment.id] == null) replies(comment, false)
                             }
@@ -136,8 +138,8 @@ import kotlinx.coroutines.flow.drop
                                         own = state.meUid != 0L && state.meUid == child.userId,
                                         like = { like(child) }, delete = { deleting = child }) { reply(child); focusReply++ }
                                 } }
-                                if (floor?.loading == true) Text("正在加载回复…", fontSize = 12.sp)
-                                floor?.error?.let { Text(it, fontSize = 12.sp)
+                                if (floor?.loading == true) Text("正在加载回复…", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
+                                floor?.error?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = colors.error)
                                     CommentAction("重试回复", "retry_replies_${comment.id}") { replies(comment, floor.comments.isNotEmpty()) }
                                 }
                                 if (floor?.more == true && !floor.loading && floor.error == null)
@@ -147,39 +149,41 @@ import kotlinx.coroutines.flow.drop
                     }
                 }
                 state.previewNotice?.let { notice -> item {
-                    Text(notice, fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                    Text(notice, style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                 } }
                 if (!state.loading && state.error == null && rows.isEmpty() && state.previewNotice == null) item {
                     Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("还没有评论", fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                        if (!readOnly) Text("写下你的感受，成为第一位听友", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+                        Text("还没有评论", style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
+                        if (!readOnly) Text("写下你的感受，成为第一位听友", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                     }
                 }
                 state.error?.let { error -> item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(error, fontSize = 13.sp, color = colors.labelSecondaryVariant)
-                        CommentAction("重试", "retry_comments", !state.loading, { if (state.retryMore) more() else reload() })
+                    Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        Text(error, style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
+                        CommentAction("重试", "retry_comments", !state.loading, onClick = { if (state.retryMore) more() else reload() })
                     }
                 } }
                 if (!showHot && state.more && state.error == null) item {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        CommentAction(if (state.loading) "正在加载…" else "加载更多评论", "more_comments", !state.loading, more)
+                        CommentAction(if (state.loading) "正在加载…" else "加载更多评论", "more_comments", !state.loading, onClick = more)
                     }
                 }
                 if (!showHot && rows.isNotEmpty() && !state.more && !state.loading && state.error == null && state.previewNotice == null) item {
-                    Text("已显示全部评论", Modifier.fillMaxWidth().padding(vertical = 8.dp), fontSize = 12.sp,
+                    Text("已显示全部评论", Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                        style = MusicTheme.typography.trackSubtitle,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = colors.labelSecondaryVariant)
                 }
             }
             if (!readOnly) HorizontalDivider(color = colors.labelPrimary.copy(alpha = .08f))
-            state.actionError?.let { Text(it, fontSize = 12.sp, modifier = Modifier.testTag("comment_action_error")) }
+            state.actionError?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = colors.error,
+                modifier = Modifier.testTag("comment_action_error")) }
             if (!readOnly) composer.replyTo?.let { comment ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(start = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text("回复 ${comment.user.nickname.ifBlank { fallbackUser }}", fontSize = 12.sp, color = colors.primary)
-                        Text(comment.content, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                        Text("回复 ${comment.user.nickname.ifBlank { fallbackUser }}", style = MusicTheme.typography.chipLabel, color = colors.primary)
+                        Text(comment.content, style = MusicTheme.typography.trackSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
                     }
                     CommentAction("取消", "cancel_comment_reply", !composer.sending) { reply(null) }
                 }
@@ -188,15 +192,17 @@ import kotlinx.coroutines.flow.drop
                 TextField(state = composer.input, modifier = Modifier.fillMaxWidth().then(Modifier.weight(1f).focusRequester(focus).testTag("player_comment_draft")),
                     label = if (composer.replyTo == null) "写下你的评论" else "写下你的回复", useLabelAsPlaceholder = true,
                     insideMargin = DpSize(14.dp, 12.dp), cornerRadius = 16.dp, lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 3),
-                    textStyle = COUITheme.textStyles.bodyXL.copy(fontSize = 15.sp), readOnly = composer.sending)
+                    textStyle = MusicTheme.typography.bodyPrimary, readOnly = composer.sending)
                 MusicDialogButton(if (composer.sending) "发送中…" else "发送", send, Modifier.testTag("player_comment_send"),
                     enabled = !composer.sending && !state.loading && state.busy.isEmpty() && composer.draft.isNotBlank() && composer.draft.length <= 1000, fillWidth = false)
             }
-            val feedback = if (composer.draft.length > 1000) "评论最多 1000 字，请删减后发送" else composer.error ?: composer.message
+            val feedback = if (composer.draft.length > 1000) "评论最多 ${MusicTextFormat.valueWithUnit(1000, "字")}，请删减后发送" else composer.error ?: composer.message
             if (!readOnly && (feedback != null || composer.draft.isNotEmpty())) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                 Text(feedback ?: "", Modifier.weight(1f).testTag(if (composer.error != null || composer.draft.length > 1000) "player_comment_error" else "player_comment_result")
-                    .semantics { liveRegion = LiveRegionMode.Polite }, fontSize = 12.sp, color = colors.labelSecondaryVariant)
-                if (composer.draft.isNotEmpty()) Text("${composer.draft.length}/1000", Modifier.padding(start = 8.dp), fontSize = 11.sp,
+                    .semantics { liveRegion = LiveRegionMode.Polite }, style = MusicTheme.typography.bodyCompact,
+                    color = if (composer.error != null || composer.draft.length > 1000) colors.error else colors.labelSecondaryVariant)
+                if (composer.draft.isNotEmpty()) Text("${composer.draft.length}/1000", Modifier.padding(start = 8.dp),
+                    style = MusicTheme.typography.numericTimer,
                     color = if (composer.draft.length >= 1000) colors.primary else colors.labelSecondaryVariant)
             }
         }
@@ -204,7 +210,7 @@ import kotlinx.coroutines.flow.drop
     }
     deleting?.let { comment ->
         MusicDialog("删除评论", { deleting = null }) {
-            Text("确定删除这条评论？")
+            Text("确定删除这条评论？", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MusicDialogButton("取消", { deleting = null }, modifier = Modifier.weight(1f))
                 MusicDialogButton("删除", { deleting = null; delete(comment) }, modifier = Modifier.weight(1f))
@@ -217,15 +223,17 @@ import kotlinx.coroutines.flow.drop
     val colors = io.github.currencortex.music.ui.component.musicDialogColors()
     Column(Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onClick).semantics { this.selected = selected; role = Role.Tab }
         .testTag(tag).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(title, Modifier.padding(top = 4.dp, bottom = 10.dp), fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        Text(title, Modifier.padding(top = 4.dp, bottom = 10.dp),
+            style = if (selected) MusicTheme.typography.buttonPrimary else MusicTheme.typography.bodyPrimary,
             color = if (selected) colors.labelPrimary else colors.labelSecondaryVariant)
         Box(Modifier.width(18.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (selected) colors.primary else androidx.compose.ui.graphics.Color.Transparent))
     }
 }
 
-@Composable private fun CommentAction(title: String, tag: String, enabled: Boolean = true, onClick: () -> Unit) {
+@Composable private fun CommentAction(title: String, tag: String, enabled: Boolean = true, tabular: Boolean = false, onClick: () -> Unit) {
     Text(title, Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-        .testTag(tag).padding(horizontal = 10.dp, vertical = 12.dp), fontSize = 13.sp,
+        .testTag(tag).padding(horizontal = 10.dp, vertical = 12.dp),
+        style = if (tabular) MusicTheme.typography.actionLink.copy(fontFeatureSettings = "tnum, lnum, kern") else MusicTheme.typography.actionLink,
         color = COUITheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .45f))
 }
 
@@ -243,26 +251,33 @@ import kotlinx.coroutines.flow.drop
         DecoratedAvatar(comment.user.avatarUrl.takeIf { it.isNotBlank() }, null, size = 34.dp)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(comment.user.nickname.ifBlank { fallbackUser }, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                Text(comment.user.nickname.ifBlank { fallbackUser }, Modifier.weight(1f),
+                    style = MusicTheme.typography.actionLink,
                     color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (enhanced && interactive) CommentAction("${if (comment.likedByMe) "已赞" else "赞"} ${comment.likedCount}",
-                    "like_comment_${comment.id}", !busy, like)
-                else if (comment.likedCount > 0) Text("${comment.likedCount} 赞", Modifier.padding(start = 8.dp), fontSize = 11.sp, color = colors.labelSecondaryVariant)
+                    "like_comment_${comment.id}", !busy, tabular = true, onClick = like)
+                else if (comment.likedCount > 0) Text(MusicTextFormat.valueWithUnit(comment.likedCount, "赞"),
+                    Modifier.padding(start = 8.dp), style = MusicTheme.typography.numericTimer, color = colors.labelSecondaryVariant)
             }
             SelectionContainer {
-                Text(comment.content, fontSize = 15.sp, lineHeight = 23.sp, maxLines = if (expanded) Int.MAX_VALUE else 6,
+                Text(comment.content,
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    style = MusicTheme.typography.bodyPrimary,
+                    color = colors.labelPrimary,
+                    maxLines = if (expanded) Int.MAX_VALUE else 6,
                     overflow = TextOverflow.Ellipsis, onTextLayout = { if (!expanded) overflow = it.hasVisualOverflow })
             }
             if (overflow || expanded) CommentAction(if (expanded) "收起" else "展开全文", "expand_comment_${comment.id}") { expanded = !expanded }
             comment.beReplied.firstOrNull()?.let { quote ->
                 Text("${quote.user?.nickname?.ifBlank { fallbackUser } ?: fallbackUser}：${quote.content ?: "原评论已删除"}",
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(10.dp),
-                    fontSize = 12.sp, lineHeight = 18.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
+                    Modifier.fillMaxWidth().widthIn(max = MusicTypographySpacing.ProseMaxWidth)
+                        .clip(RoundedCornerShape(10.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(10.dp),
+                    style = MusicTheme.typography.bodyCompact, maxLines = 3, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(time, Modifier.weight(1f), fontSize = 11.sp, color = colors.labelSecondaryVariant)
-                if (enhanced && own && interactive) CommentAction("删除", "delete_comment_${comment.id}", !busy, delete)
-                if (showReply) CommentAction("回复", "reply_comment_${comment.id}", enabled, reply)
+                Text(time, Modifier.weight(1f), style = MusicTheme.typography.numericTimer, color = colors.labelSecondaryVariant)
+                if (enhanced && own && interactive) CommentAction("删除", "delete_comment_${comment.id}", !busy, onClick = delete)
+                if (showReply) CommentAction("回复", "reply_comment_${comment.id}", enabled, onClick = reply)
             }
         }
     }

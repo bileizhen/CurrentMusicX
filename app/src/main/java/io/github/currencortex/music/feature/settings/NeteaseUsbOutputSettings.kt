@@ -9,6 +9,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,6 +28,7 @@ import io.github.currencortex.music.core.media.isWiredBuiltInDac
 import io.github.currencortex.music.core.media.outputLabel
 import io.github.currencortex.music.data.settings.AudioOutputSettings
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
@@ -79,9 +81,9 @@ internal fun NeteaseUsbOutputSettings(
                 style = COUITheme.textStyles.headlineXS,
             )
             Text(
-                "USB Host 直接接管已授权的 USB DAC（支持 8–384 kHz、16/24/32-bit，优先使用 DAC 硬件音量并禁用淡入）；" +
-                    "连接 3.5mm / 4.4mm 有线耳机时可识别并直连手机内置 DAC，不回退系统混音。",
-                Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                "USB Host 直接接管已授权的 USB DAC（支持 8–384\u00A0kHz、16/24/32-bit，优先使用 DAC 硬件音量并禁用淡入）；" +
+                    "连接 3.5\u00A0mm / 4.4\u00A0mm 有线耳机时可识别并直连手机内置 DAC，不回退系统混音。",
+                Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(horizontal = 20.dp, vertical = 8.dp),
                 style = COUITheme.textStyles.bodyS,
                 color = hint,
             )
@@ -98,8 +100,8 @@ internal fun NeteaseUsbOutputSettings(
 
             if (usbDevices.isEmpty() && builtInDacs.isEmpty()) {
                 Text(
-                    "未连接 USB Audio 或 3.5mm / 4.4mm 有线 DAC 设备；连接后在此选择或授权。",
-                    Modifier.padding(20.dp),
+                    "未连接 USB Audio 或 3.5\u00A0mm / 4.4\u00A0mm 有线 DAC 设备；连接后在此选择或授权。",
+                    Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(20.dp),
                     style = COUITheme.textStyles.bodyM,
                 )
             } else {

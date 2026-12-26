@@ -5,9 +5,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.update.UpdatePromptState
 import io.github.currencortex.music.ui.component.MusicDialogButton
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -25,11 +26,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             enabled = !prompt.saving, minHeight = 48.dp,
             colors = ButtonDefaults.textButtonColors(color = colors.primary, textColor = colors.labelOnColor))
     }) {
-        Column(Modifier.fillMaxWidth().testTag("update_available_prompt"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("CurrentMusic ${prompt.release.version} 已发布", fontSize = 17.sp)
-            Text("查看更新内容并选择是否下载。", fontSize = 14.sp,
+        Column(Modifier.fillMaxWidth().testTag("update_available_prompt"), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+            Text("CurrentMusic ${prompt.release.version} 已发布",
+                style = MusicTheme.typography.subsectionTitle.copy(fontFeatureSettings = "tnum, lnum, kern"))
+            Text("查看更新内容并选择是否下载。", style = MusicTheme.typography.bodySecondary,
                 color = COUITheme.colorScheme.labelSecondaryVariant)
-            prompt.error?.let { Text(it, fontSize = 13.sp, color = COUITheme.colorScheme.error) }
+            prompt.error?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error) }
         }
     }
 }

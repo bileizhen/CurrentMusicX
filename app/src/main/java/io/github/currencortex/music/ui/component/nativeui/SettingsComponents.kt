@@ -47,10 +47,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.springChainSettingsItems
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
@@ -304,7 +304,7 @@ internal val LocalInTopAppBarActions = compositionLocalOf { false }
     ) {
         Text(
             text = label,
-            style = if (fillWidth) COUITheme.textStyles.buttonL else ButtonDefaults.textStyleSmall(),
+            style = if (fillWidth) MusicTheme.typography.buttonPrimary else COUITheme.textStyles.buttonS,
         )
     }
 }
@@ -329,7 +329,7 @@ internal val LocalInTopAppBarActions = compositionLocalOf { false }
 }
 
 @Composable internal fun SettingsHint(text: String, modifier: Modifier = Modifier, error: Boolean = false) {
-    Text(text, modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, lineHeight = 18.sp,
+    Text(text, modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MusicTheme.typography.bodyCompact,
         color = if (error) COUITheme.colorScheme.error else COUITheme.colorScheme.labelSecondaryVariant)
 }
 

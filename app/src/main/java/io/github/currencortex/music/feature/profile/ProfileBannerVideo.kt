@@ -33,11 +33,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -63,6 +61,8 @@ import io.github.currencortex.music.data.profile.loadBannerVideoThumbnails
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogButton
 import io.github.currencortex.music.ui.component.SettingsSwitch
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -309,8 +309,8 @@ internal fun ProfileBannerVideoDialog(
                         CircularProgressIndicator()
                         Text(
                             text = statusText ?: "正在处理视频…",
-                            color = Color.White,
-                            fontSize = 13.sp,
+                            color = MusicInk.MediaPrimary,
+                            style = MusicTheme.typography.bodyCompact,
                         )
                     }
                 }
@@ -329,15 +329,14 @@ internal fun ProfileBannerVideoDialog(
                 } else {
                     stringResource(R.string.profile_banner_video_trim_hint)
                 },
-                fontSize = 12.sp,
+                style = MusicTheme.typography.trackSubtitle,
                 color = colors.labelSecondaryVariant,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(8.dp))
             Text(
                 text = "${BannerVideoRules.formatSeconds(selection.startMs)} - ${BannerVideoRules.formatSeconds(selection.endMs)}（${BannerVideoRules.formatSeconds(selection.durationMs)}）",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
+                style = MusicTheme.typography.numericCounter,
                 color = colors.primary,
             )
         }
@@ -368,7 +367,7 @@ internal fun ProfileBannerVideoDialog(
         } else if (info.hasAudio) {
             Text(
                 text = stringResource(R.string.profile_banner_video_remove_audio),
-                fontSize = 12.sp,
+                style = MusicTheme.typography.trackSubtitle,
                 color = colors.labelSecondaryVariant,
             )
         }

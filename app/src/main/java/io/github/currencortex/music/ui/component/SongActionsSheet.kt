@@ -7,8 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -31,8 +31,9 @@ val LocalRoomSongRequest = staticCompositionLocalOf<RoomSongRequest?> { null }
     }
     MusicChoiceDialog(menu.song.name, onDismiss) {
         Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()).testTag("song_actions_sheet")) {
-            Text(menu.song.artists, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+            Text(menu.song.artists, Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                style = MusicTheme.typography.bodyCompact,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
             if (menu.transport) MusicDestinationRow(if (menu.roomRequest) "为房间点歌" else "立即播放", { onDismiss(); menu.play() }, chevron = false)
             if (menu.transport && !menu.roomRequest) {
                 MusicDestinationRow("下一首播放", { onDismiss(); menu.next() }, chevron = false)

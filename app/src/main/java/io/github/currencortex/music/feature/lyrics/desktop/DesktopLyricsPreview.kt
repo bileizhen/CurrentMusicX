@@ -15,15 +15,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import io.github.currencortex.music.feature.lyrics.ui.rememberLyricsPosition
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import androidx.compose.ui.graphics.Color
@@ -50,7 +50,7 @@ import androidx.compose.ui.graphics.Color
     val context = LocalContext.current
     val maximum = remember(context) { if (Build.VERSION.SDK_INT >= 31) context.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch else .8f }
     val alpha = desktopWindowAlpha(options.displayOpacity, true, maximum)
-    val size = rememberIslandSize(playback.song, if (fpsMode) "000.0 FPS" else line?.text.orEmpty(), font, fpsMode, false,
+    val size = rememberIslandSize(playback.song, if (fpsMode) MusicTextFormat.valueWithUnit("000.0", "FPS") else line?.text.orEmpty(), font, fpsMode, false,
         line?.translation?.takeIf { options.translation && !fpsMode }, listeningPair = playback.listenTogether != null)
     val reveal = rememberIslandPresentation(songKey, fpsMode || (!content.loading && content.matches(playback.song)), motion).value
     val width = rememberIslandWidth(size.width + (size.headingWidth - size.width) *
@@ -60,9 +60,9 @@ import androidx.compose.ui.graphics.Color
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth()) {
                 // Top alignment left the 12sp label sitting above the 15sp heading's baseline.
-                Text("实时预览", Modifier.weight(1f).alignByBaseline(), fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("实时预览", Modifier.weight(1f).alignByBaseline(), style = MusicTheme.typography.preferenceTitle)
                 Text(if (fpsMode) "帧率" else if (playback.playing) "跟随播放" else "已暂停",
-                    Modifier.alignByBaseline(), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                    Modifier.alignByBaseline(), style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant)
             }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF303646), Color(0xFF161A25)))).padding(12.dp), contentAlignment = Alignment.Center) {
@@ -89,7 +89,7 @@ import androidx.compose.ui.graphics.Color
                 }
                 }
             }
-            Text("可先调整样式，再开启悬浮窗。", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+            Text("可先调整样式，再开启悬浮窗。", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
         }
     }
 }

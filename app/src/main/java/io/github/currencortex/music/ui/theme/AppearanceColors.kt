@@ -147,9 +147,10 @@ internal fun resolveDarkSurfacePalette(
             surfaceContainerHighest = inset,
             labelPrimary = label,
             labelPrimaryVariant = label.copy(alpha = base.labelPrimaryVariant.alpha),
-            labelSecondary = label.copy(alpha = base.labelSecondary.alpha),
-            labelSecondaryVariant = label.copy(alpha = base.labelSecondaryVariant.alpha),
-            labelTertiary = label.copy(alpha = base.labelTertiary.alpha),
+            // Enforce WCAG AA semantic contrast floors across Light, Dark, and Pure Black surfaces.
+            labelSecondary = label.copy(alpha = base.labelSecondary.alpha.coerceAtLeast(if (dark) 0.72f else 0.70f)),
+            labelSecondaryVariant = label.copy(alpha = base.labelSecondaryVariant.alpha.coerceAtLeast(if (dark) 0.70f else 0.68f)),
+            labelTertiary = label.copy(alpha = base.labelTertiary.alpha.coerceAtLeast(if (dark) 0.54f else 0.52f)),
             labelQuaternary = label.copy(alpha = base.labelQuaternary.alpha),
         )
     }

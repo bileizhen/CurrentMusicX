@@ -22,7 +22,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -34,6 +33,8 @@ import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
 import io.github.currencortex.music.ui.component.nativeui.SettingsPage
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -130,7 +131,7 @@ import kotlinx.coroutines.launch
                 SettingsDivider()
                 DesktopLyricsColorControl("文字颜色", options.textColor, "desktop_text_color") { value -> edit { it.copy(textColor = value) } }
                 SettingsDivider()
-                DesktopSlider("字号", "${font.roundToInt()} sp", font, 12f..24f, "desktop_font", { font = it.roundToInt().toFloat() },
+                DesktopSlider("字号", MusicTextFormat.valueWithUnit(font.roundToInt(), "sp"), font, 12f..24f, "desktop_font", { font = it.roundToInt().toFloat() },
                     { saveFont(font) }, { value -> font = value.roundToInt().toFloat(); saveFont(font) },
                     reset = { font = DESKTOP_ISLAND_FONT_SIZE; saveFont(font) },
                     resetVisible = font != DESKTOP_ISLAND_FONT_SIZE, resetTag = "desktop_font_reset")
@@ -172,14 +173,19 @@ import kotlinx.coroutines.launch
             } }
             item("sync") { SettingsSection("歌词同步") {
                 val range = maxOf(3000f, abs(offset))
-                DesktopSlider("歌词偏移", if (offset == 0f) "同步" else "${if (offset > 0) "+" else ""}${offset.toInt()} ms",
+                val offsetLabel = when {
+                    offset == 0f -> "同步"
+                    offset > 0f -> "+${MusicTextFormat.valueWithUnit(offset.toInt(), "ms")}"
+                    else -> "${MusicTextFormat.MINUS_SIGN}${MusicTextFormat.valueWithUnit(abs(offset.toInt()), "ms")}"
+                }
+                DesktopSlider("歌词偏移", offsetLabel,
                     offset, -range..range, "desktop_offset", { offset = (it / 100).roundToInt() * 100f }, { saveOffset(offset) },
                     { value -> offset = (value / 100).roundToInt() * 100f; saveOffset(offset) })
                 FlowRow(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MusicTextAction("延后 100ms", { offset = (offset - 100).coerceAtLeast(-60000f); saveOffset(offset) }, Modifier.testTag("desktop_offset_later"))
+                    MusicTextAction("延后 ${MusicTextFormat.valueWithUnit(100, "ms")}", { offset = (offset - 100).coerceAtLeast(-60000f); saveOffset(offset) }, Modifier.testTag("desktop_offset_later"))
                     MusicTextAction("归零", { offset = 0f; saveOffset(0f) }, Modifier.testTag("desktop_offset_zero"), enabled = offset != 0f)
-                    MusicTextAction("提前 100ms", { offset = (offset + 100).coerceAtMost(60000f); saveOffset(offset) }, Modifier.testTag("desktop_offset_earlier"))
+                    MusicTextAction("提前 ${MusicTextFormat.valueWithUnit(100, "ms")}", { offset = (offset + 100).coerceAtMost(60000f); saveOffset(offset) }, Modifier.testTag("desktop_offset_earlier"))
                 }
             } }
         }
@@ -192,7 +198,7 @@ import kotlinx.coroutines.launch
     SettingsPreference(title, trailing = {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // Same gray as the color rows' values, so the trailing column reads as one column.
-            Text(label, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant, modifier = Modifier.testTag("${tag}_value"))
+            Text(label, style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant, modifier = Modifier.testTag("${tag}_value"))
             if (reset != null) {
                 // The slot only takes room while the reset is shown: a hidden button used to keep
                 // 36dp of its own, leaving a row's value 44dp short of every other row's value.

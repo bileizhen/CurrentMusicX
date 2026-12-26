@@ -21,6 +21,9 @@ import coil3.compose.AsyncImage
 import io.github.currencortex.music.R
 import io.github.currencortex.music.core.media.BannerVideoCache
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.CircularProgressIndicator
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -30,10 +33,8 @@ import io.github.suqi8.coui.kmp.basic.TextButton
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.VolumeOff
 import io.github.suqi8.coui.kmp.icon.extended.VolumeUp
-import io.github.suqi8.coui.kmp.theme.COUITheme
-import io.github.suqi8.coui.kmp.theme.ColorSchemeMode
 import io.github.suqi8.coui.kmp.theme.DarkStyle
-import io.github.suqi8.coui.kmp.theme.ThemeController
+import io.github.suqi8.coui.kmp.theme.darkColorScheme
 import okhttp3.OkHttpClient
 
 @Composable
@@ -64,7 +65,7 @@ internal fun ProfileBannerPreviewDialog(
                 }
             }
         }
-        COUITheme(controller = remember { ThemeController(colorSchemeMode = ColorSchemeMode.Dark, isDark = true, darkStyle = DarkStyle.Enhanced) }) {
+        NestedMusicTheme(colors = remember { darkColorScheme() }, isDark = true, darkStyle = DarkStyle.Enhanced) {
             Column(
                 Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()
                     .testTag("profile_banner_preview").semantics { paneTitle = title },
@@ -118,8 +119,8 @@ internal fun ProfileBannerPreviewDialog(
                         }
                     }
                     if (failed) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(stringResource(R.string.profile_banner_preview_error))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(stringResource(R.string.profile_banner_preview_error), style = MusicTheme.typography.bodySecondary, color = MusicInk.MediaSecondary)
                             TextButton(stringResource(R.string.profile_banner_preview_retry), onClick = { attempt++ },
                                 material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
                         }
@@ -135,7 +136,7 @@ internal fun ProfileBannerPreviewDialog(
                             .testTag("profile_banner_preview_change"),
                         material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None,
                     ) {
-                        Text(stringResource(R.string.profile_banner_preview_change))
+                        Text(stringResource(R.string.profile_banner_preview_change), style = MusicTheme.typography.buttonPrimary)
                     }
                 }
             }

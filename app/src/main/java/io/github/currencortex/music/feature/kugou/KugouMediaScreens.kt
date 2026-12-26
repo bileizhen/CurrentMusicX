@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -23,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -42,6 +42,9 @@ import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.MusicSubpage
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
 import io.github.currencortex.music.ui.component.nativeui.SettingsHint
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -90,11 +93,15 @@ internal fun KugouCommentsScreen(container: AppContainer, albumAudioId: Long, on
             error?.let { item { SettingsHint(it); MusicTextAction("重试", { refresh++ }) } }
             items(comments, key = { it.id }) { comment ->
                 SettingsGroup {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(comment.nickname, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
-                        Text(comment.text, fontSize = 15.sp)
-                        Text("${comment.likes} 赞" + if (comment.replyCount > 0) " · ${comment.replyCount} 条回复" else "",
-                            fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+                        Text(comment.nickname, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+                        Text(comment.text, style = MusicTheme.typography.bodyPrimary,
+                            modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+                        Text(MusicTextFormat.joinMetadata(
+                            MusicTextFormat.valueWithUnit(comment.likes, "赞"),
+                            if (comment.replyCount > 0) "${comment.replyCount}\u00A0条回复" else null,
+                        ),
+                            style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
                     }
                 }
             }

@@ -24,13 +24,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.currencortex.music.data.announcement.Announcement
 import io.github.currencortex.music.feature.update.MarkdownText
@@ -78,7 +78,7 @@ fun AnnouncementDialog(items: List<Announcement>, suppressByDefault: Boolean = f
                         .testTag("announcement_indicator"))
                 }
                 MusicDialogActions(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val style = TextStyle(fontSize = 15.sp)
+                    val style = MusicTheme.typography.buttonPrimary
                     val margin = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                     if (showSuppressionAction) MusicDialogButton("不再显示", onClick = { onDismiss(true) }, textStyle = style, insideMargin = margin,
                         minHeight = 44.dp, modifier = Modifier.weight(1f).testTag("announcement_suppress"))
@@ -103,18 +103,20 @@ fun AnnouncementDialog(items: List<Announcement>, suppressByDefault: Boolean = f
                     if (heights[index] != it.height) heights[index] = it.height
                 },
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (item.pinned) Text("置顶", fontSize = 12.sp, color = COUITheme.colorScheme.primary,
-                        modifier = Modifier.background(COUITheme.colorScheme.primary.copy(alpha = .1f),
-                            RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
-                    Text(item.title, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
-                    val date = remember(item.createdAt) {
-                        if (item.createdAt <= 0) "" else runCatching {
-                            DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
-                                .format(Instant.ofEpochSecond(item.createdAt))
-                        }.getOrDefault("")
+                    Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        if (item.pinned) Text("置顶", style = MusicTheme.typography.chipLabel, color = COUITheme.colorScheme.primary,
+                            modifier = Modifier.background(COUITheme.colorScheme.primary.copy(alpha = .1f),
+                                RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+                        Text(item.title, style = MusicTheme.typography.dialogTitle)
+                        val date = remember(item.createdAt) {
+                            if (item.createdAt <= 0) "" else runCatching {
+                                DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
+                                    .format(Instant.ofEpochSecond(item.createdAt))
+                            }.getOrDefault("")
+                        }
+                        Text(MusicTextFormat.joinMetadata(item.author.ifBlank { "CurrentStation" }, date),
+                            style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
                     }
-                    Text(listOf(item.author.ifBlank { "CurrentStation" }, date).filter { it.isNotBlank() }.joinToString(" · "),
-                        fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
                     if (item.body.isNotBlank()) MarkdownText(item.body, compact = true)
                 }
             }

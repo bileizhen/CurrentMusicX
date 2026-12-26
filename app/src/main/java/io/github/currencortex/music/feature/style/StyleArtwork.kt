@@ -13,13 +13,13 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
 import coil3.toBitmap
 import io.github.currencortex.music.ui.component.MusicPlaceholder
 import io.github.currencortex.music.ui.component.coverRequestUrl
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -46,7 +46,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     SideEffect { onArtworkReady?.invoke(!loading && !pending) }
     Box(modifier.background(COUITheme.colorScheme.labelPrimary.copy(alpha = .06f)), contentAlignment = Alignment.Center) {
         if (loading || pending) MusicPlaceholder(Modifier.matchParentSize())
-        if (failed && !pending) Text("♪", fontSize = 32.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .22f))
+        if (failed && !pending) Text("♪", style = MusicTheme.typography.heroDisplay, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .22f))
         if (cover.isNotBlank()) AsyncImage(
             model = remember(context, cover, pixels) { ImageRequest.Builder(context)
                 .data(coverRequestUrl(cover, pixels)).size(pixels).allowHardware(false).build() },

@@ -21,17 +21,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.lyrics.data.LyricsSongSettings
 import io.github.currencortex.music.ui.component.MusicCover
 import io.github.currencortex.music.ui.component.MusicOverlayDialog
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
@@ -71,8 +72,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     Icon(io.github.currencortex.music.ui.component.MusicIcons.Back, null, Modifier.size(20.dp), tint = colors.labelPrimary)
                 }
                 Text(if (matching) "匹配歌词" else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
-                    "字幕管理" else "歌词管理", Modifier.weight(1f), fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold)
+                    "字幕管理" else "歌词管理", Modifier.weight(1f), style = MusicTheme.typography.dialogTitle,
+                    color = colors.labelPrimary)
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = close)
                     .semantics { contentDescription = "关闭歌词管理"; role = Role.Button }
                     .testTag("lyrics_management_close"), contentAlignment = Alignment.Center) {
@@ -82,10 +83,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             if (panelHeight >= 360.dp) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!matching) MusicCover(song.cover, Modifier.size(48.dp), cornerRadius = 12.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(song.name, fontSize = if (matching) 14.sp else 17.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (song.artists.isNotBlank()) Text(song.artists, fontSize = 12.sp,
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                    Text(song.name, style = if (matching) MusicTheme.typography.trackTitleCompact else MusicTheme.typography.subsectionTitle,
+                        color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (song.artists.isNotBlank()) Text(song.artists, style = MusicTheme.typography.trackSubtitle,
                         color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -111,14 +112,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 16.dp).testTag("lyrics_management"),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (onBiliLanguage != null) "字幕语言" else "歌词来源", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (onBiliLanguage != null) "字幕语言" else "歌词来源",
+                    style = MusicTheme.typography.cardTitle, color = colors.labelPrimary)
                 Text(if (loading) "读取中…" else "当前 · $currentSource", Modifier.weight(1f).padding(start = 12.dp).testTag("lyrics_source_current"),
-                    fontSize = 12.sp, color = hint, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+                    style = MusicTheme.typography.trackSubtitle, color = hint, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
             }
-            recoveryMessage?.let { Text(it, Modifier.testTag("lyrics_storage_recovery"), fontSize = 12.sp, color = colors.error) }
-            loadError?.let { Text(it, Modifier.testTag("lyrics_management_load_error"), fontSize = 12.sp, color = colors.error) }
+            recoveryMessage?.let { Text(it, Modifier.testTag("lyrics_storage_recovery"), style = MusicTheme.typography.bodyCompact, color = colors.error) }
+            loadError?.let { Text(it, Modifier.testTag("lyrics_management_load_error"), style = MusicTheme.typography.bodyCompact, color = colors.error) }
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.labelPrimary.copy(alpha = .035f))) {
                 if (onBiliLanguage != null) {
                     val selected = options.biliSubtitle.orEmpty()
@@ -126,10 +128,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     LyricsSourceChoice("自动", "仅使用本视频的字幕", active && selected.isEmpty(), !blocked,
                         { onBiliLanguage("") }, Modifier.testTag("bili_subtitle_auto"))
                     if (biliLanguages == null) {
-                        Text("正在读取字幕语言…", Modifier.padding(14.dp), fontSize = 12.sp, color = hint)
+                        Text("正在读取字幕语言…", Modifier.padding(14.dp), style = MusicTheme.typography.bodyCompact, color = hint)
                     } else {
                         if (biliLanguages.isEmpty() && loadError == null) {
-                            Text("暂无字幕", Modifier.padding(14.dp), fontSize = 12.sp, color = hint)
+                            Text("暂无字幕", Modifier.padding(14.dp), style = MusicTheme.typography.bodyCompact, color = hint)
                         }
                         if (active && selected.isNotEmpty() && selected !in biliLanguages) {
                             LyricsSourceChoice(selected, "本视频暂无此字幕", true, false, {})
@@ -142,7 +144,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         Text("刷新字幕语言", Modifier.fillMaxWidth()
                             .clickable(enabled = !blocked && !loading, role = Role.Button, onClick = onRefreshLanguages)
                             .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 12.dp)
-                            .testTag("bili_subtitle_refresh"), fontSize = 13.sp, color = colors.primary)
+                            .testTag("bili_subtitle_refresh"), style = MusicTheme.typography.actionLink, color = colors.primary)
                     }
                 } else LyricsSourceChoice(if (automatic) "自动择优" else "默认来源 · $defaultSource",
                     if (automatic) "按来源顺序 · 逐字优先 · 逐行兜底" else "使用默认歌词服务", options.matchedOrigin == null && !options.useImported,
@@ -155,55 +157,58 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     Text(if (automatic) "恢复自动择优" else "清除单曲覆盖",
                         Modifier.fillMaxWidth().clickable(enabled = !blocked, role = Role.Button, onClick = onReset)
                             .heightIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 12.dp).testTag("lyrics_source_reset"),
-                        fontSize = 12.sp, color = colors.primary.copy(alpha = if (blocked) .4f else 1f))
+                        style = MusicTheme.typography.actionLink, color = colors.primary.copy(alpha = if (blocked) .4f else 1f))
                 }
             }
-            LyricsManagementDivider()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("时间偏移", Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("毫秒 · 仅此歌曲", fontSize = 11.sp, color = hint)
+            Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose), verticalAlignment = Alignment.CenterVertically) {
+                Text("时间偏移", Modifier.weight(1f), style = MusicTheme.typography.cardTitle, color = colors.labelPrimary)
+                Text("毫秒 · 仅此歌曲", style = MusicTheme.typography.wideHeaderMeta, color = hint)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 LyricsActionButton("−250", { onOffsetStep(-250) }, Modifier.width(68.dp).height(44.dp).testTag("lyrics_offset_minus"), enabled = !blocked)
                 TextField(value = offsetInput, onValueChange = onOffsetInput, label = "毫秒", singleLine = true,
                     enabled = !blocked, insideMargin = DpSize(8.dp, 8.dp), cornerRadius = 12.dp, useLabelAsPlaceholder = true,
-                    textStyle = COUITheme.textStyles.bodyXL.copy(fontFamily = FontFamily.Monospace, fontSize = 16.sp, textAlign = TextAlign.Center),
+                    textStyle = MusicTheme.typography.codeInline.copy(textAlign = TextAlign.Center),
                     modifier = Modifier.weight(1f).height(44.dp).testTag("lyrics_offset_input"))
                 LyricsActionButton("+250", { onOffsetStep(250) }, Modifier.width(68.dp).height(44.dp).testTag("lyrics_offset_plus"), enabled = !blocked)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (!validOffset && offsetInput.isNotEmpty()) "范围 −60000 至 60000 ms" else "正值延后 · 负值提前",
-                    Modifier.weight(1f), fontSize = 11.sp, color = if (!validOffset && offsetInput.isNotEmpty()) colors.error else hint)
+                Text(if (!validOffset && offsetInput.isNotEmpty()) "范围 −60000 至 ${MusicTextFormat.valueWithUnit(60000, "ms")}" else "正值延后 · 负值提前",
+                    Modifier.weight(1f), style = MusicTheme.typography.wideHeaderMeta.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                    color = if (!validOffset && offsetInput.isNotEmpty()) colors.error else hint)
                 LyricsActionButton("归零", onOffsetReset, Modifier.testTag("lyrics_offset_reset"),
                     enabled = !blocked && options.offsetMs != 0L)
                 LyricsActionButton("保存", onOffsetApply, Modifier.testTag("lyrics_offset_apply"),
                     enabled = !blocked && validOffset && parsedOffset != options.offsetMs, primary = true)
             }
             alignmentLabel?.let {
-                Text("$it · 手动偏移额外叠加", Modifier.testTag("lyrics_adaptive_alignment"), fontSize = 11.sp, color = hint)
+                Text("$it · 手动偏移额外叠加", Modifier.testTag("lyrics_adaptive_alignment"),
+                    style = MusicTheme.typography.wideHeaderMeta, color = hint)
             }
-            LyricsManagementDivider()
-            if (onBiliLanguage == null) Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.primary.copy(alpha = .09f))
+            if (onBiliLanguage == null) Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose)
+                .clip(RoundedCornerShape(14.dp)).background(colors.primary.copy(alpha = .09f))
                 .clickable(enabled = !blocked, role = Role.Button, onClick = onMatch).padding(14.dp)
                 .testTag("lyrics_match_open"), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("在线匹配歌词", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
-                    Text("比较来源、查看匹配度与歌词预览", fontSize = 11.sp, color = hint)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                    Text("在线匹配歌词", style = MusicTheme.typography.trackTitle, color = colors.primary)
+                    Text("比较来源、查看匹配度与歌词预览", style = MusicTheme.typography.trackSubtitle, color = hint)
                 }
-                Text("›", fontSize = 24.sp, color = colors.primary)
+                Text("›", style = COUITheme.textStyles.headlineM.copy(fontWeight = FontWeight.Normal), color = colors.primary)
             }
-            Text("歌词文件", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("歌词文件", Modifier.padding(top = MusicTypographySpacing.InnerGapLoose),
+                style = MusicTheme.typography.cardTitle, color = colors.labelPrimary)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 LyricsActionButton("导入", onImport, Modifier.weight(1f).testTag("lyrics_import"), enabled = !blocked)
                 LyricsActionButton("导出 FIA", onExportFia, Modifier.weight(1f).testTag("lyrics_export_fia"), enabled = !blocked && canExport)
                 LyricsActionButton("导出 LRC", onExportLrc, Modifier.weight(1f).testTag("lyrics_export_lrc"), enabled = !blocked && canExport)
             }
             Text(if (fileHelp) "收起格式说明" else "支持的格式与导出说明", Modifier.clip(RoundedCornerShape(8.dp))
-                .clickable { fileHelp = !fileHelp }.padding(vertical = 8.dp), fontSize = 12.sp, color = hint)
-            if (fileHelp) Text("支持 LRC、TTML、FIA、VTT、YRC、明文 QRC 和 KRC，最大 2 MB。FIA 保留翻译、和声与单曲偏移；LRC 导出原文和真实逐字时间。",
-                fontSize = 11.sp, lineHeight = 17.sp, color = hint)
-            if (blocked) Text("正在处理…", fontSize = 12.sp, color = hint)
-            message?.let { Text(it, Modifier.testTag("lyrics_management_message"), fontSize = 12.sp,
+                .clickable { fileHelp = !fileHelp }.padding(vertical = 8.dp), style = MusicTheme.typography.actionLink, color = hint)
+            if (fileHelp) Text("支持 LRC、TTML、FIA、VTT、YRC、明文 QRC 和 KRC，最大 ${MusicTextFormat.valueWithUnit(2, "MB")}。FIA 保留翻译、和声与单曲偏移；LRC 导出原文和真实逐字时间。",
+                modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                style = MusicTheme.typography.bodyCompact, color = hint)
+            if (blocked) Text("正在处理…", style = MusicTheme.typography.bodyCompact, color = hint)
+            message?.let { Text(it, Modifier.testTag("lyrics_management_message"), style = MusicTheme.typography.bodyCompact,
                 color = if (messageError) colors.error else colors.primary) }
         }
         LyricsManagementDivider()
@@ -221,10 +226,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     Row(modifier.fillMaxWidth().selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
         .padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(subtitle, fontSize = 11.sp, color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(title, style = MusicTheme.typography.trackTitleCompact, color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Text(if (selected) "●" else "○", fontSize = 19.sp, color = if (selected) colors.primary else colors.labelSecondaryVariant)
+        Text(if (selected) "●" else "○", style = MusicTheme.typography.dialogTitle.copy(fontWeight = FontWeight.Normal),
+            color = if (selected) colors.primary else colors.labelSecondaryVariant)
     }
 }

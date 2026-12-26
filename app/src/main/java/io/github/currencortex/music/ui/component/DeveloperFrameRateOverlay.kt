@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -97,7 +98,7 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             val secondary = COUITheme.colorScheme.labelSecondary
-            val pillTextStyle = COUITheme.textStyles.bodyM.copy(fontFeatureSettings = "tnum")
+            val pillTextStyle = MusicTheme.typography.numericCounter
             val currentPower = power
             Text(buildAnnotatedString {
                 withStyle(SpanStyle(color = secondary)) { append("AVG ") }

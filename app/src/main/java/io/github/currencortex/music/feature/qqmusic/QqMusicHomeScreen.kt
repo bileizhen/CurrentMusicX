@@ -27,7 +27,6 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.media.PlayerState
@@ -73,6 +72,8 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.SettingsScrollLayout
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
 import io.github.currencortex.music.ui.component.rootMotionItems
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -382,7 +383,7 @@ fun QqMusicHomeScreen(
                                         playlist.cover,
                                         playlist.name,
                                         playlist.description.ifBlank {
-                                            if (playlist.count > 0) "${playlist.count} 首" else "为你推荐"
+                                            if (playlist.count > 0) MusicTextFormat.valueWithUnit(playlist.count, "首") else "为你推荐"
                                         },
                                         {
                                             navigate(
@@ -425,7 +426,7 @@ fun QqMusicHomeScreen(
                                     MusicArtworkCard(
                                         playlist.cover,
                                         playlist.name,
-                                        "${playlist.count} 首",
+                                        MusicTextFormat.valueWithUnit(playlist.count, "首"),
                                         {
                                             navigate(
                                                 qqRoute(
@@ -529,11 +530,11 @@ fun QqMusicHomeScreen(
 
 @Composable
 private fun EmptyHomeText(message: String) {
-    Text(message, fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+    Text(message, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
 }
 
-private fun qqHomeSongSubtitle(song: Song, listenCount: Long? = null): String = listOfNotNull(
+private fun qqHomeSongSubtitle(song: Song, listenCount: Long? = null): String = MusicTextFormat.joinMetadata(
     song.artists.takeIf(String::isNotBlank),
     song.album.takeIf(String::isNotBlank),
-    listenCount?.takeIf { it > 0 }?.let { "$it 次" },
-).joinToString(" · ")
+    listenCount?.takeIf { it > 0 }?.let { MusicTextFormat.valueWithUnit(it, "次") },
+)

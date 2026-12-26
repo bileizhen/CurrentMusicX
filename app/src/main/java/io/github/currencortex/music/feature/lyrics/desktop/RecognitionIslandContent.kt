@@ -15,15 +15,17 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.recognition.*
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicInk
 import io.github.suqi8.coui.kmp.basic.Icon
 
 /** A temporary cue inside the original island frame, with the same cover, progress and natural height. */
@@ -47,14 +49,20 @@ import io.github.suqi8.coui.kmp.basic.Icon
                         null, Modifier.size(16.dp), tint = Color(0xFF79AAFF))
                 }
             }) {
+            val titleStyle = LyricsTypographyMetrics.desktopPrimaryStyle(
+                desktopFontSize = options.displayFontSize,
+                fontFamily = LocalCustomFont.current,
+                weight = FontWeight.Medium,
+                isWenkai = LocalAppearanceFontProfile.current.isWenkai,
+            ).copy(color = MusicInk.MediaPrimary)
             Row(Modifier.heightIn(min = 30.dp).padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(title, Modifier.weight(1f).clickable(role = Role.Button, onClick = onAction)
                     .semantics { contentDescription = "${recognitionIslandTitle(state)}，${recognitionIslandSubtitle(state)}" }
                     .testTag("recognition_island_action"), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(color = Color.White, fontSize = options.displayFontSize.sp, fontWeight = FontWeight.Medium))
+                    style = titleStyle)
                 Box(Modifier.width(28.dp).height(30.dp).clickable(role = Role.Button, onClick = onClose)
                     .semantics { contentDescription = "关闭听歌识曲" }.testTag("recognition_island_close"), contentAlignment = Alignment.Center) {
-                    Icon(MusicIcons.Close, null, Modifier.size(13.dp), tint = Color.White.copy(alpha = .65f))
+                    Icon(MusicIcons.Close, null, Modifier.size(13.dp), tint = MusicInk.MediaSecondary)
                 }
             }
         }

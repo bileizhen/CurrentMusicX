@@ -24,6 +24,8 @@ import io.github.currencortex.music.feature.lyrics.data.PlaybackLyricsState
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.ui.rememberLyricsPosition
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import kotlinx.coroutines.flow.StateFlow
 
 @Composable internal fun DesktopLyricsSurface(lyrics: StateFlow<PlaybackLyricsState>, playback: StateFlow<PlayerState>,
@@ -72,7 +74,7 @@ import kotlinx.coroutines.flow.StateFlow
     val coverTransition = rememberIslandCoverTransition(player.song, motion && player.listenTogether == null)
     val coverFlying by remember(coverTransition) { derivedStateOf { coverTransition.progress.value < 1f } }
     val font = options.displayFontSize
-    val size = rememberIslandSize(player.song, if (fpsMode) "000.0 FPS" else line?.text.orEmpty(), font, fpsMode, false,
+    val size = rememberIslandSize(player.song, if (fpsMode) MusicTextFormat.valueWithUnit("000.0", "FPS") else line?.text.orEmpty(), font, fpsMode, false,
         line?.translation?.takeIf { options.translation && !fpsMode }, listeningPair = player.listenTogether != null)
     val reveal = rememberIslandPresentation(songKey, fpsMode || (!content.loading && content.matches(player.song)), motion).value
     val introWidth = size.headingWidth.coerceAtMost(maxIslandWidth())
@@ -85,8 +87,10 @@ import kotlinx.coroutines.flow.StateFlow
     SideEffect { if (reveal == 0f || fpsMode || player.song == null || (!content.loading && content.matches(player.song))) widthTarget = desiredWidth }
     val density = LocalDensity.current
     val morphEnvelope = if (reveal > 0f && reveal < 1f) {
-        with(density) { (font * 1.2f + if (options.translation && !line?.translation.isNullOrBlank()) desktopSubtitleSize(font) * 1.2f else 0f).sp.toDp() } +
-            28.dp
+        with(density) {
+            (LyricsTypographyMetrics.desktopPrimaryLineHeightSp(font) +
+                if (options.translation && !line?.translation.isNullOrBlank()) LyricsTypographyMetrics.desktopSubtitleLineHeightSp(font) else 0f).sp.toDp()
+        } + 28.dp
     } else 0.dp
     val drawingEnvelope = with(density) { (if (coverFlying) coverTransition.startDrawingHeight else 0).toDp() }
     // Hold the native buffer during the flight; only the visible pill resizes.

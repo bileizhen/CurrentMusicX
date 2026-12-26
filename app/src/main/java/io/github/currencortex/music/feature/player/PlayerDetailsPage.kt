@@ -16,11 +16,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.AudioStreamInfo
 import io.github.currencortex.music.core.media.PlayerMode
@@ -38,6 +36,9 @@ import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.musicSourceLabelRes
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -139,7 +140,7 @@ internal fun PlayerDetailsPage(
     val sourcePluginLabel = if (audioInfo?.provider == AudioProvider.SERVER) "音源服务" else "来源插件"
     val matchPlatform = audioInfo?.matchSource?.takeIf(String::isNotBlank)?.let(::formatMatchPlatform)
     val cacheTag = if (audioInfo?.fromCache == true && !audioInfo.fromDownload) "已缓存" else null
-    val resolveTimeLabel = audioInfo?.resolveTimeMs?.let { "$it ms" }
+    val resolveTimeLabel = audioInfo?.resolveTimeMs?.let { MusicTextFormat.valueWithUnit(it, "ms") }
     val fileSizeLabel = audioInfo?.size?.let(::formatFileSizeMb)
 
     val lyricsMatch = lyrics.matches(song)
@@ -170,7 +171,7 @@ internal fun PlayerDetailsPage(
     }
     val lyricsCountText = when {
         song == null || song.video || lyricsLoading -> null
-        lyricsLinesCount > 0 -> "$lyricsLinesCount 行"
+        lyricsLinesCount > 0 -> MusicTextFormat.valueWithUnit(lyricsLinesCount, "行")
         else -> null
     }
     val lyricsTotalOffsetMs = if (lyricsMatch) settings.lyricsOffsetMs - lyrics.songOffsetMs else 0L
@@ -192,11 +193,11 @@ internal fun PlayerDetailsPage(
             } else {
                 PaddingValues(start = 12.dp, end = 20.dp, top = 24.dp, bottom = 28.dp)
             },
-            verticalArrangement = Arrangement.spacedBy(if (embedded) 14.dp else 18.dp),
+            verticalArrangement = Arrangement.spacedBy(if (embedded) 16.dp else MusicTypographySpacing.GroupGap),
         ) {
             if (!embedded) {
                 item(key = "title") {
-                    Text("歌曲详情", fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+                    Text("歌曲详情", style = MusicTheme.typography.pageTitle, color = colors.labelPrimary)
                 }
             }
 
@@ -212,24 +213,24 @@ internal fun PlayerDetailsPage(
                             MusicCover(song?.cover.orEmpty(), Modifier.size(64.dp), pixels = 200)
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault),
                             ) {
                                 Text(
                                     text = song?.name ?: "还没有选择歌曲",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = MusicTheme.typography.sectionTitle,
+                                    color = colors.labelPrimary,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                val subtitle = listOfNotNull(
+                                val subtitle = MusicTextFormat.joinMetadata(
                                     platformLabel,
                                     durationLabel?.let { "时长 $it" },
-                                ).joinToString(" · ")
+                                )
                                 if (subtitle.isNotBlank()) {
                                     Text(
                                         text = subtitle,
                                         color = colors.labelSecondaryVariant,
-                                        fontSize = 13.sp,
+                                        style = MusicTheme.typography.numericCounter,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -306,19 +307,16 @@ internal fun PlayerDetailsPage(
                                     Text(
                                         text = streamStatus,
                                         modifier = Modifier.weight(1f),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        style = MusicTheme.typography.trackTitle,
+                                        color = colors.labelPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     if (fileSizeLabel != null) {
                                         Text(
                                             text = fileSizeLabel,
-                                            style = COUITheme.textStyles.bodyS.copy(
-                                                color = colors.labelSecondaryVariant,
-                                                fontSize = 12.sp,
-                                                fontFeatureSettings = "tnum",
-                                            ),
+                                            style = MusicTheme.typography.numericCounter,
+                                            color = colors.labelSecondaryVariant,
                                             maxLines = 1,
                                         )
                                     }
@@ -436,20 +434,20 @@ internal fun PlayerDetailsPage(
                                 ) {
                                     Column(
                                         modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
                                     ) {
                                         Text(
                                             text = lyricsOriginText,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium,
+                                            style = MusicTheme.typography.trackTitle,
+                                            color = colors.labelPrimary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
-                                        val sub = listOfNotNull(lyricsChannelText, lyricsCountText).joinToString(" · ")
+                                        val sub = MusicTextFormat.joinMetadata(lyricsChannelText, lyricsCountText)
                                         if (sub.isNotBlank()) {
                                             Text(
                                                 text = sub,
-                                                fontSize = 12.sp,
+                                                style = MusicTheme.typography.numericCounter,
                                                 color = colors.labelSecondaryVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
@@ -465,8 +463,8 @@ internal fun PlayerDetailsPage(
                                 }
                                 if (lyricsTotalOffsetMs != 0L) {
                                     DetailsHairline()
-                                    val sign = if (lyricsTotalOffsetMs > 0L) "+" else ""
-                                    DetailsInfoRow("时间偏移", "$sign$lyricsTotalOffsetMs ms")
+                                    val sign = if (lyricsTotalOffsetMs > 0L) "+" else "${MusicTextFormat.MINUS_SIGN}"
+                                    DetailsInfoRow("时间偏移", MusicTextFormat.valueWithUnit("$sign${kotlin.math.abs(lyricsTotalOffsetMs)}", "ms"))
                                 }
                             }
                         }
@@ -518,8 +516,7 @@ private fun DetailsSectionTitle(
         Text(
             text = title,
             modifier = Modifier.weight(1f),
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            style = MusicTheme.typography.actionLink,
             color = colors.labelSecondaryVariant,
         )
         if (action != null && onAction != null) {
@@ -529,7 +526,7 @@ private fun DetailsSectionTitle(
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button, onClick = onAction)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
-                fontSize = 12.sp,
+                style = MusicTheme.typography.chipLabel,
                 color = colors.labelSecondaryVariant,
             )
         }
@@ -556,8 +553,7 @@ private fun DetailsTagPill(
         Text(
             text = text,
             color = if (emphasized) colors.labelPrimary else colors.labelSecondaryVariant,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
+            style = MusicTheme.typography.navLabel,
             maxLines = 1,
         )
     }
@@ -576,11 +572,11 @@ private fun DetailsMetricTile(
             .clip(RoundedCornerShape(14.dp))
             .background(colors.labelPrimary.copy(alpha = .045f))
             .padding(horizontal = 11.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
     ) {
         Text(
             text = label,
-            fontSize = 11.sp,
+            style = MusicTheme.typography.wideHeaderMeta,
             color = colors.labelSecondaryVariant,
             maxLines = 1,
         )
@@ -591,12 +587,8 @@ private fun DetailsMetricTile(
             Text(
                 text = value,
                 modifier = Modifier.weight(1f, fill = false),
-                style = COUITheme.textStyles.bodyL.copy(
-                    color = colors.labelPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                ),
+                style = MusicTheme.typography.numericRank,
+                color = colors.labelPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -604,7 +596,7 @@ private fun DetailsMetricTile(
                 Text(
                     text = unit,
                     modifier = Modifier.padding(bottom = 1.dp),
-                    fontSize = 10.5.sp,
+                    style = MusicTheme.typography.wideHeaderMeta,
                     color = colors.labelSecondaryVariant,
                     maxLines = 1,
                 )
@@ -638,18 +630,17 @@ private fun DetailsInfoRow(
         Text(
             text = label,
             color = colors.labelSecondaryVariant,
-            fontSize = 13.sp,
+            style = MusicTheme.typography.bodyCompact,
             maxLines = 1,
         )
         Text(
             text = value,
             modifier = Modifier.weight(1f),
-            style = COUITheme.textStyles.bodyM.copy(
-                color = colors.labelPrimary,
-                fontSize = 13.sp,
+            style = MusicTheme.typography.bodyCompact.copy(
                 textAlign = TextAlign.End,
-                fontFeatureSettings = "tnum",
+                fontFeatureSettings = "tnum, lnum, kern",
             ),
+            color = colors.labelPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -678,7 +669,7 @@ private fun DetailsCopyableInfoRow(
         Text(
             text = label,
             color = colors.labelSecondaryVariant,
-            fontSize = 13.sp,
+            style = MusicTheme.typography.bodyCompact,
             maxLines = 1,
         )
         Row(
@@ -689,12 +680,8 @@ private fun DetailsCopyableInfoRow(
             Text(
                 text = value,
                 modifier = Modifier.weight(1f, fill = false),
-                style = COUITheme.textStyles.bodyM.copy(
-                    color = colors.labelPrimary,
-                    fontSize = 13.sp,
-                    textAlign = TextAlign.End,
-                    fontFeatureSettings = "tnum",
-                ),
+                style = MusicTheme.typography.codeInline.copy(textAlign = TextAlign.End),
+                color = colors.labelPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -859,9 +846,9 @@ internal fun formatMatchPlatform(raw: String): String? {
 internal fun formatFileSizeMb(bytes: Long): String? {
     if (bytes <= 0L) return null
     return if (bytes >= 1024L * 1024L) {
-        String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0))
+        MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%.1f", bytes / (1024.0 * 1024.0)), "MB")
     } else {
-        "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+        MusicTextFormat.valueWithUnit((bytes / 1024L).coerceAtLeast(1L), "KB")
     }
 }
 

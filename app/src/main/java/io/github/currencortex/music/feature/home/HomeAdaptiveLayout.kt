@@ -1,25 +1,20 @@
 package io.github.currencortex.music.feature.home
 
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.HomeBrandTitle
 import io.github.currencortex.music.ui.component.LocalSideRailAvatarDocked
@@ -28,6 +23,8 @@ import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
 import io.github.currencortex.music.ui.component.nativeui.SettingsRootTopBar
 import io.github.currencortex.music.ui.component.nativeui.couiPressScale
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
@@ -222,12 +219,10 @@ private fun HomeShortcutBentoTile(item: HomeShortcutItem, modifier: Modifier = M
         ) {
             Icon(item.icon, null, Modifier.size(21.dp), tint = colors.labelPrimary.copy(alpha = 0.88f))
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             Text(
                 item.title,
-                fontSize = 14.sp,
-                lineHeight = 18.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = MusicTheme.typography.cardTitle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 color = colors.labelPrimary,
@@ -235,8 +230,7 @@ private fun HomeShortcutBentoTile(item: HomeShortcutItem, modifier: Modifier = M
             if (item.subtitle.isNotBlank()) {
                 Text(
                     item.subtitle,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp,
+                    style = COUITheme.textStyles.caption,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     color = colors.labelSecondaryVariant,

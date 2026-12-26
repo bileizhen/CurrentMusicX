@@ -34,6 +34,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.ButtonMaterial
@@ -240,7 +241,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         insideMargin = if (compact) PaddingValues(horizontal = 14.dp, vertical = 4.dp) else PaddingValues(horizontal = 16.dp, vertical = 8.dp),
         material = ButtonMaterial.None,
     ) {
-        Text(label, style = if (compact) ButtonDefaults.textStyleSmall() else COUITheme.textStyles.buttonL)
+        Text(label, style = if (compact) COUITheme.textStyles.buttonS else MusicTheme.typography.buttonPrimary)
     }
 }
 

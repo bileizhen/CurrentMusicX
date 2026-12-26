@@ -18,15 +18,14 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import android.os.SystemClock
@@ -80,7 +79,7 @@ import io.github.currencortex.music.data.auth.RegistrationInput
             state.message.takeIf { state.failed }, vm::clearMessage, vm::verifyLogin, vm::dismissLogin)
         else {
         account.account?.takeIf { !addingAccount }?.let {
-            Text(it.nickname, fontSize = 24.sp)
+            Text(it.nickname, style = MusicTheme.typography.pageTitle)
             GlassActionButton("退出登录", onClick = { vm.logout() }, enabled = !state.loading)
         } ?: run {
             val canLogin = !state.loading && if (emailLogin) contact.isNotBlank() && code.isNotBlank()
@@ -96,7 +95,7 @@ import io.github.currencortex.music.data.auth.RegistrationInput
                     // The mode switch lives in the header so it stays visible without scrolling.
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (register) "注册 CurrentMusic" else "登录 CurrentMusic", Modifier.weight(1f),
-                            fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                            style = MusicTheme.typography.dialogTitle)
                         GlassActionButton(if (register) "返回登录" else "注册", {
                             register = !register; password = ""; code = ""; contact = ""; revealPassword = false
                         }, Modifier.testTag("login_switch_mode"), enabled = !state.loading, fillWidth = false)
@@ -105,7 +104,7 @@ import io.github.currencortex.music.data.auth.RegistrationInput
                         edit { emailLogin = it == 1; password = ""; code = ""; revealPassword = false }
                     }, enabled = !state.loading, tag = "login_method")
                     if (!register && emailLogin) {
-                        Text("使用已绑定的邮箱登录。", fontSize = 13.sp, color = secondary)
+                        Text("使用已绑定的邮箱登录。", style = MusicTheme.typography.bodyCompact, color = secondary)
                         TextField(contact, { edit { contact = it } }, label = "邮箱", singleLine = true,
                             enabled = !state.loading,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
@@ -119,7 +118,8 @@ import io.github.currencortex.music.data.auth.RegistrationInput
                             { vm.loginEmailCode(contact) }, enabled = contact.isNotBlank() && !state.loading && now >= emailDeadline,
                             modifier = Modifier.testTag("login_email_send_code"))
                     } else {
-                    Text(if (register) "注册后可同步我喜欢与歌单。" else "用户名或手机号均可。", fontSize = 13.sp, color = secondary)
+                    Text(if (register) "注册后可同步我喜欢与歌单。" else "用户名或手机号均可。",
+                        style = MusicTheme.typography.bodyCompact, color = secondary)
                     // One label per field, keyboard hints and a reveal toggle replace the bare rows.
                     TextField(username, { edit { username = it } }, singleLine = true, label = "用户名",
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next, autoCorrectEnabled = false),
@@ -144,7 +144,7 @@ import io.github.currencortex.music.data.auth.RegistrationInput
                         enabled = !state.loading, modifier = Modifier.testTag("forgot_password"))
                     // Registration needs a 6-character password; say so instead of only greying the button.
                     if (register && password.isNotEmpty() && password.length < 6)
-                        Text("密码至少 6 位（当前 ${password.length} 位）", fontSize = 12.sp,
+                        Text("密码至少 6\u00A0位（当前 ${password.length}\u00A0位）", style = MusicTheme.typography.numericCounter,
                             color = colors.error, modifier = Modifier.testTag("register_password_hint"))
                     if (register) {
                         TextField(nickname, { edit { nickname = it } }, singleLine = true, label = "昵称（可选）",
@@ -182,12 +182,12 @@ import io.github.currencortex.music.data.auth.RegistrationInput
             }
         }
         }
-        if (account.loading) Text("正在验证会话…", fontSize = 13.sp, color = secondary)
+        if (account.loading) Text("正在验证会话…", style = MusicTheme.typography.bodyCompact, color = secondary)
         state.message?.takeIf { !state.failed }?.let {
-            Text(it, fontSize = 13.sp, color = secondary, modifier = Modifier.testTag("login_message"))
+            Text(it, style = MusicTheme.typography.bodyCompact, color = secondary, modifier = Modifier.testTag("login_message"))
         }
         if (account.offline) {
-            Text("当前离线，会话凭据已保留", fontSize = 13.sp, color = secondary)
+            Text("当前离线，会话凭据已保留", style = MusicTheme.typography.bodyCompact, color = secondary)
             GlassActionButton("重新连接", onClick = { vm.retry() })
         }
     }

@@ -18,12 +18,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.feature.library.PlaylistPageLayout
 import io.github.currencortex.music.feature.library.posterInk
 import io.github.currencortex.music.feature.style.rememberStyleTint
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -51,9 +53,9 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                     GlassIconButton(back, "返回", Modifier.testTag("${prefix}_back")) {
                         Icon(MusicIcons.Back, null, Modifier.size(22.dp), tint = COUITheme.colorScheme.labelPrimary)
                     }
-                    Text(title, Modifier.weight(1f).padding(horizontal = 10.dp), fontSize = 18.sp,
+                    Text(title, Modifier.weight(1f).padding(horizontal = 10.dp), style = MusicTheme.typography.sectionTitle,
                         color = COUITheme.colorScheme.labelPrimary.copy(alpha = ((progress - .65f) / .35f).coerceIn(0f, 1f)),
-                        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     GlassIconButton(reload, "刷新音乐人") {
                         Icon(MusicIcons.Update, null, Modifier.size(21.dp), tint = COUITheme.colorScheme.labelPrimary)
                     }
@@ -64,10 +66,11 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Spacer(Modifier.height(space))
                     Text(title, Modifier.testTag("${prefix}_name").clickable(onClick = about),
-                        color = Color.White, fontSize = 32.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold,
+                        color = MusicInk.MediaPrimary, style = MusicTheme.typography.heroDisplay,
                         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (summary.isNotBlank()) Text(summary, Modifier.padding(top = 5.dp),
-                        fontSize = 13.sp, color = Color.White.copy(alpha = .88f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (summary.isNotBlank()) Text(summary, Modifier.padding(top = MusicTypographySpacing.InnerGapDefault),
+                        style = MusicTheme.typography.numericCounter, color = MusicInk.PosterSubtitle,
+                        textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .16f))
@@ -92,12 +95,12 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                             .clickable(role = Role.Button) { source.open { navigate(release.route) } }
                             .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             MusicCover(release.cover, Modifier.size(56.dp), 240, cornerRadius = 10.dp)
-                            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text("专辑", color = Color.White.copy(alpha = .76f), fontSize = 12.sp)
-                                Text(release.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                                Text("专辑", color = MusicInk.MediaSecondary, style = MusicTheme.typography.trackSubtitle)
+                                Text(release.name, color = MusicInk.MediaPrimary, style = MusicTheme.typography.subsectionTitle,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            Text("›", Modifier.padding(end = 6.dp), fontSize = 25.sp, color = Color.White)
+                            Text("›", Modifier.padding(end = 6.dp), style = COUITheme.textStyles.displayXS.copy(fontWeight = FontWeight.Normal), color = MusicInk.MediaPrimary)
                         }
                     }
                     Spacer(Modifier.height(16.dp))

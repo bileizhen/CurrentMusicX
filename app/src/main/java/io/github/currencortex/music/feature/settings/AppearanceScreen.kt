@@ -31,7 +31,7 @@ fun ScaleDialog(show: Boolean, viewModel: SettingsViewModel, onDismiss: () -> Un
         show = show,
         title = "显示缩放",
         onDismissRequest = onDismiss,
-        summary = "80% - 120%",
+        summary = "80% – 120%",
         positiveText = "确定",
         onPositive = {
             input.toIntOrNull()?.let { value -> viewModel.edit { it.copy(uiScale = value.coerceIn(80, 120) / 100f) } }

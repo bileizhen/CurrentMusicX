@@ -17,6 +17,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.toBitmap
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -64,7 +65,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }
         }
         if (showCaption) Text(if (complete) "拼好了，继续聆听这首歌" else if (failed) "封面暂不可用，歌曲继续播放" else "轻点两块碎片交换位置",
-            fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+            style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelSecondaryVariant)
         if (complete && showCaption) MusicTextAction("再拼一次", { tiles = (0..8).shuffled(); selected = null })
     }
 }

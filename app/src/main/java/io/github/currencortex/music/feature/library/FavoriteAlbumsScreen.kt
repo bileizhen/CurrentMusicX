@@ -36,8 +36,12 @@ import io.github.currencortex.music.ui.component.SongRowUi
 import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.GlassIconButton
 import io.github.currencortex.music.ui.component.nativeui.MusicSubpage
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -108,7 +112,7 @@ private fun FavoriteAlbumControl(
                         destructive = true)
                 }
             }) {
-            Text("将《${target.title}》移出本机收藏？")
+            Text("将《${target.title}》移出本机收藏？", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
         }
     }
 }
@@ -132,7 +136,13 @@ internal fun FavoriteAlbumsScreen(
         ) {
             if (savedId.isNotEmpty()) {
                 val tracks = savedAlbum?.tracks.orEmpty()
-                item { Text(if (savedAlbum == null) "此专辑已移出收藏" else "汽水音乐 · 本机收藏的曲目") }
+                item {
+                    Text(
+                        if (savedAlbum == null) "此专辑已移出收藏" else "汽水音乐 · 本机收藏的曲目",
+                        style = MusicTheme.typography.bodyCompact,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                    )
+                }
                 if (tracks.isNotEmpty()) item { MusicDestinationRow("播放全部", { play(tracks, 0) }) }
                 itemsIndexed(tracks, key = { _, song -> song.qishui?.id ?: song.id.toString() }) { index, song ->
                     SongRow(SongRowUi(song), { play(tracks, index) },
@@ -144,8 +154,12 @@ internal fun FavoriteAlbumsScreen(
                     MusicDestinationRow("QQ 音乐账号收藏", { navigate("qq/favorite-albums") })
                 }
                 item {
-                    Text(if (albums.isEmpty()) "还没有本机收藏。可在专辑操作或播放页的歌曲详情中添加。"
-                        else "本机收藏", Modifier.padding(vertical = 8.dp))
+                    Text(
+                        if (albums.isEmpty()) "还没有本机收藏。可在专辑操作或播放页的歌曲详情中添加。" else "本机收藏",
+                        Modifier.padding(top = MusicTypographySpacing.InnerGapLoose, bottom = MusicTypographySpacing.InnerGapDefault),
+                        style = if (albums.isEmpty()) MusicTheme.typography.bodySecondary else MusicTheme.typography.sectionTitle,
+                        color = if (albums.isEmpty()) COUITheme.colorScheme.labelSecondaryVariant else COUITheme.colorScheme.labelPrimary,
+                    )
                 }
                 items(albums, key = { it.key }) { album ->
                     val platform = when (album.source) {
@@ -157,7 +171,7 @@ internal fun FavoriteAlbumsScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         MusicCover(album.cover, Modifier.size(52.dp), cornerRadius = 10.dp)
                         MusicDestinationRow(album.title, { navigate(album.route) }, Modifier.weight(1f),
-                            summary = listOf(platform, album.artist).filter(String::isNotBlank).joinToString(" · "))
+                            summary = MusicTextFormat.joinMetadata(platform, album.artist))
                         FavoriteAlbumControl(container, album, remove = album, compact = true)
                     }
                 }

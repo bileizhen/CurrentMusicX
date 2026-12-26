@@ -21,9 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.ViewModel
@@ -42,6 +40,8 @@ import io.github.currencortex.music.data.profile.postCharacterCount
 import io.github.currencortex.music.feature.update.MarkdownText
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.currencortex.music.ui.util.viewModelFactory
 import io.github.suqi8.coui.kmp.basic.*
@@ -183,6 +183,7 @@ private fun PostDetailPage(
             })
         }) { topInset ->
         Column(Modifier.fillMaxSize().padding(top = topInset, bottom = bottomInset)) {
+            val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
                 contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (state.detailLoading) item { LoadingPostList() }
@@ -195,8 +196,10 @@ private fun PostDetailPage(
                         SettingsGroup {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 PostAuthor(post, vm.container, openRoute, Modifier.fillMaxWidth())
-                                if (post.title.isNotBlank()) Text(post.title, fontSize = 23.sp, fontWeight = FontWeight.SemiBold)
-                                SelectionContainer { MarkdownText(post.content, allowImages = false) }
+                                if (post.title.isNotBlank()) Text(post.title, style = MusicTheme.typography.pageTitle)
+                                SelectionContainer {
+                                    MarkdownText(post.content, Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth), allowImages = false)
+                                }
                                 PostMusic(post, vm.container, openRoute)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     PostLikeButton(post, state.busy) {
@@ -209,21 +212,31 @@ private fun PostDetailPage(
                             }
                         }
                     }
-                    item { Text("评论 " + post.commentCount, fontSize = 17.sp, fontWeight = FontWeight.SemiBold) }
+                    item {
+                        Text(
+                            "评论 ${post.commentCount}",
+                            Modifier.padding(top = 10.dp),
+                            style = MusicTheme.typography.sectionTitle.copy(fontFeatureSettings = tabularFeatures),
+                        )
+                    }
                     items(visibleComments, key = { it.id }) { comment ->
                         SettingsGroup {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                                 Text(comment.author.nickname.ifBlank { comment.author.username },
                                     Modifier.clickable(enabled = comment.author.id > 0) { openRoute("user/profile/" + comment.author.id) },
-                                    fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                    style = MusicTheme.typography.trackTitleCompact)
                                 UserIdentityDetails(comment.author.title, comment.author.ipRegion)
                                 comment.replyTo?.takeUnless { it.userId in blocked }?.let { target ->
                                     val name = target.nickname.ifBlank { "用户" + target.userId }
-                                    Text("回复 @$name", fontSize = 12.sp, color = colors.primary)
+                                    Text("回复 @$name", style = MusicTheme.typography.chipLabel, color = colors.primary)
                                 }
-                                SelectionContainer { Text(comment.content, fontSize = 14.sp) }
+                                SelectionContainer {
+                                    Text(comment.content, Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                        style = MusicTheme.typography.bodySecondary)
+                                }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(postTime(comment.createdAt), Modifier.weight(1f), fontSize = 11.sp,
+                                    Text(postTime(comment.createdAt), Modifier.weight(1f),
+                                        style = COUITheme.textStyles.caption.copy(fontFeatureSettings = tabularFeatures),
                                         color = colors.labelSecondaryVariant)
                                     if (canComment && comment.author.id > 0 && comment.author.id != blockOwner?.id)
                                         MusicTextAction("更多", { menuComment = comment },
@@ -260,7 +273,7 @@ private fun PostDetailPage(
                     replyTo?.let { target ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("回复 @" + target.nickname.ifBlank { "用户" + target.userId }, Modifier.weight(1f),
-                                fontSize = 13.sp, color = colors.primary)
+                                style = MusicTheme.typography.actionLink, color = colors.primary)
                             MusicTextAction("取消回复", { replyTo = null }, enabled = !state.busy)
                         }
                     }

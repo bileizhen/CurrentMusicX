@@ -13,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.media.PlaybackMode
 import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.data.song.Song
@@ -21,6 +20,9 @@ import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -66,14 +68,21 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val artist = state.displayArtist
     val title = artist?.name.orEmpty().ifBlank { defaultTitle }
     var info by remember { mutableStateOf(false) }
-    val summary = listOfNotNull(
-        state.fans?.fans?.takeIf { it > 0 }?.let { "${artistCount(it)} 粉丝" },
-        maxOf(artist?.songTotal ?: 0, state.songs.size).takeIf { it > 0 }?.let { if (vm.biliId == null) "$it 首歌曲" else "$it 个投稿" },
-        artist?.albumTotal?.takeIf { it > 0 }?.let { "$it 张专辑" },
-        artist?.mvTotal?.takeIf { it > 0 }?.let { "$it 支 MV" },
-    ).joinToString(" · ")
+    val summary = MusicTextFormat.joinMetadata(
+        state.fans?.fans?.takeIf { it > 0 }?.let { MusicTextFormat.valueWithUnit(artistCount(it), "粉丝") },
+        maxOf(artist?.songTotal ?: 0, state.songs.size).takeIf { it > 0 }?.let {
+            MusicTextFormat.valueWithUnit(it, if (vm.biliId == null) "首歌曲" else "个投稿")
+        },
+        artist?.albumTotal?.takeIf { it > 0 }?.let { MusicTextFormat.valueWithUnit(it, "张专辑") },
+        artist?.mvTotal?.takeIf { it > 0 }?.let { MusicTextFormat.valueWithUnit(it, "支 MV") },
+    )
     if (info) MusicDialog(title, { info = false }) {
-        Text(artist?.description.orEmpty().ifBlank { artist?.briefDesc.orEmpty() }.ifBlank { summary.ifBlank { "暂无简介" } })
+        Text(
+            artist?.description.orEmpty().ifBlank { artist?.briefDesc.orEmpty() }.ifBlank { summary.ifBlank { "暂无简介" } },
+            Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+            style = MusicTheme.typography.bodyReading,
+            color = COUITheme.colorScheme.labelSecondaryVariant,
+        )
         MusicDialogButton("关闭", onClick = { info = false })
     }
     val release = previewAlbums.firstOrNull { it.id > 0 }?.takeUnless { vm.songsOnly }?.let {
@@ -118,7 +127,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             vm.container.playerController.setMode(PlaybackMode.LIST); play(playingSongs, 0)
                         }
                     }
-                    if (room != null) item("room") { Text("点击歌曲，为当前房间点歌") }
+                    if (room != null) item("room") { Text("点击歌曲，为当前房间点歌", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant) }
                     val visibleSongs = if (tab == "home") hotSongs.take(5) else state.songs
                     itemsIndexed(visibleSongs, key = { index, song ->
                         if (vm.qishui) "song_${song.externalIds.qishuiId?.ifBlank { song.id.toString() } ?: song.id}_$index"
@@ -140,7 +149,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     } else {
                         if (state.songs.isNotEmpty()) item("all_songs") {
                             val label = if (vm.songsOnly) "查看全部歌曲 ›"
-                                else "全部 ${maxOf(state.displayArtist?.songTotal ?: 0, state.songs.size)} 首歌曲 ›"
+                                else "全部 ${MusicTextFormat.valueWithUnit(maxOf(state.displayArtist?.songTotal ?: 0, state.songs.size), "首歌曲")} ›"
                             MusicTextAction(label, { tab = "songs" }, Modifier.fillMaxWidth().testTag("artist_all_songs"))
                         }
                         if (!vm.songsOnly) item("albums_preview") {
@@ -162,8 +171,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         if (!vm.songsOnly) item("encyclopedia") { ArtistBiographyPreview(state) { encyclopedia = true } }
                         if (vm.songsOnly && !state.displayArtist?.description.isNullOrBlank()) item("artist_intro") {
                             ArtistSectionTitle("简介")
-                            Text(state.displayArtist?.description.orEmpty(), fontSize = 14.sp, lineHeight = 24.sp,
-                                color = COUITheme.colorScheme.labelSecondaryVariant)
+                            Text(
+                                state.displayArtist?.description.orEmpty(),
+                                Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                                style = MusicTheme.typography.bodyReading,
+                                color = COUITheme.colorScheme.labelSecondaryVariant,
+                            )
                         }
                         if (!vm.songsOnly) item("similar") {
                             ArtistSectionTitle("相似艺人")

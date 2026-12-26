@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
@@ -49,6 +50,8 @@ import io.github.currencortex.music.ui.component.nativeui.GlassIconButton
 import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedControl
 import io.github.currencortex.music.ui.component.nativeui.LocalGlassBackdrop
 import io.github.currencortex.music.ui.component.nativeui.rememberGlassBackdrop
+import io.github.currencortex.music.ui.theme.MusicPlatformTextStyle
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -74,14 +77,32 @@ private val MiSansSmall = FontFamily(Font(R.font.listening_misans_semibold, Font
     color: Color = FootprintInk, weight: FontWeight = FontWeight.Normal, numeric: Boolean = false,
     maxLines: Int = Int.MAX_VALUE, brush: Brush? = null, fontFamily: FontFamily? = null, lineHeight: Float? = null) {
     val s = LocalFootprintScale.current
-    // CSS uses tight line boxes; Android otherwise retains font ascent/descent padding
-    // even when lineHeight is smaller, shifting every following chart row.
+    // Intentional editorial typography (Outfit + MiSans) scaled proportionally to the 375dp footprint canvas.
+    // Apply optical size-tuned tracking, tabular/lining figures on numeric runs, balanced headings,
+    // and CSS-tight line boxes (includeFontPadding = false) so chart & editorial rows never shift.
+    val trackingEm = when {
+        size >= 36f -> -0.025f
+        size >= 24f -> -0.02f
+        size >= 18f -> -0.012f
+        size <= 11f -> 0.01f
+        else -> 0f
+    }
+    val features = if (numeric) "tnum, lnum, kern" else "kern"
+    val breakMode = when {
+        maxLines == 1 -> LineBreak.Simple
+        size >= 18f -> LineBreak.Heading
+        else -> LineBreak.Paragraph
+    }
     val textModifier = if ((size >= 30f && (maxLines == 1 || maxLines == Int.MAX_VALUE) || lineHeight != null && maxLines == 1) && !text.contains('\n')) modifier.height(((lineHeight ?: size)*s).dp).wrapContentHeight(Alignment.CenterVertically,unbounded=true) else modifier
     BasicText(text, textModifier, style = TextStyle(color = color, fontSize = (size * s).sp,
-        lineHeight = ((lineHeight ?: (size * if(size >= 30) 1f else 1.18f)) * s).sp, fontWeight = weight,
+        lineHeight = ((lineHeight ?: (size * if(size >= 30) 1f else 1.24f)) * s).sp,
+        letterSpacing = trackingEm.em,
+        fontWeight = weight,
+        fontFeatureSettings = features,
+        lineBreak = breakMode,
         fontFamily = fontFamily ?: if (numeric) Outfit else if(weight >= FontWeight.SemiBold) (if(size <= 16f) MiSansSmall else MiSans) else FontFamily.SansSerif,
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None, LineHeightStyle.Mode.Tight),
-        platformStyle = PlatformTextStyle(includeFontPadding = false)).let { if(brush==null) it else it.copy(brush=brush) }, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        platformStyle = MusicPlatformTextStyle).let { if(brush==null) it else it.copy(brush=brush) }, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable internal fun FootprintCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
@@ -186,7 +207,7 @@ private val MiSansSmall = FontFamily(Font(R.font.listening_misans_semibold, Font
                                         verticalArrangement=Arrangement.spacedBy((4*s).dp)) {
                                         if (report.totalMs == null) FootprintText("报告尚未生成", Modifier.testTag("listening_total"), size=25f, weight=FontWeight.Bold)
                                         else FootprintDuration(report.totalMs, Modifier.testTag("listening_total"))
-                                        report.listenedDays?.let { FootprintText("已听 $it/${range.dates.size} 天",size=14f) }
+                                        report.listenedDays?.let { FootprintText("已听 $it/${MusicTextFormat.valueWithUnit(range.dates.size, "天")}", size=14f, numeric=true) }
                                     }
                                     if (period == ListeningPeriod.WEEK) {
                                         Spacer(Modifier.height((50*s).dp))
@@ -241,7 +262,7 @@ private val MiSansSmall = FontFamily(Font(R.font.listening_misans_semibold, Font
                                     FootprintText(if (today in range.start..range.end) "完整数据收集中..." else "这一段音乐时光",size=16f,weight=FontWeight.Bold,fontFamily=FontFamily.SansSerif)
                                     FootprintText(if (source == ListeningSource.NETEASE && today in range.start..range.end)
                                         (if(period==ListeningPeriod.WEEK) "周日下午3点更新" else "每月1日更新") else "已记录的收听足迹",size=12f,color=FootprintMuted)
-                                    if(source==ListeningSource.LOCAL) FootprintText("本机记录 · ${report.note}",Modifier.padding(top=(20*s).dp),size=11f,color=FootprintMuted)
+                                    if(source==ListeningSource.LOCAL) FootprintText(MusicTextFormat.joinMetadata("本机记录", report.note),Modifier.padding(top=(20*s).dp),size=11f,color=FootprintMuted)
                                 } }
                             }
                         }
@@ -319,7 +340,7 @@ private val MiSansSmall = FontFamily(Font(R.font.listening_misans_semibold, Font
         }
     }
 }
-internal fun compactDuration(ms:Long):String { val m=ms.coerceAtLeast(0)/60000;return if(m>=60)"${m/60}小时${m%60}分" else "${m}分" }
+internal fun compactDuration(ms:Long):String { val m=ms.coerceAtLeast(0)/60000;return if(m>=60)"${MusicTextFormat.valueWithUnit(m/60,"小时")}${MusicTextFormat.valueWithUnit(m%60,"分")}" else MusicTextFormat.valueWithUnit(m,"分") }
 internal fun chineseMonth(month:Int)=listOf("一","二","三","四","五","六","七","八","九","十","十一","十二")[month-1]
 
 @Composable private fun FootprintAction(label:String,click:()->Unit,modifier:Modifier=Modifier) {

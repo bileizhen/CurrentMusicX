@@ -1,34 +1,60 @@
 package io.github.currencortex.music.feature.lyrics.ui
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontLoadingStrategy
+import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
+import io.github.currencortex.music.data.settings.LyricsFont
 import io.github.currencortex.music.data.settings.LyricsWeight
+import io.github.currencortex.music.data.settings.MusicSettings
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.WenkaiFontFamily
+import io.github.currencortex.music.ui.theme.rememberCustomFont
 
 /** Follow the device's default typeface unless the user imports a custom font. */
-val LyricsFontFamily = FontFamily.Default
-val WenkaiLyricsFontFamily = FontFamily(
-    Font(io.github.currencortex.music.R.font.lxgw_wenkai_regular, weight = FontWeight.Normal, loadingStrategy = FontLoadingStrategy.Async),
-    Font(io.github.currencortex.music.R.font.lxgw_wenkai_medium, weight = FontWeight.Medium, loadingStrategy = FontLoadingStrategy.Async),
-)
-val LocalLyricsFont = androidx.compose.runtime.staticCompositionLocalOf<FontFamily> { LyricsFontFamily }
+val LyricsFontFamily: FontFamily = FontFamily.Default
 
-@androidx.compose.runtime.Composable
-fun rememberLyricsFont(settings: io.github.currencortex.music.data.settings.MusicSettings): FontFamily {
-    val imported = io.github.currencortex.music.ui.theme.rememberCustomFont(settings.lyricsFontFile)
+/** Shared two-weight LXGW WenKai family reused with global appearance to avoid duplicate loading. */
+val WenkaiLyricsFontFamily: FontFamily
+    get() = WenkaiFontFamily
+
+val LocalLyricsFont = staticCompositionLocalOf<FontFamily> { LyricsFontFamily }
+
+@Composable
+fun rememberLyricsFont(settings: MusicSettings): FontFamily {
+    val imported = rememberCustomFont(settings.lyricsFontFile)
     return when (settings.lyricsFont) {
-        io.github.currencortex.music.data.settings.LyricsFont.SYSTEM -> LyricsFontFamily
-        io.github.currencortex.music.data.settings.LyricsFont.WENKAI -> WenkaiLyricsFontFamily
-        io.github.currencortex.music.data.settings.LyricsFont.IMPORTED -> imported ?: LyricsFontFamily
+        LyricsFont.SYSTEM -> LyricsFontFamily
+        LyricsFont.WENKAI -> WenkaiLyricsFontFamily
+        LyricsFont.IMPORTED -> imported ?: LyricsFontFamily
     }
 }
-@androidx.compose.runtime.Composable
+
+@Composable
 fun currentLyricsFontFamily(): FontFamily = LocalLyricsFont.current
 
-// Permit platform weight synthesis for heavier selections.
-fun lyricsFontWeight(mode: LyricsWeight, current: Boolean, strength: Int = 500) =
+@Composable
+fun isWenkaiLyricsFont(): Boolean = LocalLyricsFont.current === WenkaiFontFamily
+
+internal fun isWenkaiLyricsFontFamily(fontFamily: FontFamily?): Boolean =
+    fontFamily === WenkaiFontFamily
+
+// Preserve user lyrics weight mode & strength (400..900).
+fun lyricsFontWeight(mode: LyricsWeight, current: Boolean, strength: Int = 500): FontWeight =
     if (mode.isBold(current)) FontWeight(strength.coerceIn(400, 900)) else FontWeight.Normal
 
-fun lyricsFontSynthesis(weight: FontWeight) = if (weight.weight > 500)
-    androidx.compose.ui.text.font.FontSynthesis.Weight else androidx.compose.ui.text.font.FontSynthesis.None
+/** Optical weight resolution protecting WenKai calligraphy from faux bold at default weights. */
+fun lyricsEffectiveFontWeight(
+    mode: LyricsWeight,
+    current: Boolean,
+    strength: Int = 500,
+    isWenkai: Boolean = false,
+): FontWeight = if (mode.isBold(current)) {
+    LyricsTypographyMetrics.effectiveWeight(strength, isWenkai)
+} else {
+    FontWeight.Normal
+}
+
+fun lyricsFontSynthesis(weight: FontWeight, isWenkai: Boolean = false): FontSynthesis =
+    LyricsTypographyMetrics.effectiveSynthesis(weight.weight, isWenkai)

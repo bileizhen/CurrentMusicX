@@ -26,7 +26,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.currencortex.music.R
 import io.github.currencortex.music.core.alt.BiliAuth
@@ -322,7 +321,7 @@ internal fun BiliGeetestDialog(
                 modifier = Modifier.fillMaxWidth().height(380.dp),
             )
             loadError?.let { msg ->
-                Text(msg, fontSize = 12.sp, color = colors.error)
+                Text(msg, style = COUITheme.textStyles.description, color = colors.error)
             }
             MusicTextAction(stringResource(R.string.music_account_cancel), onDismiss)
         }

@@ -42,10 +42,9 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +59,10 @@ import io.github.currencortex.music.ui.component.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.effect.rememberSpringChainState
 import io.github.suqi8.coui.kmp.effect.springChain
@@ -156,12 +159,24 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }
                 val countRow = fullSpanRow()
                 item(key = "count", span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.springChainItem(chain, countRow)) { SettingsHint("${playlists.size} 个歌单 · ${category.label}") }
+                    Box(Modifier.springChainItem(chain, countRow)) {
+                        SettingsHint(
+                            MusicTextFormat.joinMetadata(
+                                MusicTextFormat.valueWithUnit(playlists.size, "个歌单"),
+                                category.label,
+                            ),
+                        )
+                    }
                 }
                 sourceErrors["我的歌单"]?.let { error ->
                     val errorRow = fullSpanRow()
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Box(Modifier.springChainItem(chain, errorRow)) { Column { Text(error); TextButton("重试", onClick = refresh, material = ButtonMaterial.None) } }
+                        Box(Modifier.springChainItem(chain, errorRow)) {
+                            Column {
+                                Text(error, style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
+                                TextButton("重试", onClick = refresh, material = ButtonMaterial.None)
+                            }
+                        }
                     }
                 }
                 if (loading && sourcePlaylists.isEmpty()) {
@@ -178,14 +193,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         Box(Modifier.springChainItem(chain, emptyRow)) {
                             Column(Modifier.fillMaxWidth().padding(vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(MusicIcons.List, null, Modifier.size(40.dp), tint = COUITheme.colorScheme.primary.copy(alpha = .6f))
-                                Text(when {
+                                Text(MusicTextFormat.stripTrailingTitlePeriod(when {
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn -> "登录酷狗音乐后查看你的歌单"
                                     externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn -> "登录哔哩哔哩后查看你的歌单"
                                     externalPlatform == "qishui" && !qishuiAccount.hasAccountSession -> "登录汽水音乐后查看你的歌单"
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "登录 QQ 音乐后查看你的歌单"
                                     qqPlaylists == null && account.account == null && !nativeAccount.loggedIn -> "登录网易云音乐后查看你的歌单"
                                     else -> "为喜欢的音乐建一个歌单"
-                                }, Modifier.padding(top = 16.dp), fontSize = 17.sp)
+                                }), Modifier.padding(top = 16.dp), style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary, textAlign = TextAlign.Center)
                                 Text(when {
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn -> "同步酷狗音乐的自建与收藏歌单"
                                     externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn -> "同步自建收藏夹和收藏歌单"
@@ -193,8 +208,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn -> "同步 QQ 音乐的自建与收藏歌单"
                                     qqPlaylists == null && account.account == null && !nativeAccount.loggedIn -> "支持扫码与手机号验证码直连登录"
                                     else -> "点右上角 + 开始收藏"
-                                }, Modifier.padding(top = 8.dp),
-                                    fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                                }, Modifier.padding(top = MusicTypographySpacing.InnerGapLoose),
+                                    style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant, textAlign = TextAlign.Center)
                                 when {
                                     externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn ->
                                         TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") }, material = ButtonMaterial.None)
@@ -233,10 +248,26 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                                         coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
                                 }, 480, cornerRadius = 18.dp)
-                            Text(playlist.name, Modifier.padding(top = 10.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium,
-                                maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text("${playlist.count.takeIf { it > 0 } ?: playlist.songs.size} 首 · ${when (playlist.source) { "ncm", "netease" -> "网易云音乐"; "qqmusic" -> "QQ 音乐"; "kugou" -> "酷狗音乐"; "qishui" -> "汽水音乐"; "bilibili" -> "哔哩哔哩"; else -> "CurrentMusic" }}",
-                                Modifier.padding(top = 4.dp), fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                            Text(playlist.name, Modifier.padding(top = 10.dp), style = MusicTheme.typography.cardTitle,
+                                color = COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                MusicTextFormat.joinMetadata(
+                                    MusicTextFormat.valueWithUnit(playlist.count.takeIf { it > 0 } ?: playlist.songs.size, "首"),
+                                    when (playlist.source) {
+                                        "ncm", "netease" -> "网易云音乐"
+                                        "qqmusic" -> "QQ 音乐"
+                                        "kugou" -> "酷狗音乐"
+                                        "qishui" -> "汽水音乐"
+                                        "bilibili" -> "哔哩哔哩"
+                                        else -> "CurrentMusic"
+                                    },
+                                ),
+                                Modifier.padding(top = MusicTypographySpacing.InnerGapDefault),
+                                style = MusicTheme.typography.numericCounter,
+                                color = COUITheme.colorScheme.labelSecondaryVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     }
                 }
@@ -471,9 +502,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
         }
     val origin = when {
-        cachedTracks != null -> "全部音源 · ${state.songs.size} 首 · ${cachedTracks.size} 首完整缓存"
+        cachedTracks != null -> MusicTextFormat.joinMetadata(
+            "全部音源",
+            MusicTextFormat.valueWithUnit(state.songs.size, "首"),
+            "${MusicTextFormat.valueWithUnit(cachedTracks.size, "首")}完整缓存",
+        )
         albumPage -> state.description.lineSequence().firstOrNull { it.isNotBlank() } ?: "专辑"
-        localMusic != null -> "本地曲库 · ${state.songs.size} 首歌曲"
+        localMusic != null -> MusicTextFormat.joinMetadata("本地曲库", MusicTextFormat.valueWithUnit(state.songs.size, "首歌曲"))
         state.playlist?.source == "kugou" && state.playlist.nativeLiked -> "酷狗音乐 · 我喜欢"
         state.playlist?.source == "kugou" -> "酷狗音乐"
         vm.route == "qq/recent" -> "QQ 音乐 · 本周常听"
@@ -600,26 +635,26 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         Spacer(Modifier.height(posterSpace))
                         Column(Modifier.fillMaxWidth().clickable { infoOpen = true },
                             horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(title, fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.Bold,
-                                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                            Spacer(Modifier.height(6.dp))
+                            Text(title, style = MusicTheme.typography.heroDisplay,
+                                color = MusicInk.MediaPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center)
+                            Spacer(Modifier.height(MusicTypographySpacing.InnerGapDefault))
                             Text(heroOrigin,
-                                fontSize = 13.sp, color = Color.White.copy(alpha = .88f), maxLines = 1,
-                                overflow = TextOverflow.Ellipsis)
+                                style = MusicTheme.typography.bodyCompact, color = MusicInk.PosterSubtitle, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         }
                     } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         StyleArtwork(cover, Modifier.size(128.dp).then(playlistMotionElement(sharedMotion, 0, destination = true))
                             .clip(RoundedCornerShape(16.dp)).testTag("playlist_cover"), tint,
                             pixels = 420, pending = state.loading && cover.isBlank(), contentDescription = "歌单封面",
                             onArtworkReady = { sharedMotion?.artworkReady = it })
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text(title, modifier = playlistMotionElement(sharedMotion, 1, destination = true),
-                                fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
+                                style = MusicTheme.typography.pageTitle, color = MusicInk.MediaPrimary,
                                 maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            Text(heroOrigin, fontSize = 12.sp, color = Color.White.copy(alpha = .72f), maxLines = 2)
+                            Text(heroOrigin, style = MusicTheme.typography.trackSubtitle, color = MusicInk.MediaSecondary, maxLines = 2)
                             if (heroDescription.isNotBlank()) Text(heroDescription,
-                                Modifier.clickable { infoOpen = true }, fontSize = 12.sp, color = Color.White.copy(alpha = .72f),
+                                Modifier.clickable { infoOpen = true }, style = MusicTheme.typography.trackSubtitle, color = MusicInk.MediaSecondary,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -653,11 +688,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     }
                 }
             }
+            val filterCountLabel = "找到 ${MusicTextFormat.valueWithUnit(songs.size, "首")} / 共 ${MusicTextFormat.valueWithUnit(state.songs.size, "首")}"
             if (poster) item(key = "playback") {
                 Row(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface)
                     .padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (query.isBlank()) durationSummary else "找到 ${songs.size} 首 / 共 ${state.songs.size} 首",
-                        Modifier.weight(1f), fontSize = 13.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .64f))
+                    Text(if (query.isBlank()) durationSummary else filterCountLabel,
+                        Modifier.weight(1f), style = MusicTheme.typography.numericCounter, color = MusicInk.MediaSecondary)
                     PlaylistIconAction(MusicIcons.Sort, "歌曲排序", { sortOpen = true }, Modifier.testTag("playlist_sort"),
                         ink = COUITheme.colorScheme.labelPrimary)
                 }
@@ -667,11 +703,14 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         MusicTransportButton("播放全部", { start(false) }, Modifier.size(48.dp).testTag("play_library_all"),
                             prominent = true, enabled = songs.isNotEmpty() && canPlay)
-                        Column(Modifier.weight(1f).clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
-                            .padding(horizontal = 14.dp)) {
-                            Text("播放全部", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            Text(if (query.isBlank()) durationSummary else "找到 ${songs.size} 首 / 共 ${state.songs.size} 首",
-                                Modifier.padding(top = 3.dp), fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                        Column(
+                            Modifier.weight(1f).clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
+                                .padding(horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
+                        ) {
+                            Text("播放全部", style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary)
+                            Text(if (query.isBlank()) durationSummary else filterCountLabel,
+                                style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
                         }
                         PlaylistIconAction(MusicIcons.Sort, "歌曲排序", { sortOpen = true }, Modifier.testTag("playlist_sort"),
                             ink = COUITheme.colorScheme.labelPrimary, background = Color.Transparent)
@@ -695,7 +734,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (selecting) item(key = "selection") {
                 Column(Modifier.fillMaxWidth().then(if (inWideCard) Modifier else Modifier.background(surface)).padding(16.dp).testTag("playlist_selection"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("已选择 ${selectedKeys.size} 首", fontWeight = FontWeight.Medium)
+                    Text("已选择 ${MusicTextFormat.valueWithUnit(selectedKeys.size, "首")}", style = MusicTheme.typography.numericRank, color = COUITheme.colorScheme.labelPrimary)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         MusicTextAction("全选", { selectedKeys = selectedKeys + songs.filter(::supportsBatchFavorite).map(::favoriteSelectionKey) },
                             Modifier.testTag("playlist_select_all"), enabled = !batch.running)
@@ -709,15 +748,15 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 enabled = selectedKeys.isNotEmpty() && !likeBusy)
                         }
                     }
-                    if (batch.running) Text("正在处理 ${batch.completed} / ${batch.total} 首", fontSize = 13.sp)
-                    else batch.error?.let { Text("已完成 ${batch.completed} / ${batch.total} 首，$it。可重试或取消。", fontSize = 13.sp) }
+                    if (batch.running) Text("正在处理 ${batch.completed} / ${MusicTextFormat.valueWithUnit(batch.total, "首")}", style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
+                    else batch.error?.let { Text("已完成 ${batch.completed} / ${MusicTextFormat.valueWithUnit(batch.total, "首")}，$it。可重试或取消。", style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant) }
                 }
             }
             if (resume != null) item(key = "resume") {
                 Row(Modifier.fillMaxWidth().then(itemBg).clickable(role = Role.Button) { vm.container.playerController.toggle() }
                     .padding(horizontal = if (inWideCard) 12.dp else 20.dp, vertical = 12.dp).testTag("playlist_resume"), verticalAlignment = Alignment.CenterVertically) {
                     Icon(MusicIcons.Play, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.primary)
-                    Text("继续播放：${resume.name}", Modifier.padding(start = 10.dp), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("继续播放：${resume.name}", Modifier.padding(start = 10.dp), style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
             if (state.loading && state.songs.isEmpty()) item(key = "pending-tracks") {
@@ -728,7 +767,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (localMusic != null && !localMusic.allowed) item {
                 Column(Modifier.fillMaxWidth().then(itemBg).padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(localMusic.permissionMessage ?: "选择音乐文件夹，只导入该目录及子目录中的歌曲；也可选择扫描全机音乐。", fontSize = 14.sp)
+                    Text(
+                        localMusic.permissionMessage ?: "选择音乐文件夹，只导入该目录及子目录中的歌曲；也可选择扫描全机音乐。",
+                        Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodySecondary,
+                        color = COUITheme.colorScheme.labelSecondaryVariant,
+                    )
                     TextButton("选择扫描范围", onClick = localMusic.requestPermission, modifier = Modifier.testTag("local_music_grant"),
                         material = ButtonMaterial.None)
                     if (localMusic.permissionMessage != null) TextButton("打开系统设置", onClick = localMusic.openSettings,
@@ -736,7 +780,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                 }
             }
             state.error?.let { error -> item { Column(Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(20.dp)) {
-                Text(error)
+                Text(error, style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
                 if (vm.route in setOf("lib/cloud", "lib/likes") &&
                     error == io.github.currencortex.music.core.network.ErrorKind.NeteaseBindingRequired.message)
                     TextButton("登录网易云", onClick = { navigate("user/binding") }, material = ButtonMaterial.None)
@@ -750,7 +794,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     TextButton("登录汽水音乐", onClick = { navigate("qishui/account") }, material = ButtonMaterial.None)
                 else TextButton("重试", onClick = ::refresh, material = ButtonMaterial.None)
             } } }
-            if (room != null && localMusic == null) item { Text("点击歌曲，为当前房间点歌", Modifier.then(itemSurfaceOnly).padding(horizontal = 20.dp, vertical = 8.dp), fontSize = 13.sp) }
+            if (room != null && localMusic == null) item {
+                Text("点击歌曲，为当前房间点歌", Modifier.then(itemSurfaceOnly).padding(horizontal = 20.dp, vertical = 8.dp),
+                    style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+            }
             if (!state.loading && songs.isEmpty() && state.error == null && localMusic?.allowed != false) item {
                 Text(if (query.isNotBlank()) "没有找到匹配的歌曲" else if (localMusic != null) "未找到音乐文件，下拉重新扫描"
                     else if (cachedTracks != null) "播放在线歌曲后，已写入缓存的歌曲会在这里显示"
@@ -763,7 +810,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
                     else if (qishuiFavorites) "还没有收藏歌曲，点亮歌曲的爱心后会显示在这里"
                     else "这里还没有歌曲，可在搜索结果中加入歌单",
-                    Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(24.dp), fontSize = 14.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
+                    Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(24.dp),
+                    style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
             itemsIndexed(songs, key = { index, _ -> songKeys[index] }, contentType = { _, _ -> "track" }) { index, song ->
                 Box(Modifier.fillMaxWidth().animateItem(fadeInSpec = tween(280), placementSpec = tween(300), fadeOutSpec = tween(160))
@@ -875,34 +923,31 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             Column(
                                 Modifier.fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault),
                             ) {
                                 Text(
                                     title,
                                     modifier = playlistMotionElement(sharedMotion, 1, destination = true),
-                                    fontSize = 21.sp,
-                                    lineHeight = 27.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = COUITheme.textStyles.headlineM,
                                     color = colors.labelPrimary,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    if (songs.isNotEmpty()) "$heroOrigin · $durationSummary" else heroOrigin,
-                                    fontSize = 12.sp,
+                                    if (songs.isNotEmpty()) MusicTextFormat.joinMetadata(heroOrigin, durationSummary) else heroOrigin,
+                                    style = MusicTheme.typography.numericCounter,
                                     color = colors.labelSecondaryVariant,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    textAlign = TextAlign.Center,
                                     maxLines = 2,
                                 )
                                 if (heroDescription.isNotBlank()) {
                                     Text(
                                         heroDescription,
                                         Modifier.clickable { infoOpen = true },
-                                        fontSize = 12.sp,
-                                        lineHeight = 18.sp,
-                                        color = colors.labelSecondaryVariant.copy(alpha = .85f),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        style = COUITheme.textStyles.description,
+                                        color = colors.labelSecondaryVariant,
+                                        textAlign = TextAlign.Center,
                                         maxLines = 3,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -962,13 +1007,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 Modifier.weight(1f)
                                     .clickable(enabled = songs.isNotEmpty() && canPlay, role = Role.Button) { start(false) }
                                     .padding(horizontal = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
                             ) {
-                                Text("播放全部", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Text("播放全部", style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary)
                                 Text(
-                                    if (query.isBlank()) durationSummary else "找到 ${songs.size} 首 / 共 ${state.songs.size} 首",
-                                    Modifier.padding(top = 2.dp),
-                                    fontSize = 12.sp,
-                                    color = colors.labelPrimary.copy(alpha = .5f),
+                                    if (query.isBlank()) durationSummary else "找到 ${MusicTextFormat.valueWithUnit(songs.size, "首")} / 共 ${MusicTextFormat.valueWithUnit(state.songs.size, "首")}",
+                                    style = MusicTheme.typography.numericCounter,
+                                    color = colors.labelSecondaryVariant,
                                 )
                             }
                             Row(
@@ -981,7 +1026,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
                                 Icon(MusicIcons.Sort, "歌曲排序", Modifier.size(16.dp), tint = colors.labelPrimary.copy(alpha = .82f))
-                                Text("排序", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.labelPrimary.copy(alpha = .82f))
+                                Text("排序", style = MusicTheme.typography.chipLabel, color = colors.labelPrimary.copy(alpha = .82f))
                             }
                         }
                         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.labelPrimary.copy(alpha = .06f)))
@@ -990,15 +1035,15 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 Modifier.fillMaxWidth().padding(start = 16.dp, end = 22.dp, top = 8.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text("#", Modifier.width(30.dp), fontSize = 11.sp,
-                                    color = colors.labelPrimary.copy(alpha = .38f),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                Text("#", Modifier.width(30.dp), style = MusicTheme.typography.overline,
+                                    color = colors.labelTertiary,
+                                    textAlign = TextAlign.Center)
                                 Spacer(Modifier.width(56.dp))
-                                Text("歌曲", Modifier.weight(1f), fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .38f))
-                                Text("专辑", Modifier.weight(0.45f).padding(horizontal = 10.dp), fontSize = 11.sp, color = colors.labelPrimary.copy(alpha = .38f))
-                                Text("时长", Modifier.width(44.dp), fontSize = 11.sp,
-                                    color = colors.labelPrimary.copy(alpha = .38f),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                                Text("歌曲", Modifier.weight(1f), style = MusicTheme.typography.overline, color = colors.labelTertiary)
+                                Text("专辑", Modifier.weight(0.45f).padding(horizontal = 10.dp), style = MusicTheme.typography.overline, color = colors.labelTertiary)
+                                Text("时长", Modifier.width(44.dp), style = MusicTheme.typography.overline,
+                                    color = colors.labelTertiary,
+                                    textAlign = TextAlign.End)
                                 Spacer(Modifier.width(40.dp))
                             }
                         }
@@ -1086,10 +1131,18 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
     }
     if (infoOpen) MusicDialog("${collectionKind}信息", onDismiss = { infoOpen = false }) {
-        Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        Text(origin, fontSize = 13.sp)
-        Text(playlistDurationLabel(state.songs), fontSize = 13.sp)
-        Text(state.description.ifBlank { "暂无歌单介绍" }, Modifier.heightIn(max = 240.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()), fontSize = 14.sp)
+        val colors = COUITheme.colorScheme
+        Text(title, style = MusicTheme.typography.dialogTitle, color = colors.labelPrimary)
+        Text(origin, style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
+        Text(playlistDurationLabel(state.songs), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
+        Text(
+            state.description.ifBlank { "暂无歌单介绍" },
+            Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth)
+                .heightIn(max = 240.dp)
+                .verticalScroll(androidx.compose.foundation.rememberScrollState()),
+            style = MusicTheme.typography.bodyReading,
+            color = colors.labelSecondaryVariant,
+        )
         MusicDialogButton("关闭", onClick = { infoOpen = false })
     }
     if (importOpen) PlaylistLikeImportDialog(importState, onClose = { importOpen = false },
@@ -1099,10 +1152,15 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
 }
 
 internal fun playlistDurationLabel(songs: List<Song>): String {
-    val count = "${songs.size} 首"
+    val count = MusicTextFormat.valueWithUnit(songs.size, "首")
     if (songs.isEmpty() || songs.any { it.durationMs <= 0 }) return count
     val minutes = songs.sumOf { it.durationMs } / 60_000
-    return "$count · " + if (minutes >= 60) "${minutes / 60}小时${minutes % 60}分钟" else if (minutes > 0) "${minutes}分钟" else "不足1分钟"
+    val duration = when {
+        minutes >= 60 -> "${MusicTextFormat.valueWithUnit(minutes / 60, "小时")} ${MusicTextFormat.valueWithUnit(minutes % 60, "分钟")}"
+        minutes > 0 -> MusicTextFormat.valueWithUnit(minutes, "分钟")
+        else -> "不足 ${MusicTextFormat.valueWithUnit(1, "分钟")}"
+    }
+    return MusicTextFormat.joinMetadata(count, duration)
 }
 
 private fun formatTrackDuration(durationMs: Long): String {
@@ -1136,8 +1194,7 @@ private fun formatTrackDuration(durationMs: Long): String {
         Icon(icon, null, Modifier.size(15.dp), tint = colors.labelPrimary.copy(alpha = if (enabled) .82f else .32f))
         Text(
             label,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
+            style = MusicTheme.typography.actionLink,
             color = colors.labelPrimary.copy(alpha = if (enabled) .86f else .34f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1196,10 +1253,9 @@ private fun formatTrackDuration(durationMs: Long): String {
             Text(
                 trackNumber.toString(),
                 Modifier.width(30.dp),
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (selected) colors.primary else colors.labelPrimary.copy(alpha = .42f),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = MusicTheme.typography.numericCounter,
+                color = if (selected) colors.primary else colors.labelTertiary,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
             )
             Spacer(Modifier.width(6.dp))
@@ -1208,11 +1264,10 @@ private fun formatTrackDuration(durationMs: Long): String {
             coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                 coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
         }, cornerRadius = 10.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(song.name, Modifier.weight(1f, fill = false),
-                    fontSize = if (inWideCard) 15.sp else 16.sp,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    style = MusicTheme.typography.trackTitle,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (selected) colors.primary else colors.labelPrimary)
                 if (song.hasMv) {
@@ -1221,7 +1276,7 @@ private fun formatTrackDuration(durationMs: Long): String {
                             .background(colors.primary.copy(alpha = .14f))
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     ) {
-                        Text("MV", fontSize = 9.5.sp, lineHeight = 11.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+                        Text("MV", style = MusicTheme.typography.badgeMicro, color = colors.primary)
                     }
                 }
             }
@@ -1231,16 +1286,17 @@ private fun formatTrackDuration(durationMs: Long): String {
                 val subtitle = if (pending) "正在提交点歌…"
                 else if (cacheStatus != null) cacheSubtitle(song, cacheStatus)
                 else if (showAlbumColumn) song.artists.ifBlank { song.album }
-                else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
-                Text(subtitle, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelPrimary.copy(alpha = if (onPoster) .78f else .5f))
+                else MusicTextFormat.joinMetadata(song.artists, song.album)
+                Text(subtitle, style = MusicTheme.typography.trackSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (onPoster) MusicInk.MediaSecondary else colors.labelSecondaryVariant)
             }
         }
         if (showAlbumColumn) {
             Text(
                 song.album,
                 Modifier.weight(0.45f).padding(horizontal = 10.dp),
-                fontSize = 12.5.sp,
-                color = colors.labelPrimary.copy(alpha = .46f),
+                style = MusicTheme.typography.trackSubtitle,
+                color = colors.labelSecondaryVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1251,9 +1307,9 @@ private fun formatTrackDuration(durationMs: Long): String {
                 Text(
                     durationText,
                     Modifier.width(44.dp),
-                    fontSize = 12.sp,
-                    color = colors.labelPrimary.copy(alpha = .44f),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                    style = MusicTheme.typography.numericCounter,
+                    color = colors.labelTertiary,
+                    textAlign = TextAlign.End,
                     maxLines = 1,
                 )
             }

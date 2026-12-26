@@ -25,14 +25,20 @@ import androidx.compose.ui.semantics.getTextLayoutResult
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.font.FontSynthesis
+import androidx.compose.ui.text.style.LineBreak
 import io.github.currencortex.music.data.settings.LyricsTypography
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.feature.lyrics.model.LyricLine
 import io.github.currencortex.music.feature.lyrics.model.LyricWord
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicPlatformTextStyle
+import io.github.currencortex.music.ui.theme.MusicReadingLineHeightStyle
+import io.github.currencortex.music.ui.theme.MusicUiLineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 
 /** One text layout, with timing mapped to actual glyph boxes, including wrapped words. */
@@ -49,37 +55,79 @@ import androidx.compose.ui.text.style.TextAlign
     smokeColors: LyricsSmokeColors? = null, smokeFlight: (() -> LyricsSmokeFlight?)? = null,
     particleColors: LyricsSmokeColors? = null, particleExitAt: Long? = null,
     wordLiftReturns: Boolean = false, alignFirstBaseline: Boolean = false,
-    rhythmGlow: State<Float>? = null) {
+    rhythmGlow: State<Float>? = null, textStyle: TextStyle? = null) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    val size = if (fontSize.isFinite()) fontSize.coerceIn(8f, LyricsTypography.MAX_SIZE) else LyricsTypography.DEFAULT_SIZE
+    val family = textStyle?.fontFamily ?: currentLyricsFontFamily()
+    val isWenkai = isWenkaiLyricsFontFamily(family)
+    val rawSize = textStyle?.fontSize?.takeIf { it.isSp }?.value ?: fontSize
+    val size = if (rawSize.isFinite()) rawSize.coerceIn(8f, LyricsTypography.MAX_SIZE) else LyricsTypography.DEFAULT_SIZE
+    val requestedWeight = textStyle?.fontWeight ?: fontWeight
+    val effectiveWeight = LyricsTypographyMetrics.effectiveWeight(requestedWeight.weight, isWenkai)
+    val requestedReserved = if (textStyle != null && reservedFontWeight == fontWeight) requestedWeight else reservedFontWeight
+    val effectiveReserved = LyricsTypographyMetrics.effectiveWeight(requestedReserved.weight, isWenkai)
+    val normalSynthesis = lyricsFontSynthesis(FontWeight.Normal, isWenkai)
+    val reservedSynthesis = lyricsFontSynthesis(requestedReserved, isWenkai)
     // Async resource resolution must invalidate the cached glyph geometry once the font loads.
-    val synthesis = lyricsFontSynthesis(fontWeight)
-    val normalTypeface by LocalFontFamilyResolver.current.resolve(currentLyricsFontFamily(), fontWeight = FontWeight.Normal,
-        fontSynthesis = lyricsFontSynthesis(FontWeight.Normal))
-    val emphasisTypeface by LocalFontFamilyResolver.current.resolve(currentLyricsFontFamily(), fontWeight = reservedFontWeight,
-        fontSynthesis = lyricsFontSynthesis(reservedFontWeight))
+    val normalTypeface by LocalFontFamilyResolver.current.resolve(family, fontWeight = FontWeight.Normal,
+        fontSynthesis = normalSynthesis)
+    val emphasisTypeface by LocalFontFamilyResolver.current.resolve(family, fontWeight = effectiveReserved,
+        fontSynthesis = reservedSynthesis)
     BoxWithConstraints(modifier) {
         // Reserve the entire blur footprint inside layout/layer/scroll bounds.
         // Keep this margin fixed across strengths so adjusting glow never rewraps text.
         val padding = with(density) { effectPadding.value.takeIf(Float::isFinite)?.coerceIn(0f, 24f)?.dp?.roundToPx() ?: 0 }
         val width = (with(density) { maxWidth.roundToPx() } - padding * 2).coerceAtLeast(1)
-        val style = TextStyle(fontFamily = currentLyricsFontFamily(), fontSynthesis = synthesis,
-            fontSize = size.sp, lineHeight = (size * lineHeightRatio).sp, fontWeight = fontWeight, textAlign = textAlign)
+        val resolvedAlign = textStyle?.textAlign?.takeIf { it != TextAlign.Unspecified } ?: textAlign
+        val baseStyle = if (textStyle != null) {
+            textStyle.copy(
+                fontFamily = family,
+                fontSize = size.sp,
+                fontWeight = FontWeight.Normal,
+                fontSynthesis = normalSynthesis,
+                textAlign = resolvedAlign,
+                platformStyle = textStyle.platformStyle ?: MusicPlatformTextStyle,
+                lineHeightStyle = textStyle.lineHeightStyle ?: if (singleLine) MusicUiLineHeightStyle else MusicReadingLineHeightStyle,
+            )
+        } else {
+            val effectiveRatio = if (lineHeightRatio == 1.2f) {
+                if (singleLine) 1.26f else LyricsTypographyMetrics.primaryLineHeightRatio(size)
+            } else {
+                lineHeightRatio
+            }
+            val trackingEm = when {
+                singleLine -> LyricsTypographyMetrics.desktopPrimaryLetterSpacingEm(size)
+                size >= LyricsTypographyMetrics.MIN_LYRICS_SIZE_SP -> LyricsTypographyMetrics.primaryLetterSpacingEm(size)
+                else -> 0f
+            }
+            TextStyle(
+                fontFamily = family,
+                fontSynthesis = normalSynthesis,
+                fontSize = size.sp,
+                lineHeight = (size * effectiveRatio).sp,
+                letterSpacing = trackingEm.em,
+                fontWeight = FontWeight.Normal,
+                fontFeatureSettings = if (isWenkai) "kern, chws" else "kern",
+                lineBreak = if (singleLine) LineBreak.Simple else LineBreak.Heading,
+                textAlign = resolvedAlign,
+                platformStyle = MusicPlatformTextStyle,
+                lineHeightStyle = if (singleLine) MusicUiLineHeightStyle else MusicReadingLineHeightStyle,
+            )
+        }
         // Cache both geometries together. Changing the playing line selects a cached layout;
         // it does not measure each visible lyric again or change the reserved row height.
-        val layouts = remember(line.text, width, density.density, density.fontScale, size, reservedFontWeight,
-            normalTypeface, emphasisTypeface, textAlign, lineHeightRatio, direction, singleLine) {
-            val constraints = Constraints(minWidth = if (textAlign == TextAlign.End || textAlign == TextAlign.Center) width else 0,
+        val layouts = remember(line.text, width, density.density, density.fontScale, baseStyle,
+            effectiveReserved, reservedSynthesis, normalTypeface, emphasisTypeface, direction, singleLine) {
+            val constraints = Constraints(minWidth = if (resolvedAlign == TextAlign.End || resolvedAlign == TextAlign.Center) width else 0,
                 maxWidth = width)
-            listOf(FontWeight.Normal, reservedFontWeight).map { weight ->
-                measurer.measure(AnnotatedString(line.text), style.copy(fontWeight = weight,
-                    fontSynthesis = lyricsFontSynthesis(weight)), constraints = constraints,
+            listOf(FontWeight.Normal to normalSynthesis, effectiveReserved to reservedSynthesis).map { (weight, synth) ->
+                measurer.measure(AnnotatedString(line.text), baseStyle.copy(fontWeight = weight,
+                    fontSynthesis = synth), constraints = constraints,
                     softWrap = !singleLine, maxLines = if (singleLine) 1 else Int.MAX_VALUE)
             }
         }
-        val layoutIndex = if (fontWeight == FontWeight.Normal) 0 else 1
+        val layoutIndex = if (effectiveWeight == FontWeight.Normal) 0 else 1
         val layout = layouts[layoutIndex]
         val firstBaseline = if (alignFirstBaseline) layouts.maxOf { it.firstBaseline } else layout.firstBaseline
         val baselineShift = firstBaseline - layout.firstBaseline

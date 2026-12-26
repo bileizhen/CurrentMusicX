@@ -22,10 +22,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import io.github.currencortex.music.feature.lyrics.model.MAX_SHARED_LYRIC_LINES
 import io.github.currencortex.music.ui.component.MusicDialogButton
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.showMusicMessage
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Text
@@ -53,9 +55,9 @@ internal fun Modifier.lyricLineActions(canSeek: Boolean, seek: () -> Unit, openA
     Column(modifier.testTag("lyric_selection_mode").padding(horizontal = 4.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("选择歌词", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
-            Text("已选 ${selected.size}/$MAX_SHARED_LYRIC_LINES", fontSize = 13.sp, color = Color.White.copy(alpha = .72f),
-                modifier = Modifier.testTag("lyric_selection_count"))
+            Text("选择歌词", style = MusicTheme.typography.subsectionTitle, color = MusicInk.MediaPrimary)
+            Text("已选 ${selected.size}/$MAX_SHARED_LYRIC_LINES", style = MusicTheme.typography.numericCounter,
+                color = MusicInk.MediaSecondary, modifier = Modifier.testTag("lyric_selection_count"))
         }
         LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list,
             contentPadding = PaddingValues(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -73,12 +75,13 @@ internal fun Modifier.lyricLineActions(canSeek: Boolean, seek: () -> Unit, openA
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.size(23.dp).background(if (checked) Color(0xffb9dbff) else Color.White.copy(alpha = .12f), CircleShape),
                         contentAlignment = Alignment.Center) {
-                        if (checked) Text("✓", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xff132b43))
+                        if (checked) Text("✓", style = MusicTheme.typography.buttonSecondary.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xff132b43))
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(line.text, fontSize = 16.sp, color = Color.White)
-                        if (translation && line.translation.isNotBlank()) Text(line.translation, fontSize = 13.sp,
-                            color = Color.White.copy(alpha = .65f))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                        Text(line.text, style = MusicTheme.typography.bodyPrimary, color = MusicInk.MediaReadingPrimary)
+                        if (translation && line.translation.isNotBlank()) Text(line.translation,
+                            style = MusicTheme.typography.bodyCompact, color = MusicInk.MediaSecondary)
                     }
                 }
             }

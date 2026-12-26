@@ -12,7 +12,6 @@ import io.github.currencortex.music.feature.library.PlaylistIndexBody
 import kotlinx.coroutines.async
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.core.network.appResult
@@ -23,6 +22,7 @@ import io.github.currencortex.music.feature.library.LibrarySongActions
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -100,7 +100,7 @@ internal fun BiliPlaylistIndex(vm: LibraryViewModel, route: String, navigate: (S
             MusicDialog("新建歌单", onDismiss = { if (!busy) create = false }) {
                 TextField(name, { name = it.take(20) }, label = "私密收藏夹名称", singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("playlist_name"))
-                failure?.let { Text(it) }
+                failure?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error) }
                 MusicDialogButton("创建", onClick = {
                     busy = true
                     scope.launch {
@@ -131,7 +131,7 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
     }
     if (!account.loggedIn) {
         MusicDialog("收藏到收藏夹", dismiss) {
-            Text("登录哔哩哔哩后即可选择收藏夹")
+            Text("登录哔哩哔哩后即可选择收藏夹", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogButton("登录哔哩哔哩", { dismiss(); navigate("bili/account") })
         }
         return
@@ -155,15 +155,16 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
     }
     MusicDialog("收藏到收藏夹", { if (!busy) dismiss() }) {
         val snapshot = original
-        error?.let { Text(it, color = COUITheme.colorScheme.error, fontSize = 13.sp) }
+        error?.let { Text(it, color = COUITheme.colorScheme.error, style = MusicTheme.typography.bodyCompact) }
         if (snapshot == null) {
-            if (error == null) Text("正在读取收藏夹…") else MusicDialogButton("重试", { retry++ })
+            if (error == null) Text("正在读取收藏夹…", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
+            else MusicDialogButton("重试", { retry++ })
             return@MusicDialog
         }
         if (snapshot.folders.isEmpty() && newFolder == null) {
             Text(
                 "暂无收藏夹，点击下方新建收藏夹",
-                fontSize = 13.sp,
+                style = MusicTheme.typography.bodyCompact,
                 color = COUITheme.colorScheme.labelSecondaryVariant,
             )
         } else {
@@ -177,7 +178,7 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
                             selected = if (checked) selected - folder.id else selected + folder.id
                         },
                         Modifier.testTag("collect_playlist_bilibili_${folder.id}"),
-                        summary = "${folder.count} 个视频",
+                        summary = "${folder.count}\u00A0个视频",
                         enabled = !busy,
                     )
                 }
@@ -186,11 +187,13 @@ internal fun BiliFavoriteDialog(vm: LibraryViewModel, song: Song, navigate: (Str
         val name = newFolder
         if (name == null) {
             val selectionHint = when {
-                selected.isNotEmpty() -> "已选 ${selected.size} 个收藏夹"
+                selected.isNotEmpty() -> "已选 ${selected.size}\u00A0个收藏夹"
                 snapshot.folders.any { it.selected } -> "未选择收藏夹，点击「完成」将取消收藏"
                 else -> "请选择要收藏到的收藏夹（支持多选）"
             }
-            Text(selectionHint, fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+            Text(selectionHint,
+                style = if (selected.isNotEmpty()) MusicTheme.typography.numericCounter else COUITheme.textStyles.description,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicTextAction("新建收藏夹", { newFolder = "" }, Modifier.testTag("bili_favorite_new_folder"), enabled = !busy)
         } else {
             TextField(name, { newFolder = it.take(20) }, label = "私密收藏夹名称", singleLine = true, modifier = Modifier.fillMaxWidth())

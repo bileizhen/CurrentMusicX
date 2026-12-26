@@ -17,10 +17,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.data.navidrome.NavidromeEntry
@@ -30,6 +28,9 @@ import io.github.currencortex.music.feature.style.*
 import io.github.currencortex.music.ui.component.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.effect.rememberSpringChainState
 import io.github.suqi8.coui.kmp.effect.springChain
@@ -104,8 +105,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Column((if (compact && showSearch) Modifier.widthIn(max = 200.dp) else Modifier.weight(1f)).padding(horizontal = 8.dp)) {
                     Text(if (settings) "Navidrome 账号" else if (vm.nested) when (state.page.kind) {
                         "album" -> "专辑"; "artist" -> "艺术家"; "playlist" -> "歌单"; else -> state.page.title
-                    } else "我的曲库", fontSize = if (compact) 20.sp else 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (!settings && !vm.nested && !compact) NavHint("${account.username} · Navidrome")
+                    } else "我的曲库",
+                        style = if (compact) MusicTheme.typography.dialogTitle else MusicTheme.typography.pageTitle,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (!settings && !vm.nested && !compact) NavHint(MusicTextFormat.joinMetadata(account.username, "Navidrome"))
                 }
                 if (compact && showSearch) searchBar(Modifier.weight(1f).padding(horizontal = 12.dp))
                 if (!settings && songDetail) NavIcon(MusicIcons.Search, "搜索当前列表", { filterOpen = !filterOpen; if (!filterOpen) filter = "" }, "navidrome_filter")
@@ -168,7 +171,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             val createRow = takeFullRow()
                             item("create", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.springChainItem(chain, createRow)) {
-                                    MusicSectionHeader("${state.entries.size} 个歌单", "新建歌单", { action("create") })
+                                    MusicSectionHeader("${state.entries.size}\u00A0个歌单", "新建歌单", { action("create") })
                                 }
                             }
                         }
@@ -176,7 +179,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             val errorRow = takeFullRow()
                             item("error", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.springChainItem(chain, errorRow)) {
-                                    Column { Text(error.orEmpty(), color = COUITheme.colorScheme.error, fontSize = 13.sp)
+                                    Column { Text(error.orEmpty(), color = COUITheme.colorScheme.error, style = MusicTheme.typography.bodyCompact)
                                         MusicTextAction("关闭", { vm.clearError() }) }
                                 }
                             }
@@ -187,7 +190,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 Box(Modifier.springChainItem(chain, playRow)) {
                                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         MusicTransportButton("播放全部", { play(shownSongs, 0) }, Modifier.testTag("navidrome_play_all"), prominent = true, enabled = canPlay)
-                                        Column(Modifier.weight(1f).padding(start = 14.dp)) { Text("播放全部", fontSize = 20.sp, fontWeight = FontWeight.Medium); NavHint(playlistDurationLabel(shownSongs)) }
+                                        Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                                            Text("播放全部", style = MusicTheme.typography.sectionTitle)
+                                            NavHint(playlistDurationLabel(shownSongs), tabular = true)
+                                        }
                                         MusicTextAction("随机播放", { play(shownSongs.shuffled(), 0) }, enabled = canPlay)
                                     }
                                 }
@@ -253,7 +259,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             item("empty", span = { GridItemSpan(maxLineSpan) }) {
                                 Box(Modifier.springChainItem(chain, emptyRow)) {
                                     Column(Modifier.fillMaxWidth().padding(vertical = 40.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        Text(when { filter.isNotBlank() -> "没有匹配的歌曲"; state.page.kind == "search" -> "没有找到相关音乐"; state.page.kind == "likes" -> "还没有喜欢的歌曲"; state.page.kind == "playlists" -> "创建你的第一张歌单"; else -> "这里还没有音乐" }, fontSize = 18.sp)
+                                        Text(when { filter.isNotBlank() -> "没有匹配的歌曲"; state.page.kind == "search" -> "没有找到相关音乐"; state.page.kind == "likes" -> "还没有喜欢的歌曲"; state.page.kind == "playlists" -> "创建你的第一张歌单"; else -> "这里还没有音乐" },
+                                            style = MusicTheme.typography.sectionTitle)
                                         NavHint(when (state.page.kind) { "likes" -> "歌曲菜单中的喜欢会同步到服务器"; "playlist" -> "从歌曲菜单添加喜欢的音乐"; else -> "试试其他分类，或下拉重新读取" })
                                         if (filter.isNotBlank()) MusicTextAction("清除搜索", { filter = "" })
                                         else if (state.page.kind == "playlists") MusicTextAction("新建歌单", { action("create") })
@@ -301,8 +308,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     } else if (dialog.isNotEmpty()) MusicDialog(when (dialog) { "disconnect" -> "断开连接"; "delete" -> "删除歌单"; "remove" -> "移出歌单"; "rename" -> "重命名歌单"; else -> "新建歌单" }, ::closeDialog) {
         if (dialog in setOf("create", "rename")) TextField(name, { name = it }, label = "歌单名称", singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth().then(Modifier.testTag("navidrome_playlist_name")))
-        else Text(when (dialog) { "disconnect" -> "断开此服务器账号，保留其他音乐服务与播放队列。"; "remove" -> "将「${removal?.song?.name.orEmpty()}」移出「${removal?.playlist?.title.orEmpty()}」？"; else -> "删除「${target.title}」？服务器中的音乐文件会保留。" })
-        error?.let { Text(it, color = COUITheme.colorScheme.error, fontSize = 13.sp) }
+        else Text(when (dialog) { "disconnect" -> "断开此服务器账号，保留其他音乐服务与播放队列。"; "remove" -> "将「${removal?.song?.name.orEmpty()}」移出「${removal?.playlist?.title.orEmpty()}」？"; else -> "删除「${target.title}」？服务器中的音乐文件会保留。" },
+            style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
+        error?.let { Text(it, color = COUITheme.colorScheme.error, style = MusicTheme.typography.bodyCompact) }
         MusicDialogActions(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MusicDialogButton("取消", ::closeDialog, enabled = !busy, modifier = Modifier.weight(1f))
             MusicDialogButton(if (busy) "正在处理…" else "确定", {
@@ -317,25 +325,31 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable private fun NavIcon(icon: ImageVector, description: String, click: () -> Unit, tag: String) {
     GlassIconButton(click, description, Modifier.testTag(tag)) { Icon(icon, null, Modifier.size(22.dp)) }
 }
-@Composable internal fun NavHint(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier, fontSize = 12.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+@Composable internal fun NavHint(text: String, modifier: Modifier = Modifier, tabular: Boolean = false) {
+    Text(text, modifier,
+        style = if (tabular) MusicTheme.typography.numericCounter else MusicTheme.typography.trackSubtitle,
+        color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 @Composable private fun NavEntryRow(entry: NavidromeEntry, open: () -> Unit) {
     Row(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}").padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (entry.cover.isNotBlank()) MusicCover(entry.cover, Modifier.size(52.dp), cornerRadius = 12.dp)
-        else Box(Modifier.size(52.dp).background(COUITheme.colorScheme.cardBackground, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) { Text(entry.name.take(1), fontSize = 22.sp, color = COUITheme.colorScheme.primary) }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(entry.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            val summary = listOf(entry.subtitle, if (entry.count > 0) "${entry.count} 首" else "", if (entry.owned) "我的歌单" else "").filter(String::isNotBlank).joinToString(" · ")
-            if (summary.isNotEmpty()) NavHint(summary)
+        else Box(Modifier.size(52.dp).background(COUITheme.colorScheme.cardBackground, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Text(entry.name.take(1), style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.primary)
         }
-        Text("›", fontSize = 22.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .35f))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(entry.name, style = MusicTheme.typography.trackTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val summary = MusicTextFormat.joinMetadata(entry.subtitle,
+                if (entry.count > 0) MusicTextFormat.valueWithUnit(entry.count, "首") else "",
+                if (entry.owned) "我的歌单" else "")
+            if (summary.isNotEmpty()) NavHint(summary, tabular = entry.count > 0)
+        }
+        Text("›", style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelTertiary)
     }
 }
 @Composable private fun NavAlbumCard(entry: NavidromeEntry, open: () -> Unit) {
-    Column(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}"), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         MusicCover(entry.cover, Modifier.fillMaxWidth().aspectRatio(1f), pixels = 480, cornerRadius = 14.dp)
-        Text(entry.name, Modifier.heightIn(min = 40.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+        Text(entry.name, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MusicTheme.typography.cardTitle)
         NavHint(entry.subtitle, Modifier.padding(bottom = 8.dp))
     }
 }
@@ -344,11 +358,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val tint = rememberStyleTint(cover)
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(styleSurface(tint.value)).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
         StyleArtwork(cover, Modifier.size(104.dp).clip(RoundedCornerShape(16.dp)), tint, contentDescription = "${state.page.title}封面")
-        Column(Modifier.weight(1f).padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(state.page.title, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+            Text(state.page.title, style = MusicTheme.typography.pageTitle, maxLines = 3, overflow = TextOverflow.Ellipsis)
             val summary = state.page.subtitle.ifBlank { state.songs.firstOrNull()?.artists.orEmpty() }
             if (summary.isNotBlank()) NavHint(summary)
-            if (state.loaded) NavHint(if (state.page.kind == "artist") "${state.entries.size} 张专辑" else playlistDurationLabel(state.songs))
+            if (state.loaded) NavHint(if (state.page.kind == "artist") "${state.entries.size}\u00A0张专辑" else playlistDurationLabel(state.songs), tabular = true)
         }
     }
 }

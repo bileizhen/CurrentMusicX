@@ -14,7 +14,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Submit the captured shared list to the existing download manager only after confirmation. */
 @Composable internal fun QueueDownloadDialog(container: AppContainer, songs: List<Song>, show: Boolean, onDismiss: () -> Unit) {
@@ -36,19 +40,35 @@ import io.github.suqi8.coui.kmp.basic.Text
             error = null; saveLyricsFileOverride = null; saveCoverFileOverride = null
         }
     }
-    MusicOverlayDialog(show = show, title = "下载 ${songs.size} 首歌曲", onDismissRequest = onDismiss) {
+    MusicOverlayDialog(show = show, title = "下载 ${MusicTextFormat.valueWithUnit(songs.size, "首歌曲")}", onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("下载音质：${qualities.joinToString { it.label }}")
+                Text(
+                    text = "下载音质：${qualities.joinToString(MusicTextFormat.METADATA_SEPARATOR) { it.label }}",
+                    style = MusicTheme.typography.bodySecondary,
+                    color = COUITheme.colorScheme.labelPrimary,
+                )
                 MusicDestinationRow("保存位置", { folder.launch(directory) }, summary = directory?.let { android.net.Uri.decode(it.lastPathSegment.orEmpty()) }
                     ?: if (Build.VERSION.SDK_INT >= 29) "Download/CurrentMusic" else "请选择文件夹")
                 SettingsSwitch("保存歌词文件", saveLyricsFile, { saveLyricsFileOverride = it },
                     summary = "另存同名 LRC 文件；歌词始终写入歌曲文件", modifier = Modifier.testTag("queue_download_lyrics_file"))
                 SettingsSwitch("保存封面文件", saveCoverFile, { saveCoverFileOverride = it },
                     summary = "另存同名封面图片；封面始终写入歌曲文件", modifier = Modifier.testTag("queue_download_cover_file"))
-                Text("按当前下载选项加入任务，已在下载的歌曲会保留原任务。")
-                error?.let { Text(it) }
+                Text(
+                    text = "按当前下载选项加入任务，已在下载的歌曲会保留原任务。",
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                )
+                error?.let {
+                    Text(
+                        text = it,
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodyCompact,
+                        color = COUITheme.colorScheme.error,
+                    )
+                }
             }
             MusicDialogActions(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 MusicDialogButton("取消", onDismiss, modifier = Modifier.weight(1f))

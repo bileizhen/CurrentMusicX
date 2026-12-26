@@ -7,6 +7,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,10 +28,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.SearchLyricContext
@@ -41,6 +40,9 @@ import io.github.currencortex.music.ui.component.nativeui.GlassIconButton
 import io.github.currencortex.music.ui.component.nativeui.ElasticPress
 import io.github.currencortex.music.ui.component.nativeui.GlassButtonGroup
 import io.github.currencortex.music.ui.component.nativeui.GlassGroupIconButton
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -105,27 +107,27 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         .padding(vertical = 10.dp), verticalAlignment = if (compactActions) Alignment.Top else Alignment.CenterVertically) {
         MusicCover(song.cover, Modifier.size(52.dp).testTag("search_result_cover_${song.id}"), cornerRadius = 10.dp)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(end = if (compactActions) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            val subtitle = if (pending) "正在提交点歌…" else listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · ")
+        Column(Modifier.weight(1f).padding(end = if (compactActions) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            val subtitle = if (pending) "正在提交点歌…" else MusicTextFormat.joinMetadata(song.artists, song.album)
             val subtitleBlock = @Composable {
                 if (subtitle.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    if (song.hasMv) Text("MV", fontSize = 9.sp, color = colors.primary,
-                        modifier = Modifier.background(colors.primary.copy(alpha = .08f)).padding(horizontal = 3.dp, vertical = 1.dp))
-                    Text(searchMatchText(subtitle, query, colors.primary.copy(alpha = .8f)), fontSize = 12.sp,
-                        color = colors.labelPrimary.copy(alpha = .5f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (song.hasMv) Text("MV", style = MusicTheme.typography.badgeMicro, color = colors.primary,
+                        modifier = Modifier.background(colors.primary.copy(alpha = .10f), RoundedCornerShape(4.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+                    Text(searchMatchText(subtitle, query, colors.primary), style = MusicTheme.typography.trackSubtitle,
+                        color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("search_result_subtitle_${song.id}")
                             .then(if (onCreator == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onCreator)))
                 }
             }
             val lyricBlock = @Composable {
                 lyric?.let { match ->
-                    if (match.before != null || match.status == null) Text(match.before ?: "……", fontSize = 12.sp, color = colors.labelPrimary.copy(alpha = .58f),
+                    if (match.before != null || match.status == null) Text(match.before ?: "……", style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("search_lyric_before_${song.id}"))
-                    Text(searchMatchText(lyricMatchWindow(match.matched, query), query, colors.primary), fontSize = 12.sp,
-                        color = colors.labelPrimary.copy(alpha = .58f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Text(searchMatchText(lyricMatchWindow(match.matched, query), query, colors.primary), style = MusicTheme.typography.trackSubtitle,
+                        color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("search_lyric_${song.id}"))
-                    if (match.after != null || match.status == null) Text(match.after ?: "……", fontSize = 12.sp, color = colors.labelPrimary.copy(alpha = .58f),
+                    if (match.after != null || match.status == null) Text(match.after ?: "……", style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant,
                         maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("search_lyric_after_${song.id}"))
                     val status = when (match.status) {
@@ -136,8 +138,8 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                         "single_line" -> "完整歌词仅有一句"
                         else -> null
                     }
-                    status?.let { Text(it, fontSize = 12.sp, color = colors.labelPrimary.copy(alpha = .58f)) }
-                    if (match.retryable) Text("重试前后文", fontSize = 12.sp, color = colors.primary,
+                    status?.let { Text(it, style = MusicTheme.typography.trackSubtitle, color = colors.labelTertiary) }
+                    if (match.retryable) Text("重试前后文", style = MusicTheme.typography.actionLink, color = colors.primary,
                         modifier = Modifier.clickable(role = Role.Button, onClick = retryLyric)
                             .testTag("retry_lyric_${song.id}").padding(vertical = 8.dp))
                 }
@@ -146,7 +148,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                 // Header block: title and artist share the row with the actions on the right;
                 // the lyric block sits below at full column width, independent of the buttons.
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                         SearchSongTitles(song, query, active)
                         subtitleBlock()
                     }
@@ -178,10 +180,10 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     val translated = song.alternateNames.firstOrNull { name ->
         word.isNotEmpty() && name.contains(word, ignoreCase = true)
     }
-    Text(searchMatchText(translated ?: song.name, query, colors.primary), fontSize = 16.sp, fontWeight = FontWeight.Medium,
+    Text(searchMatchText(translated ?: song.name, query, colors.primary), style = MusicTheme.typography.trackTitle,
         color = if (active) colors.primary else colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.testTag("search_result_title_${song.id}"))
-    if (translated != null) Text(song.name, fontSize = 12.sp, color = colors.labelPrimary.copy(alpha = .55f),
+    if (translated != null) Text(song.name, style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant,
         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("search_result_original_${song.id}"))
 }
 
@@ -259,9 +261,16 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
             Box(Modifier.size(26.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(MusicIcons.Play, null, Modifier.size(18.dp), tint = Color.White)
             }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("播放全部", fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("已加载 $count 首 · 共 $total 首", fontSize = 10.sp, color = colors.labelPrimary.copy(alpha = .4f))
+            Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                Text("播放全部", style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
+                Text(
+                    MusicTextFormat.joinMetadata(
+                        "已加载 ${MusicTextFormat.valueWithUnit(count, "首")}",
+                        "共 ${MusicTextFormat.valueWithUnit(total, "首")}",
+                    ),
+                    style = MusicTheme.typography.numericCounter,
+                    color = colors.labelSecondaryVariant,
+                )
             }
         }
         SearchResultIconAction(MusicIcons.List, "将已加载的 $count 首歌曲加入队列", Modifier.testTag("search_queue_all"), onClick = onQueueAll)

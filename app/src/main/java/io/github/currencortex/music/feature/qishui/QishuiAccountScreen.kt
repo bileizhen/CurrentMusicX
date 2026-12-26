@@ -14,7 +14,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
@@ -34,6 +33,7 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
 import io.github.currencortex.music.ui.component.nativeui.SettingsHint
 import io.github.currencortex.music.ui.component.nativeui.SettingsSectionHeader
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
@@ -415,14 +415,13 @@ private fun QishuiChannelEntryCard(
                     Modifier
                         .background(badgeColor.copy(alpha = .09f), CircleShape)
                         .padding(horizontal = 9.dp, vertical = 4.dp),
-                    fontSize = 12.sp,
+                    style = MusicTheme.typography.chipLabel,
                     color = badgeColor,
                 )
             }
             Text(
                 description,
-                fontSize = 13.sp,
-                lineHeight = 19.sp,
+                style = MusicTheme.typography.bodyCompact,
                 color = colors.labelSecondaryVariant,
             )
             GlassActionButton(
@@ -445,6 +444,7 @@ private fun QishuiMobileLogoutDialog(
         MusicDialog(stringResource(R.string.music_account_qishui_mobile_logout_title), onDismiss) {
             Text(
                 stringResource(R.string.music_account_qishui_mobile_logout_message),
+                style = MusicTheme.typography.bodySecondary,
                 color = COUITheme.colorScheme.labelSecondaryVariant,
             )
             MusicDialogActions {

@@ -28,6 +28,10 @@ import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.theme.BUILT_IN_OPPO_FONT
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
+import io.github.currencortex.music.ui.theme.resolveCustomTypeface
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -44,8 +48,7 @@ internal fun MorphingVersionNumber(version: String, initialVersion: String, font
     // Pinned to OPPO Sans whatever the app font setting says: the hero number is a brand mark.
     val context = androidx.compose.ui.platform.LocalContext.current
     val displayFace = remember(context) {
-        Typeface.create(io.github.currencortex.music.ui.theme.loadCustomTypeface(
-            context, io.github.currencortex.music.ui.theme.BUILT_IN_OPPO_FONT), Typeface.BOLD)
+        resolveCustomTypeface(context, BUILT_IN_OPPO_FONT, weight = 700)
     }
     val glyphs = remember(displayFace) { VersionGlyphs(displayFace) }
     var from by remember { mutableStateOf(glyphs.outline(initialVersion)) }
@@ -102,10 +105,13 @@ internal data class VersionDigitOutline(val x: Float, val contours: List<FloatAr
 internal data class VersionOutline(val version: String, val width: Float, val digits: List<VersionDigitOutline>)
 
 internal class VersionGlyphs(face: Typeface? = null) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = EM
-        typeface = face ?: Typeface.create("sans-serif", Typeface.BOLD)
-    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).applyMusicCanvasTypography(
+        sizePx = EM,
+        color = android.graphics.Color.WHITE,
+        role = CanvasTextRole.NUMERIC_STAT,
+        baseTypeface = face,
+        weightOverride = 700,
+    )
     val top = paint.fontMetrics.top
     val lineHeight = paint.fontMetrics.bottom - top
     private val cached = mutableMapOf<Char, List<FloatArray>>()

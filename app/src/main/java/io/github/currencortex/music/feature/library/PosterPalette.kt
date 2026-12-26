@@ -6,8 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import io.github.currencortex.music.ui.theme.LocalDarkTheme
-import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.suqi8.coui.kmp.theme.DarkStyle
 import io.github.suqi8.coui.kmp.theme.darkColorScheme
 import kotlin.math.*
@@ -67,7 +66,7 @@ internal fun posterInk(color: Color?): Color {
         darkColorScheme(background = field, surface = lerp(field, Color.White, .095f),
             primary = lerp(field, Color.White, .84f), labelPrimary = Color.White)
     }
-    CompositionLocalProvider(LocalDarkTheme provides true, LocalPosterSurface provides field) {
-        COUITheme(colors = colors, textStyles = COUITheme.textStyles, darkStyle = DarkStyle.Enhanced) { content() }
+    CompositionLocalProvider(LocalPosterSurface provides field) {
+        NestedMusicTheme(colors = colors, isDark = true, darkStyle = DarkStyle.Enhanced, content = content)
     }
 }

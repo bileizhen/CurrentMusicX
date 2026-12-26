@@ -40,16 +40,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.currencortex.music.ui.component.LocalMusicDialogBackdrop
 import io.github.currencortex.music.ui.component.MusicCover
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.musicDialogMaterial
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.LocalDarkTheme
+import io.github.currencortex.music.ui.theme.LocalMusicTypography
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -92,9 +96,22 @@ import kotlin.math.abs
     val backdrop = LocalMusicDialogBackdrop.current
     val blur = LocalGlassBlurEnabled.current
     val glass = LocalLiquidGlassEnabled.current
+    val typography = LocalMusicTypography.current
+    val customFont = LocalCustomFont.current
+    val customTypeface = LocalCustomTypeface.current
+    val fontProfile = LocalAppearanceFontProfile.current
+    val darkTheme = LocalDarkTheme.current
     // Root dialog registration must retain one lambda identity as progress/content changes.
     val body = rememberUpdatedState<@Composable () -> Unit> {
-        CompositionLocalProvider(LocalLiquidGlassEnabled provides glass, LocalGlassBlurEnabled provides blur) {
+        CompositionLocalProvider(
+            LocalLiquidGlassEnabled provides glass,
+            LocalGlassBlurEnabled provides blur,
+            LocalMusicTypography provides typography,
+            LocalCustomFont provides customFont,
+            LocalCustomTypeface provides customTypeface,
+            LocalAppearanceFontProfile provides fontProfile,
+            LocalDarkTheme provides darkTheme,
+        ) {
             BackHandler { close {} }
             ArtworkPreviewContent(cover, title, anchor, actions, destinations, backdrop,
                 progress = { progress.value }, enabled = !closing, close = close,
@@ -195,9 +212,9 @@ import kotlin.math.abs
         val available = (bottom - top).coerceAtLeast(1f)
         val coverSize = with(density) { 144.dp.toPx() }.coerceAtMost(available * .38f).coerceAtMost(width - 2 * margin)
         // Quick actions split the panel equally, so every slot needs room for its whole label.
-        val actionLabelSize = 11.sp
+        val actionLabelStyle = MusicTheme.typography.navLabel
         val panelWidth = maxOf(with(density) { 192.dp.toPx() },
-            (actions.maxOfOrNull { it.label.length } ?: 0) * actions.size * with(density) { actionLabelSize.toPx() } +
+            (actions.maxOfOrNull { it.label.length } ?: 0) * actions.size * with(density) { actionLabelStyle.fontSize.toPx() } +
                 with(density) { 12.dp.toPx() }).coerceAtMost(width - 2 * margin)
         val gap = with(density) { 8.dp.toPx() }
         val maxPanelHeight = (available - coverSize - gap).coerceAtLeast(1f)
@@ -298,7 +315,7 @@ import kotlin.math.abs
                         .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         action.icon?.let { Icon(it, null, Modifier.size(20.dp), tint = colors.labelPrimary) }
-                        Text(action.label, fontSize = actionLabelSize, maxLines = 1,
+                        Text(action.label, style = actionLabelStyle, maxLines = 1,
                             color = colors.labelPrimary.copy(alpha = if (enabled && action.enabled) 1f else .38f))
                     }
                 }
@@ -309,9 +326,9 @@ import kotlin.math.abs
                 Row(Modifier.fillMaxWidth().graphicsLayer { alpha = if(submenu?.id==action.id)1f-submenuProgress else 1f }
                     .then(itemModifier(action)).heightIn(min = 40.dp)
                     .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(action.label, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.Normal,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (action.children.isNotEmpty()) Icon(MusicIcons.Forward, null, Modifier.size(14.dp), tint = colors.labelPrimary.copy(alpha = .5f))
+                    Text(action.label, Modifier.weight(1f), style = MusicTheme.typography.bodyCompact,
+                        color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (action.children.isNotEmpty()) Icon(MusicIcons.Forward, null, Modifier.size(14.dp), tint = colors.labelTertiary)
                 }
             }
             if (menuAbove) quickActions()

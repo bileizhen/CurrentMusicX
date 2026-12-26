@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.feature.lyrics.model.LyricLine
 import io.github.currencortex.music.feature.lyrics.model.LyricWord
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -48,27 +49,45 @@ import kotlin.math.roundToInt
     focused: Boolean,
     forceLineAnimation: Boolean,
     modifier: Modifier = Modifier,
+    baseFontSize: Float = fontSize,
+    isBackground: Boolean = false,
     mainText: @Composable (LyricLine, Modifier) -> Unit,
 ) {
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val family = currentLyricsFontFamily()
+    val isWenkai = isWenkaiLyricsFont()
+    val effectiveReserved = LyricsTypographyMetrics.effectiveWeight(reservedWeight.weight, isWenkai)
+    val effectiveAux = LyricsTypographyMetrics.effectiveWeight(auxiliaryWeight.weight, isWenkai)
     val normalFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = FontWeight.Normal,
-        fontSynthesis = lyricsFontSynthesis(FontWeight.Normal))
-    val boldFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = reservedWeight,
-        fontSynthesis = lyricsFontSynthesis(reservedWeight))
-    val auxiliaryFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = auxiliaryWeight,
-        fontSynthesis = lyricsFontSynthesis(auxiliaryWeight))
+        fontSynthesis = lyricsFontSynthesis(FontWeight.Normal, isWenkai))
+    val boldFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = effectiveReserved,
+        fontSynthesis = lyricsFontSynthesis(reservedWeight, isWenkai))
+    val auxiliaryFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = effectiveAux,
+        fontSynthesis = lyricsFontSynthesis(auxiliaryWeight, isWenkai))
     val measurer = rememberTextMeasurer()
     val opacity = animateFloatAsState(if (focused) 1f else 0f, tween(180), label = "classic phonetic opacity")
     val annotationSpace = animateFloatAsState(if (focused) 1f else 0f,
         if (focused) snap() else tween(220, delayMillis = 180, easing = FastOutSlowInEasing),
         label = "classic phonetic space")
-    val mainStyle = TextStyle(fontFamily = family, fontSize = fontSize.sp,
-        lineHeight = (fontSize * 1.2f).sp, textAlign = TextAlign.Center)
-    val annotationStyle = mainStyle.copy(fontSize = (fontSize * .44f).sp,
-        lineHeight = (fontSize * .44f * 1.2f).sp, fontWeight = auxiliaryWeight,
-        fontSynthesis = lyricsFontSynthesis(auxiliaryWeight), color = Color.White.copy(alpha = .5f))
+    val mainStyle = (if (isBackground) {
+        LyricsTypographyMetrics.backgroundVocalTextStyle(baseFontSize, family, FontWeight.Normal, isWenkai)
+    } else {
+        LyricsTypographyMetrics.primaryTextStyle(baseFontSize, family, FontWeight.Normal, isWenkai)
+    }).copy(textAlign = TextAlign.Center)
+    val rubySizeSp = (mainStyle.fontSize.value * 0.44f).coerceAtLeast(11f)
+    val annotationStyle = LyricsTypographyMetrics.romanizationTextStyle(
+        baseSizeSp = if (isBackground) LyricsTypographyMetrics.backgroundVocalSizeSp(baseFontSize) else baseFontSize,
+        fontFamily = family,
+        isWenkai = isWenkai,
+    ).copy(
+        fontSize = rubySizeSp.sp,
+        lineHeight = (rubySizeSp * 1.30f).sp,
+        fontWeight = effectiveAux,
+        fontSynthesis = lyricsFontSynthesis(auxiliaryWeight, isWenkai),
+        color = Color.White.copy(alpha = LyricsTypographyMetrics.ROMANIZATION_ALPHA),
+        textAlign = TextAlign.Center,
+    )
     val cellLines = remember(line, phonetics) { phonetics.cells.map { cell ->
         line.copy(text = line.text.substring(cell.startOffset, cell.endOffset),
             words = line.words.filter { it.startOffset >= cell.startOffset && it.endOffset <= cell.endOffset }.map {
@@ -87,16 +106,16 @@ import kotlin.math.roundToInt
         })
     }) {
         val availableWidth = with(density) { maxWidth.roundToPx() }.coerceAtLeast(1)
-        val widths = remember(phonetics, cellLines, availableWidth, fontSize, reservedWeight, auxiliaryWeight,
+        val widths = remember(phonetics, cellLines, availableWidth, mainStyle, annotationStyle, effectiveReserved,
             normalFace, boldFace, auxiliaryFace, density.density, density.fontScale, direction) {
             phonetics.cells.mapIndexed { index, cell ->
                 fun width(text: String, style: TextStyle): Int = if (text.isEmpty()) 0 else
                     measurer.measure(AnnotatedString(text), style,
                         constraints = Constraints(maxWidth = availableWidth)).size.width
                 maxOf(width(cellLines[index].text, mainStyle.copy(fontWeight = FontWeight.Normal,
-                    fontSynthesis = lyricsFontSynthesis(FontWeight.Normal))),
-                    width(cellLines[index].text, mainStyle.copy(fontWeight = reservedWeight,
-                        fontSynthesis = lyricsFontSynthesis(reservedWeight))),
+                    fontSynthesis = lyricsFontSynthesis(FontWeight.Normal, isWenkai))),
+                    width(cellLines[index].text, mainStyle.copy(fontWeight = effectiveReserved,
+                        fontSynthesis = lyricsFontSynthesis(reservedWeight, isWenkai))),
                     width(cell.ruby, annotationStyle), width(cell.romanization, annotationStyle))
                     .coerceIn(1, availableWidth)
             }

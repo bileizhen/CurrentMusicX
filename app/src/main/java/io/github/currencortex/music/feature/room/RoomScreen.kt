@@ -2,23 +2,24 @@ package io.github.currencortex.music.feature.room
 
 
 import android.content.ClipData
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.R
 import io.github.currencortex.music.core.network.RequestSession
@@ -34,6 +35,9 @@ import io.github.currencortex.music.ui.component.MusicTextAction
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -126,14 +130,17 @@ import kotlinx.serialization.json.*
                 items(browser.rooms, key = { it.id }) { room ->
                     SettingsGroup(Modifier.animateItem()) {
                         SettingsPreference(room.name,
-                            "#${room.code} · " + if (room.archived) {
-                                if (room.archiveReason == "idle") "闲置后自动归档" else "已归档"
-                            } else "${room.online} 人在线",
+                            MusicTextFormat.joinMetadata(
+                                "#${room.code}",
+                                if (room.archived) {
+                                    if (room.archiveReason == "idle") "闲置后自动归档" else "已归档"
+                                } else MusicTextFormat.valueWithUnit(room.online, "人在线"),
+                            ),
                             trailing = { MusicTextAction(if (room.archived) "恢复并进入" else "加入",
                                 { if (browser.scope == RoomScope.MINE) vm.enterOwned(room) else vm.find(room.code) }, enabled = !busy) })
                         SettingsDivider()
-                        SettingsHint(listOf(room.ownerName.takeIf { it.isNotBlank() },
-                            if (room.freeMode) "自由点歌" else "普通模式").filterNotNull().joinToString(" · "))
+                        SettingsHint(MusicTextFormat.joinMetadata(room.ownerName.takeIf { it.isNotBlank() },
+                            if (room.freeMode) "自由点歌" else "普通模式"))
                         if (browser.scope == RoomScope.MINE) MusicTextAction("永久删除", { deleteRoom = room to vm.container.roomRepository.session() },
                             Modifier.padding(horizontal = 16.dp, vertical = 8.dp), enabled = !busy)
                     }
@@ -145,20 +152,38 @@ import kotlinx.serialization.json.*
                 }
             }
         } else {
+            val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
             Column(Modifier.fillMaxSize().padding(start = 16.dp, end = 16.dp, top = topInset + 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val role = detail.role(account.account?.id ?: 0)
             SettingsGroup {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(detail.room.name, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("#${detail.room.code} · ${detail.members.size} 人 · ${when(role) { RoomRole.OWNER -> "房主"; RoomRole.ADMIN -> "管理员"; else -> "成员" }}",
-                fontSize = 14.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
-            Text(if (live.connected) "已连接 · 播放同步中" else "正在连接房间，自动恢复同步…", fontSize = 13.sp, color = COUITheme.colorScheme.primary)
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+            Text(detail.room.name, style = MusicTheme.typography.pageTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "#${detail.room.code}",
+                    style = MusicTheme.typography.codeInline,
+                    color = COUITheme.colorScheme.labelPrimary,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                        .background(COUITheme.colorScheme.labelPrimary.copy(alpha = .06f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                )
+                Text(
+                    MusicTextFormat.joinMetadata(
+                        MusicTextFormat.valueWithUnit(detail.members.size, "人"),
+                        when (role) { RoomRole.OWNER -> "房主"; RoomRole.ADMIN -> "管理员"; else -> "成员" },
+                    ),
+                    style = MusicTheme.typography.bodySecondary.copy(fontFeatureSettings = tabularFeatures),
+                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                )
+            }
+            Text(if (live.connected) "已连接 · 播放同步中" else "正在连接房间，自动恢复同步…",
+                style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.primary)
             Row { MusicTextAction("复制房间号", onClick = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("房间号", detail.room.code))) } })
                 MusicTextAction("退出房间", onClick = { exit = true }, enabled = !busy) }
             } }
             live.error?.let { Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(it, Modifier.weight(1f), fontSize = 13.sp)
+                Text(it, Modifier.weight(1f), style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error)
                 MusicTextAction("知道了", onClick = vm.session::dismissError)
             } }
             SettingsGroup(Modifier.fillMaxWidth()) {
@@ -166,10 +191,10 @@ import kotlinx.serialization.json.*
                     val track = detail.timeline?.trackMeta
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         MusicCover(track?.pic.orEmpty(), Modifier.size(56.dp), cornerRadius = 16.dp)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(track?.name ?: "等待点歌", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                            Text(track?.name ?: "等待点歌", style = MusicTheme.typography.trackTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(track?.artists?.takeIf { it.isNotBlank() } ?: if (detail.room.freeMode || !detail.room.needApproval) "所有成员可直接点歌" else "点歌通过审批后加入队列",
-                                fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -185,7 +210,7 @@ import kotlinx.serialization.json.*
                                 { vm.session.play(detail.timeline?.playing != true) }, !controlsBusy, primary = true)
                             RoomTransport("下一首", R.drawable.player_symbol_skip_next_fill1, vm.session::next, !controlsBusy)
                         }
-                        if (controlsBusy) Text("正在同步操作…", fontSize = 12.sp, color = COUITheme.colorScheme.primary)
+                        if (controlsBusy) Text("正在同步操作…", style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.primary)
                     }
                 }
             }
@@ -235,7 +260,7 @@ import kotlinx.serialization.json.*
     ) {
         TextField(password, { password = it }, label = "房间密码",
             visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
-        browser.error?.let { Text(it, Modifier.padding(top = 8.dp), fontSize = 13.sp) }
+        browser.error?.let { Text(it, Modifier.padding(top = 8.dp), style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error) }
     }
     SettingsDialog(
         show = exit,
@@ -265,20 +290,24 @@ import kotlinx.serialization.json.*
             Icon(painterResource(icon), null, Modifier.size(28.dp),
                 tint = (if (primary) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary).copy(alpha = if (enabled) 1f else .35f))
         }
-        Text(label, fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+        Text(label, style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelSecondaryVariant)
     }
 }
 @Composable private fun RoomQueue(detail: RoomDetail, role: RoomRole?, vm: RoomViewModel, modifier: Modifier) {
     val live by vm.session.state.collectAsStateWithLifecycle()
     val waiting = detail.queue.filter { it.status == "approved" }
     SpringLazyColumn(modifier, contentPadding = musicScrollPadding(PaddingValues(0.dp)), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(detail.queue, key = { it.id }) { item -> SettingsGroup(Modifier.fillMaxWidth().animateItem()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        items(detail.queue, key = { it.id }) { item -> SettingsGroup(Modifier.fillMaxWidth().animateItem()) { Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
             val pending = "queue:${item.id}" in live.pendingActions
-            Text(item.name, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            val subtitle = listOf(item.artists, item.requester).filter { it.isNotBlank() }.joinToString(" · ")
-            if (subtitle.isNotBlank()) Text(subtitle, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
-            Text(when(item.status) { "pending" -> "待审批"; "playing" -> "正在播放"; "rejected" -> "已拒绝"; else -> "已加入队列" })
-            if (pending) Text("正在提交…", fontSize = 12.sp, color = COUITheme.colorScheme.primary)
+            Text(item.name, style = MusicTheme.typography.trackTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val subtitle = MusicTextFormat.joinMetadata(item.artists, item.requester)
+            if (subtitle.isNotBlank()) Text(subtitle, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+            Text(
+                when (item.status) { "pending" -> "待审批"; "playing" -> "正在播放"; "rejected" -> "已拒绝"; else -> "已加入队列" },
+                style = MusicTheme.typography.chipLabel,
+                color = if (item.status == "playing") COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant,
+            )
+            if (pending) Text("正在提交…", style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.primary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (item.status == "pending" && role?.controls == true) {
                     MusicTextAction("通过", onClick = { vm.session.queueAction(item, "approve") }, enabled = !pending)
@@ -348,14 +377,14 @@ import kotlinx.serialization.json.*
     } }
     if (showBans) MusicDialog("封禁名单", onDismiss = { showBans = false }) {
         Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (bans.loading) Text("正在加载…")
-            bans.error?.let { Text(it); MusicTextAction("重试", vm::loadBans) }
-            if (!bans.loading && bans.error == null && bans.bans.isEmpty()) Text("暂无封禁成员")
+            if (bans.loading) Text("正在加载…", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+            bans.error?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error); MusicTextAction("重试", vm::loadBans) }
+            if (!bans.loading && bans.error == null && bans.bans.isEmpty()) Text("暂无封禁成员", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
             bans.bans.forEach { ban ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(ban.nickname.ifBlank { "用户 ${ban.userId}" })
-                        if (ban.reason.isNotBlank()) Text(ban.reason, fontSize = 12.sp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                        Text(ban.nickname.ifBlank { "用户 ${ban.userId}" }, style = MusicTheme.typography.trackTitleCompact)
+                        if (ban.reason.isNotBlank()) Text(ban.reason, style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelSecondaryVariant)
                     }
                     MusicTextAction("解除封禁", { vm.unban(ban.userId) }, enabled = !bans.loading)
                 }
@@ -390,7 +419,7 @@ import kotlinx.serialization.json.*
                 SettingsDivider()
                 SettingsToggle("锁定加入", locked, { locked = it }, summary = "开启后不再接受新成员")
             }
-            error?.let { Text(it, fontSize = 13.sp) }
+            error?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error) }
             MusicDialogButton(if (saving) "正在创建…" else "保存", enabled = name.trim().length in 1..60 && !saving,
                 onClick = { onSave(name.trim(), if (changePassword) password else null, public, free, approval, locked) })
         }

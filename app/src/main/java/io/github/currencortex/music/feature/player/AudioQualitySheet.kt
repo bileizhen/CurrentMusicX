@@ -23,9 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,6 +40,9 @@ import io.github.currencortex.music.ui.component.MusicTextAction
 import io.github.currencortex.music.ui.component.qualityFileSummary
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.ui.component.MusicBottomSheet
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -134,22 +135,27 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }
             }
             audioInfo?.let { info ->
-                Text("实际播放 · ${info.summary}", Modifier.padding(4.dp).testTag("actual_audio_source"), fontSize = 13.sp)
+                Text("实际播放 · ${info.summary}", Modifier.padding(4.dp).testTag("actual_audio_source"),
+                    style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                    color = COUITheme.colorScheme.labelPrimary)
                 qishuiAccount?.authorizationError?.let { error ->
                     Text(error, Modifier.padding(4.dp).testTag("qishui_authorization_error"),
-                        fontSize = 12.sp, color = COUITheme.colorScheme.error)
+                        style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error)
                 }
                 if (isQishui && selected != AudioQuality.AUTO && info.level.isNotBlank() &&
                     info.level != selected.value) {
                     Text("本曲暂未提供所选音质，已自动播放当前最高可用档位。",
-                        Modifier.padding(4.dp).testTag("qishui_quality_fallback"), fontSize = 12.sp)
+                        Modifier.padding(4.dp).testTag("qishui_quality_fallback"),
+                        style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
                 if (shouldShowQqQualityFallbackNotice(isQq, selected, info)) {
                     Text("本曲暂未提供所选音质，已自动切换到可用档位。",
-                        Modifier.padding(4.dp).testTag("qq_quality_fallback"), fontSize = 12.sp)
+                        Modifier.padding(4.dp).testTag("qq_quality_fallback"),
+                        style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
                 biliQualityFallbackNotice(isBilibili, selected, info, biliLoggedIn, biliIsVip, biliCapabilities)?.let { notice ->
-                    Text(notice, Modifier.padding(4.dp).testTag("bili_quality_fallback"), fontSize = 12.sp)
+                    Text(notice, Modifier.padding(4.dp).testTag("bili_quality_fallback"),
+                        style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
                 neteasePlaybackNotice(
                     isNetease = isNetease,
@@ -159,10 +165,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     localLoggedIn = neteaseSession?.loggedIn == true,
                     localStale = neteaseSession?.stale == true,
                 )?.let { notice ->
-                    Text(notice, Modifier.padding(4.dp).testTag("netease_quality_notice"), fontSize = 12.sp)
+                    Text(notice, Modifier.padding(4.dp).testTag("netease_quality_notice"),
+                        style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
                 if (info.matched) Text("官方音源暂不可用，正在播放匹配音源。音质与版本以实际文件为准。",
-                    Modifier.padding(4.dp), fontSize = 12.sp)
+                    Modifier.padding(4.dp),
+                    style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
             if (isNetease && onAccount != null && neteaseDirectProvider &&
                 (audioInfo?.preview == true || neteaseSession?.loggedIn != true || neteaseSession?.stale == true)) {
@@ -382,15 +390,18 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         run {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("已选 · ${selected.qualityLabel(isQq, isKugou, isQishui, isBilibili)}", Modifier.weight(1f), fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                Text("已选 · ${selected.qualityLabel(isQq, isKugou, isQishui, isBilibili)}", Modifier.weight(1f),
+                    style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                 onNetwork?.let { action -> Text("网络与播放 ›", Modifier.heightIn(min = 48.dp).testTag("quality_network_settings")
                     .clickable(role = Role.Button, interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = action)
-                    .padding(horizontal = 8.dp, vertical = 14.dp), fontSize = 12.sp, color = colors.primary) }
+                    .padding(horizontal = 8.dp, vertical = 14.dp), style = MusicTheme.typography.actionLink, color = colors.primary) }
             }
         }
         sourceSummary?.let {
             Text("播放来源 · $it", Modifier.fillMaxWidth().padding(bottom = 4.dp)
-                .testTag("current_playback_source"), fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                .testTag("current_playback_source"),
+                style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                color = colors.labelSecondaryVariant)
         }
         if (available == null) run {
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -437,8 +448,8 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
                 isBilibili -> "杜比全景声与 Hi-Res 无损需视频支持及哔哩哔哩大会员权限，不支持时会自动回落到可用最高音质。"
                 else -> "按所选档位请求音源，实际音质取决于歌曲、音源及账号权限。自动最高会优先请求可用高音质。"
             },
-                Modifier.padding(horizontal = 4.dp, vertical = 8.dp).testTag("quality_note"),
-                fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(horizontal = 4.dp, vertical = 8.dp).testTag("quality_note"),
+                style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
         }
         extraContent()
     }
@@ -455,20 +466,25 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
             response = appResult { repository.qualities(song) }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(4.dp).testTag("song_quality_files"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("歌曲文件资料", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+    Column(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = MusicTypographySpacing.InnerGapLoose, bottom = 4.dp).testTag("song_quality_files"),
+        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.SectionGapBelow)) {
+        Text("歌曲文件资料", style = MusicTheme.typography.subsectionTitle, color = COUITheme.colorScheme.labelPrimary)
         when (val result = response) {
-            null -> Text("正在加载…", fontSize = 13.sp)
+            null -> Text("正在加载…", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
             is AppResult.Failure -> MusicTextAction("${if (result.status == 404) "当前服务器暂不支持" else result.message} · 重试",
                 { retry++ }, Modifier.testTag("song_quality_files_retry"))
             is AppResult.Success -> {
-                if (result.value.isEmpty()) Text("暂无文件资料", fontSize = 13.sp)
+                if (result.value.isEmpty()) Text("暂无文件资料", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                 result.value.forEach { file ->
-                    Text(file.label.ifBlank { file.level }, fontSize = 14.sp)
-                    Text(qualityFileSummary(file.br, file.size, file.sr), fontSize = 12.sp,
-                        color = COUITheme.colorScheme.labelSecondaryVariant)
-                    file.variants.forEach { variant -> Text("${variant.immerseType.ifBlank { "音质变体" }} · ${qualityFileSummary(variant.br, variant.size, variant.sr)}",
-                        fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant) }
+                    Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                        Text(file.label.ifBlank { file.level }, style = MusicTheme.typography.trackTitleCompact, color = COUITheme.colorScheme.labelPrimary)
+                        Text(qualityFileSummary(file.br, file.size, file.sr), style = MusicTheme.typography.numericCounter,
+                            color = COUITheme.colorScheme.labelSecondaryVariant)
+                        file.variants.forEach { variant ->
+                            Text("${variant.immerseType.ifBlank { "音质变体" }} · ${qualityFileSummary(variant.br, variant.size, variant.sr)}",
+                                style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
+                        }
+                    }
                 }
             }
         }
@@ -486,24 +502,27 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
         AudioQuality.DOLBY -> "DOLBY"
         AudioQuality.HIRES -> "HI-RES"
         AudioQuality.KUGOU_VIPER_ATMOS -> "ATMOS"
-        AudioQuality.KUGOU_VIPER_CLEAR -> "96kHz"
-        AudioQuality.KUGOU_VIPER_MASTER -> "192kHz"
+        AudioQuality.KUGOU_VIPER_CLEAR -> MusicTextFormat.valueWithUnit(96, "kHz")
+        AudioQuality.KUGOU_VIPER_MASTER -> MusicTextFormat.valueWithUnit(192, "kHz")
         else -> "MASTER"
     }
     Column(modifier.qualityClick(quality, active, enabled) { onSelect(quality) }
         .background(colors.primary.copy(alpha = if (active) .16f else .07f), shape)
         .border(1.dp, if (active) colors.primary.copy(alpha = .6f) else Color.Transparent, shape)
         .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 12.dp else 14.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)) {
+        verticalArrangement = Arrangement.spacedBy(if (compact) MusicTypographySpacing.InnerGapDefault else 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(badge,
-                Modifier.weight(1f), fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold, color = colors.primary)
+                Modifier.weight(1f), style = MusicTheme.typography.badgeMicro, color = colors.primary)
             QualityCheck(active)
         }
         Spacer(Modifier.height(if (compact) 6.dp else 10.dp))
-        Text(quality.qualityLabel(isQq, isKugou, isQishui, isBilibili), fontSize = if (compact) 12.sp else 17.sp, fontWeight = FontWeight.SemiBold, color = colors.labelPrimary, maxLines = 2)
-        Text(quality.description(isQq, isKugou, isQishui, isBilibili), fontSize = if (compact) 10.5.sp else 12.sp, color = colors.labelSecondaryVariant, maxLines = 2)
+        Text(quality.qualityLabel(isQq, isKugou, isQishui, isBilibili),
+            style = if (compact) MusicTheme.typography.cardTitle else MusicTheme.typography.subsectionTitle,
+            color = colors.labelPrimary, maxLines = 2)
+        Text(quality.description(isQq, isKugou, isQishui, isBilibili),
+            style = if (compact) MusicTheme.typography.wideHeaderMeta else MusicTheme.typography.trackSubtitle,
+            color = colors.labelSecondaryVariant, maxLines = 2)
     }
 }
 
@@ -518,11 +537,16 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).background(colors.primary.copy(alpha = .08f), CircleShape),
             contentAlignment = Alignment.Center) {
-            Text(quality.shortName(), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colors.primary)
+            Text(quality.shortName(),
+                style = if (quality == AudioQuality.QQ_DTS_X) MusicTheme.typography.badgeMicro else MusicTheme.typography.chipLabel,
+                color = colors.primary, maxLines = 1)
         }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(quality.qualityLabel(isQq, isKugou, isQishui, isBilibili), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = colors.labelPrimary)
-            Text(quality.description(isQq, isKugou, isQishui, isBilibili), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(quality.qualityLabel(isQq, isKugou, isQishui, isBilibili),
+                style = MusicTheme.typography.trackTitle, color = colors.labelPrimary)
+            Text(quality.description(isQq, isKugou, isQishui, isBilibili),
+                style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant)
         }
         QualityCheck(active)
     }
@@ -613,14 +637,14 @@ private fun AudioQuality.description(
         AudioQuality.AUTO -> "按视频与大会员权限自动选择最高可用音质"
         AudioQuality.DOLBY -> "B 站杜比全景声 / 杜比音效，需视频、大会员与设备支持"
         AudioQuality.HIRES -> "B 站 Hi-Res 无损 FLAC 音轨，需视频与大会员支持"
-        AudioQuality.EXHIGH -> "192 kbps 高码率 AAC 音轨"
-        AudioQuality.HIGHER -> "132 kbps 均衡音质，兼顾清晰度与流量"
-        AudioQuality.STANDARD -> "64 kbps 流畅音质，更省流量"
+        AudioQuality.EXHIGH -> "${MusicTextFormat.valueWithUnit(192, "kbps")} 高码率 AAC 音轨"
+        AudioQuality.HIGHER -> "${MusicTextFormat.valueWithUnit(132, "kbps")} 均衡音质，兼顾清晰度与流量"
+        AudioQuality.STANDARD -> "${MusicTextFormat.valueWithUnit(64, "kbps")} 流畅音质，更省流量"
         else -> "哔哩哔哩音频档位"
     }
     if (qishui) return when (this) {
         AudioQuality.AUTO -> "按歌曲与账号可用范围选择最高音质"
-        AudioQuality.HIRES -> "24 位高解析音源，需歌曲与 SVIP 权限支持"
+        AudioQuality.HIRES -> "${MusicTextFormat.valueWithUnit(24, "位")}高解析音源，需歌曲与 SVIP 权限支持"
         AudioQuality.SKY -> "沉浸式空间环绕音源，需歌曲与 SVIP 权限支持"
         AudioQuality.LOSSLESS -> "无损音源，需汽水会员权益与歌曲支持"
         AudioQuality.EXHIGH -> "高码率音源，依照汽水账号与歌曲授权提供"
@@ -642,7 +666,7 @@ private fun AudioQuality.description(
     AudioQuality.JYEFFECT -> "网易云高清臻音档位，与 Hi-Res 分开选择"
     AudioQuality.HIRES -> "请求高解析度音源，不代表设备已高解析输出"
     AudioQuality.LOSSLESS -> if (qqMusic || kugou) "FLAC 无损音源" else "无损音源，还原原始细节"
-    AudioQuality.EXHIGH -> if (qqMusic || kugou) "320kbps 高品质音源" else "清晰细腻，兼顾音质与流量"
+    AudioQuality.EXHIGH -> if (qqMusic || kugou) "${MusicTextFormat.valueWithUnit(320, "kbps")} 高品质音源" else "清晰细腻，兼顾音质与流量"
     AudioQuality.HIGHER -> "较高码率，兼顾清晰度与流量"
     AudioQuality.STANDARD -> "均衡音质，更省流量"
     else -> "优先请求可用的最高音质"

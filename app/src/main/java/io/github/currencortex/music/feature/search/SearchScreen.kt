@@ -24,7 +24,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -35,6 +34,9 @@ import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.feature.qqmusic.qqRoute
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -284,7 +286,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 item(key = "search_categories") {
                     categoryStrip()
                 }
-                if (roomName != null) item { Text("$roomName · 点击歌曲提交点歌", fontSize = 13.sp) }
+                if (roomName != null) item {
+                    Text(
+                        MusicTextFormat.joinMetadata(roomName, "点击歌曲提交点歌"),
+                        style = MusicTheme.typography.bodyCompact,
+                        color = colors.labelSecondaryVariant,
+                    )
+                }
                 if (!state.searched) item {
                     SearchLandingContent(history, landing, charts, recommendations, recent,
                         onSearch = ::submit, onClearHistory = { vm.clearHistory() }, onDeleteHistory = { vm.deleteHistory(it) },
@@ -293,25 +301,25 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         roomSearch = roomName != null)
                 }
         page.error?.let { error -> item {
-            Text(error)
+            Text(error, style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
             MusicTextAction("重试", vm::retry, Modifier.testTag("search_retry"), enabled = !page.loading)
         } }
         if (page.loading && page.count == 0) item { LoadingSongList(4, searchActions = quickActions != null) }
         if (state.searched && page.loaded) item {
             val count = when (category) {
-                SearchCategory.SONG -> "${page.total} 首歌曲"
-                SearchCategory.LYRIC -> "${page.total} 首歌词匹配歌曲"
-                SearchCategory.ARTIST -> "${page.total} 位${category.labelFor(platform)}"
-                SearchCategory.ALBUM -> "${page.total} 张专辑"
-                SearchCategory.PLAYLIST -> "${page.total} 个歌单"
+                SearchCategory.SONG -> MusicTextFormat.valueWithUnit(page.total, "首歌曲")
+                SearchCategory.LYRIC -> MusicTextFormat.valueWithUnit(page.total, "首歌词匹配歌曲")
+                SearchCategory.ARTIST -> MusicTextFormat.valueWithUnit(page.total, "位${category.labelFor(platform)}")
+                SearchCategory.ALBUM -> MusicTextFormat.valueWithUnit(page.total, "张专辑")
+                SearchCategory.PLAYLIST -> MusicTextFormat.valueWithUnit(page.total, "个歌单")
             }
             if (roomName == null && page.songs.isNotEmpty() && onPlayAll != null)
                 SearchResultsToolbar(page.songs.size, page.total, { onPlayAll(page.songs) }, { page.songs.forEach { player.add(it) } })
-            else Text("找到 $count", Modifier.padding(vertical = 12.dp), fontSize = 13.sp, color = colors.labelPrimary.copy(alpha = .45f))
+            else Text("找到 $count", Modifier.padding(vertical = 12.dp), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
         }
         if (state.searched && page.loaded && !page.loading && page.error == null && page.count == 0) item {
-            Text("没有找到${category.labelFor(platform)}，试试其他关键词", fontSize = 14.sp,
-                color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f))
+            Text("没有找到${category.labelFor(platform)}，试试其他关键词", style = MusicTheme.typography.bodySecondary,
+                color = colors.labelSecondaryVariant)
         }
         val renderCatalogEntry: @Composable (io.github.currencortex.music.data.library.CatalogEntry, Modifier) -> Unit = { entry, mod ->
             val entryId = entry.stableId
@@ -326,8 +334,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }.padding(horizontal = if (entryColumns > 1) 12.dp else 0.dp, vertical = 10.dp).testTag("search_${category.route}_$entryId"),
                 verticalAlignment = Alignment.CenterVertically) {
                 MusicCover(entry.cover, Modifier.size(52.dp), 160, cornerRadius = if (category == SearchCategory.ARTIST) 26.dp else 14.dp)
-                Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(searchMatchText(entry.name, state.submitted, colors.primary), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Column(Modifier.weight(1f).padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                    Text(searchMatchText(entry.name, state.submitted, colors.primary), style = MusicTheme.typography.trackTitle, color = colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(entry.subtitle.ifBlank { when (category) {
                         SearchCategory.ARTIST -> category.labelFor(platform)
                         SearchCategory.PLAYLIST -> when (platform) {
@@ -337,10 +345,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                             else -> "网易云歌单"
                         }
                         else -> "专辑"
-                    } }, fontSize = 12.sp,
-                        color = COUITheme.colorScheme.labelPrimary.copy(alpha = .6f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } }, style = MusicTheme.typography.trackSubtitle,
+                        color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Text("›", fontSize = 22.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .35f))
+                Text("›", style = COUITheme.textStyles.headlineM.copy(fontWeight = FontWeight.Normal), color = colors.labelTertiary)
             }
         }
         if (entryColumns > 1 && page.entries.isNotEmpty()) {

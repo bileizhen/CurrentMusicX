@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -22,7 +21,11 @@ import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.qqmusic.QqComment
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun QqCommentsScreen(container: AppContainer, mid: String, onBack: () -> Unit) {
     val revision by container.accountRepository.sessionRevision.collectAsStateWithLifecycle()
@@ -58,10 +61,14 @@ import io.github.suqi8.coui.kmp.basic.Text
             error?.let { item { SettingsHint(it); MusicTextAction("重试", { refresh++ }) } }
             items(comments, key = { it.id }) { comment ->
                 SettingsGroup {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(comment.nickname, fontSize = 14.sp)
-                        Text(comment.text, fontSize = 15.sp)
-                        Text("${comment.likes} 赞", fontSize = 12.sp)
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+                        Text(comment.nickname, style = MusicTheme.typography.cardTitle,
+                            color = COUITheme.colorScheme.labelSecondaryVariant)
+                        Text(comment.text, style = MusicTheme.typography.bodyPrimary,
+                            modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+                        Text(MusicTextFormat.valueWithUnit(comment.likes, "赞"),
+                            style = MusicTheme.typography.numericCounter,
+                            color = COUITheme.colorScheme.labelSecondaryVariant)
                     }
                 }
             }

@@ -11,14 +11,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.R
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -44,19 +44,22 @@ internal fun AccountProfileCard(
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 DecoratedAvatar(avatar?.takeIf(String::isNotBlank), null, size = 56.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(name, Modifier.weight(1f), style = COUITheme.textStyles.headlineXS,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val color = if (expired) colors.error else colors.primary
                         Text(stringResource(if (expired) R.string.music_account_expired else R.string.music_account_signed_in),
                             Modifier.background(color.copy(alpha = .09f), CircleShape).padding(horizontal = 9.dp, vertical = 4.dp),
-                            fontSize = 12.sp, color = color)
+                            style = MusicTheme.typography.chipLabel, color = color)
                     }
-                    if (identifier.isNotBlank()) Text(identifier, fontSize = 13.sp, color = colors.labelSecondaryVariant,
+                    if (identifier.isNotBlank()) Text(identifier,
+                        style = MusicTheme.typography.bodyCompact.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                        color = colors.labelSecondaryVariant,
                         maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                    if (!membership.isNullOrBlank()) Text(membership, membershipModifier, fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium, color = colors.primary)
+                    if (!membership.isNullOrBlank()) Text(membership, membershipModifier,
+                        style = MusicTheme.typography.actionLink.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                        color = colors.primary)
                 }
             }
             extra()
@@ -127,7 +130,7 @@ internal fun AccountLogoutDialog(
     val title = stringResource(if (unlink) R.string.music_account_unlink_title else R.string.music_account_logout_title, platform.label)
     SettingsUiScope {
         MusicDialog(title, onDismiss) {
-            Text(message, color = COUITheme.colorScheme.labelSecondaryVariant)
+            Text(message, style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogActions {
                 MusicDialogButton(stringResource(R.string.music_account_cancel), onDismiss, Modifier.weight(1f))
                 MusicDialogButton(stringResource(if (unlink) R.string.music_account_unlink else R.string.music_account_logout),

@@ -28,13 +28,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.R
@@ -60,6 +58,7 @@ import io.github.currencortex.music.ui.component.nativeui.GlassActionButton
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup
 import io.github.currencortex.music.ui.component.nativeui.SettingsHint
 import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedControl
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Text
@@ -554,8 +553,7 @@ internal fun BilibiliAccountScreen(
                             }
                             Text(
                                 stringResource(R.string.music_account_bili_sms_hint),
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
+                                style = COUITheme.textStyles.description,
                                 color = COUITheme.colorScheme.labelSecondaryVariant,
                             )
                         }
@@ -563,8 +561,7 @@ internal fun BilibiliAccountScreen(
                             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Text(
                                     stringResource(R.string.music_account_bili_pwd_title),
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    style = MusicTheme.typography.subsectionTitle,
                                 )
                                 TextField(
                                     pwdUsername,
@@ -636,8 +633,7 @@ internal fun BilibiliAccountScreen(
                                 )
                                 Text(
                                     stringResource(R.string.music_account_bili_pwd_hint),
-                                    fontSize = 12.sp,
-                                    lineHeight = 18.sp,
+                                    style = COUITheme.textStyles.description,
                                     color = COUITheme.colorScheme.labelSecondaryVariant,
                                 )
                             }
@@ -671,7 +667,7 @@ internal fun BilibiliAccountScreen(
                     if (expired) {
                         Text(
                             stringResource(R.string.music_account_relogin_required),
-                            fontSize = 13.sp,
+                            style = MusicTheme.typography.bodyCompact,
                             color = COUITheme.colorScheme.error,
                         )
                     }
@@ -721,7 +717,7 @@ internal fun BilibiliAccountScreen(
                                         text = if (account.isVip) vipTitle.orEmpty()
                                         else stringResource(R.string.music_account_bili_vip_inactive),
                                         style = COUITheme.textStyles.bodyM,
-                                        color = if (account.isVip) colors.primary else colors.labelTertiary,
+                                        color = if (account.isVip) colors.primary else colors.labelSecondaryVariant,
                                     )
                                 },
                             )
@@ -733,8 +729,8 @@ internal fun BilibiliAccountScreen(
                                 endActions = {
                                     Text(
                                         text = "Lv${account.level}",
-                                        style = COUITheme.textStyles.bodyM,
-                                        color = colors.labelTertiary,
+                                        style = COUITheme.textStyles.bodyM.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                                        color = colors.labelSecondaryVariant,
                                     )
                                 },
                             )
@@ -754,8 +750,8 @@ internal fun BilibiliAccountScreen(
                                     endActions = {
                                         Text(
                                             text = formatBiliAmount(account.coins),
-                                            style = COUITheme.textStyles.bodyM,
-                                            color = colors.labelTertiary,
+                                            style = COUITheme.textStyles.bodyM.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                                            color = colors.labelSecondaryVariant,
                                         )
                                     },
                                 )

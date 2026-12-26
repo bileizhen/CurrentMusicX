@@ -12,8 +12,11 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Same destination picker as a single song; no new queue or search screen. */
 @Composable internal fun NativeQueueCollectionDialog(vm: PlayerViewModel, songs: List<Song>, show: Boolean, onDismiss: () -> Unit) {
@@ -37,11 +40,15 @@ import io.github.suqi8.coui.kmp.basic.Text
         }
         busy = false
     }
-    MusicOverlayDialog(show = show, title = "收藏 ${songs.size} 首到歌单", onDismissRequest = { if (!busy) onDismiss() }) {
+    MusicOverlayDialog(show = show, title = "收藏 ${MusicTextFormat.valueWithUnit(songs.size, "首")}到歌单", onDismissRequest = { if (!busy) onDismiss() }) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (busy) Text("正在处理…")
-            error?.let { Text(it); MusicDialogButton("重试", { retry++ }, enabled = !busy) }
-            if (!busy && lists.isEmpty() && error == null) Text("没有可编辑的网易云歌单，请先创建歌单")
+            if (busy) Text("正在处理…", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
+            error?.let {
+                Text(it, style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.error)
+                MusicDialogButton("重试", { retry++ }, enabled = !busy)
+            }
+            if (!busy && lists.isEmpty() && error == null) Text("没有可编辑的网易云歌单，请先创建歌单",
+                style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 items(lists, key = { it.id }) { playlist ->
                     MusicDestinationRow(playlist.name, {

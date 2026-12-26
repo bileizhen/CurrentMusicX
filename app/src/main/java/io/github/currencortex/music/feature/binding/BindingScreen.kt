@@ -11,9 +11,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -27,6 +25,8 @@ import io.github.currencortex.music.feature.account.*
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.MusicPlaceholder
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import io.github.suqi8.coui.kmp.basic.CardListGroup
 import io.github.suqi8.coui.kmp.basic.Text
@@ -110,9 +110,12 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
         if (!canLoginNetease && binding?.bound != true) item {
             SettingsGroup(Modifier.fillMaxWidth().testTag("binding_currentmusic_required")) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(stringResource(R.string.music_account_project_login), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    Text(stringResource(R.string.music_account_netease_requires_project),
-                        fontSize = 14.sp, lineHeight = 22.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        Text(stringResource(R.string.music_account_project_login), style = MusicTheme.typography.dialogTitle)
+                        Text(stringResource(R.string.music_account_netease_requires_project),
+                            style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant,
+                            modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
+                    }
                     GlassActionButton("注册 / 登录 CurrentMusic", onCurrentMusicLogin, primary = true,
                         modifier = Modifier.fillMaxWidth().testTag("binding_currentmusic_login"))
                 }
@@ -123,8 +126,9 @@ internal fun BindingScreen(vm: BindingViewModel, page: AccountPage, onCurrentMus
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     MusicPlaceholder(Modifier.fillMaxWidth(.65f).height(24.dp))
                     MusicPlaceholder(Modifier.fillMaxWidth(.9f).height(14.dp))
-                    Text(if (hasProjectAccount) "正在检查绑定…" else "正在检查登录状态…", fontSize = 12.sp,
-                        color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f))
+                    Text(if (hasProjectAccount) "正在检查绑定…" else "正在检查登录状态…",
+                        style = MusicTheme.typography.trackSubtitle,
+                        color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
             }
         }

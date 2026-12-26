@@ -19,9 +19,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -37,24 +40,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.ui.theme.AppearanceFont
 import io.github.currencortex.music.ui.theme.BUILT_IN_OPPO_FONT
 import io.github.currencortex.music.ui.theme.BUILT_IN_WENKAI_FONT
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.theme.deleteCustomFont
 import io.github.currencortex.music.ui.theme.importAppearanceFont
 import io.github.currencortex.music.ui.theme.importedAppearanceFonts
-import io.github.currencortex.music.ui.theme.rememberCustomFont
+import io.github.currencortex.music.ui.theme.isInDarkTheme
+import io.github.currencortex.music.ui.theme.rememberAppearanceFont
+import io.github.currencortex.music.ui.theme.rememberCurrentMusicTypography
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
 import io.github.suqi8.coui.kmp.basic.Icon
@@ -200,35 +208,47 @@ private fun FontPreviewPage(
     modifier: Modifier = Modifier,
 ) {
     val colors = COUITheme.colorScheme
-    val previewFont = rememberCustomFont(selected)
+    val dark = isInDarkTheme()
+    val density = LocalDensity.current
+    val resolvedPreview = rememberAppearanceFont(selected)
+    val previewTypography = rememberCurrentMusicTypography(resolvedPreview.fontFamily ?: COUITheme.fontFamily, resolvedPreview.profile, dark)
+    val previewDensity = remember(density.density, draftScale) { Density(density.density, draftScale) }
     Column(modifier) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)
-                .clipToBounds()
-        ) {
-            Text(
-                text = "绿野仙踪",
-                style = COUITheme.textStyles.headlineL.copy(
-                    fontFamily = previewFont ?: COUITheme.fontFamily,
-                    fontSize = (22 * draftScale).sp,
-                    lineHeight = (30 * draftScale).sp,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = colors.labelPrimary,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = "尽管有绿色眼镜保护着眼睛，桃乐丝和她的朋友们在刚看到这座奇妙的城市时，还是被它耀眼的光芒照得眼花缭乱。街道两旁耸立着绿色大理石砌成的美丽房屋，到处镶嵌着闪闪发光的翡翠。",
-                style = COUITheme.textStyles.bodyL.copy(
-                    fontFamily = previewFont ?: COUITheme.fontFamily,
-                    fontSize = (14 * draftScale).sp,
-                    lineHeight = (24 * draftScale).sp,
-                ),
-                color = colors.labelPrimary,
-            )
+        CompositionLocalProvider(LocalDensity provides previewDensity) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 20.dp)
+                    .clipToBounds(),
+            ) {
+                Column(Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth)) {
+                    Text(
+                        text = "NOW PLAYING",
+                        style = previewTypography.overline,
+                        color = colors.primary,
+                    )
+                    Spacer(Modifier.height(MusicTypographySpacing.InnerGapDefault))
+                    Text(
+                        text = "绿野仙踪 · The Wizard of Oz",
+                        style = previewTypography.pageTitle,
+                        color = colors.labelPrimary,
+                    )
+                    Spacer(Modifier.height(MusicTypographySpacing.InnerGapLoose))
+                    Text(
+                        text = MusicTextFormat.joinMetadata("03:45", MusicTextFormat.formatAudioSpec("FLAC", 24, 96)),
+                        style = previewTypography.numericCounter,
+                        color = colors.labelSecondaryVariant,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "尽管有绿色眼镜保护着眼睛，桃乐丝和她的朋友们在刚看到这座奇妙的城市时，还是被它耀眼的光芒照得眼花缭乱。街道两旁耸立着绿色大理石砌成的美丽房屋，到处镶嵌着闪闪发光的翡翠。",
+                        style = previewTypography.bodyReading,
+                        color = colors.labelPrimary,
+                    )
+                }
+            }
         }
 
         FontPanel(
@@ -323,8 +343,8 @@ private fun FontPanel(
             )
             Text(
                 text = scaleLabel,
-                style = COUITheme.textStyles.bodyM,
-                color = colors.labelSecondary,
+                style = MusicTheme.typography.numericCounter,
+                color = colors.labelSecondaryVariant,
             )
         }
         Slider(
@@ -366,7 +386,9 @@ private fun FontTypeCard(
     onClick: () -> Unit,
 ) {
     val colors = COUITheme.colorScheme
-    val preview = rememberCustomFont(font.key)
+    val dark = isInDarkTheme()
+    val resolved = rememberAppearanceFont(font.key)
+    val cardTypography = rememberCurrentMusicTypography(resolved.fontFamily ?: COUITheme.fontFamily, resolved.profile, dark)
     val stroke = if (selected) colors.primary else colors.divider.copy(alpha = 0.45f)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
@@ -391,12 +413,7 @@ private fun FontTypeCard(
         ) {
             Text(
                 text = "Aa",
-                style = COUITheme.textStyles.headlineL.copy(
-                    fontFamily = preview ?: COUITheme.fontFamily,
-                    fontSize = 24.sp,
-                    lineHeight = 30.sp,
-                    fontWeight = FontWeight.Normal,
-                ),
+                style = cardTypography.pageTitle,
                 color = colors.labelPrimary,
             )
         }
@@ -407,7 +424,7 @@ private fun FontTypeCard(
                 .padding(top = 8.dp)
                 .testTag("font_choice_${font.key.ifBlank { "default" }}"),
             style = COUITheme.textStyles.bodyXS,
-            color = if (selected) colors.primary else colors.labelSecondary,
+            color = if (selected) colors.primary else colors.labelSecondaryVariant,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

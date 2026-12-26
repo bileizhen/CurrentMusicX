@@ -29,8 +29,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -46,10 +47,15 @@ import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.LocalRefreshRatePreference
 import io.github.currencortex.music.ui.component.applyViewRefreshRate
 import io.github.currencortex.music.ui.component.coverRequestUrl
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.*
 
 internal val LocalRecordFlightTarget = staticCompositionLocalOf<() -> Rect?> { { null } }
@@ -101,10 +107,12 @@ internal val LocalRecordFlightTarget = staticCompositionLocalOf<() -> Rect?> { {
             horizontalAlignment = Alignment.CenterHorizontally) {
             val song = selected?.let(songs::getOrNull)
             if (song != null) {
-                Text(song.name, color = Color.White, fontSize = 21.sp, maxLines = 2)
-                Text(listOf(song.artists, song.album).filter(String::isNotBlank).joinToString(" · "),
-                    color = Color.White.copy(alpha = .65f), fontSize = 13.sp, maxLines = 2,
-                    modifier = Modifier.padding(top = 6.dp))
+                Text(song.name, color = MusicInk.MediaPrimary, style = COUITheme.textStyles.headlineM,
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(MusicTextFormat.joinMetadata(song.artists, song.album),
+                    color = MusicInk.MediaSecondary, style = MusicTheme.typography.playerHeaderArtist,
+                    textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = MusicTypographySpacing.InnerGapDefault))
                 Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     RibbonButton("继续浏览", onClick = renderer::releaseFocus, modifier = Modifier.testTag("depth_ribbon_release"))
                     if (canPlay) RibbonButton("播放歌曲", onClick = {
@@ -120,7 +128,7 @@ internal val LocalRecordFlightTarget = staticCompositionLocalOf<() -> Rect?> { {
     Box(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
         .background(if (accent) Color(0xFFB19EEF) else Color(0xFF242227))
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Text(label, fontSize = 13.sp, color = if (accent) Color(0xFF17121F) else Color(0xFFDDD9E4))
+        Text(label, style = MusicTheme.typography.actionLink, color = if (accent) Color(0xFF17121F) else Color(0xFFDDD9E4))
     }
 }
 

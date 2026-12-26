@@ -1,5 +1,6 @@
 <resources>
     <style name="WidgetSheetTheme" parent="@android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsFloating">true</item>

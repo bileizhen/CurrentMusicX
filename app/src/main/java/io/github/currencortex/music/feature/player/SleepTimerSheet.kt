@@ -14,13 +14,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.SleepTimer
 import io.github.currencortex.music.ui.component.MusicDialog
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.NumberPicker
 import io.github.suqi8.coui.kmp.basic.Switch
@@ -51,8 +51,12 @@ private const val DEFAULT_SLEEP_MINUTES = 30
                             else -> "选择时间"
                         },
                         Modifier.weight(1f).testTag("sleep_timer_countdown"),
-                        fontSize = if (state.waitingForSongEnd) 17.sp else 24.sp,
-                        fontWeight = FontWeight.Bold, color = colors.labelPrimary)
+                        style = when {
+                            state.waitingForSongEnd -> MusicTheme.typography.sectionTitle
+                            state.enabled -> MusicTheme.typography.pageTitle.copy(fontFeatureSettings = "tnum, lnum, kern")
+                            else -> MusicTheme.typography.pageTitle
+                        },
+                        color = colors.labelPrimary)
                     Switch(state.enabled, { checked ->
                         if (checked) timer.start(state.minutes.coerceAtLeast(1).takeIf { state.minutes > 0 } ?: DEFAULT_SLEEP_MINUTES)
                         else timer.stop()
@@ -68,8 +72,9 @@ private const val DEFAULT_SLEEP_MINUTES = 30
                             .background(if (active) colors.primary else colors.labelPrimary.copy(alpha = .07f), CircleShape)
                             .clickable(role = Role.RadioButton) { timer.start(minutes, state.extendToSongEnd) }
                             .testTag("sleep_preset_$minutes"), contentAlignment = Alignment.Center) {
-                            Text("$minutes", fontSize = 15.sp, maxLines = 1, softWrap = false,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            Text("$minutes",
+                                style = if (active) MusicTheme.typography.numericRank else MusicTheme.typography.numericCounter,
+                                maxLines = 1, softWrap = false,
                                 color = if (active) colors.labelOnColor else colors.labelPrimary)
                         }
                     }
@@ -78,20 +83,21 @@ private const val DEFAULT_SLEEP_MINUTES = 30
                 Box(Modifier.fillMaxWidth().height(1.dp).background(colors.divider))
                 Text("自定义", Modifier.fillMaxWidth().clickable(role = Role.Button) { custom = true }
                     .testTag("sleep_timer_custom").padding(vertical = 14.dp),
-                    textAlign = TextAlign.Center, fontSize = 14.sp, color = colors.primary)
+                    textAlign = TextAlign.Center, style = MusicTheme.typography.buttonSecondary, color = colors.primary)
             }
             Row(Modifier.fillMaxWidth().background(colors.labelPrimary.copy(alpha = .05f), RoundedCornerShape(20.dp))
                 .clickable(role = Role.Switch) { timer.setExtendToSongEnd(!state.extendToSongEnd) }
                 .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text("自动延长到整首歌播完", fontSize = 15.sp, color = colors.labelPrimary)
-                    Text("时间到时若还在播放，会等当前歌曲唱完再暂停", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                Column(Modifier.weight(1f).padding(end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                    Text("自动延长到整首歌播完", style = MusicTheme.typography.preferenceTitle, color = colors.labelPrimary)
+                    Text("时间到时若还在播放，会等当前歌曲唱完再暂停", style = MusicTheme.typography.preferenceSummary, color = colors.labelSecondaryVariant)
                 }
                 Switch(state.extendToSongEnd, { timer.setExtendToSongEnd(it) }, Modifier.testTag("sleep_extend_switch"))
             }
             Text("定时结束后暂停播放，不会清空播放队列。关闭弹窗或切到后台仍会计时。",
                 Modifier.padding(horizontal = 4.dp).testTag("sleep_timer_note"),
-                fontSize = 12.sp, color = colors.labelSecondaryVariant)
+                style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
         }
     }
 }
@@ -107,11 +113,11 @@ private const val DEFAULT_SLEEP_MINUTES = 30
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 NumberPicker(hours, { hours = it }, Modifier.weight(1f).testTag("sleep_custom_hours"),
                     range = 0..23, label = { "%02d".format(it) }, visibleItemCount = 3)
-                Text("小时", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                Text("小时", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                 Box(Modifier.width(1.dp).height(28.dp).background(colors.divider))
                 NumberPicker(minutes, { minutes = it }, Modifier.weight(1f).testTag("sleep_custom_minutes"),
                     range = 0..59, label = { "%02d".format(it) }, visibleItemCount = 3)
-                Text("分钟", fontSize = 13.sp, color = colors.labelSecondaryVariant)
+                Text("分钟", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
             }
         }
         io.github.currencortex.music.ui.component.MusicDialogActions {

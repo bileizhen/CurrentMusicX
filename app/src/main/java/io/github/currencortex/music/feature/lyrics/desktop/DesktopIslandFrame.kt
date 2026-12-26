@@ -34,6 +34,8 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.core.media.ListenTogetherPair
 import io.github.currencortex.music.ui.component.listeningPairArtworkAspectRatio
+import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.MusicInk
 
 /** Layout and material only. Both hosts supply the existing timed lyric renderer. */
 internal val DesktopIslandReveal = SemanticsPropertyKey<Float>("DesktopIslandReveal")
@@ -76,16 +78,17 @@ internal val DesktopIslandReveal = SemanticsPropertyKey<Float>("DesktopIslandRev
                             interactionSource = remember { MutableInteractionSource() }, indication = null,
                             role = Role.Button, onClickLabel = if (coverPlaying) "暂停歌曲" else "播放歌曲",
                             onClick = onCoverTap) else Modifier), listenTogether = listenTogether)
+                val customFont = LocalCustomFont.current
                 Column(Modifier.testTag("desktop_island_metadata").then(if (reveal >= .55f) Modifier.clearAndSetSemantics {} else Modifier).clipToBounds().graphicsLayer { alpha = (1f - reveal / .55f).coerceIn(0f, 1f) },
                     verticalArrangement = Arrangement.spacedBy(1.dp)) {
                     val name = song?.name?.takeIf(String::isNotBlank) ?: "CurrentMusic"
                     BasicText(islandSingleLine(name),
                         Modifier.testTag("desktop_island_title"),
-                        style = desktopIslandTitleStyle.copy(color = Color.White, fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current),
+                        style = desktopIslandTitleStyle(customFont).copy(color = MusicInk.MediaPrimary),
                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     BasicText(islandSingleLine(song?.artists?.takeIf(String::isNotBlank) ?: if (song == null) "等待播放" else "未知歌手"),
                         Modifier.testTag("desktop_island_artist"),
-                        style = desktopIslandArtistStyle.copy(color = Color.White.copy(.65f), fontFamily = io.github.currencortex.music.ui.theme.LocalCustomFont.current),
+                        style = desktopIslandArtistStyle(customFont).copy(color = MusicInk.MediaSecondary),
                         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                 }
             DesktopIslandProgress(coverPosition.takeIf { song != null }, durationMs.takeIf { song != null } ?: 0L,

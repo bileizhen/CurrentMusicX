@@ -31,18 +31,24 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.media.OriginalMoodState
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.ui.component.LocalMusicBottomInset
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlinx.serialization.json.*
@@ -107,7 +113,7 @@ import kotlinx.serialization.json.*
                 MoodDetailIcon("返回", onBack) { Icon(MusicIcons.Back, null, tint = Color.White, modifier = Modifier.size(21.dp)) }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text("AI情绪调音师", color = Color.White.copy(alpha = .88f), fontSize = 14.sp)
+                    Text("AI情绪调音师", color = MusicInk.MediaReadingPrimary, style = MusicTheme.typography.buttonSecondary)
                     Spacer(Modifier.width(5.dp)); EffectsMembership(4)
                 }
                 MoodDetailIcon("AI情绪调音师说明", { information = true }) {
@@ -125,23 +131,24 @@ import kotlinx.serialization.json.*
                         append(title.substring(start + scene.redWord.length))
                     }
                 }
-                Text(highlightedTitle, color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.SemiBold,
+                Text(highlightedTitle, color = MusicInk.MediaPrimary, style = MusicTheme.typography.heroDisplay,
                     modifier = Modifier.testTag("mood_emotion_title"))
-                Spacer(Modifier.height(10.dp))
-                Text(description, color = Color.White.copy(alpha = .68f), fontSize = 12.sp, lineHeight = 19.sp)
+                Spacer(Modifier.height(MusicTypographySpacing.InnerGapLoose))
+                Text(description, modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyCompact)
                 Spacer(Modifier.height(22.dp))
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = .10f))
                     .clickable(enabled = song != null, role = Role.Button, onClick = onPlayback)
                     .padding(10.dp).testTag("mood_song_playback"), verticalAlignment = Alignment.CenterVertically) {
                     if (song != null) EffectsArtwork(song.cover, Modifier.size(58.dp).clip(RoundedCornerShape(4.dp)), "当前歌曲封面")
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text(song?.name ?: "播放歌曲，感受情绪调音", color = Color.White, fontSize = 14.sp,
+                    Column(Modifier.weight(1f).padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        Text(song?.name ?: "播放歌曲，感受情绪调音", color = MusicInk.MediaPrimary, style = MusicTheme.typography.trackTitleCompact,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(5.dp))
                         Text(if (matched && state.processing && playing) "情绪氛围增强中"
                             else if (state.loading) "正在匹配歌曲情绪"
                             else if (matched) "已匹配 · ${emotion.name}"
-                            else "使用后 · 情绪氛围将增强", color = Color.White.copy(alpha = .48f), fontSize = 11.sp)
+                            else "使用后 · 情绪氛围将增强", color = MusicInk.MediaTertiary, style = MusicTheme.typography.wideHeaderMeta)
                     }
                     if (playing && song != null) Row(Modifier.size(30.dp), horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically) {
@@ -150,13 +157,13 @@ import kotlinx.serialization.json.*
                     } else Icon(MusicIcons.Play, null, tint = Color.White, modifier = Modifier.size(28.dp))
                 }
                 Spacer(Modifier.height(29.dp))
-                Text("当前歌曲 · 调节说明", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                Text("当前歌曲 · 调节说明", color = MusicInk.MediaPrimary, style = MusicTheme.typography.dialogTitle)
                 Spacer(Modifier.height(13.dp))
                 MoodActualAdjustments(visual, Color(scene.color))
                 Text(if (matched && visual != null) copy?.get("description")?.jsonPrimitive?.contentOrNull
                     ?: MoodEffectsPresentation.fallbackDescription
-                    else state.message, color = Color.White.copy(alpha = .58f), fontSize = 12.sp, lineHeight = 19.sp,
-                    modifier = Modifier.testTag("mood_adjustment_status"))
+                    else state.message, color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyCompact,
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("mood_adjustment_status"))
                 Spacer(Modifier.height(22.dp))
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 12.dp).height(46.dp)
@@ -164,8 +171,8 @@ import kotlinx.serialization.json.*
                 .border(if (using) 1.dp else 0.dp, if (using) Color.White.copy(alpha = .20f) else Color.Transparent, CircleShape)
                 .clickable(role = Role.Button, onClick = onToggle).testTag("mood_toggle"),
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Text(if (using) "取消使用" else "立即使用", color = if (using) Color.White else Color(0xFF30251A),
-                    fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (using) "取消使用" else "立即使用", color = if (using) MusicInk.MediaPrimary else Color(0xFF30251A),
+                    style = MusicTheme.typography.buttonPrimary)
                 if (!using) { Spacer(Modifier.width(6.dp)); EffectsMembership(4) }
             }
         }
@@ -192,9 +199,18 @@ import kotlinx.serialization.json.*
     if (plotted.size != 5) return
     val progress = remember { Animatable(0f) }
     LaunchedEffect(plotted) { progress.snapTo(0f); progress.animateTo(1f, tween(1500)) }
-    val labelPaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.argb(217, 255, 255, 255)
-    } }
+    val customTypeface = LocalCustomTypeface.current
+    val isWenkai = LocalAppearanceFontProfile.current.isWenkai
+    val labelPaint = remember(customTypeface, isWenkai) {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).applyMusicCanvasTypography(
+            sizePx = 13f,
+            color = android.graphics.Color.argb(217, 255, 255, 255),
+            role = CanvasTextRole.POSTER_CREDITS_SUBTITLE,
+            baseTypeface = customTypeface,
+            weightOverride = 500,
+            wenkaiPunctuation = isWenkai,
+        )
+    }
     // Exact original SVG geometry: 311 x 260, center (155.5,120), radius 83, five angles.
     Canvas(Modifier.fillMaxWidth().aspectRatio(311f / 260f).testTag("mood_adjustment_radar")) {
         val scale = size.width / 311f
@@ -233,10 +249,11 @@ import kotlinx.serialization.json.*
             canvas.nativeCanvas.drawText(row.first, p.x, p.y + labelPaint.textSize * .35f, labelPaint)
         } }
     }
-    Row(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalArrangement = Arrangement.Center) {
+    Row(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically) {
         listOf("调节前" to Color.White.copy(alpha = .6f), "调节后" to lineColor).forEach { (text, color) ->
-            Box(Modifier.padding(start = 12.dp, top = 5.dp, end = 5.dp).size(6.dp).background(color, CircleShape))
-            Text(text, color = Color.White.copy(alpha = .65f), fontSize = 11.sp)
+            Box(Modifier.padding(start = 12.dp, end = 5.dp).size(6.dp).background(color, CircleShape))
+            Text(text, color = MusicInk.MediaSecondary, style = MusicTheme.typography.navLabel)
         }
     }
     Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -262,10 +279,15 @@ import kotlinx.serialization.json.*
     ) {
         Column(Modifier.fillMaxWidth().heightIn(max = 420.dp).verticalScroll(rememberScrollState()).testTag("mood_info_panel")) {
             MoodEffectsPresentation.explanation.forEach { (heading, text) ->
-                Text(heading, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text(text, color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondaryVariant,
-                    fontSize = 13.sp, lineHeight = 20.sp)
-                Spacer(Modifier.height(18.dp))
+                Text(heading, style = MusicTheme.typography.cardTitle, color = COUITheme.colorScheme.labelPrimary)
+                Spacer(Modifier.height(MusicTypographySpacing.InnerGapDefault))
+                Text(
+                    text,
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    color = COUITheme.colorScheme.labelSecondaryVariant,
+                    style = MusicTheme.typography.bodyCompact,
+                )
+                Spacer(Modifier.height(MusicTypographySpacing.GroupGap))
             }
         }
     }

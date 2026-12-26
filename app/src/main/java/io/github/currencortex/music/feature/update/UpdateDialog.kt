@@ -13,20 +13,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.update.*
 import io.github.currencortex.music.BuildConfig
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.openExternalLink
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -122,17 +123,17 @@ fun UpdateDialogContent(state: UpdateState, onDismiss: () -> Unit, onRetry: () -
             (LocalConfiguration.current.screenHeightDp * .82f).dp.coerceAtMost(680.dp))) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(if (release != null && downloadExperience) "下载体验" else if (release != null) "发现新版本" else "检查更新", fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (release != null) Text("v${release.version}", fontSize = 14.sp,
-                fontWeight = FontWeight.Medium, color = COUITheme.colorScheme.primary,
+            Text(if (release != null && downloadExperience) "下载体验" else if (release != null) "发现新版本" else "检查更新",
+                style = MusicTheme.typography.dialogTitle, modifier = Modifier.weight(1f))
+            if (release != null) Text("v${release.version}", style = MusicTheme.typography.codeInline,
+                color = COUITheme.colorScheme.primary,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (release != null) Text("${if (release.isCi) "CI 版" else "正式版"} · 安装包 ${formatSize(release.size)}",
-            fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant,
-            modifier = Modifier.padding(top = 4.dp))
+        if (release != null) Text(MusicTextFormat.joinMetadata(if (release.isCi) "CI 版" else "正式版", "安装包 ${formatSize(release.size)}"),
+            style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant,
+            modifier = Modifier.padding(top = MusicTypographySpacing.InnerGapDefault))
         Spacer(Modifier.height(14.dp))
-        if (downloadExperience) Text("下载进度优先显示在灵动岛；完成后可点击查看更新详情。", fontSize = 13.sp,
+        if (downloadExperience) Text("下载进度优先显示在灵动岛；完成后可点击查看更新详情。", style = MusicTheme.typography.bodyCompact,
             color = COUITheme.colorScheme.primary, modifier = Modifier.padding(bottom = 10.dp))
         val message = when (state) {
             UpdateState.Idle, UpdateState.Checking -> "正在检查更新…"
@@ -144,50 +145,52 @@ fun UpdateDialogContent(state: UpdateState, onDismiss: () -> Unit, onRetry: () -
         val notesModifier = Modifier.fillMaxWidth().heightIn(max = notesHeight)
             .weight(1f, fill = false).verticalScroll(rememberScrollState()).testTag("update_message")
         if (release != null) MarkdownText(stripVersionHeadings(release.version, message), modifier = notesModifier, compact = true)
-        else Text(message, fontSize = 15.sp, modifier = notesModifier)
+        else Text(message, style = MusicTheme.typography.bodyPrimary, modifier = notesModifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
         if (release != null) {
-            if (preview) Text("测试预览", fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+            if (preview) Text("测试预览", style = MusicTheme.typography.chipLabel, color = COUITheme.colorScheme.labelSecondaryVariant,
+                modifier = Modifier.padding(top = 8.dp))
             Spacer(Modifier.height(12.dp))
             HorizontalDivider()
             Row(Modifier.fillMaxWidth().clickable(
                 enabled = (!downloading || onChangeSource != null) && !ready && !transferState.installing,
                 role = Role.Button, onClick = { showSources = true })
                 .padding(vertical = 14.dp).testTag("update_source"), verticalAlignment = Alignment.CenterVertically) {
-                Text("下载源 · ${source.compactLabel()}", modifier = Modifier.weight(1f), fontSize = 15.sp)
-                Text("选择 ›", color = COUITheme.colorScheme.labelSecondaryVariant, fontSize = 13.sp)
+                Text(MusicTextFormat.joinMetadata("下载源", source.compactLabel()), modifier = Modifier.weight(1f), style = MusicTheme.typography.preferenceTitle)
+                Text("选择 ›", color = COUITheme.colorScheme.labelSecondaryVariant, style = MusicTheme.typography.actionLink)
             }
             when {
                 previewDownloading -> {
-                    Text("${formatReceived((release.size * previewProgress).toLong())} / ${formatSize(release.size)}", fontSize = 13.sp)
+                    Text("${formatReceived((release.size * previewProgress).toLong())} / ${formatSize(release.size)}", style = MusicTheme.typography.numericCounter)
                     LinearProgressIndicator(progress = animatedProgress, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
                 }
-                previewProgress >= 1f -> Text("测试下载完成，未下载真实安装包")
+                previewProgress >= 1f -> Text("测试下载完成，未下载真实安装包", style = MusicTheme.typography.bodyCompact)
                 else -> when (val download = transferState.download) {
                     is UpdateDownloadState.Downloading -> {
                         transferState.activeSource?.let { active ->
                             Text(if (transferState.attempt > 1) "已切换至 ${active.label}（${transferState.attempt}/${transferState.totalSources}）"
-                                else "正在使用 ${active.label}", fontSize = 12.sp, modifier = Modifier.testTag("update_active_source"))
+                                else "正在使用 ${active.label}", style = MusicTheme.typography.numericCounter, modifier = Modifier.testTag("update_active_source"))
                         }
-                        Text("${formatReceived(download.received)} / ${formatSize(download.total)} · ${(animatedProgress * 100).toInt()}%", fontSize = 13.sp)
+                        Text(MusicTextFormat.joinMetadata("${formatReceived(download.received)} / ${formatSize(download.total)}", "${(animatedProgress * 100).toInt()}%"),
+                            style = MusicTheme.typography.numericCounter)
                         LinearProgressIndicator(progress = animatedProgress,
                             modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
-                        Text("关闭弹窗后继续下载，可从设置或通知查看进度", fontSize = 12.sp,
+                        Text("关闭弹窗后继续下载，可从设置或通知查看进度", style = COUITheme.textStyles.description,
                             color = COUITheme.colorScheme.labelSecondaryVariant, modifier = Modifier.padding(top = 6.dp))
                     }
-                    is UpdateDownloadState.Ready -> Text("下载完成，已校验安装包", fontSize = 13.sp,
+                    is UpdateDownloadState.Ready -> Text("下载完成，已校验安装包", style = MusicTheme.typography.bodyCompact,
                         color = COUITheme.colorScheme.primary)
-                    is UpdateDownloadState.Failed -> Text(download.message, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                    UpdateDownloadState.Idle -> Text("下载失败时自动尝试其他来源", fontSize = 12.sp,
+                    is UpdateDownloadState.Failed -> Text(download.message, style = MusicTheme.typography.bodyCompact, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    UpdateDownloadState.Idle -> Text("下载失败时自动尝试其他来源", style = COUITheme.textStyles.description,
                         color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
             }
-            transferState.message?.let { Text(it, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            transferState.message?.let { Text(it, style = MusicTheme.typography.bodyCompact, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MusicDialogButton(if (downloading) "后台下载" else "关闭", onClick = onDismiss,
                 enabled = !transferState.installing, minHeight = 48.dp,
                 insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                textStyle = COUITheme.textStyles.bodyXL.copy(fontSize = 15.sp),
+                textStyle = MusicTheme.typography.buttonPrimary,
                 modifier = Modifier.weight(1f).testTag("update_close"))
             if (release != null) {
                 val verifiedAsset = release.apkUrl != null && release.size in 1..UpdateDownloader.MAX_APK_BYTES &&
@@ -215,16 +218,16 @@ fun UpdateDialogContent(state: UpdateState, onDismiss: () -> Unit, onRetry: () -
                     minHeight = 48.dp, insideMargin = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                     colors = ButtonDefaults.buttonColorsPrimary(), material = ButtonMaterial.None,
                     modifier = Modifier.weight(1f).testTag("update_download")) {
-                    Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(label, style = MusicTheme.typography.buttonPrimary)
                 }
             } else if (state is UpdateState.Failed) Button(onClick = onRetry,
                 colors = ButtonDefaults.buttonColorsPrimary(), material = ButtonMaterial.None,
-                modifier = Modifier.weight(1f)) { Text("重试") }
+                modifier = Modifier.weight(1f)) { Text("重试", style = MusicTheme.typography.buttonPrimary) }
         }
         if (release != null && !downloading && !ready && !transferState.installing) Box(
             Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button, onClick = onIgnore)
                 .testTag("update_ignore"), contentAlignment = Alignment.Center) {
-            Text("忽略此版本", fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+            Text("忽略此版本", style = MusicTheme.typography.actionLink, color = COUITheme.colorScheme.labelSecondaryVariant)
         }
         }
     }
@@ -245,10 +248,10 @@ private fun UpdateSource.compactLabel() = when (this) {
     UpdateSource.DPIK -> "DPIK 镜像"
 }
 
-private fun formatReceived(value: Long) = if (value <= 0) "0 MB" else formatSize(value)
+private fun formatReceived(value: Long) = if (value <= 0) MusicTextFormat.valueWithUnit(0, "MB") else formatSize(value)
 
 private fun formatSize(value: Long): String = if (value <= 0) "大小未提供" else when {
-    value >= 1024 * 1024 -> String.format(java.util.Locale.ROOT, "%.1f MB", value / (1024.0 * 1024))
-    value >= 1024 -> String.format(java.util.Locale.ROOT, "%.1f KB", value / 1024.0)
-    else -> "$value B"
+    value >= 1024 * 1024 -> MusicTextFormat.valueWithUnit(String.format(java.util.Locale.ROOT, "%.1f", value / (1024.0 * 1024)), "MB")
+    value >= 1024 -> MusicTextFormat.valueWithUnit(String.format(java.util.Locale.ROOT, "%.1f", value / 1024.0), "KB")
+    else -> MusicTextFormat.valueWithUnit(value, "B")
 }

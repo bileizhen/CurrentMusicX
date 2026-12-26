@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.*
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import io.github.currencortex.music.ui.component.MusicCover
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 
 internal val LocalMiniQueueTransition = staticCompositionLocalOf<MiniQueueTransition?> { null }
@@ -83,7 +85,8 @@ internal class MiniQueueTransition {
     SideEffect { snapshot.text = text; transfer.snapshots[subtitle] = snapshot }
     Text(text, modifier.onGloballyPositioned { transfer.targets[subtitle] = it }
         .graphicsLayer { alpha = if (transfer.textMoving(subtitle)) 0f else 1f },
-        color = Color.White.copy(alpha = if (subtitle) .5f else 1f), fontSize = if (subtitle) 13.sp else 20.sp,
+        color = if (subtitle) MusicInk.MediaSecondary else MusicInk.MediaPrimary,
+        style = if (subtitle) MusicTheme.typography.playerHeaderArtist else MusicTheme.typography.sectionTitle,
         maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = { snapshot.layout = it })
 }
 
@@ -126,8 +129,8 @@ internal class MiniQueueTransition {
             }) {
             val current = frame ?: return@Canvas
             val p = current.progress * current.progress
-            val startColor = metrics.layouts.firstOrNull()?.layoutInput?.style?.color ?: Color.White
-            val endColor = Color.White.copy(alpha = if (subtitle) .5f else 1f)
+            val startColor = metrics.layouts.firstOrNull()?.layoutInput?.style?.color ?: MusicInk.MediaPrimary
+            val endColor = if (subtitle) MusicInk.MediaSecondary else MusicInk.MediaPrimary
             drawPlayerSharedText(current.bounds, metrics, listOf(1 - p, p), paint,
                 color = lerp(startColor, endColor, playerSheetSurfaceAlpha(current.progress)))
         }

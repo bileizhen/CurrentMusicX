@@ -39,6 +39,7 @@ import io.github.currencortex.music.data.settings.AppleMusicLyricsOptions
 import io.github.currencortex.music.data.settings.LyricsTypography
 import io.github.currencortex.music.data.settings.LyricsWeight
 import io.github.currencortex.music.feature.lyrics.model.LyricLine
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
 
 /** Independent Apple-style vocal layers; the parent owns scrolling, blur and seek gestures. */
 @Composable internal fun AppleMusicLyricLine(line: LyricLine, index: Int, position: State<Long>,
@@ -47,11 +48,12 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
     motionEnabled: Boolean, browsing: Boolean, paused: Boolean = false, held: Boolean = false,
     prepareInk: Boolean = false) {
     Column(modifier.fillMaxWidth()) {
-        AppleMusicVocal(line, position, fontSize * if (line.isBackground) .7f else 1f,
+        AppleMusicVocal(line, position, fontSize,
             translation, romanization, wordAnimation, display, weightMode, motionEnabled, browsing,
-            "apple_lyric_vocal_$index", paused = paused, held = held, prepareInk = prepareInk)
+            "apple_lyric_vocal_$index", paused = paused, background = line.isBackground,
+            held = held, prepareInk = prepareInk)
         line.backgroundVocals.forEachIndexed { bgIndex, background ->
-            AppleMusicVocal(background, position, fontSize * .7f, translation, romanization,
+            AppleMusicVocal(background, position, fontSize, translation, romanization,
                 wordAnimation, display, weightMode, motionEnabled, browsing,
                 "apple_lyric_bg_${index}_$bgIndex", Modifier.padding(top = 8.dp),
                 paused = paused, background = true, prepareInk = prepareInk)
@@ -59,7 +61,7 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
     }
 }
 
-@Composable private fun AppleMusicVocal(line: LyricLine, position: State<Long>, fontSize: Float,
+@Composable private fun AppleMusicVocal(line: LyricLine, position: State<Long>, baseFontSize: Float,
     translation: Boolean, romanization: Boolean, wordAnimation: Boolean, display: LyricsDisplayOptions,
     weightMode: LyricsWeight, motionEnabled: Boolean, browsing: Boolean, tag: String,
     modifier: Modifier = Modifier, paused: Boolean = false,
@@ -67,11 +69,14 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
     val active by remember(line, position, browsing) { derivedStateOf {
         !browsing && position.value >= line.startTimeMs && position.value < line.endTimeMs
     } }
-    val size = fontSize.takeIf(Float::isFinite)?.coerceIn(8f, LyricsTypography.MAX_SIZE) ?: LyricsTypography.DEFAULT_SIZE
+    val normalizedBase = baseFontSize.takeIf(Float::isFinite)?.let(LyricsTypographyMetrics::primarySizeSp)
+        ?: LyricsTypography.DEFAULT_SIZE
+    val size = if (background) LyricsTypographyMetrics.backgroundVocalSizeSp(normalizedBase) else normalizedBase
     val customization = remember(display.appleMusic) { display.appleMusic.normalized() }
     val focused = if (browsing) LocalAppleLyricsBrowseSelected.current else active || held && !background
     val align = if (display.centered) TextAlign.Center else if (line.isDuet) TextAlign.End else TextAlign.Start
-    val fontPx = with(LocalDensity.current) { size.sp.toPx() }
+    val density = LocalDensity.current
+    val fontPx = with(density) { size.sp.toPx() }
     val presence = remember(line, position, paused, browsing, motionEnabled, customization.animationSpeed) { derivedStateOf {
         appleBackgroundPresence(position.value, line.startTimeMs, line.endTimeMs, paused, browsing, motionEnabled,
             customization.animationSpeed)
@@ -87,15 +92,17 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
         !(hasWordPhonetics || (romanization && line.romanization.isNotBlank()))
     val roman = if (hasWordPhonetics && appleWordReadingsCoverLine(line)) "" else line.romanization
     val showRomanization = romanization && roman.isNotBlank()
-    val auxiliaryInset = with(LocalDensity.current) { (size * if (hasWordPhonetics || hasRuby) .8f else .35f).sp.toDp() }
+    val auxiliaryInset = with(density) { (size * if (hasWordPhonetics || hasRuby) .8f else .35f).sp.toDp() }
     val family = currentLyricsFontFamily()
+    val isWenkai = isWenkaiLyricsFont()
     val auxiliaryFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = FontWeight.Normal)
     var leadingInk by remember(line, size, family, customization.lineHeight) { mutableFloatStateOf(Float.NaN) }
     var trailingInk by remember(line, size, family, customization.lineHeight, auxiliaryFace,
         showTranslation, showRomanization) { mutableFloatStateOf(Float.NaN) }
-    val outerSpace = with(LocalDensity.current) { auxiliaryInset.toPx() }
+    val outerSpace = with(density) { auxiliaryInset.toPx() }
     val onAuxiliaryLayout: (TextLayoutResult) -> Unit = { result ->
-        trailingInk = appleTextInkEdges(result, auxiliaryFace, fontPx * .5f)?.let { edges ->
+        val auxPx = with(density) { result.layoutInput.style.fontSize.toPx() }
+        trailingInk = appleTextInkEdges(result, auxiliaryFace, auxPx)?.let { edges ->
             result.size.height - edges.second + outerSpace
         } ?: Float.NaN
     }
@@ -113,22 +120,41 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
         translationY = if ((showTranslation || showRomanization) && leadingInk.isFinite() && trailingInk.isFinite())
             ((trailingInk - leadingInk) * .5f).coerceIn(-outerSpace * .75f, outerSpace * .75f) else 0f
     }) {
-        if (line.text.isNotBlank()) AppleMusicVocalInk(line, position, size, align,
+        if (line.text.isNotBlank()) AppleMusicVocalInk(line, position, normalizedBase, align,
             lyricsFontWeight(weightMode, focused, display.fontWeight),
             lyricsFontWeight(LyricsWeight.ALL, true, display.fontWeight), wordAnimation,
             motionEnabled, display.wordLift, display.glow, browsing, focused, background, romanization, "${tag}_phonetics",
             Modifier.fillMaxWidth().testTag(tag).semantics { selected = active }, customization,
             auxiliaryFollows = showTranslation || showRomanization, onLeadingInk = { leadingInk = it },
             prepareInk = prepareInk)
-        val auxiliaryStyle = TextStyle(color = Color.White.copy(alpha = .3f), fontSize = (size * .5f).sp,
-            lineHeight = (size * .5f * (customization.lineHeight + .1f)).sp, fontFamily = currentLyricsFontFamily(),
-            fontWeight = FontWeight.Normal, textAlign = align)
+        val auxBaseSize = if (background) size else normalizedBase
+        val translationBase = LyricsTypographyMetrics.translationTextStyle(
+            baseSizeSp = auxBaseSize,
+            fontFamily = family,
+            primaryWeight = FontWeight.Normal,
+            isWenkai = isWenkai,
+        )
+        val translationStyle = translationBase.copy(
+            color = Color.White.copy(alpha = if (focused) LyricsTypographyMetrics.TRANSLATION_ALPHA else 0.42f),
+            lineHeight = (translationBase.fontSize.value * maxOf(1.34f, customization.lineHeight + .16f)).sp,
+            textAlign = align,
+        )
+        val romanizationBase = LyricsTypographyMetrics.romanizationTextStyle(
+            baseSizeSp = auxBaseSize,
+            fontFamily = family,
+            isWenkai = isWenkai,
+        )
+        val romanizationStyle = romanizationBase.copy(
+            color = Color.White.copy(alpha = if (focused) LyricsTypographyMetrics.ROMANIZATION_ALPHA else 0.36f),
+            lineHeight = (romanizationBase.fontSize.value * maxOf(1.30f, customization.lineHeight + .12f)).sp,
+            textAlign = align,
+        )
         // Auxiliary rows remain in the measured paragraph, including during vocal hand-off.
         if (showTranslation) BasicText(line.translation,
-            Modifier.fillMaxWidth().padding(horizontal = auxiliaryInset).padding(top = 4.dp).testTag("${tag}_translation"), style = auxiliaryStyle,
+            Modifier.fillMaxWidth().padding(horizontal = auxiliaryInset).padding(top = 4.dp).testTag("${tag}_translation"), style = translationStyle,
             onTextLayout = { if (!showRomanization) onAuxiliaryLayout(it) })
         if (showRomanization) BasicText(roman,
-            Modifier.fillMaxWidth().padding(horizontal = auxiliaryInset).padding(top = 4.dp).testTag("${tag}_romanization"), style = auxiliaryStyle,
+            Modifier.fillMaxWidth().padding(horizontal = auxiliaryInset).padding(top = 4.dp).testTag("${tag}_romanization"), style = romanizationStyle,
             onTextLayout = onAuxiliaryLayout)
         // Move the main canvas's trailing safety space after the last auxiliary line.
         // This balances the selection without increasing row height or adding a glyph clip.
@@ -139,7 +165,7 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
 }
 
 /** Cached whole-paragraph shaping. Moving a word never measures or reshapes its characters. */
-@Composable private fun AppleMusicVocalInk(line: LyricLine, position: State<Long>, fontSize: Float,
+@Composable private fun AppleMusicVocalInk(line: LyricLine, position: State<Long>, baseFontSize: Float,
     align: TextAlign, weight: FontWeight, reservedWeight: FontWeight, wordAnimation: Boolean,
     motionEnabled: Boolean, wordLift: Boolean, glow: Boolean, browsing: Boolean, active: Boolean, background: Boolean, romanization: Boolean,
     phoneticTag: String,
@@ -149,6 +175,21 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
     val family = currentLyricsFontFamily()
+    val isWenkai = isWenkaiLyricsFontFamily(family)
+    val fontSize = if (background) LyricsTypographyMetrics.backgroundVocalSizeSp(baseFontSize)
+        else LyricsTypographyMetrics.primarySizeSp(baseFontSize)
+    val effectiveWeight = if (background) {
+        LyricsTypographyMetrics.backgroundVocalTextStyle(baseFontSize, family, weight, isWenkai).fontWeight ?: FontWeight.Normal
+    } else {
+        LyricsTypographyMetrics.effectiveWeight(weight.weight, isWenkai)
+    }
+    val effectiveReserved = if (background) {
+        LyricsTypographyMetrics.backgroundVocalTextStyle(baseFontSize, family, reservedWeight, isWenkai).fontWeight ?: FontWeight.Normal
+    } else {
+        LyricsTypographyMetrics.effectiveWeight(reservedWeight.weight, isWenkai)
+    }
+    val normalSynthesis = lyricsFontSynthesis(FontWeight.Normal, isWenkai)
+    val reservedSynthesis = lyricsFontSynthesis(if (background) effectiveReserved else reservedWeight, isWenkai)
     val measurer = rememberTextMeasurer()
     val emphasis = animateFloatAsState(if (active) 1f else if (browsing) .45f else 0f,
         if (motionEnabled) tween(appleVisualDuration(if (active) 300 else 450, customization.animationSpeed),
@@ -156,14 +197,14 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
         label = "Apple vocal ink")
     // CURRENT changes glyph advances and sometimes wrapping. Blend the two already
     // shaped paragraphs in draw, keeping that change out of cue-boundary geometry.
-    val weightBlend = animateFloatAsState(if (weight == FontWeight.Normal) 0f else 1f,
+    val weightBlend = animateFloatAsState(if (effectiveWeight == FontWeight.Normal) 0f else 1f,
         if (motionEnabled) tween(appleVisualDuration(if (active) 300 else 450, customization.animationSpeed),
             easing = CubicBezierEasing(0f, 0f, .58f, 1f)) else snap(),
         label = "Apple vocal weight")
     val normalFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = FontWeight.Normal,
-        fontSynthesis = lyricsFontSynthesis(FontWeight.Normal))
-    val emphasizedFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = reservedWeight,
-        fontSynthesis = lyricsFontSynthesis(reservedWeight))
+        fontSynthesis = normalSynthesis)
+    val emphasizedFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = effectiveReserved,
+        fontSynthesis = reservedSynthesis)
     val words = remember(line) {
         if (line.wordsEstimated) emptyList() else line.words.filter {
             it.startOffset >= 0 && it.endOffset > it.startOffset && it.endOffset <= line.text.length &&
@@ -194,18 +235,24 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
         // Space for a 1.12 scale crest, the held-note halo, and optional phonetic annotation.
         val padding = fontPx * if (phoneticAnchors.isEmpty()) .35f else .8f
         val width = (with(density) { maxWidth.toPx() } - padding * 2f).toInt().coerceAtLeast(1)
-        val layouts = remember(line.text, width, density.density, density.fontScale, fontSize, family,
-            normalFace, emphasizedFace, reservedWeight, align, direction, ruby.isNotEmpty(), wordPhonetics.isNotEmpty(),
-            customization.lineHeight) {
-            listOf(FontWeight.Normal, reservedWeight).map { face ->
-                measurer.measure(AnnotatedString(line.text), TextStyle(fontFamily = family,
-                    fontSize = fontSize.sp, lineHeight = (fontSize *
-                        (customization.lineHeight + (if (ruby.isEmpty()) 0f else .6f) + (if (wordPhonetics.isEmpty()) 0f else .65f))).sp,
-                    fontWeight = face, fontSynthesis = lyricsFontSynthesis(face), textAlign = align),
+        val layouts = remember(line.text, width, density.density, density.fontScale, baseFontSize, background, family,
+            isWenkai, normalFace, emphasizedFace, effectiveReserved, reservedSynthesis, align, direction,
+            ruby.isNotEmpty(), wordPhonetics.isNotEmpty(), customization.lineHeight) {
+            val totalLineHeightMultiplier = customization.lineHeight +
+                (if (ruby.isEmpty()) 0f else .6f) + (if (wordPhonetics.isEmpty()) 0f else .65f)
+            val baseStyle = if (background) {
+                LyricsTypographyMetrics.backgroundVocalTextStyle(baseFontSize, family, FontWeight.Normal, isWenkai)
+            } else {
+                LyricsTypographyMetrics.primaryTextStyle(baseFontSize, family, FontWeight.Normal, isWenkai,
+                    lineHeightMultiplier = customization.lineHeight)
+            }.copy(lineHeight = (fontSize * totalLineHeightMultiplier).sp, textAlign = align)
+            listOf(FontWeight.Normal to normalSynthesis, effectiveReserved to reservedSynthesis).map { (face, synth) ->
+                measurer.measure(AnnotatedString(line.text), baseStyle.copy(
+                    fontWeight = face, fontSynthesis = synth),
                     constraints = Constraints(minWidth = width, maxWidth = width))
             }
         }
-        val layoutIndex = if (weight == FontWeight.Normal) 0 else 1
+        val layoutIndex = if (effectiveWeight == FontWeight.Normal) 0 else 1
         val layout = layouts[layoutIndex]
         val safeRaster = layouts.all { it.size.width.toLong() * it.size.height <= 4_000_000 && it.size.width < 8192 && it.size.height < 8192 }
         // Only the current/next vocals prepare ink. Shaped layouts reserve stable height
@@ -281,7 +328,8 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
                     if (boxes.isEmpty()) return@mapNotNull null
                     val scale = if (note.fallback) 1f else ((boxes.maxOf { it.right } - boxes.minOf { it.left }) /
                         note.layout.size.width.coerceAtLeast(1)).coerceAtMost(1f)
-                    appleTextInkEdges(note.layout, normalFace, fontPx * .5f)?.first?.let {
+                    val noteFontPx = with(density) { note.layout.layoutInput.style.fontSize.toPx() }
+                    appleTextInkEdges(note.layout, normalFace, noteFontPx)?.first?.let {
                         note.bottom - note.layout.size.height * scale + it * scale
                     }
                 }.minOrNull()

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.text
 import io.github.currencortex.music.feature.lyrics.ui.currentLyricsFontFamily
+import io.github.currencortex.music.feature.lyrics.ui.isWenkaiLyricsFont
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.constrainWidth
 import io.github.currencortex.music.feature.settings.NativeEffectsAssets
@@ -63,6 +64,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.media.*
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlin.math.roundToInt
 
 /** One compact row with a stationary, fading glow; details stay accessible to screen readers. */
@@ -124,7 +128,7 @@ import kotlin.math.roundToInt
             // Empty status has no node, width or inter-item gap. A visible error
             // uses only its actual text width; the pill animates that size change.
             if (phase.isNotEmpty()) BasicText(phase,
-                style = TextStyle(color = accent.copy(alpha = .85f), fontSize = 9.sp,
+                style = MusicTheme.typography.navLabel.copy(color = accent.copy(alpha = .85f),
                     textAlign = TextAlign.End), maxLines = 1, softWrap = false)
         }
     }
@@ -149,12 +153,16 @@ private fun soundEffectPhaseLabel(phase: SoundEffectNoticePhase) = when (phase) 
         } }
     }
     if (bitmap == null) BasicText(name, modifier.testTag("sound_effect_island_title"),
-        style = TextStyle(fontFamily = currentLyricsFontFamily(), color = accent, fontSize = font.sp,
-            lineHeight = (font * 1.2f).sp, fontWeight = FontWeight.Medium),
+        style = LyricsTypographyMetrics.desktopPrimaryStyle(
+            desktopFontSize = font,
+            fontFamily = currentLyricsFontFamily(),
+            weight = FontWeight.Medium,
+            isWenkai = isWenkaiLyricsFont(),
+        ).copy(color = accent),
         maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     else {
         val loaded = bitmap!!
-        val titleHeight = with(LocalDensity.current) { (font * 1.2f).sp.toDp() }
+        val titleHeight = with(LocalDensity.current) { LyricsTypographyMetrics.desktopPrimaryLineHeightSp(font).sp.toDp() }
         Image(BitmapPainter(loaded.asImageBitmap()), null, modifier.height(titleHeight)
             .width(titleHeight * loaded.width / loaded.height)
             .testTag("sound_effect_island_wordmark").semantics { text = AnnotatedString(name) })
@@ -172,7 +180,7 @@ private fun soundEffectPhaseLabel(phase: SoundEffectNoticePhase) = when (phase) 
     }
     if (bitmap == null) {
         BasicText(if (tier == SoundEffectNoticeTier.SVIP) "SVIP" else "VIP", modifier.testTag("sound_effect_island_membership"),
-            style = TextStyle(color = Color.White, fontSize = 8.sp, fontWeight = FontWeight.Bold),
+            style = MusicTheme.typography.badgeMicro.copy(color = MusicInk.MediaPrimary),
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         return
     }

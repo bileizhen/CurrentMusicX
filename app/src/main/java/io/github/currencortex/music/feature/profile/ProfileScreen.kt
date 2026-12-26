@@ -29,13 +29,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.currencortex.music.ui.util.collectAsPageState
@@ -50,6 +48,9 @@ import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.feature.account.AccountStatus
 import io.github.currencortex.music.feature.account.musicAccounts
 import io.github.currencortex.music.ui.component.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.CardDefaults
@@ -165,10 +166,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 )
                 Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(displayName, fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold,
+                    verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                    Text(displayName, style = MusicTheme.typography.pageTitle,
                         textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Text(if (expired) "${platform.label}登录已过期" else platform.label, fontSize = 13.sp,
+                    Text(if (expired) "${platform.label}登录已过期" else platform.label, style = MusicTheme.typography.bodyCompact,
                         textAlign = TextAlign.Center, color = COUITheme.colorScheme.labelSecondaryVariant)
                 }
             }
@@ -326,9 +327,8 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                 Column(Modifier.fillMaxWidth().padding(start = 18.dp, top = 8.dp, end = 18.dp, bottom = 16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(user.nickname.ifBlank { user.username }, fontSize = 22.sp, lineHeight = 28.sp,
-                        fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(user.nickname.ifBlank { user.username }, style = MusicTheme.typography.pageTitle,
+                        textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (user.role != null || user.level != null || user.title.isNotBlank()) {
                         FlowRow(Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -341,7 +341,7 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                     UserIdentityDetails("", user.ipRegion, centered = true)
                     Text(
                         text = if (state.loading && state.profile == null) "正在加载资料…" else user.bio.ifBlank { "还没有填写简介" },
-                        modifier = Modifier.padding(top = 2.dp).then(
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(top = 2.dp).then(
                             if (privateOwnProfile) Modifier
                                 .testTag("edit_profile")
                                 .clip(RoundedCornerShape(8.dp))
@@ -350,8 +350,7 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                             else Modifier,
                         ),
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
+                        style = MusicTheme.typography.bodyCompact,
                         textAlign = TextAlign.Center,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -441,8 +440,10 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                                 item(key = "playlist-${list.source}-${list.id}") {
                                     ArrowPreference(
                                         title = list.name,
-                                        summary = "${list.count} 首" +
-                                            if (list.source in setOf("ncm", "netease")) " · 网易云" else "",
+                                        summary = MusicTextFormat.joinMetadata(
+                                            MusicTextFormat.valueWithUnit(list.count, "首"),
+                                            if (list.source in setOf("ncm", "netease")) "网易云" else null,
+                                        ),
                                         startAction = { MusicCover(list.cover, Modifier.size(48.dp), cornerRadius = 12.dp) },
                                         onClick = {
                                             navigate("lib/${if (list.source == "netease") "ncmplaylist" else "playlist"}/${list.id}")
@@ -587,7 +588,8 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
     protection?.let { kind -> io.github.currencortex.music.feature.auth.LoginProtectionDialog(container,
         questionMode = kind == "question", onDismiss = { protection = null }) }
     removing?.let { saved -> MusicDialog("移除已保存账号？", { removing = null }) {
-        Text(saved.nickname.ifBlank { saved.username }); Text("仅移除本机凭据，账号本身不受影响。")
+        Text(saved.nickname.ifBlank { saved.username }, style = MusicTheme.typography.subsectionTitle)
+        Text("仅移除本机凭据，账号本身不受影响。", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
         MusicDialogButton("确认移除", onClick = { removing = null; auth.removeSaved(saved.key) },
             modifier = Modifier.testTag("confirm_remove_account"))
     } }
@@ -608,8 +610,10 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
             var bio by rememberSaveable(user.id) { mutableStateOf(user.bio) }
             var visible by rememberSaveable(user.id) { mutableStateOf(user.visible) }
             MusicDialog("编辑资料", ::close) {
-                Text("昵称"); TextField(nickname, { nickname = it }, singleLine = true, modifier = Modifier.fillMaxWidth().then(Modifier.testTag("profile_nickname")))
-                Text("简介"); TextField(bio, { bio = it }, modifier = Modifier.fillMaxWidth().then(Modifier.testTag("profile_bio")))
+                Text("昵称", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+                TextField(nickname, { nickname = it }, singleLine = true, modifier = Modifier.fillMaxWidth().then(Modifier.testTag("profile_nickname")))
+                Text("简介", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
+                TextField(bio, { bio = it }, modifier = Modifier.fillMaxWidth().then(Modifier.testTag("profile_bio")))
                 visible?.let { current -> SettingsSwitch("在用户广场公开资料", current, { visible = it }) }
                 MusicDialogButton("保存", onClick = { vm.update(nickname, bio, visible) }, enabled = nickname.isNotBlank() && !busy,
                     modifier = Modifier.testTag("save_profile"))
@@ -626,7 +630,8 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                 })
         }
         "logout" -> MusicDialog("退出当前账号？", ::close) {
-            Text("会移除本机保存的当前账号凭据，其他已保存账号保留。")
+            Text("会移除本机保存的当前账号凭据，其他已保存账号保留。", style = MusicTheme.typography.bodySecondary,
+                color = COUITheme.colorScheme.labelSecondaryVariant)
             MusicDialogButton("确认退出", onClick = { vm.container.playerController.pause(); vm.dialog.value = null; auth.logout() })
         }
     }

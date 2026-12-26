@@ -6,10 +6,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.media.ListenTogetherPair
 import io.github.currencortex.music.data.netease.listen.ListenTogetherFateReport
 import io.github.currencortex.music.ui.component.ListeningPairArtwork
@@ -17,6 +15,9 @@ import io.github.currencortex.music.ui.component.MusicTextAction
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.text.SimpleDateFormat
@@ -42,6 +43,7 @@ import java.util.Locale
 ) {
     val colors = COUITheme.colorScheme
     MusicSubpage("缘分报告", "listen_fate_screen", onBack, backTag = "listen_fate_back") { topInset ->
+        val statFeatures = MusicTheme.typography.numericStat.fontFeatureSettings
         SpringLazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp).testTag("listen_fate_list"),
             contentPadding = musicScrollPadding(PaddingValues(top = topInset + 8.dp, bottom = 24.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -63,21 +65,21 @@ import java.util.Locale
                             ListeningPairArtwork(ListenTogetherPair(people.map {
                                 io.github.currencortex.music.core.media.ListenTogetherParticipant(it.userId, it.nickname, it.avatarUrl)
                             }), Modifier.size(88.dp, 55.dp))
-                            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                                Text(people.joinToString(" · ") { it.nickname.ifBlank { "网易云用户" } }.ifBlank { "一起听的你们" },
-                                    fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Column(Modifier.weight(1f).padding(start = 16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                                Text(MusicTextFormat.joinMetadata(people.map { it.nickname.ifBlank { "网易云用户" } }).ifBlank { "一起听的你们" },
+                                    style = MusicTheme.typography.subsectionTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 FateMuted("属于你们的音乐时光")
                             }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                             FateMuted("累计陪伴彼此")
                             Text(fateDuration(report.totalDurationMs), Modifier.testTag("listen_fate_total_duration"),
-                                fontSize = 30.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+                                style = MusicTheme.typography.numericStat, color = colors.primary)
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            FateMetric("一起听过", report.totalSongCount?.let { "$it 首歌曲" } ?: "—",
+                            FateMetric("一起听过", report.totalSongCount?.let { MusicTextFormat.valueWithUnit(it, "首歌曲") } ?: "—",
                                 Modifier.weight(1f).testTag("listen_fate_total_songs"))
-                            FateMetric("共同红心", report.commonRedSongCount?.let { "$it 首歌曲" } ?: "—",
+                            FateMetric("共同红心", report.commonRedSongCount?.let { MusicTextFormat.valueWithUnit(it, "首歌曲") } ?: "—",
                                 Modifier.weight(1f).testTag("listen_fate_common_red"))
                         }
                         onInvite?.let { invite -> MusicTextAction(if (activeRoom) "正在一起听中" else "再次邀请", { invite(report) },
@@ -90,36 +92,40 @@ import java.util.Locale
                 } }
                 item { SettingsGroup(Modifier.fillMaxWidth().animateItem().testTag("listen_fate_first")) {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        Text("从第一次一起听开始", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Text("从第一次一起听开始", style = MusicTheme.typography.subsectionTitle)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             FateMetric("首次一起听", fateDate(report.firstListenTimeMs, "yyyy.MM.dd HH:mm"), Modifier.weight(1f))
-                            FateMetric("相识天数", report.daysSinceFirstListen?.let { "$it 天" } ?: "—", Modifier.weight(1f))
+                            FateMetric("相识天数", report.daysSinceFirstListen?.let { MusicTextFormat.valueWithUnit(it, "天") } ?: "—", Modifier.weight(1f))
                         }
                     }
                 } }
                 if (report.latestLateNightTimeMs != null || report.mostPlayedSongName.isNotBlank()) item {
                     SettingsGroup(Modifier.fillMaxWidth().animateItem().testTag("listen_fate_memories")) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("难忘的音乐时刻", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                            Text("难忘的音乐时刻", style = MusicTheme.typography.subsectionTitle)
                             if (report.latestLateNightTimeMs != null) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                                     FateMuted("一起听到最晚的那天")
-                                    Text(fateDate(report.latestLateNightTimeMs, "yyyy.MM.dd  HH:mm"), fontSize = 18.sp, fontWeight = FontWeight.Medium)
+                                    Text(fateDate(report.latestLateNightTimeMs, "yyyy.MM.dd HH:mm"),
+                                        style = MusicTheme.typography.sectionTitle.copy(fontFeatureSettings = statFeatures))
                                 }
                             }
                             if (report.mostPlayedSongName.isNotBlank()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                                     FateMuted("一起听得最多的歌")
-                                    Text(report.mostPlayedSongName, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                                    Text(report.mostPlayedSongName, style = MusicTheme.typography.sectionTitle,
+                                        maxLines = 3, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
                     }
                 }
                 item { SettingsGroup(Modifier.fillMaxWidth().animateItem().testTag("listen_fate_longest")) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("一次最长的陪伴", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                        Text(fateDuration(report.longestDurationMs), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        Text("一次最长的陪伴", style = MusicTheme.typography.subsectionTitle)
+                        Text(fateDuration(report.longestDurationMs),
+                            style = MusicTheme.typography.pageTitle.copy(fontFeatureSettings = statFeatures),
+                            color = colors.primary)
                     }
                 } }
                 item { SettingsGroup(Modifier.fillMaxWidth().animateItem().testTag("listen_fate_actions")) {
@@ -144,20 +150,22 @@ import java.util.Locale
 }
 
 @Composable private fun FateMetric(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val statFeatures = MusicTheme.typography.numericStat.fontFeatureSettings
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
         FateMuted(label)
-        Text(value, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Text(value, style = MusicTheme.typography.sectionTitle.copy(fontFeatureSettings = statFeatures))
     }
 }
 
 @Composable private fun FateMuted(text: String) {
-    Text(text, fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+    Text(text, style = MusicTheme.typography.trackSubtitle, color = COUITheme.colorScheme.labelSecondaryVariant,
+        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth))
 }
 
 @Composable private fun FateStatus(title: String, tag: String, message: String? = null, retry: (() -> Unit)? = null) {
     SettingsGroup(Modifier.fillMaxWidth().testTag(tag)) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
+            Text(title, style = MusicTheme.typography.subsectionTitle)
             message?.let { FateMuted(it) }
             retry?.let { MusicTextAction("重试", it, Modifier.testTag("listen_fate_retry")) }
         }
@@ -167,7 +175,11 @@ import java.util.Locale
 private fun fateDuration(ms: Long?): String {
     if (ms == null) return "—"
     val minutes = ms / 60_000
-    return when { ms > 0 && minutes == 0L -> "小于 1 分钟"; minutes < 60 -> "$minutes 分钟"; else -> "${minutes / 60} 小时 ${minutes % 60} 分钟" }
+    return when {
+        ms > 0 && minutes == 0L -> "小于 ${MusicTextFormat.valueWithUnit(1, "分钟")}"
+        minutes < 60 -> MusicTextFormat.valueWithUnit(minutes, "分钟")
+        else -> "${MusicTextFormat.valueWithUnit(minutes / 60, "小时")} ${MusicTextFormat.valueWithUnit(minutes % 60, "分钟")}"
+    }
 }
 private fun fateDate(ms: Long?, pattern: String): String = ms?.takeIf { it > 0 }
     ?.let { SimpleDateFormat(pattern, Locale.CHINA).format(Date(it)) } ?: "—"

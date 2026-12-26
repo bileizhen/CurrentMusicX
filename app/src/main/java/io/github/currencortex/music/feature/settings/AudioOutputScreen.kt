@@ -15,7 +15,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.media.engine.BitPerfectEvidence
@@ -31,6 +30,9 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsOption
 import io.github.currencortex.music.ui.component.nativeui.SettingsOptionsRow
 import io.github.currencortex.music.ui.component.nativeui.SettingsPage
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.Dispatchers
@@ -119,12 +121,21 @@ import kotlinx.coroutines.withContext
                 SettingsHint(bitPerfectDevices ?: "正在读取 DAC 逐位输出能力…", Modifier.testTag("bit_perfect_capability"))
         } }
         item("format") { SettingsSection("音频格式") {
-            SettingsOptionsRow("输出采样率", if (settings.mode.bypassProcessing || settings.sampleRate == 0) "跟随音源" else "${settings.sampleRate} Hz",
-                supportedRates.map { rate -> SettingsOption("output_rate_$rate", if (rate == 0) "跟随音源" else "$rate Hz",
-                    settings.sampleRate == rate, onSelect = { save { container.audioOutput.setSampleRate(rate) } }) },
+            SettingsOptionsRow(
+                "输出采样率",
+                if (settings.mode.bypassProcessing || settings.sampleRate == 0) "跟随音源" else MusicTextFormat.valueWithUnit(settings.sampleRate, "Hz"),
+                supportedRates.map { rate ->
+                    SettingsOption(
+                        "output_rate_$rate",
+                        if (rate == 0) "跟随音源" else MusicTextFormat.valueWithUnit(rate, "Hz"),
+                        settings.sampleRate == rate,
+                        onSelect = { save { container.audioOutput.setSampleRate(rate) } },
+                    )
+                },
                 Modifier.testTag("output_sample_rate"),
                 summary = if (settings.mode.bypassProcessing) "${settings.mode.label} 使用音源采样率" else null,
-                enabled = !settings.mode.bypassProcessing)
+                enabled = !settings.mode.bypassProcessing,
+            )
             SettingsDivider()
             SettingsOptionsRow("缓冲策略", settings.bufferPolicy.label, AudioBufferPolicy.entries.map { policy ->
                 SettingsOption("output_buffer_${policy.name}", policy.label, settings.bufferPolicy == policy,
@@ -161,15 +172,18 @@ import kotlinx.coroutines.withContext
                 "播放状态" to if (diagnostics.playing) "播放中" else "暂停或未播放",
                 "输入音频声明" to diagnostics.source.describe(),
                 "解码后的 PCM" to diagnostics.decoded.describe(),
-                "请求输出采样率" to (diagnostics.requestedRate?.let { "$it Hz" } ?: "跟随音源"),
+                "请求输出采样率" to (diagnostics.requestedRate?.let { MusicTextFormat.valueWithUnit(it, "Hz") } ?: "跟随音源"),
                 "可验证的输出格式" to diagnostics.output.describe(),
                 "输出格式证据" to diagnostics.formatEvidence,
                 "当前输出设备" to ((diagnostics.device ?: "系统未提供") + (diagnostics.deviceId?.let { " · ID $it" } ?: "")),
                 "USB DAC 声明能力" to (diagnostics.usbCapabilities ?: "系统未提供"),
                 "软件 / 设备缓冲帧" to "${diagnostics.softwareBufferFrames ?: "系统未提供"} / ${diagnostics.deviceBufferFrames ?: "系统未提供"}",
-                "设备缓冲容量" to (diagnostics.capacityFrames?.let { "$it 帧" } ?: "系统未提供"),
+                "设备缓冲容量" to (diagnostics.capacityFrames?.let { MusicTextFormat.valueWithUnit(it, "帧") } ?: "系统未提供"),
                 "缓冲欠载次数" to (diagnostics.underruns?.toString() ?: "系统未提供"),
-                "输出延迟" to ((diagnostics.latencyMs?.let { "%.2f ms".format(java.util.Locale.ROOT, it) } ?: "无法验证") + " · ${diagnostics.latencyEvidence}"),
+                "输出延迟" to MusicTextFormat.joinMetadata(
+                    diagnostics.latencyMs?.let { MusicTextFormat.valueWithUnit("%.2f".format(java.util.Locale.ROOT, it), "ms") } ?: "无法验证",
+                    diagnostics.latencyEvidence,
+                ),
                 "请求的 DSP" to diagnostics.requestedEffects.joinToString("、").ifBlank { "无" },
                 "已观察到的 DSP" to diagnostics.appliedEffects.joinToString("、").ifBlank { "未观察到处理" },
                 "处理策略" to (diagnostics.processingBypass ?: "正常处理链"),
@@ -196,12 +210,30 @@ import kotlinx.coroutines.withContext
                 trailing = { Icon(MusicIcons.Forward, null, Modifier.size(18.dp).rotate(if (capabilitiesOpen) 90f else 0f)) })
             androidx.compose.animation.AnimatedVisibility(capabilitiesOpen) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("系统首选采样率：${manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.plus(" Hz") ?: "未报告"}")
-                    Text("系统默认值不代表 AudioTrack 或 DAC 的实际采样率。", fontSize = 13.sp, color = hint)
+                    Text(
+                        text = "系统首选采样率：${manager.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.let { MusicTextFormat.valueWithUnit(it, "Hz") } ?: "未报告"}",
+                        style = MusicTheme.typography.numericCounter,
+                        color = COUITheme.colorScheme.labelPrimary,
+                    )
+                    Text(
+                        text = "系统默认值不代表 AudioTrack 或 DAC 的实际采样率。",
+                        modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                        style = MusicTheme.typography.bodyCompact,
+                        color = hint,
+                    )
                     (selectedDevice?.let(::listOf) ?: devices).forEach { device ->
-                        Text(device.outputLabel())
-                        Text(if (device.sampleRates.isEmpty()) "未限定采样率" else device.sampleRates.sorted().joinToString(" / ") { "$it Hz" },
-                            fontSize = 13.sp, color = hint)
+                        Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                            Text(
+                                text = device.outputLabel(),
+                                style = MusicTheme.typography.preferenceTitle,
+                                color = COUITheme.colorScheme.labelPrimary,
+                            )
+                            Text(
+                                text = if (device.sampleRates.isEmpty()) "未限定采样率" else device.sampleRates.sorted().joinToString(" / ") { MusicTextFormat.valueWithUnit(it, "Hz") },
+                                style = MusicTheme.typography.numericCounter,
+                                color = hint,
+                            )
+                        }
                     }
                 }
             }

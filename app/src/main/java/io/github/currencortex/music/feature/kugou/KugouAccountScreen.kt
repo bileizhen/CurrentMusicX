@@ -17,13 +17,11 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.R
@@ -38,6 +36,8 @@ import io.github.currencortex.music.feature.account.*
 import io.github.currencortex.music.feature.binding.qrPixels
 import io.github.currencortex.music.ui.component.DecoratedAvatar
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -261,7 +261,7 @@ internal fun KugouAccountScreen(container: AppContainer, page: AccountPage, cool
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Text("请选择要登录的酷狗账号", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                        Text("请选择要登录的酷狗账号", style = MusicTheme.typography.actionLink)
                                         multiAccounts.forEach { option ->
                                             Row(
                                                 Modifier.fillMaxWidth()
@@ -272,12 +272,12 @@ internal fun KugouAccountScreen(container: AppContainer, page: AccountPage, cool
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             ) {
                                                 DecoratedAvatar(option.avatar.takeIf(String::isNotBlank), null, size = 36.dp)
-                                                Column(Modifier.weight(1f)) {
-                                                    Text(option.nickname, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                                    Text("UID ${option.userId}", fontSize = 11.sp,
+                                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+                                                    Text(option.nickname, style = MusicTheme.typography.trackTitleCompact)
+                                                    Text("UID ${option.userId}", style = MusicTheme.typography.numericCounter,
                                                         color = COUITheme.colorScheme.labelSecondaryVariant)
                                                 }
-                                                Text("登录", fontSize = 13.sp, color = COUITheme.colorScheme.primary)
+                                                Text("登录", style = MusicTheme.typography.actionLink, color = COUITheme.colorScheme.primary)
                                             }
                                         }
                                     }
@@ -286,7 +286,7 @@ internal fun KugouAccountScreen(container: AppContainer, page: AccountPage, cool
                         }
                         KugouLoginTab.PASSWORD -> {
                             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("账号密码登录", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Text("账号密码登录", style = MusicTheme.typography.subsectionTitle)
                                 TextField(
                                     pwdAccount,
                                     { pwdAccount = it },
@@ -328,16 +328,15 @@ internal fun KugouAccountScreen(container: AppContainer, page: AccountPage, cool
                                 )
                                 Text(
                                     "密码经 RSA + AES 加密直连酷狗登录服务，本应用不保存明文密码。若酷狗触发安全验证或手机号绑定多账号，请改用验证码或扫码登录。",
-                                    fontSize = 12.sp,
-                                    lineHeight = 18.sp,
-                                    color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f),
+                                    style = COUITheme.textStyles.description,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant,
                                 )
                             }
                         }
 
                         KugouLoginTab.TOKEN -> {
                             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text("Token 凭据登录", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Token 凭据登录", style = MusicTheme.typography.subsectionTitle)
                                 TextField(
                                     tokenUid,
                                     { tokenUid = it.filter(Char::isDigit).take(20) },
@@ -366,9 +365,8 @@ internal fun KugouAccountScreen(container: AppContainer, page: AccountPage, cool
                                 )
                                 Text(
                                     "支持直接导入已有酷狗 UID 与 Token，保存前将自动联网验证凭据是否有效。",
-                                    fontSize = 12.sp,
-                                    lineHeight = 18.sp,
-                                    color = COUITheme.colorScheme.labelPrimary.copy(alpha = .5f),
+                                    style = COUITheme.textStyles.description,
+                                    color = COUITheme.colorScheme.labelSecondaryVariant,
                                 )
                             }
                         }

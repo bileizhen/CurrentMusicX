@@ -6,6 +6,7 @@ import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.CACHED_PLAYLIST_LIMIT
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import kotlinx.coroutines.flow.*
 
 @Composable
@@ -51,7 +52,7 @@ internal fun CachedPlaylistScreen(vm: LibraryDetailViewModel, library: LibraryVi
     val tracks = remember(entries) { entries.map { it.song } }
     val complete = remember(entries) { entries.filter { it.complete }.map { it.song }.toSet() }
     PlaylistDetailBody(
-        LibraryDetailState(title = "缓存歌单", description = "按最近播放排序，最多显示 ${CACHED_PLAYLIST_LIMIT} 首。部分缓存的歌曲需要联网播放。",
+        LibraryDetailState(title = "缓存歌单", description = "按最近播放排序，最多显示 ${MusicTextFormat.valueWithUnit(CACHED_PLAYLIST_LIMIT, "首")}。部分缓存的歌曲需要联网播放。",
             songs = tracks, loading = songs == null, loaded = songs != null),
         vm, library, onBack, navigate, play, onRename = {}, onDelete = {},
         previewTracks = remember(entries) { entries.filter { it.preview }.map { it.song }.toSet() },
@@ -69,6 +70,5 @@ internal fun cacheSubtitle(song: Song, status: String): String {
         MusicSource.EMBY -> "Emby"
         else -> song.musicSource.name
     }
-    return listOf(status, source, song.artists)
-        .filter(String::isNotBlank).joinToString(" · ")
+    return MusicTextFormat.joinMetadata(status, source, song.artists)
 }

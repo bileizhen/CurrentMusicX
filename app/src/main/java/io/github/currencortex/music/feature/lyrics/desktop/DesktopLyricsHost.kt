@@ -151,11 +151,21 @@ class DesktopLyricsHost(private val context: Context, private val lyrics: StateF
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 val config by appearance.collectAsState()
-                val customFont = io.github.currencortex.music.ui.theme.rememberCustomFont(config.customFont)
+                val appearanceFont = io.github.currencortex.music.ui.theme.rememberAppearanceFont(config.customFont)
+                val typography = io.github.currencortex.music.ui.theme.rememberCurrentMusicTypography(
+                    fontFamily = appearanceFont.fontFamily,
+                    profile = appearanceFont.profile,
+                    isDark = true,
+                )
                 val lyricSettings by musicSettings.collectAsState()
                 val lyricFont = io.github.currencortex.music.feature.lyrics.ui.rememberLyricsFont(lyricSettings)
-                androidx.compose.runtime.CompositionLocalProvider(io.github.currencortex.music.ui.theme.LocalCustomFont provides customFont,
-                    io.github.currencortex.music.feature.lyrics.ui.LocalLyricsFont provides lyricFont) {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    io.github.currencortex.music.ui.theme.LocalCustomFont provides appearanceFont.fontFamily,
+                    io.github.currencortex.music.ui.theme.LocalCustomTypeface provides appearanceFont.typeface,
+                    io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile provides appearanceFont.profile,
+                    io.github.currencortex.music.ui.theme.LocalMusicTypography provides typography,
+                    io.github.currencortex.music.feature.lyrics.ui.LocalLyricsFont provides lyricFont,
+                ) {
                 Box(Modifier.musicRefreshRate(config.refreshRate), propagateMinConstraints = false) {
                 val inApp by appForeground.collectAsState()
                 val collapsed by islandCollapsed.collectAsState()

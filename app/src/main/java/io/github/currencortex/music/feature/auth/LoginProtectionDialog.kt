@@ -29,6 +29,8 @@ import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogButton
 import io.github.currencortex.music.ui.component.SettingsSwitch
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.*
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
@@ -106,17 +108,20 @@ private fun <T> AppResult<T>.valueOrThrow(): T = when (this) {
                 val codes = recovery
                 when {
                     completed -> {
-                        Text("安全设置已更新，其他设备需重新登录。")
+                        Text("安全设置已更新，其他设备需重新登录。", style = MusicTheme.typography.bodySecondary)
                         MusicDialogButton("完成", onClick = ::close)
                     }
                     codes != null -> {
-                        Text("验证器已开启。恢复码仅显示一次，每枚只能使用一次，请保存到安全的位置。")
-                        SelectionContainer { Text(codes.codes.joinToString("\n"), Modifier.testTag("security_recovery_codes")) }
+                        Text("验证器已开启。恢复码仅显示一次，每枚只能使用一次，请保存到安全的位置。", style = MusicTheme.typography.bodySecondary)
+                        SelectionContainer {
+                            Text(codes.codes.joinToString("\n"), Modifier.testTag("security_recovery_codes"),
+                                style = MusicTheme.typography.codeInline)
+                        }
                         SettingsSwitch("我已安全保存恢复码", saved, { saved = it })
                         MusicDialogButton("完成", onClick = ::close, enabled = saved)
                     }
                     enrollment != null -> {
-                        Text("扫描二维码，或在验证器中手动添加下方密钥。时间型 · SHA1 · 6 位 · 30 秒。")
+                        Text("扫描二维码，或在验证器中手动添加下方密钥。时间型 · SHA1 · 6\u00A0位 · 30\u00A0秒。", style = MusicTheme.typography.bodySecondary)
                         val bitmap = remember(enrollment) {
                             val pixels = QRCodeWriter().encode(enrollment.uri, BarcodeFormat.QR_CODE, 512, 512,
                                 mapOf(EncodeHintType.MARGIN to 4, EncodeHintType.CHARACTER_SET to "UTF-8"))
@@ -125,8 +130,11 @@ private fun <T> AppResult<T>.valueOrThrow(): T = when (this) {
                             }, 512, 512, Bitmap.Config.ARGB_8888).asImageBitmap()
                         }
                         Image(bitmap, "验证器绑定二维码", Modifier.fillMaxWidth().height(200.dp))
-                        SelectionContainer { Text(enrollment.secret, Modifier.testTag("security_totp_secret")) }
-                        Text("绑定有效期 ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}")
+                        SelectionContainer {
+                            Text(enrollment.secret, Modifier.testTag("security_totp_secret"), style = MusicTheme.typography.codeInline)
+                        }
+                        Text("绑定有效期 ${remaining / 60}:${(remaining % 60).toString().padStart(2, '0')}",
+                            style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
                         TextField(code, { code = it.filter { char -> char in '0'..'9' }.take(6); error = null },
                             label = "6 位验证码", singleLine = true, enabled = !busy,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -138,22 +146,24 @@ private fun <T> AppResult<T>.valueOrThrow(): T = when (this) {
                         MusicDialogButton("重新绑定", onClick = { setup = null; code = "" }, enabled = !busy)
                     }
                     current == null -> {
-                        Text(if (busy) "正在读取安全设置…" else "无法读取安全设置")
+                        Text(if (busy) "正在读取安全设置…" else "无法读取安全设置", style = MusicTheme.typography.bodySecondary)
                         if (!busy) MusicDialogButton("重试", onClick = ::load)
                     }
                     (questionMode && current.enabled) || (!questionMode && current.securityQuestionEnabled) -> {
                         Text(if (questionMode) "已开启验证器。请先关闭验证器，再设置密保问题。"
-                            else "已开启登录密保。请先验证原答案并关闭密保，再绑定验证器。")
+                            else "已开启登录密保。请先验证原答案并关闭密保，再绑定验证器。", style = MusicTheme.typography.bodySecondary)
                         MusicDialogButton("返回", onClick = ::close)
                     }
                     else -> {
                         Text(if (questionMode) "密保与验证器只能选择一种开启。更换问题需先验证并关闭原密保。"
-                            else if (current.enabled) "验证器已开启，还剩 ${current.recoveryCodesRemaining} 枚恢复码。"
-                            else "确认当前密码后，使用验证器扫描二维码并输入验证码完成绑定。")
-                        Text("开启或关闭后，其他设备需要重新登录，当前设备保留登录。")
+                            else if (current.enabled) "验证器已开启，还剩 ${MusicTextFormat.valueWithUnit(current.recoveryCodesRemaining, "枚")}恢复码。"
+                            else "确认当前密码后，使用验证器扫描二维码并输入验证码完成绑定。",
+                            style = MusicTheme.typography.bodySecondary.copy(fontFeatureSettings = "tnum, lnum, kern"))
+                        Text("开启或关闭后，其他设备需要重新登录，当前设备保留登录。",
+                            style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
                         SecretField(password, { password = it; error = null }, "当前密码", "security_password", !busy)
                         if (questionMode) {
-                            if (current.securityQuestionEnabled) Text(current.securityQuestion)
+                            if (current.securityQuestionEnabled) Text(current.securityQuestion, style = MusicTheme.typography.preferenceTitle)
                             else TextField(question, { question = it.take(100); error = null }, label = "自定义问题（4～100 字）",
                                 singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth().testTag("security_question"))
                             SecretField(answer, { answer = it.take(128); error = null }, "密保答案", "security_answer", !busy)
@@ -183,8 +193,8 @@ private fun <T> AppResult<T>.valueOrThrow(): T = when (this) {
                         }
                     }
                 }
-                error?.let { Text(it, color = COUITheme.colorScheme.error, modifier = Modifier.testTag("security_error")) }
-                if (busy) Text("正在处理…")
+                error?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error, modifier = Modifier.testTag("security_error")) }
+                if (busy) Text("正在处理…", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
             }
         }
     }

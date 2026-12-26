@@ -40,11 +40,9 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.R
 import io.github.currencortex.music.feature.update.UpdatePageOrigin
 import io.github.currencortex.music.ui.component.DecoratedAvatar
@@ -55,6 +53,7 @@ import io.github.currencortex.music.ui.component.musicScrollPadding
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.component.rootMotionItems
 import io.github.currencortex.music.ui.component.springChainSettingsItems
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
@@ -709,9 +708,7 @@ private fun SettingsHomeHeader(
                                 scaleY = scale
                                 transformOrigin = TransformOrigin(0f, 0f)
                             },
-                        fontSize = 40.sp,
-                        lineHeight = 52.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        style = COUITheme.textStyles.display,
                         maxLines = 1,
                     )
                 }
@@ -927,6 +924,7 @@ private fun SettingsSearchResults(
                 ) {
                     Text(
                         text = "未找到“$normalized”相关的设置",
+                        style = MusicTheme.typography.bodySecondary,
                         color = COUITheme.colorScheme.labelSecondaryVariant,
                     )
                 }

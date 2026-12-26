@@ -32,7 +32,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +41,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.core.media.SoundEffectNotice
 import io.github.currencortex.music.core.media.SoundEffectNoticePhase
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicInk
 
 /** Fixed geometry across progress updates; no continuous shimmer or repeatedly entering content. */
 @Composable internal fun UpdateIslandPill(notice: SoundEffectNotice, modifier: Modifier = Modifier,
@@ -61,9 +64,18 @@ import io.github.currencortex.music.core.media.SoundEffectNoticePhase
     val iconSize = 23.dp.coerceAtMost(height)
     val iconInset = (height - iconSize) / 2
     val textMeasurer = rememberTextMeasurer()
-    val titleStyle = TextStyle(color = Color.White, fontSize = font.sp, fontWeight = FontWeight.Medium)
-    val statusStyle = TextStyle(color = tint, fontSize = (font - 1).sp,
-        fontFeatureSettings = "tnum", textAlign = TextAlign.End)
+    val customFont = LocalCustomFont.current
+    val isWenkai = LocalAppearanceFontProfile.current.isWenkai
+    val titleStyle = LyricsTypographyMetrics.desktopPrimaryStyle(font, customFont, FontWeight.Medium, isWenkai)
+        .copy(color = MusicInk.MediaPrimary)
+    val statusSize = (LyricsTypographyMetrics.desktopPrimarySizeSp(font) - 1f).coerceAtLeast(11f)
+    val statusStyle = LyricsTypographyMetrics.desktopSubtitleStyle(font, customFont, isWenkai).copy(
+        color = tint,
+        fontSize = statusSize.sp,
+        lineHeight = (statusSize * 1.26f).sp,
+        fontFeatureSettings = if (isWenkai) "tnum, lnum, kern, chws" else "tnum, lnum, kern",
+        textAlign = TextAlign.End,
+    )
     val status = if (downloading) notice.progress?.let { "$it%" } ?: "连接中"
         else if (ready) "点击查看" else ""
     // Percentages share one compact slot; terminal notices have no status slot at all.

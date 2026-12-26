@@ -1,7 +1,6 @@
 package io.github.currencortex.music.feature.settings
 
 import android.graphics.Paint
-import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -17,7 +16,10 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.data.settings.AppearanceSettings
 import io.github.currencortex.music.data.settings.LaunchStyle
+import io.github.currencortex.music.ui.theme.CanvasTextRole
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
 import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Static launch scenes in the same 96:66 frame as the other appearance choices. */
@@ -33,11 +35,17 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         return
     }
     val font = LocalCustomTypeface.current
-    val label = remember(font) { Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        typeface = font ?: Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        textAlign = Paint.Align.CENTER
-        textSize = 9f
-    } }
+    val isWenkai = LocalAppearanceFontProfile.current.isWenkai
+    val label = remember(font, isWenkai) {
+        Paint(Paint.ANTI_ALIAS_FLAG).applyMusicCanvasTypography(
+            sizePx = 9f,
+            color = android.graphics.Color.WHITE,
+            role = CanvasTextRole.POSTER_BRAND,
+            baseTypeface = font,
+            weightOverride = 500,
+            wenkaiPunctuation = isWenkai,
+        ).apply { textAlign = Paint.Align.CENTER }
+    }
     Canvas(Modifier.width((30f * 96 / 66).dp).height(30.dp).clip(RoundedCornerShape(8.dp))) {
         withTransform({ scale(size.width / 96f, size.height / 66f, pivot = Offset.Zero) }) {
             val frame = Size(96f, 66f)

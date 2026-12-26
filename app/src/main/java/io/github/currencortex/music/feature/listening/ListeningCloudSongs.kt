@@ -50,6 +50,7 @@ import kotlinx.coroutines.awaitCancellation
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.netease.listening.*
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -205,7 +206,7 @@ private val WallListBackground: Color @Composable get() = if (FootprintDark) Foo
         FootprintCover(song.coverUrl,song.name,Modifier.size((48*s).dp).clip(RoundedCornerShape((8*s).dp)))
         Column(Modifier.weight(1f).padding(start=(9*s).dp,end=(8*s).dp),verticalArrangement=Arrangement.spacedBy((3*s).dp)) {
             FootprintText(song.name,size=16.667f,weight=FontWeight.SemiBold,maxLines=1,color=if(selected) FootprintRed else FootprintInk.copy(alpha=.9f))
-            FootprintText(listOf(song.artists,song.albumName).filter(String::isNotBlank).joinToString(" - "),size=12f,color=FootprintMuted,maxLines=1)
+            FootprintText(MusicTextFormat.joinMetadata(song.artists, song.albumName),size=12f,color=FootprintMuted,maxLines=1)
         }
         song.playCount?.let { count ->
             val muted = FootprintMuted
@@ -213,7 +214,7 @@ private val WallListBackground: Color @Composable get() = if (FootprintDark) Foo
                 val triangle=Path().apply { moveTo(size.width*.2f,size.height*.1f); lineTo(size.width*.9f,size.height*.5f); lineTo(size.width*.2f,size.height*.9f); close() }
                 drawPath(triangle,muted,style=Stroke(width=1.dp.toPx()))
             }
-            FootprintText("${count}次",Modifier.padding(start=(3*s).dp),size=12f,color=FootprintMuted)
+            FootprintText(MusicTextFormat.valueWithUnit(count, "次"),Modifier.padding(start=(3*s).dp),size=12f,color=FootprintMuted,numeric=true)
         }
     }
 }
@@ -245,7 +246,7 @@ private val WallListBackground: Color @Composable get() = if (FootprintDark) Foo
                         }
                     }
                     song.lastPlayTimeMs?.let { FootprintText(Instant.ofEpochMilli(it).atZone(neteaseListeningZone)
-                        .format(DateTimeFormatter.ofPattern("HH:mm"))+" 听过",size=10f,color=FootprintMuted.copy(alpha=.6f)) }
+                        .format(DateTimeFormatter.ofPattern("HH:mm"))+" 听过",size=11f,color=FootprintMuted,numeric=true) }
                 }
             }
             if(!loading && error==null) item {

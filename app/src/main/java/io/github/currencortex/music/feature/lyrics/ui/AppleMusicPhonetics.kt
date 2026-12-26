@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.feature.lyrics.model.LyricWord
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
 
 internal data class ApplePhoneticSyllable(val text: String, val start: Long?, val end: Long?)
 internal data class ApplePhoneticAnchor(val startOffset: Int, val endOffset: Int, val above: Boolean,
@@ -52,8 +53,16 @@ internal class ApplePhoneticInk private constructor(val layout: TextLayoutResult
             if (boxes.isEmpty()) return null
             val text = anchor.syllables.joinToString("") { it.text }
             if (text.isBlank()) return null
-            val layout = measurer.measure(AnnotatedString(text), TextStyle(fontFamily = family,
-                fontSize = (fontSize * .5f).sp, lineHeight = (fontSize * .5f * (lineHeight + .1f)).sp),
+            val isWenkai = isWenkaiLyricsFontFamily(family)
+            val basePhonetic = LyricsTypographyMetrics.romanizationTextStyle(
+                baseSizeSp = fontSize,
+                fontFamily = family,
+                isWenkai = isWenkai,
+            )
+            val phoneticStyle = basePhonetic.copy(
+                lineHeight = (basePhonetic.fontSize.value * maxOf(1.30f, lineHeight + .12f)).sp,
+            )
+            val layout = measurer.measure(AnnotatedString(text), phoneticStyle,
                 constraints = Constraints(maxWidth = width))
             val fontPx = with(density) { fontSize.sp.toPx() }
             val baseline = base.getLineBaseline(firstLine)

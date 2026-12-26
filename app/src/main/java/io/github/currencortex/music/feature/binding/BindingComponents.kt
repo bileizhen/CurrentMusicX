@@ -7,13 +7,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.R
 import io.github.currencortex.music.data.binding.BindingState
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.feature.account.AccountProfileCard
 import io.github.currencortex.music.feature.account.AccountTools
 import io.github.currencortex.music.ui.component.nativeui.GlassActionButton
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.text.SimpleDateFormat
@@ -42,11 +43,11 @@ internal fun BindingAccountCard(
     ) {
         when {
             binding.stale -> Text(stringResource(R.string.music_account_relogin_required),
-                fontSize = 13.sp, color = COUITheme.colorScheme.error)
-            member?.loading == true -> Text("正在读取会员信息…", fontSize = 12.sp,
+                style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.error)
+            member?.loading == true -> Text("正在读取会员信息…", style = COUITheme.textStyles.description,
                 color = COUITheme.colorScheme.labelSecondaryVariant)
             member?.error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(member.error, Modifier.weight(1f), fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+                Text(member.error, Modifier.weight(1f), style = COUITheme.textStyles.description, color = COUITheme.colorScheme.labelSecondaryVariant)
                 GlassActionButton(stringResource(R.string.music_account_retry), onMembershipRetry,
                     Modifier.testTag("binding_membership_retry"), fillWidth = false)
             }
@@ -62,7 +63,7 @@ internal fun BindingTools(vm: BindingViewModel, binding: BindingState, busy: Boo
             val date = remember(binding.lastSync) {
                 SimpleDateFormat("MM月dd日 HH:mm", Locale.getDefault()).format(Date(binding.lastSync * 1000))
             }
-            "已同步 ${binding.lastSyncCount} 个歌单 · $date"
+            MusicTextFormat.joinMetadata("已同步 ${MusicTextFormat.valueWithUnit(binding.lastSyncCount, "个")}歌单", date)
         }
         else -> null
     }

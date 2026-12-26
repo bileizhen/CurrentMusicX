@@ -10,10 +10,13 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
+import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
+import io.github.currencortex.music.ui.theme.MusicInk
 
 private const val PREVIEW_SCALE = .62f
 private class SmokeStageGeometry {
@@ -48,9 +51,17 @@ private data class SmokeFlight(val from: Int, val topFraction: Float)
         else if (inFlight) flight?.from?.let(document.lines::getOrNull) else null
     val oldPosition = if (particles) position else remember(document, target) { mutableLongStateOf(oldLine?.endTimeMs?.minus(1) ?: 0) }
     val focused by remember(line, position) { derivedStateOf { position.value in line.startTimeMs until line.endTimeMs } }
-    val weight = lyricsFontWeight(weightMode, true, display.fontWeight)
+    val family = currentLyricsFontFamily()
+    val isWenkai = isWenkaiLyricsFont()
+    val rawWeight = lyricsFontWeight(weightMode, true, display.fontWeight)
+    val primaryStyle = LyricsTypographyMetrics.primaryTextStyle(fontSize, family, rawWeight, isWenkai)
+        .copy(textAlign = TextAlign.Center)
+    val effectiveWeight = primaryStyle.fontWeight ?: FontWeight.Medium
+    val translationStyle = LyricsTypographyMetrics.translationTextStyle(fontSize, family, effectiveWeight, isWenkai)
+        .copy(textAlign = TextAlign.Center)
+    val romanizationStyle = LyricsTypographyMetrics.romanizationTextStyle(fontSize, family, isWenkai)
+        .copy(textAlign = TextAlign.Center)
     val previewRevealAt = remember(line) { smokePreviewRevealAt(line) }
-    val auxiliaryWeight = weight
     Layout(modifier = modifier.testTag("lyrics_panel").semantics { this[LyricsPerspectiveAngle] = 0f }
         .padding(horizontal = 16.dp).clipToBounds(), content = {
         // Keep the five measured slots attached while keyed text/subcomposition changes.
@@ -58,22 +69,27 @@ private data class SmokeFlight(val from: Int, val topFraction: Float)
             KaraokeText(line, position, display.wordAnimation,
                 Modifier.fillMaxWidth().testTag("lyric_line_$target").semantics { selected = focused }
                     .lyricLineActions(canSeek, { onSeek(line.startTimeMs) }) { onLineAction(target) },
-                fontSize = fontSize, fontWeight = weight, reservedFontWeight = auxiliaryWeight,
-                textAlign = TextAlign.Center, smokeColors = colors.takeUnless { particles },
+                fontSize = primaryStyle.fontSize.value, fontWeight = effectiveWeight, reservedFontWeight = effectiveWeight,
+                textAlign = TextAlign.Center, color = MusicInk.MediaReadingPrimary,
+                smokeColors = colors.takeUnless { particles },
                 particleColors = colors.takeIf { particles },
-                smokeFlight = { flight?.let { LyricsSmokeFlight(it.topFraction * geometry.height - geometry.mainY) } })
+                smokeFlight = { flight?.let { LyricsSmokeFlight(it.topFraction * geometry.height - geometry.mainY) } },
+                textStyle = primaryStyle)
         } }
         Column(Modifier.fillMaxWidth().clipToBounds()) {
             key(target) {
-                LyricsAuxiliaryText(line.romanization, position, romanization && focused, fontSize * .53f,
-                    auxiliaryWeight, TextAlign.Center, "lyric_romanization", .5f, reserveSpace = true)
+                LyricsAuxiliaryText(line.romanization, position, romanization && focused,
+                    romanizationStyle.fontSize.value, romanizationStyle.fontWeight ?: FontWeight.Normal,
+                    TextAlign.Center, "lyric_romanization", LyricsTypographyMetrics.ROMANIZATION_ALPHA,
+                    reserveSpace = true, textStyle = romanizationStyle)
             }
         }
         Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp).clipToBounds()) {
             key(target) {
                 LyricsAuxiliaryText(line.translation, position, translation && focused &&
-                    !(romanization && line.romanization.isNotBlank()), fontSize * .6f,
-                    auxiliaryWeight, TextAlign.Center, "lyric_translation", .65f, reserveSpace = true)
+                    !(romanization && line.romanization.isNotBlank()), translationStyle.fontSize.value,
+                    translationStyle.fontWeight ?: FontWeight.Normal, TextAlign.Center, "lyric_translation",
+                    LyricsTypographyMetrics.TRANSLATION_ALPHA, reserveSpace = true, textStyle = translationStyle)
             }
         }
         Box(Modifier.fillMaxWidth()) { if (next != null) key(target + 1) {
@@ -82,14 +98,15 @@ private data class SmokeFlight(val from: Int, val topFraction: Float)
             KaraokeText(next, position, false,
                 Modifier.fillMaxWidth().testTag("smoke_next_line")
                     .lyricLineActions(canSeek, { onSeek(next.startTimeMs) }) { onLineAction(target + 1) },
-                fontSize = fontSize, fontWeight = weight, reservedFontWeight = auxiliaryWeight,
-                textAlign = TextAlign.Center)
+                fontSize = primaryStyle.fontSize.value, fontWeight = effectiveWeight, reservedFontWeight = effectiveWeight,
+                textAlign = TextAlign.Center, color = MusicInk.MediaReadingPrimary, textStyle = primaryStyle)
         } }
         Box(Modifier.fillMaxWidth()) { if (oldLine != null) key(oldLine) {
             KaraokeText(oldLine, oldPosition, false, Modifier.fillMaxWidth().clearAndSetSemantics {},
-                fontSize = fontSize, fontWeight = weight, reservedFontWeight = auxiliaryWeight,
-                textAlign = TextAlign.Center, exposeText = false,
-                particleColors = colors.takeIf { particles }, particleExitAt = line.startTimeMs.takeIf { particles })
+                fontSize = primaryStyle.fontSize.value, fontWeight = effectiveWeight, reservedFontWeight = effectiveWeight,
+                textAlign = TextAlign.Center, color = MusicInk.MediaReadingPrimary, exposeText = false,
+                particleColors = colors.takeIf { particles }, particleExitAt = line.startTimeMs.takeIf { particles },
+                textStyle = primaryStyle)
         } }
     }) { measurables, constraints ->
         val width = constraints.maxWidth

@@ -10,10 +10,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.settings.AppleMusicLyricsOptions
 import io.github.currencortex.music.data.settings.LyricsDisplayOptions
 import io.github.currencortex.music.data.settings.LyricsTypography
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.basic.Switch
 import io.github.suqi8.coui.kmp.basic.Text
@@ -28,8 +29,8 @@ import kotlin.math.roundToInt
     val ink = COUITheme.colorScheme.labelPrimary
     Column(modifier.fillMaxWidth().testTag("apple_lyrics_controls")) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Apple Music 效果", fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f))
-            Text("重置参数", fontSize = 13.sp, color = COUITheme.colorScheme.primary,
+            Text("Apple Music 效果", style = MusicTheme.typography.subsectionTitle, color = ink, modifier = Modifier.weight(1f))
+            Text("重置参数", style = MusicTheme.typography.actionLink, color = COUITheme.colorScheme.primary,
                 modifier = Modifier.testTag("apple_lyrics_reset").clickable(role = Role.Button) {
                     onDisplay { it.copy(appleMusic = AppleMusicLyricsOptions()) }
                 }.padding(start = 12.dp, top = 14.dp, bottom = 14.dp))
@@ -77,10 +78,13 @@ import kotlin.math.roundToInt
     var preview by remember(value) { mutableFloatStateOf(value) }
     val ink = COUITheme.colorScheme.labelPrimary
     fun rounded(target: Float) = ((target / step).roundToInt() * step).coerceIn(range.start, range.endInclusive)
-    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, fontSize = 16.sp, color = ink.copy(alpha = if (enabled) 1f else .45f), modifier = Modifier.weight(1f))
-            Text(format(preview), fontSize = 14.sp, color = ink.copy(alpha = if (enabled) .75f else .4f))
+            Text(title, style = MusicTheme.typography.preferenceTitle,
+                color = ink.copy(alpha = if (enabled) 1f else .45f), modifier = Modifier.weight(1f))
+            Text(format(preview), style = MusicTheme.typography.numericCounter,
+                color = COUITheme.colorScheme.labelSecondaryVariant.copy(alpha = if (enabled) 1f else .45f))
         }
         Slider(value = preview, onValueChange = { if (it.isFinite()) preview = rounded(it) },
             onValueChangeFinished = { onCommit(preview) }, valueRange = range, enabled = enabled,
@@ -94,7 +98,7 @@ import kotlin.math.roundToInt
                     }
                 }
             })
-        Text(summary, fontSize = 12.sp, lineHeight = 18.sp, color = ink.copy(alpha = .6f))
+        Text(summary, style = MusicTheme.typography.preferenceSummary, color = COUITheme.colorScheme.labelSecondaryVariant)
     }
 }
 
@@ -104,7 +108,7 @@ import kotlin.math.roundToInt
         .clickable(enabled = enabled, role = Role.Switch) { onChange(!checked) }
         .semantics { toggleableState = if (checked) ToggleableState.On else ToggleableState.Off; if (!enabled) disabled() }
         .padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontSize = 16.sp, color = COUITheme.colorScheme.labelPrimary,
+        Text(title, style = MusicTheme.typography.preferenceTitle, color = COUITheme.colorScheme.labelPrimary,
             modifier = Modifier.weight(1f).padding(end = 12.dp))
         Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }

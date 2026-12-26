@@ -37,6 +37,7 @@ import com.google.common.util.concurrent.Futures
 import io.github.currencortex.music.MainActivity
 import io.github.currencortex.music.R
 import io.github.currencortex.music.data.settings.NotificationPlayerStyle
+import io.github.currencortex.music.ui.theme.MusicTextFormat
 import kotlin.math.min
 
 /**
@@ -144,13 +145,14 @@ internal class MusicNotificationProvider(
         } else {
             MediaMetadata.EMPTY
         }
-        val title = metadata.title?.takeIf { it.isNotBlank() }
+        val title = (metadata.title?.takeIf { it.isNotBlank() }
             ?: metadata.displayTitle?.takeIf { it.isNotBlank() }
-            ?: context.getString(R.string.app_name)
-        val subtitle = metadata.artist?.takeIf { it.isNotBlank() }
+            ?: context.getString(R.string.app_name)).toString().trim()
+        val subtitle = (metadata.artist?.takeIf { it.isNotBlank() }
             ?: metadata.subtitle?.takeIf { it.isNotBlank() }
-            ?: ""
-        val album = metadata.albumTitle?.takeIf { it.isNotBlank() }?.toString().orEmpty()
+            ?: "").toString().trim()
+        val album = metadata.albumTitle?.takeIf { it.isNotBlank() }?.toString()?.trim().orEmpty()
+        val compactSubtitle = MusicTextFormat.joinMetadata(subtitle, album.takeIf { subtitle.isBlank() })
         val showPause = !Util.shouldShowPlayButton(player, mediaSession.showPlayButtonIfPlaybackIsSuppressed)
         val favorite = favoriteStateProvider()
         val desktopLyricsEnabled = desktopLyricsEnabledProvider()
@@ -193,6 +195,7 @@ internal class MusicNotificationProvider(
                 actionFactory = actionFactory,
                 title = title,
                 subtitle = subtitle,
+                compactSubtitle = compactSubtitle,
                 album = album,
                 showPause = showPause,
                 canPrev = canPrev,
@@ -323,6 +326,7 @@ internal class MusicNotificationProvider(
         actionFactory: MediaNotification.ActionFactory,
         title: CharSequence,
         subtitle: CharSequence,
+        compactSubtitle: CharSequence,
         album: String,
         showPause: Boolean,
         canPrev: Boolean,
@@ -376,11 +380,12 @@ internal class MusicNotificationProvider(
         }
 
         fun populate(views: RemoteViews, expanded: Boolean) {
+            val rowSubtitle = if (expanded) subtitle else compactSubtitle
             views.setTextViewText(R.id.notification_title, title)
-            views.setTextViewText(R.id.notification_subtitle, subtitle)
+            views.setTextViewText(R.id.notification_subtitle, rowSubtitle)
             views.setViewVisibility(
                 R.id.notification_subtitle,
-                if (subtitle.isBlank()) View.GONE else View.VISIBLE,
+                if (rowSubtitle.isBlank()) View.GONE else View.VISIBLE,
             )
             if (expanded) {
                 views.setTextViewText(R.id.notification_album, album)

@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.component.nativeui.LiquidGlassOpticsKey
 import io.github.currencortex.music.ui.component.nativeui.isCouiMaterialBlurActive
 import io.github.suqi8.coui.kmp.basic.RadioButton
@@ -124,13 +125,13 @@ internal val LocalMusicDialogEdgeToEdge = staticCompositionLocalOf { false }
             Text(
                 label,
                 color = if (enabled) colors.labelPrimary else colors.labelTertiary,
-                style = COUITheme.textStyles.bodyL,
+                style = MusicTheme.typography.preferenceTitle,
             )
             summary?.let {
                 Text(
                     it,
                     color = if (enabled) colors.labelSecondary else colors.labelTertiary,
-                    style = COUITheme.textStyles.bodyS,
+                    style = MusicTheme.typography.preferenceSummary,
                 )
             }
         }

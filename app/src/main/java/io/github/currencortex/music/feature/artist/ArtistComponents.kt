@@ -16,13 +16,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.data.library.*
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.time.Instant
@@ -49,30 +51,40 @@ internal fun artistCount(value: Long): String = when {
 
 private fun albumDate(album: Album): String = if (album.publishTime > 0)
     Instant.ofEpochMilli(album.publishTime).atZone(ZoneId.of("Asia/Shanghai")).format(DateTimeFormatter.ISO_LOCAL_DATE) else "发行日期未知"
-private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size > 0) "${album.size} 首" else "")
-    .filter(String::isNotBlank).joinToString(" · ")
+private fun albumCaption(album: Album) = MusicTextFormat.joinMetadata(
+    albumDate(album),
+    if (album.size > 0) MusicTextFormat.valueWithUnit(album.size, "首") else null,
+)
 
 @Composable internal fun ArtistSectionTitle(title: String, action: String? = null, onClick: () -> Unit = {}) {
-    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    Row(
+        Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose, bottom = MusicTypographySpacing.SectionGapBelow),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f), style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary)
         if (action != null) MusicTextAction("$action ›", onClick)
     }
 }
 @Composable internal fun ArtistEmpty(message: String) {
-    Text(message, Modifier.padding(vertical = 12.dp), fontSize = 14.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+    Text(
+        MusicTextFormat.stripTrailingTitlePeriod(message),
+        Modifier.padding(vertical = 12.dp),
+        style = MusicTheme.typography.bodySecondary,
+        color = COUITheme.colorScheme.labelSecondaryVariant,
+    )
 }
 @Composable internal fun ArtistSectionError(message: String, retry: String, onRetry: () -> Unit, loading: Boolean) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(message, fontSize = 13.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+    Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+        Text(message, style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant)
         MusicTextAction(retry, onRetry, enabled = !loading)
     }
 }
 @Composable internal fun ArtistPlayHeader(title: String, count: Int, enabled: Boolean, onPlay: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("play_library_all"), verticalAlignment = Alignment.CenterVertically) {
         MusicTransportButton(title, onPlay, Modifier.size(48.dp), prominent = true, enabled = enabled)
-        Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-            Text("$count 首", fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
+        Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(title, style = MusicTheme.typography.sectionTitle, color = COUITheme.colorScheme.labelPrimary)
+            Text(MusicTextFormat.valueWithUnit(count, "首"), style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
         }
     }
 }
@@ -89,33 +101,40 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
         .testTag("catalog_entry_${album.id}").padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         MusicCover(album.cover, Modifier.size(88.dp), 240, cornerRadius = 12.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(album.name, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(albumCaption(album), fontSize = 12.sp, color = COUITheme.colorScheme.labelSecondaryVariant)
-            if (album.type.isNotBlank()) Text(albumTypeLabel(album.type), fontSize = 11.sp, color = COUITheme.colorScheme.primary)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+            Text(album.name, style = MusicTheme.typography.trackTitle, color = COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(albumCaption(album), style = MusicTheme.typography.numericCounter, color = COUITheme.colorScheme.labelSecondaryVariant)
+            if (album.type.isNotBlank()) Text(albumTypeLabel(album.type), style = MusicTheme.typography.navLabel, color = COUITheme.colorScheme.primary)
         }
     }
 }
 @Composable internal fun ArtistAlbumFilters(filter: String, onFilter: (String) -> Unit, order: String,
     onSort: (String) -> Unit, visible: Int, loaded: Int, total: Int, more: Boolean) {
     val colors = COUITheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(listOf("all" to "全部", "album" to "专辑", "single" to "单曲", "ep" to "EP", "other" to "其他")) { (key, title) ->
                 Text(title, Modifier.clip(RoundedCornerShape(24.dp))
                     .background(if (key == filter) colors.primary.copy(alpha = .14f) else colors.cardBackground)
                     .semantics { selected = key == filter }.clickable(role = Role.Tab) { onFilter(key) }
                     .testTag("artist_album_filter_$key").padding(horizontal = 22.dp, vertical = 14.dp),
-                    color = if (key == filter) colors.primary else colors.labelSecondaryVariant, fontSize = 14.sp)
+                    color = if (key == filter) colors.primary else colors.labelSecondaryVariant, style = MusicTheme.typography.buttonSecondary)
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (more) "已加载 $loaded / ${maxOf(total, loaded)} 张 · 显示 $visible 张" else "共 $visible 张",
-                Modifier.weight(1f), fontSize = 12.sp, color = colors.labelSecondaryVariant)
+            Text(
+                if (more) MusicTextFormat.joinMetadata(
+                    "已加载 $loaded / ${MusicTextFormat.valueWithUnit(maxOf(total, loaded), "张")}",
+                    "显示 ${MusicTextFormat.valueWithUnit(visible, "张")}",
+                ) else "共 ${MusicTextFormat.valueWithUnit(visible, "张")}",
+                Modifier.weight(1f),
+                style = MusicTheme.typography.numericCounter,
+                color = colors.labelSecondaryVariant,
+            )
             MusicTextAction(if (order == "time") "按时间排序 ↓" else "按热度排序 ↓",
                 { onSort(if (order == "time") "hot" else "time") }, Modifier.testTag("artist_album_sort"))
         }
-        if (more) Text("类型筛选适用于已加载的专辑", fontSize = 12.sp, color = colors.labelSecondaryVariant)
+        if (more) Text("类型筛选适用于已加载的专辑", style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant)
     }
 }
 @Composable internal fun ArtistMvCard(mv: MvDto, modifier: Modifier, navigate: (String) -> Unit, kugou: Boolean = false) {
@@ -126,16 +145,16 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
     }
     val mvTagId = mv.mvVid.ifBlank { mv.mvHash }.ifBlank { mv.id.toString() }
     Column(modifier.clip(RoundedCornerShape(16.dp)).clickable(role = Role.Button) { navigate(route) }
-        .testTag("artist_mv_$mvTagId"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        .testTag("artist_mv_$mvTagId"), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(16.dp))) {
             MusicCover(mv.cover, Modifier.matchParentSize(), 640, cornerRadius = 16.dp)
             Text("MV", Modifier.align(Alignment.TopStart).padding(10.dp).background(Color.Black.copy(alpha = .6f), RoundedCornerShape(6.dp))
-                .padding(horizontal = 8.dp, vertical = 4.dp), color = Color.White, fontSize = 11.sp)
+                .padding(horizontal = 8.dp, vertical = 4.dp), color = MusicInk.MediaPrimary, style = MusicTheme.typography.badgeMicro)
             if (mv.duration > 0) Text("${mv.duration / 60000}:${(mv.duration / 1000 % 60).toString().padStart(2, '0')}",
                 Modifier.align(Alignment.BottomEnd).padding(10.dp).background(Color.Black.copy(alpha = .6f), RoundedCornerShape(6.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp), color = Color.White, fontSize = 12.sp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp), color = MusicInk.MediaPrimary, style = MusicTheme.typography.numericTimer)
         }
-        Text(mv.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(mv.name, style = MusicTheme.typography.trackTitle, color = COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 @Composable internal fun ArtistBiographyPreview(state: ArtistUiState, onOpen: () -> Unit) {
@@ -145,15 +164,21 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             MusicCover(state.displayArtist?.cover.orEmpty(), Modifier.size(48.dp), 160, cornerRadius = 24.dp)
-            Text(state.displayArtist?.name ?: "艺人百科", fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            Text(state.displayArtist?.name ?: "艺人百科", style = MusicTheme.typography.subsectionTitle, color = COUITheme.colorScheme.labelPrimary)
         }
         val brief = state.biography?.briefDesc?.takeIf { it.isNotBlank() } ?: state.displayArtist?.briefDesc.orEmpty()
         when {
-            brief.isNotBlank() -> Text(brief, fontSize = 14.sp, lineHeight = 23.sp, maxLines = 4,
-                overflow = TextOverflow.Ellipsis, color = COUITheme.colorScheme.labelSecondaryVariant)
+            brief.isNotBlank() -> Text(
+                brief,
+                Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                style = MusicTheme.typography.bodyReading,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                color = COUITheme.colorScheme.labelSecondaryVariant,
+            )
             state.biographyLoading -> LoadingTextList(2)
-            state.biographyError != null -> Text("简介暂未加载，点击查看详情并重试", fontSize = 14.sp)
-            else -> Text("查看基本信息与艺人资料", fontSize = 14.sp)
+            state.biographyError != null -> Text("简介暂未加载，点击查看详情并重试", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
+            else -> Text("查看基本信息与艺人资料", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
         }
         state.overview?.takeIf { it.awardTitle.isNotBlank() || it.awardCount > 0 }?.let { ArtistAwards(it) }
     }
@@ -162,9 +187,9 @@ private fun albumCaption(album: Album) = listOf(albumDate(album), if (album.size
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         overview.awardImages.firstOrNull()?.let { MusicCover(it, Modifier.size(48.dp), 160, cornerRadius = 8.dp) }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (overview.awardTitle.isNotBlank()) Text(overview.awardTitle, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            if (overview.awardCount > 0) Text("${overview.awardCount} 项成就", fontSize = 12.sp,
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            if (overview.awardTitle.isNotBlank()) Text(overview.awardTitle, style = MusicTheme.typography.cardTitle, color = COUITheme.colorScheme.labelPrimary)
+            if (overview.awardCount > 0) Text(MusicTextFormat.valueWithUnit(overview.awardCount, "项成就"), style = MusicTheme.typography.numericCounter,
                 color = COUITheme.colorScheme.labelSecondaryVariant)
         }
     }

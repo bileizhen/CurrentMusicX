@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.ui.component.*
@@ -21,6 +20,8 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
 import io.github.currencortex.music.ui.component.nativeui.GlassSlider
 import io.github.currencortex.music.ui.component.nativeui.SettingsPage
 import io.github.currencortex.music.ui.component.nativeui.SettingsUiScope
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.basic.Slider
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -55,7 +56,7 @@ import kotlin.math.roundToInt
                             onSelect = { vm.preset(preset) })
                     }, Modifier.testTag("equalizer_selected"))
                 SettingsDivider()
-                SettingsPreference("恢复平直", "将各频段恢复为 0 dB", Modifier.testTag("equalizer_reset"),
+                SettingsPreference("恢复平直", "将各频段恢复为 ${MusicTextFormat.valueWithUnit(0, "dB")}", Modifier.testTag("equalizer_reset"),
                     onClick = { vm.preset(EqualizerPreset.FLAT) }, enabled = settings.preset != EqualizerPreset.FLAT)
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 Canvas(Modifier.fillMaxWidth().height(96.dp).testTag("equalizer_curve")) {
@@ -79,9 +80,21 @@ import kotlin.math.roundToInt
             item { SettingsSection("频段调节") { Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 EqualizerSettings.FREQUENCIES.forEachIndexed { index, frequency ->
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (frequency >= 1000) String.format(Locale.ROOT, "%.1f kHz", frequency / 1000f) else "$frequency Hz",
-                            Modifier.weight(1f), fontSize = 14.sp)
-                        Text(String.format(Locale.ROOT, "%+.1f dB", preview[index] / 100f), color = hint, fontSize = 13.sp)
+                        Text(
+                            text = if (frequency >= 1000) {
+                                MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%.1f", frequency / 1000f), "kHz")
+                            } else {
+                                MusicTextFormat.valueWithUnit(frequency, "Hz")
+                            },
+                            modifier = Modifier.weight(1f),
+                            style = MusicTheme.typography.numericRank,
+                            color = COUITheme.colorScheme.labelPrimary,
+                        )
+                        Text(
+                            text = MusicTextFormat.valueWithUnit(String.format(Locale.ROOT, "%+.1f", preview[index] / 100f), "dB"),
+                            color = hint,
+                            style = MusicTheme.typography.numericCounter,
+                        )
                     }
                     // The band is saved as whole dB, so the slider steps in whole dB too: arrow keys
                     // then move 1 dB instead of a fraction the screen rounds away.

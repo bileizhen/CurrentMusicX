@@ -36,12 +36,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.currencortex.music.data.song.formatNeteaseCount
 import io.github.currencortex.music.data.song.ChorusSegment
+import io.github.currencortex.music.ui.theme.MusicInk
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
 
 internal data class PlayerButtonVisual(val pressed: Boolean, val scale: Float, val glyphProgress: Float, val alpha: Float)
 internal val PlayerButtonVisuals = SemanticsPropertyKey<PlayerButtonVisual>("PlayerButtonVisuals")
@@ -87,12 +89,13 @@ internal val PlayerSeekVisuals = SemanticsPropertyKey<PlayerSeekVisual>("PlayerS
                 chorusSegments = chorus, durationMs = knownDuration, tint = seekTint) }
             Box(Modifier.fillMaxWidth()) {
                 Text(formatPlayerTime(position), Modifier.align(Alignment.CenterStart),
-                    fontSize = 11.sp, color = Color.White.copy(alpha = .48f))
+                    style = MusicTheme.typography.numericTimer, color = MusicInk.MediaTertiary)
                 quality?.let { entry ->
                     Box(Modifier.align(Alignment.Center).fillMaxWidth(.5f), contentAlignment = Alignment.Center) { entry() }
                 }
-                Text("−" + formatPlayerTime((knownDuration - position).coerceAtLeast(0)), Modifier.align(Alignment.CenterEnd),
-                    fontSize = 11.sp, color = Color.White.copy(alpha = .48f))
+                Text(MusicTextFormat.formatRemainingTime(formatPlayerTime((knownDuration - position).coerceAtLeast(0))),
+                    Modifier.align(Alignment.CenterEnd),
+                    style = MusicTheme.typography.numericTimer, color = MusicInk.MediaTertiary)
             }
         }
     }
@@ -120,8 +123,16 @@ internal val PlayerSeekVisuals = SemanticsPropertyKey<PlayerSeekVisual>("PlayerS
                 state.loading -> "正在准备播放…"
                 else -> sourceSummary
             }
-            message?.let { Text(it, fontSize = 11.sp, color = Color.White.copy(alpha = .55f), maxLines = 1,
-                overflow = TextOverflow.Ellipsis) }
+            val hasError = state.error != null || actions.error != null
+            message?.let {
+                Text(
+                    it,
+                    style = MusicTheme.typography.wideHeaderMeta.copy(fontFeatureSettings = "tnum, lnum, kern"),
+                    color = if (hasError) MusicInk.MediaSecondary else MusicInk.MediaTertiary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -320,13 +331,12 @@ internal fun playerCountText(count: Long?, label: String?): String? {
             val corner = Modifier.align(Alignment.TopEnd)
             if (value.length <= 2 && value.all(Char::isDigit)) {
                 // Keep a stable optical center when 9 becomes 10. The 48dp touch target never moves.
-                val size = with(LocalDensity.current) { minOf(10f, 12.dp.toSp().value).sp }
                 Box(corner.padding(top = 3.dp).width(18.dp), contentAlignment = Alignment.Center) {
-                    Text(value, fontSize = size, lineHeight = size * 1.15f,
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                        color = Color.White.copy(alpha = .86f), maxLines = 1, modifier = Modifier.testTag(tag))
+                    Text(value, style = MusicTheme.typography.numericBadge,
+                        color = MusicInk.MediaPrimary.copy(alpha = .86f), maxLines = 1, modifier = Modifier.testTag(tag))
                 }
-            } else Text(value, fontSize = 9.sp, color = Color.White.copy(alpha = .8f), maxLines = 1,
+            } else Text(value, style = MusicTheme.typography.numericBadge,
+                color = MusicInk.MediaPrimary.copy(alpha = .82f), maxLines = 1,
                 modifier = corner.padding(top = 2.dp).testTag(tag))
         }
     }

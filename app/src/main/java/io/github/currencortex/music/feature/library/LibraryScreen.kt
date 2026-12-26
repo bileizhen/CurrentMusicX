@@ -11,9 +11,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.FontWeight
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.currencortex.music.ui.theme.MusicTextFormat
+import io.github.currencortex.music.ui.theme.MusicTheme
+import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -30,22 +32,23 @@ import java.nio.charset.StandardCharsets
 fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) "album" else "artist"}/${URLEncoder.encode(query, StandardCharsets.UTF_8.name())}"
 
 @Composable fun LibraryLinks(navigate: (String) -> Unit) {
+    val colors = COUITheme.colorScheme
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(Triple("我喜欢", "lib/likes", "open_likes"), Triple("歌单", "lib/playlists", "open_playlists"),
                 Triple("最近播放", "lib/recent", "open_recent")).forEach { (title, route, tag) ->
                 Card(Modifier.weight(1f).fillMaxHeight().testTag(tag), onClick = { navigate(route) }, showIndication = true) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("打开音乐库", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                        Text(title, style = MusicTheme.typography.trackTitle, color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("打开音乐库", style = COUITheme.textStyles.caption, color = colors.labelSecondaryVariant)
                     }
                 }
             }
         }
         Card(Modifier.fillMaxWidth().testTag("open_local_music"), onClick = { navigate("lib/local") }, showIndication = true) {
-            Column(Modifier.padding(14.dp)) {
-                Text("本地音乐", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("扫描手机里的音乐", fontSize = 11.sp, color = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
+                Text("本地音乐", style = MusicTheme.typography.trackTitle, color = colors.labelPrimary)
+                Text("扫描手机里的音乐", style = COUITheme.textStyles.caption, color = colors.labelSecondaryVariant)
             }
         }
     }
@@ -164,12 +167,16 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
         return
     }
     if (song != null) MusicDialog("收藏到歌单", onDismiss = { vm.selectedSong.value = null }) {
-        if (busy && lists.isEmpty()) Text("正在读取歌单…")
+        val colors = COUITheme.colorScheme
+        if (busy && lists.isEmpty()) Text("正在读取歌单…", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
         if (!busy && lists.isEmpty() && playlistError == null) Text(
             if (song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
                 "没有可编辑的汽水歌单，请先在汽水音乐 App 中创建"
-            else "没有可编辑的歌单，请先创建歌单")
-        playlistError?.let { error -> Text(error); MusicDialogButton("重试", onClick = { vm.choosePlaylist(song!!) }, enabled = !busy) }
+            else "没有可编辑的歌单，请先创建歌单",
+            style = MusicTheme.typography.bodySecondary,
+            color = colors.labelSecondaryVariant,
+        )
+        playlistError?.let { error -> Text(error, style = MusicTheme.typography.bodySecondary, color = colors.error); MusicDialogButton("重试", onClick = { vm.choosePlaylist(song!!) }, enabled = !busy) }
         LazyColumn(Modifier.heightIn(max = 360.dp)) {
             items(lists, key = { "${it.source}-${it.id}" }) { playlist ->
                 MusicDestinationRow(playlist.name, { vm.addToPlaylist(playlist) },
@@ -205,11 +212,20 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
 }
 
 @Composable fun PlaylistCard(playlist: Playlist, open: () -> Unit) {
+    val colors = COUITheme.colorScheme
     Row(Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         MusicCover(playlist.cover, Modifier.size(64.dp))
-        Column(Modifier.padding(start = 12.dp).weight(1f)) {
-            Text(playlist.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("${playlist.count} 首" + if (playlist.source == "ncm") " · 网易云音乐 · 只读" else "")
+        Column(Modifier.padding(start = 12.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+            Text(playlist.name, style = MusicTheme.typography.trackTitle, color = colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(
+                MusicTextFormat.joinMetadata(
+                    MusicTextFormat.valueWithUnit(playlist.count, "首"),
+                    if (playlist.source == "ncm") "网易云音乐" else null,
+                    if (playlist.source == "ncm") "只读" else null,
+                ),
+                style = MusicTheme.typography.numericCounter,
+                color = colors.labelSecondaryVariant,
+            )
         }
     }
 }
@@ -252,16 +268,20 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
             onRename = { name = state.title; rename = true }, onDelete = { delete = true })
     } else {
     val bottomNavInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val colors = COUITheme.colorScheme
     MusicPullToRefresh(state.loading || state.refreshing, { vm.reload(force = true) },
         Modifier.fillMaxSize().statusBarsPadding().windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))) {
         SpringLazyColumn(Modifier.fillMaxSize().testTag("library_detail"),
             contentPadding = musicScrollPadding(PaddingValues(20.dp, 20.dp, 20.dp, 20.dp + bottomNavInset)),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { TextButton("返回", onClick = onBack, material = ButtonMaterial.None); Text(state.title, fontSize = 28.sp) }
+            item { TextButton("返回", onClick = onBack, material = ButtonMaterial.None); Text(state.title, style = MusicTheme.typography.heroDisplay, color = colors.labelPrimary) }
             if (state.loading && state.songs.isEmpty() && state.mv == null) item { LoadingSongList(4) }
             if (state.cover.isNotBlank()) item { MusicCover(state.cover, Modifier.size(180.dp), 500) }
-            if (state.description.isNotBlank()) item { Text(state.description) }
-            if (state.playlist?.source == "ncm") item { Text("网易云音乐 · 同步歌单只读") }
+            if (state.description.isNotBlank()) item {
+                Text(state.description, Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    style = MusicTheme.typography.bodyReading, color = colors.labelSecondaryVariant)
+            }
+            if (state.playlist?.source == "ncm") item { Text("网易云音乐 · 同步歌单只读", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant) }
             state.mv?.let { mv -> item { TextButton("播放 MV", onClick = { playMv(mv) }, modifier = Modifier.testTag("play_mv"), material = ButtonMaterial.None) } }
             if (state.songs.isNotEmpty()) item {
                 LazyRow {
@@ -271,19 +291,24 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
                         onClick = { vm.container.playerController.setMode(io.github.currencortex.music.core.media.PlaybackMode.SHUFFLE); play(state.songs, state.songs.indices.random()) }) }
                 }
             }
-            if (roomRequest != null) item { Text("点击歌曲，为当前房间点歌", fontSize = 13.sp) }
+            if (roomRequest != null) item { Text("点击歌曲，为当前房间点歌", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant) }
             if (editable) item { Row {
                 TextButton("重命名", onClick = { name = state.title; rename = true }, modifier = Modifier.testTag("rename_playlist"), material = ButtonMaterial.None)
                 TextButton("删除歌单", onClick = { delete = true }, modifier = Modifier.testTag("delete_playlist"), material = ButtonMaterial.None)
             } }
-            if (!state.loading && state.songs.isEmpty() && state.mv == null && state.error == null) item { Text("这里还没有歌曲，可在搜索结果中加入歌单") }
-            if (state.albums.isNotEmpty()) item { Text("专辑", fontSize = 22.sp) }
+            if (!state.loading && state.songs.isEmpty() && state.mv == null && state.error == null) item {
+                Text("这里还没有歌曲，可在搜索结果中加入歌单", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
+            }
+            if (state.albums.isNotEmpty()) item {
+                Text("专辑", Modifier.padding(top = MusicTypographySpacing.InnerGapLoose), style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary)
+            }
             if (state.albums.isNotEmpty()) item {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(state.albums, key = Album::id) { album ->
-                        Column(Modifier.width(160.dp).testTag("catalog_entry_${album.id}").clickable { navigate("lib/album/${album.id}") }) {
+                        Column(Modifier.width(160.dp).testTag("catalog_entry_${album.id}").clickable { navigate("lib/album/${album.id}") },
+                            verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                             MusicCover(album.cover, Modifier.size(160.dp), 400)
-                            Text(album.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(album.name, style = MusicTheme.typography.cardTitle, color = colors.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -307,7 +332,11 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
     }
     val unsubscribe = state.playlist?.let { it.source in setOf("netease", "qqmusic", "kugou") && !it.nativeOwned } == true
     if (delete) MusicDialog(if (unsubscribe) "取消收藏歌单？" else "删除歌单？", onDismiss = { if (!busy) delete = false }) {
-        Text(if (unsubscribe) "歌单将从你的${when (state.playlist?.source) { "qqmusic" -> "QQ 音乐"; "kugou" -> "酷狗音乐"; else -> "网易云" }}收藏中移除。" else "删除后无法恢复。")
+        Text(
+            if (unsubscribe) "歌单将从你的${when (state.playlist?.source) { "qqmusic" -> "QQ 音乐"; "kugou" -> "酷狗音乐"; else -> "网易云" }}收藏中移除。" else "删除后无法恢复。",
+            style = MusicTheme.typography.bodySecondary,
+            color = COUITheme.colorScheme.labelSecondaryVariant,
+        )
         MusicDialogButton(if (unsubscribe) "确认取消收藏" else "确认删除", onClick = {
             library.action(if (unsubscribe) "已取消收藏歌单" else "歌单已删除") { vm.delete(); delete = false; deleted() }
         }, enabled = !busy)
@@ -331,7 +360,9 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
                 inputTag = "catalog_query", submitTag = "catalog_submit")
         }
         if (state.loading) item { LoadingSongList(3) }
-        if (state.submitted.isNotBlank() && !state.loading && state.entries.isEmpty() && state.error == null) item { Text("没有找到结果") }
+        if (state.submitted.isNotBlank() && !state.loading && state.entries.isEmpty() && state.error == null) item {
+            Text("没有找到结果", style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
+        }
         itemsIndexed(state.entries, key = { index, entry -> "${entry.id}-$index" }) { _, entry -> CatalogCard(entry) { navigate("lib/${if (state.albums) "album" else "artist"}/${entry.id}") } }
         if (state.more) item { MusicTextAction("加载更多", onClick = { vm.search(true) }, enabled = !state.loading) }
     }
@@ -342,6 +373,6 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
     SettingsGroup {
         SettingsPreference(entry.name, entry.subtitle, Modifier.testTag("catalog_entry_${entry.id}"), onClick = open,
             leading = { MusicCover(entry.cover, Modifier.size(56.dp), cornerRadius = 12.dp) },
-            trailing = { Text("›", fontSize = 22.sp, color = COUITheme.colorScheme.labelSecondaryVariant) })
+            trailing = { Text("›", style = COUITheme.textStyles.headlineM.copy(fontWeight = FontWeight.Normal), color = COUITheme.colorScheme.labelTertiary) })
     }
 }

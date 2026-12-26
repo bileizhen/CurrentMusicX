@@ -28,10 +28,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.materialkolor.hct.Hct
+import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.*
@@ -198,8 +197,8 @@ internal object PaletteGrid {
     val activation by animateFloatAsState(if (pressed) 1f else 0f, tween(100), label = "color slider press")
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth()) {
-            Text(label, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = colors.labelSecondaryVariant)
-            Text(text, fontSize = 15.sp, lineHeight = 20.sp, color = colors.labelSecondaryVariant)
+            Text(label, Modifier.weight(1f), style = MusicTheme.typography.preferenceTitle, color = colors.labelSecondaryVariant)
+            Text(text, style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
         }
         Canvas(Modifier.fillMaxWidth().height(28.dp).testTag(tag)
             .pickArea({ point, size ->
