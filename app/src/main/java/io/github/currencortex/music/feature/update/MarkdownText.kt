@@ -80,6 +80,20 @@ private fun openingFence(line: String): String? {
 private fun closesFence(line: String, fence: String): Boolean =
     line.length >= fence.length && line.all { it == fence[0] }
 
+/** Finds the start index of the next run of exactly [count] backticks at or after [start], or -1. */
+private fun findClosingBackticks(text: String, start: Int, count: Int): Int {
+    var index = start
+    while (index < text.length) {
+        if (text[index] == '`') {
+            var end = index + 1
+            while (end < text.length && text[end] == '`') end++
+            if (end - index == count) return index
+            index = end
+        } else index++
+    }
+    return -1
+}
+
 internal fun markdownBlocks(markdown: String): List<MarkdownBlock> {
     val blocks = mutableListOf<MarkdownBlock>()
     var fence: String? = null
@@ -97,9 +111,11 @@ internal fun markdownBlocks(markdown: String): List<MarkdownBlock> {
                 }
                 raw.startsWith("<!--", index) -> { inComment = true; index += 4 }
                 raw[index] == '`' -> {
-                    val ticks = raw.substring(index).takeWhile { it == '`' }
-                    val end = raw.indexOf(ticks, index + ticks.length)
-                    val next = if (end < 0) index + ticks.length else end + ticks.length
+                    var runEnd = index + 1
+                    while (runEnd < raw.length && raw[runEnd] == '`') runEnd++
+                    val count = runEnd - index
+                    val close = findClosingBackticks(raw, runEnd, count)
+                    val next = if (close < 0) runEnd else close + count
                     append(raw.substring(index, next)); index = next
                 }
                 else -> append(raw[index++])
@@ -225,7 +241,13 @@ private fun ReleaseNoteImage(url: String, alt: String, compact: Boolean = false)
     }
 }
 
-private val inlineSyntax = Regex("""\*\*(.+?)\*\*|\[([^]]+)]\(([^)]+)\)|`+([^`]+)`+|(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)|<(https?://[^\s<>]+)>|(https?://[^\s<>]+)""")
+private val inlineSyntax = Regex("""\*\*(.+?)\*\*|\[([^]]+)]\(([^)]+)\)|(?<!`)(`++)(.+?)(?<!`)\4(?!`)|(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)|<(https?://[^\s<>]+)>|(https?://[^\s<>]+)""")
+
+/** Strips one CommonMark padding space from each end when the span isn't all spaces. */
+private fun codeSpanText(raw: String): String =
+    if (raw.length >= 2 && raw.startsWith(' ') && raw.endsWith(' ') && raw.any { it != ' ' })
+        raw.substring(1, raw.length - 1)
+    else raw
 
 /** GitHub-generated notes use bare PR URLs; retain their targets with compact readable labels. */
 private fun webLinkLabel(url: String): String {
@@ -255,9 +277,9 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
         val match = inlineSyntax.find(text, cursor) ?: run { builder.append(text.substring(cursor)); return builder.toAnnotatedString() }
         builder.append(text.substring(cursor, match.range.first))
         val bold = match.groups[1]
-        val code = match.groups[4]
-        val italic = match.groups[5] ?: match.groups[6]
-        val autoLink = match.groups[7] ?: match.groups[8]
+        val code = match.groups[5]
+        val italic = match.groups[6] ?: match.groups[7]
+        val autoLink = match.groups[8] ?: match.groups[9]
         when {
             bold != null -> {
                 val start = builder.length
@@ -266,7 +288,7 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
             }
             code != null -> {
                 val start = builder.length
-                builder.append(code.value)
+                builder.append(codeSpanText(code.value))
                 builder.addStyle(SpanStyle(fontFamily = FontFamily.Monospace), start, builder.length)
             }
             italic != null -> {
@@ -277,7 +299,7 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
             else -> {
                 val start = builder.length
                 val url = if (autoLink != null) {
-                    if (match.groups[8] != null) bareUrlEnd(autoLink.value) else autoLink.value
+                    if (match.groups[9] != null) bareUrlEnd(autoLink.value) else autoLink.value
                 } else match.groupValues[3]
                 builder.append(if (autoLink != null && isWebLink(url)) webLinkLabel(url)
                     else if (autoLink != null) url else match.groupValues[2])
@@ -286,7 +308,7 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
                     builder.addLink(LinkAnnotation.Clickable(tag = url, styles = TextLinkStyles(linkStyle),
                         linkInteractionListener = { onLinkClick(url) }), start, builder.length)
                 }
-                if (match.groups[8] != null) builder.append(autoLink!!.value.removePrefix(url))
+                if (match.groups[9] != null) builder.append(autoLink!!.value.removePrefix(url))
             }
         }
         cursor = match.range.last + 1
