@@ -1953,34 +1953,14 @@ class QishuiMusicRepository(
         throw ApiException(ErrorKind.Parse, userMessage = "汽水喜欢歌单翻页过多")
     }
 
-    private suspend fun findPlaylistOwner(id: String, creds: QishuiCredentials): String {
-        for ((path, field) in listOf("/me/playlist/" to "playlists", "/me/collection/mixed/" to "mixed_collections")) {
-            var cursor = ""
-            val seen = mutableSetOf<String>()
-            repeat(MAX_CURSOR_PAGES) {
-                if (!seen.add(cursor)) {
-                    throw ApiException(ErrorKind.Parse, userMessage = "汽水歌单游标发生循环")
-                }
-                val data = client.account(path, buildJsonObject {
-                    put("count", PAGE_SIZE)
-                    put("cursor", cursor)
-                    putJsonArray("item_types") { add(JsonPrimitive("playlist")) }
-                }, creds)
-                val rows = (data[field] ?: if (path == "/me/playlist/") data["playlist_list"] else null) as? JsonArray
-                    ?: break
-                for (raw in rows) {
-                    val entry = QishuiParsing.collection(raw) ?: continue
-                    if (entry.id == id && entry.ownerId.isNotBlank()) return entry.ownerId
-                }
-                if (data.bool("has_more") != true) break
-                val next = data.text("next_cursor")
-                if (next.isBlank() || next in seen) throw ApiException(ErrorKind.Parse,
-                    userMessage = "汽水歌单游标没有前进")
-                cursor = next
-            }
+    private suspend fun findPlaylistOwner(id: String, creds: QishuiCredentials): String =
+        findQishuiPlaylistOwner(id, MAX_CURSOR_PAGES) { path, cursor ->
+            client.account(path, buildJsonObject {
+                put("count", PAGE_SIZE)
+                put("cursor", cursor)
+                putJsonArray("item_types") { add(JsonPrimitive("playlist")) }
+            }, creds)
         }
-        return ""
-    }
 
     private suspend fun trackRaw(id: String): JsonObject {
         requireMediaId(id)
