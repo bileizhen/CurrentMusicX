@@ -7,9 +7,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +69,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (matching) Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
                     .clickable(onClick = back).semantics { contentDescription = "返回歌词管理"; role = Role.Button }
                     .testTag("lyrics_match_header_back"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(20.dp), tint = colors.labelPrimary)
+                    Icon(io.github.currencortex.music.ui.component.MusicIcons.Back, null, Modifier.size(20.dp), tint = colors.labelPrimary)
                 }
                 Text(if (matching) "匹配歌词" else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
                     "字幕管理" else "歌词管理", Modifier.weight(1f), style = MusicTheme.typography.dialogTitle,
@@ -80,7 +77,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = close)
                     .semantics { contentDescription = "关闭歌词管理"; role = Role.Button }
                     .testTag("lyrics_management_close"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Close, null, Modifier.size(20.dp), tint = colors.labelSecondaryVariant)
+                    Icon(io.github.currencortex.music.ui.component.MusicIcons.Close, null, Modifier.size(20.dp), tint = colors.labelSecondaryVariant)
                 }
             }
             if (panelHeight >= 360.dp) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp, bottom = 14.dp),

@@ -298,7 +298,7 @@ fun QishuiHomeScreen(
                                             playlistsRoute = "qishui/playlists",
                                             fourthTitle = "最近播放",
                                             fourthSubtitle = "近期听过的歌",
-                                            fourthIcon = MusicIcons.Update,
+                                            fourthIcon = MusicIcons.Recent,
                                             fourthTag = "open_qishui_recent",
                                             fourthRoute = "qishui/recent",
                                         ),
@@ -310,14 +310,14 @@ fun QishuiHomeScreen(
                                 }
                             } else {
                                 item(key = "recommended-hero") { dailyHero(false) }
-                                item(key = "personal-roaming") {
-                                    HomePersonalRoamingEntry({ navigate("qishui/roaming") }, guessYouLike = true)
-                                }
                                 item(key = "shortcuts") {
                                     HomeLibraryShortcuts(navigate, inRoom = false, likesRoute = "qishui/likes",
                                         playlistsRoute = "qishui/playlists", fourthTitle = "最近播放",
-                                        fourthIcon = MusicIcons.Update, fourthTag = "open_qishui_recent",
+                                        fourthIcon = MusicIcons.Recent, fourthTag = "open_qishui_recent",
                                         fourthRoute = "qishui/recent")
+                                }
+                                item(key = "personal-roaming") {
+                                    HomePersonalRoamingEntry({ navigate("qishui/roaming") }, guessYouLike = true)
                                 }
                                 if (!qishuiAccount.hasAccountSession) item(key = "login") {
                                     MusicTextAction("登录汽水音乐，同步我喜欢、最近播放和歌单 ›",

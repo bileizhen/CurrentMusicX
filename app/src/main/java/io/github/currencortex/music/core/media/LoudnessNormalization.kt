@@ -19,6 +19,12 @@ internal const val ITUNNORM_REFERENCE_LUFS = -16.0f
 /** NetEase song/url `gain` field targets approximately -14 LUFS. */
 internal const val NETEASE_URL_GAIN_REFERENCE_LUFS = -14.0f
 
+/**
+ * Gated 100 ms blocks (about 30 s of audible audio) before a cached measurement may set a fixed gain.
+ * Anything shorter, such as the intro of a skipped song, does not represent the whole track.
+ */
+internal const val TRUSTED_LOUDNESS_BLOCKS = 300
+
 @Serializable
 data class TrackLoudnessMetadata(
     val trackLufs: Float? = null,
@@ -39,6 +45,10 @@ data class TrackLoudnessSpec(
     // Intro-only measurement: a startup hint, not a track/album loudness measurement.
     val startupLufs: Float? = null,
 ) {
+    /** A cached measurement that covers too little of the song to be its loudness. */
+    val partialCachedLufs: Float?
+        get() = cachedLufs?.takeIf { it.isFinite() && cachedGatedBlocks < TRUSTED_LOUDNESS_BLOCKS }
+
     /**
      * Resolve the initial reference loudness before real-time estimation.
      * Pair is (lufs, peak) and whether that reference is authoritative enough not to blend.
@@ -61,7 +71,7 @@ data class TrackLoudnessSpec(
                 sourceLabel = metadata.sourceLabel.ifBlank { "响度标签" },
             )
         }
-        val cached = cachedLufs?.takeIf { it.isFinite() }
+        val cached = cachedLufs?.takeIf { it.isFinite() && cachedGatedBlocks >= TRUSTED_LOUDNESS_BLOCKS }
         if (cached != null) {
             return ResolvedLoudnessReference(
                 lufs = cached,

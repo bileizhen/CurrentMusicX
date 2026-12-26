@@ -7,8 +7,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,7 +72,7 @@ fun UpdatePreviewDialog(initialVersion: String, onDismiss: () -> Unit, onConfirm
                     }.testTag("update_preview_clear"), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(20.dp).clip(CircleShape).background(colors.labelSecondaryVariant.copy(alpha = .65f)),
                         contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Close, "清空版本", Modifier.size(14.dp), tint = colors.background)
+                        Icon(io.github.currencortex.music.ui.component.MusicIcons.Close, "清空版本", Modifier.size(14.dp), tint = colors.background)
                     }
                 }
             }

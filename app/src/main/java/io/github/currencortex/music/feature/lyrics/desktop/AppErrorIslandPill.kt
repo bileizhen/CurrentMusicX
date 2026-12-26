@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,7 +43,7 @@ import io.github.suqi8.coui.kmp.basic.Text
         .padding(horizontal = 14.dp, vertical = 7.dp).testTag(if (error) "island_error_notice" else "island_message_notice")
         .semantics { liveRegion = if (error) LiveRegionMode.Assertive else LiveRegionMode.Polite; stateDescription = notice.message },
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(if (notice.action != null) Icons.Outlined.FavoriteBorder else MusicIcons.Info, null, Modifier.size(18.dp),
+        Icon(if (notice.action != null) MusicIcons.Heart else MusicIcons.Info, null, Modifier.size(18.dp),
             tint = if (notice.action != null) Color(0xFFFF5B75) else if (error) Color(0xFFFF9B91) else Color(0xFF8AB4FF))
         Text(notice.message, Modifier.weight(1f, fill = false), style = messageStyle,
             color = Color(0xFFF6F4FA), maxLines = 2, overflow = TextOverflow.Ellipsis)

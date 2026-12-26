@@ -82,7 +82,8 @@ internal object LrcParser {
         val format = if (lines.any { it.words.isNotEmpty() || it.backgroundVocals.any { bg -> bg.words.isNotEmpty() } }) "ELRC" else "LRC"
         val document = applyLrcExtensions(LyricsDocument(lines, LyricsMetadata(agents = agents, format = format)), source)
         val offset = offsetTag.find(source)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-        return if (offset == 0L) document else shift(document, offset)
+        // LRC convention: a positive offset makes lyrics appear sooner, so it is subtracted from every time.
+        return if (offset == 0L) document else shift(document, -offset.coerceIn(-MAX_TIME, MAX_TIME))
     }
 
     private fun readRow(raw: String, previous: LyricLine?): Row? {
@@ -170,11 +171,15 @@ internal object LrcParser {
                     // Untimed text may be an inline translation removed in finish(); test
                     // coverage there, once offsets refer to the actual primary lyric.
                     if (at != null) {
-                        if (end == null || end <= at || at < start) validTiming = false
+                        if (end == null || end < at || at < start) validTiming = false
                         else words += LyricWord(text.substring(from), at, end, from, text.length)
                     }
                 }
-                if (end == null || begin?.let { end < it } == true) validTiming = false
+                // `<end><start>` may step back when the next word overlaps the one just closed;
+                // any other backwards timestamp still invalidates this line's word timing.
+                val closed = words.lastOrNull()?.takeIf { it.endOffset == from && it.endTimeMs == begin }
+                val overlaps = end != null && closed != null && text.substring(from).isBlank() && end >= closed.startTimeMs
+                if (end == null || begin?.let { end < it } == true && !overlaps) validTiming = false
                 begin = end
                 closing = end
                 from = text.length
@@ -207,17 +212,43 @@ internal object LrcParser {
 
     /** Incomplete/invalid word timing degrades this line only; real text and other lines survive. */
     private fun completeWords(line: LyricLine): List<LyricWord> {
+        val merged = mutableListOf<LyricWord>()
         var cursor = 0
         var previousTime = line.startTimeMs
+        var pendingFrom: Int? = null
+        var active: LyricWord? = null
+        var activeStart = 0
+        var activeEnd = 0
+        fun flushActive() {
+            val word = active ?: return
+            merged += if (activeStart == word.startOffset && activeEnd == word.endOffset) word
+            else word.copy(text = line.text.substring(activeStart, activeEnd), startOffset = activeStart, endOffset = activeEnd)
+            active = null
+        }
         for (word in line.words) {
             if (word.startOffset < cursor || word.endOffset > line.text.length || word.endOffset <= word.startOffset ||
-                word.startTimeMs < previousTime || word.endTimeMs <= word.startTimeMs || word.endTimeMs > MAX_TIME ||
-                line.text.substring(word.startOffset, word.endOffset) != word.text ||
-                line.text.substring(cursor, word.startOffset).any { !it.isWhitespace() }) return emptyList()
+                word.startTimeMs < previousTime || word.endTimeMs < word.startTimeMs || word.endTimeMs > MAX_TIME ||
+                word.endOffset - word.startOffset != word.text.length ||
+                !line.text.regionMatches(word.startOffset, word.text, 0, word.text.length) ||
+                hasNonWhitespace(line.text, cursor, word.startOffset)) return emptyList()
             cursor = word.endOffset
             previousTime = word.startTimeMs
+            // Stripping `[tr]...[/tr]` can leave a whitespace-only token; never let it supply timing to primary text.
+            if (word.text.isBlank()) continue
+            if (word.endTimeMs == word.startTimeMs) {
+                // A word without duration cannot animate alone: it joins the word it touches, else the next.
+                if (active != null && activeEnd == word.startOffset) activeEnd = word.endOffset
+                else pendingFrom = pendingFrom ?: word.startOffset
+            } else {
+                flushActive()
+                active = word
+                activeStart = pendingFrom ?: word.startOffset
+                activeEnd = word.endOffset
+                pendingFrom = null
+            }
         }
-        return if (line.text.substring(cursor).any { !it.isWhitespace() }) emptyList() else line.words
+        flushActive()
+        return if (pendingFrom != null || hasNonWhitespace(line.text, cursor, line.text.length)) emptyList() else merged
     }
 
     private fun shift(document: LyricsDocument, offset: Long): LyricsDocument {
@@ -237,6 +268,11 @@ internal object LrcParser {
                 ruby = value.ruby.map { it.copy(startTimeMs = it.startTimeMs?.let(::time), endTimeMs = it.endTimeMs?.let(::time)) })
         }
         return document.copy(lines = document.lines.map(::line))
+    }
+
+    private fun hasNonWhitespace(text: String, from: Int, until: Int): Boolean {
+        for (index in from until until) if (!text[index].isWhitespace()) return true
+        return false
     }
 
     private inline fun String.indexOfFirstFrom(start: Int, predicate: (Char) -> Boolean): Int {

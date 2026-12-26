@@ -156,6 +156,40 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
             ResolvedAudio(best.second, best.first, refreshAfterMs = Long.MAX_VALUE)
     }
 
+    /** Explicit complete-cache playback never resolves a fresh URL or falls back to a preview. */
+    suspend fun resolveCompleteCache(request: AudioRequest, preferredQuality: AudioQuality,
+        excludeSpatial: Boolean = false): ResolvedAudio =
+        withContext(Dispatchers.IO) {
+            val best = cache.completeSourcesForPrefix(request.songPrefix)
+                .filter { (key, source) ->
+                    key.startsWith(request.songPrefix) && ":preview:" !in key &&
+                        !source.preview && source.url.startsWith("cache://audio/") &&
+                        (!excludeSpatial || !isSpatialAudioLevel(source.level)) &&
+                        request.accepts(source) &&
+                        (request.supportsDolby || source.level != AudioQuality.DOLBY.value) &&
+                        (request.supportsVivid || source.level != AudioQuality.VIVID.value)
+                }
+                .sortedWith(compareByDescending<Pair<String, AudioSource>> { !it.second.matched }
+                    .thenByDescending { it.second.level.equals(preferredQuality.value, ignoreCase = true) }
+                    .thenByDescending { audioQualityRank(it.second.level) })
+                .firstOrNull { (_, source) ->
+                    val rendition = request.copy(quality = AudioQuality.from(source.level))
+                    // Validate the chosen quality (e.g. public standard Qishui vs a login-only rendition).
+                    try {
+                        checkRequest(rendition)
+                        denied[rendition.key]?.request != rendition
+                    } catch (error: ApiException) {
+                        if (error.kind != ErrorKind.Unauthorized) throw error
+                        false
+                    }
+                } ?: throw ApiException(ErrorKind.NotFound, userMessage = "完整缓存已失效或当前不可播放，请刷新缓存歌单")
+            val source = cache.completeSource(best.first)
+                ?.takeIf { it == best.second && !it.preview }
+                ?: throw ApiException(ErrorKind.NotFound, userMessage = "完整缓存已被清理，请刷新缓存歌单")
+            checkRequest(request.copy(quality = AudioQuality.from(source.level)))
+            ResolvedAudio(source, best.first, Long.MAX_VALUE)
+        }
+
     /** Resolve an immediately playable local download or complete cache entry without hitting the network. */
     suspend fun resolveOfflineFallback(request: AudioRequest): ResolvedAudio? = withContext(Dispatchers.IO) {
         request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL }?.let { song ->

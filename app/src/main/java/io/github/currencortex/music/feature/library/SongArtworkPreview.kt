@@ -1,8 +1,6 @@
 package io.github.currencortex.music.feature.library
 
 import androidx.compose.runtime.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
@@ -71,7 +69,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
             add(GlassMenuItem("play", if (roomRequest) "点歌" else "播放", MusicIcons.Play, enabled = playEnabled, onClick = play))
             if (!roomRequest) {
                 like?.let { add(it.copy(id = "like", label = if (song.musicSource == MusicSource.BILIBILI) it.label else if (liked) "已喜欢" else "喜欢",
-                    icon = if (liked) Icons.Default.Favorite else MusicIcons.Heart,
+                    icon = if (liked) MusicIcons.HeartFilled else MusicIcons.Heart,
                     enabled = it.enabled && !likeBusy, keepOpen = true)) }
                 // A searched song is usually wanted right away, so search offers play next in the queue slot.
                 if (next != null) add(GlassMenuItem("next", "下一首播放", MusicIcons.List, onClick = next))

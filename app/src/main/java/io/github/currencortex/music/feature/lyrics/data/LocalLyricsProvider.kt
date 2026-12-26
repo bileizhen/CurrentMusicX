@@ -60,8 +60,9 @@ class LocalLyricsProvider(private val context: Context) {
                     catch (_: Exception) { emptyList() }
                     catch (_: LinkageError) { emptyList() }
                 } else {
-                    val audio = AudioFileIO.readAs(file, container)
-                    embeddedLyricsCandidates(audio.tag)
+                    // An .ogg name or MIME type may hold Opus too, so the content decides.
+                    val opus = if (container == "opus" || container == "ogg") opusEmbeddedLyricsCandidates(file) else null
+                    opus ?: embeddedLyricsCandidates(AudioFileIO.readAs(file, container).tag)
                 }
             } ?: throw IOException("Content provider returned no file descriptor")
         } catch (e: CancellationException) { throw e }

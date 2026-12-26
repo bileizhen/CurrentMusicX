@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.update
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -10,7 +11,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -25,11 +25,11 @@ import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.theme.NestedMusicTheme
-import io.github.suqi8.coui.kmp.basic.Switch
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.blur.*
 import io.github.suqi8.coui.kmp.theme.LocalContentColor
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.DarkStyle
 
 /** Update-specific layout using the same material, actions and choices as every app dialog. */
 @Composable internal fun UpdateOptionsDialog(title: String, summary: String? = null,
@@ -37,7 +37,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     actions: (@Composable RowScope.() -> Unit)? = null, choiceLayout: Boolean = false,
     content: @Composable ColumnScope.() -> Unit) {
     val colors = musicDialogColors()
-    NestedMusicTheme(colors = colors) {
+    NestedMusicTheme(colors = colors, darkStyle = DarkStyle.Enhanced) {
         CompositionLocalProvider(LocalContentColor provides colors.labelPrimary, LocalGlassBackdrop provides backdrop) {
         MusicOverlayDialog(show = true, onDismissRequest = onDismiss, onDismissFinished = onDismissFinished,
             matchPanelMotion = true,
@@ -76,7 +76,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable internal fun UpdateDialogAction(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, destructive: Boolean = false, compact: Boolean = false) {
-    GlassActionButton(label, onClick, modifier, enabled = enabled, destructive = destructive,
+    MusicDialogButton(label, onClick, modifier, enabled = enabled, destructive = destructive,
         minHeight = if (compact) 44.dp else 48.dp)
 }
 
@@ -89,17 +89,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 @Composable internal fun UpdateAutoCheckRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val press = rememberMusicDialogPress()
     val clickInteractions = remember { MutableInteractionSource() }
-    val ink = COUITheme.colorScheme.labelPrimary
     Row(Modifier.fillMaxWidth().testTag("update_auto_check")
-        .drawBehind { drawRect(ink.copy(alpha = .06f * press.amount.value)) }
-        .musicDialogRowPress(press)
-        .toggleable(checked, role = Role.Switch, interactionSource = clickInteractions, indication = null, onValueChange = onCheckedChange)
-        .heightIn(min = 48.dp).padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        .toggleable(checked, role = Role.Switch, interactionSource = clickInteractions, indication = LocalIndication.current, onValueChange = onCheckedChange)
+        .heightIn(min = 52.dp).padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("启动时自动检查", color = COUITheme.colorScheme.labelPrimary, style = MusicTheme.typography.preferenceTitle, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
-        GlassSwitch(checked, null, pressed = press.amount.value > .1f)
+        GlassSwitch(checked, null)
     }
 }
 

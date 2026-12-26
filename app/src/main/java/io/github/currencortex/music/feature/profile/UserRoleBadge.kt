@@ -2,8 +2,6 @@ package io.github.currencortex.music.feature.profile
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -44,7 +42,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         if (region.isNotEmpty()) Row(Modifier.testTag("user_ip_region").padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             val color = COUITheme.colorScheme.labelTertiary
-            Icon(Icons.Default.LocationOn, null, Modifier.size(12.dp), tint = color)
+            Icon(io.github.currencortex.music.ui.component.MusicIcons.Location, null, Modifier.size(12.dp), tint = color)
             Text("IP属地：$region", style = COUITheme.textStyles.caption, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }

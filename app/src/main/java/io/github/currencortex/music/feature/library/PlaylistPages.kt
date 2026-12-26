@@ -19,16 +19,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Star
-
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.onSizeChanged
@@ -128,15 +118,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
     MusicSubpage("我的歌单", "playlist_index_page", onBack, actions = {
         if (externalPlatform == "kugou") {
-            if (kugouAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            if (kugouAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
         } else if (externalPlatform == "bilibili") {
-            if (vm.container.biliSession.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            if (vm.container.biliSession.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
         } else if (externalPlatform == "qishui") {
             Unit
         } else if (qqPlaylists != null) {
-            if (qqAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            if (qqAccount.loggedIn) GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
         } else if (account.account != null || (nativeAccount.loggedIn && !nativeAccount.stale))
-            GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(Icons.Default.Add, null) }
+            GlassIconButton(onCreate, "新建歌单", Modifier.testTag("create_playlist")) { Icon(MusicIcons.Add, null) }
     }) { topInset ->
     MusicPullToRefresh(loading, refresh, Modifier.fillMaxSize(), showIndicator = false) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -184,7 +174,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         Box(Modifier.springChainItem(chain, errorRow)) {
                             Column {
                                 Text(error, style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
-                                TextButton("重试", onClick = refresh)
+                                TextButton("重试", onClick = refresh, material = ButtonMaterial.None)
                             }
                         }
                     }
@@ -222,15 +212,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant, textAlign = TextAlign.Center)
                                 when {
                                     externalPlatform == "bilibili" && !vm.container.biliSession.loggedIn ->
-                                        TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
+                                        TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") }, material = ButtonMaterial.None)
                                     externalPlatform == "kugou" && !kugouAccount.loggedIn ->
-                                        TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
+                                        TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") }, material = ButtonMaterial.None)
                                     externalPlatform == "qishui" && !qishuiAccount.hasAccountSession ->
-                                        TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
+                                        TextButton("登录汽水音乐", onClick = { navigate("qishui/account") }, material = ButtonMaterial.None)
                                     qqPlaylists != null && externalPlatform in setOf(null, "qqmusic") && !qqAccount.loggedIn ->
-                                        TextButton("登录 QQ 音乐", onClick = { navigate("qq/account") })
+                                        TextButton("登录 QQ 音乐", onClick = { navigate("qq/account") }, material = ButtonMaterial.None)
                                     qqPlaylists == null && account.account == null && !nativeAccount.loggedIn ->
-                                        TextButton("登录网易云音乐", onClick = { navigate("user/binding") })
+                                        TextButton("登录网易云音乐", onClick = { navigate("user/binding") }, material = ButtonMaterial.None)
                                 }
                             }
                         }
@@ -315,9 +305,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
 @Composable internal fun PlaylistDetailBody(state: LibraryDetailState, vm: LibraryDetailViewModel,
     library: LibraryViewModel, onBack: () -> Unit, navigate: (String) -> Unit,
     play: (List<Song>, Int) -> Unit, onRename: () -> Unit, onDelete: () -> Unit,
-    localMusic: LocalMusicPlaylistActions? = null) {
+    localMusic: LocalMusicPlaylistActions? = null,
+    previewTracks: Set<Song> = emptySet(), cachedTracks: Set<Song>? = null, refreshCache: (() -> Unit)? = null,
+    playCompleteCache: ((List<Song>) -> Unit)? = null) {
     fun refresh() {
-        if (localMusic == null) vm.reload(force = true)
+        if (refreshCache != null) refreshCache()
+        else if (localMusic == null) vm.reload(force = true)
         else if (localMusic.allowed) localMusic.rescan() else localMusic.requestPermission()
     }
     val account by vm.container.accountRepository.state.collectAsStateWithLifecycle()
@@ -412,9 +405,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
     }
     val canPlay = room == null && playbackMode == PlayerMode.LOCAL
+    // Cache playlists must keep their status labels and cache-only playback controls.
+    // Leave the persisted appearance untouched for other playlists.
+    val allowAlternateLayout = cachedTracks == null
     // A shelf is another view of the current list, including its order and filter.
     // Keep the empty-result view reachable so its close action can return to that filter.
-    if (appearance.playlistRecordShelf && state.songs.isNotEmpty()) {
+    if (allowAlternateLayout && appearance.playlistRecordShelf && state.songs.isNotEmpty()) {
         DisposableEffect(vm.route) {
             PlaylistOverlayVisibility.visible[vm.route] = true
             onDispose { PlaylistOverlayVisibility.visible.remove(vm.route) }
@@ -465,7 +461,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             onClose = { scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = false) } } })
         return
     }
-    if (appearance.playlistDepthRibbon && songs.isNotEmpty()) {
+    if (allowAlternateLayout && appearance.playlistDepthRibbon && songs.isNotEmpty()) {
         DisposableEffect(vm.route) {
             PlaylistOverlayVisibility.visible[vm.route] = true
             onDispose { PlaylistOverlayVisibility.visible.remove(vm.route) }
@@ -506,6 +502,11 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
         }
     val origin = when {
+        cachedTracks != null -> MusicTextFormat.joinMetadata(
+            "全部音源",
+            MusicTextFormat.valueWithUnit(state.songs.size, "首"),
+            "${MusicTextFormat.valueWithUnit(cachedTracks.size, "首")}完整缓存",
+        )
         albumPage -> state.description.lineSequence().firstOrNull { it.isNotBlank() } ?: "专辑"
         localMusic != null -> MusicTextFormat.joinMetadata("本地曲库", MusicTextFormat.valueWithUnit(state.songs.size, "首歌曲"))
         state.playlist?.source == "kugou" && state.playlist.nativeLiked -> "酷狗音乐 · 我喜欢"
@@ -603,7 +604,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     }
     // The window is measured before imePadding. Switching PosterTheme would recreate the search field and reopen the IME.
     val poster = !isDualPane && localMusic == null && windowLayout.height >= 520.dp &&
-        (albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
+        (cachedTracks != null || albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
             vm.route.startsWith("bili/season/") || vm.route.startsWith("qishui/scene/") || vm.route.endsWith("/daily") || vm.route.endsWith("/foryou") || "/playlist/" in vm.route ||
             "/ncmplaylist/" in vm.route || "/user-playlist/" in vm.route || vm.route.endsWith("/likes"))
     val posterSpace = (maxHeight * .30f).coerceIn(132.dp, 300.dp)
@@ -612,13 +613,14 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             GlassSearchToolbar(title, if (isDualPane) 1f else ((progress - .35f) / .65f).coerceIn(0f, 1f),
                 { if (selecting) { if (!batch.running) exitSelection() } else onBack() },
                 searching, { searching = it }, query, { query = it },
-                action = GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
+                action = if (!allowAlternateLayout) GlassToolbarAction(MusicIcons.Update, "刷新缓存歌单",
+                    ::refresh, "playlist_cache_refresh") else GlassToolbarAction(MusicIcons.Image, "CD 唱片架", {
                     scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
                 }, "playlist_record_shelf_toggle"),
-                trailing = GlassToolbarAction(Icons.Default.MoreVert, "歌单操作", { menuOpen = true }, "playlist_more"),
+                trailing = GlassToolbarAction(MusicIcons.More, "歌单操作", { menuOpen = true }, "playlist_more"),
                 modifier = Modifier.testTag("playlist_top_bar"), inputTag = "playlist_query", searchTag = "playlist_search_toggle",
                 placeholder = "搜索$collectionKind")
-        }, pinnedBackdrop = isDualPane, poster = poster, posterPull = pullMotion, posterTint = tint, initialHeroHeight = if (poster) posterSpace + 164.dp else 240.dp) { topInset ->
+        }, pinnedBackdrop = isDualPane, poster = poster, recordPlaceholder = cachedTracks != null, posterPull = pullMotion, posterTint = tint, initialHeroHeight = if (poster) posterSpace + 164.dp else 240.dp) { topInset ->
         // Track rows start below the artwork even while the hero itself is visible.
         // The hero and toolbar keep their own live sources.
         val surface = COUITheme.colorScheme.background
@@ -659,30 +661,30 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     if (poster) PosterControls(
                         enabled = canPlay && songs.isNotEmpty(), play = { start(false) }, shuffle = { start(true) },
                         ink = posterInk(tint.value),
-                        actionIcon = when { !subscribable -> Icons.Default.Share; subscribed -> Icons.Default.Star; else -> MusicIcons.Add },
+                        actionIcon = when { !subscribable -> MusicIcons.Share; subscribed -> MusicIcons.StarFilled; else -> MusicIcons.Add },
                         actionLabel = when { !subscribable -> "分享"; qqUnknownSubscription -> "管理歌单收藏"; subscribed -> "已收藏"; else -> "收藏歌单" },
                         actionEnabled = if (subscribable) !busy && !state.loading && !state.refreshing else state.title.isNotBlank(),
                         action = { when { !subscribable -> share(); qqUnknownSubscription -> menuOpen = true; subscribed -> onDelete(); else -> subscribe() } },
                         actionTag = if (subscribable) "playlist_subscribe" else "playlist_share",
                     ) else Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (localMusic != null) PlaylistPill("扫描范围", Icons.Default.Search,
+                        if (localMusic != null) PlaylistPill("扫描范围", MusicIcons.Search,
                             localMusic.chooseScope, Modifier.weight(1f).testTag("local_music_scope"))
                         else if (subscribable && qqUnknownSubscription) PlaylistPill("管理歌单收藏", MusicIcons.Star,
                             { menuOpen = true }, Modifier.weight(1f).testTag("playlist_subscribe"),
                             enabled = !busy && !state.loading && !state.refreshing)
                         else if (subscribable) PlaylistPill(if (subscribed) "已收藏" else "收藏歌单",
-                            if (subscribed) Icons.Default.Star else MusicIcons.Star,
+                            if (subscribed) MusicIcons.StarFilled else MusicIcons.Star,
                             { if (subscribed) onDelete() else subscribe() },
                             Modifier.weight(1f).testTag("playlist_subscribe"),
                             enabled = !busy && !state.loading && !state.refreshing)
-                        else PlaylistPill("分享", Icons.Default.Share, ::share, Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                        PlaylistPill("随机播放", Icons.Default.PlayArrow, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = canPlay && songs.isNotEmpty(), emphasized = true)
-                        if (localMusic != null) PlaylistPill(if (localMusic.allowed) "扫描音乐" else "选择范围", Icons.Default.Refresh,
+                        else PlaylistPill("分享", MusicIcons.Share, ::share, Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
+                        PlaylistPill("随机播放", MusicIcons.Play, { start(true) }, Modifier.weight(1f).testTag("playlist_shuffle"), enabled = canPlay && songs.isNotEmpty(), emphasized = true)
+                        if (localMusic != null) PlaylistPill(if (localMusic.allowed) "扫描音乐" else "选择范围", MusicIcons.Update,
                             ::refresh, Modifier.weight(1f).testTag(if (localMusic.allowed) "local_music_refresh" else "local_music_permission"),
                             enabled = !state.loading && !state.refreshing)
-                        else if (subscribable) PlaylistPill("分享", Icons.Default.Share, ::share,
+                        else if (subscribable) PlaylistPill("分享", MusicIcons.Share, ::share,
                             Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                        else PlaylistPill("${collectionKind}信息", Icons.Default.Info, { infoOpen = true }, Modifier.weight(1f).testTag("playlist_info"))
+                        else PlaylistPill("${collectionKind}信息", MusicIcons.Info, { infoOpen = true }, Modifier.weight(1f).testTag("playlist_info"))
                     }
                 }
             }
@@ -718,6 +720,17 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
             val itemBg = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion).background(surface)
             val itemSurfaceOnly = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion)
+            if (cachedTracks != null && cachedTracks.isNotEmpty() && playCompleteCache != null) {
+                val offline = songs.filter { it in cachedTracks }
+                if (offline.isNotEmpty()) item(key = "cache_offline") {
+                    Box(Modifier.fillMaxWidth().then(itemBg).padding(
+                        horizontal = if (inWideCard) 8.dp else 20.dp, vertical = 8.dp)) {
+                        CachedPlaybackButton(offline.size, canPlay, COUITheme.colorScheme.labelPrimary) {
+                            playCompleteCache(offline)
+                        }
+                    }
+                }
+            }
             if (selecting) item(key = "selection") {
                 Column(Modifier.fillMaxWidth().then(if (inWideCard) Modifier else Modifier.background(surface)).padding(16.dp).testTag("playlist_selection"),
                     verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -742,7 +755,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (resume != null) item(key = "resume") {
                 Row(Modifier.fillMaxWidth().then(itemBg).clickable(role = Role.Button) { vm.container.playerController.toggle() }
                     .padding(horizontal = if (inWideCard) 12.dp else 20.dp, vertical = 12.dp).testTag("playlist_resume"), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.primary)
+                    Icon(MusicIcons.Play, null, Modifier.size(16.dp), tint = COUITheme.colorScheme.primary)
                     Text("继续播放：${resume.name}", Modifier.padding(start = 10.dp), style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -760,25 +773,26 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         style = MusicTheme.typography.bodySecondary,
                         color = COUITheme.colorScheme.labelSecondaryVariant,
                     )
-                    TextButton("选择扫描范围", onClick = localMusic.requestPermission, modifier = Modifier.testTag("local_music_grant"))
+                    TextButton("选择扫描范围", onClick = localMusic.requestPermission, modifier = Modifier.testTag("local_music_grant"),
+                        material = ButtonMaterial.None)
                     if (localMusic.permissionMessage != null) TextButton("打开系统设置", onClick = localMusic.openSettings,
-                        modifier = Modifier.testTag("local_music_open_app_settings"))
+                        modifier = Modifier.testTag("local_music_open_app_settings"), material = ButtonMaterial.None)
                 }
             }
             state.error?.let { error -> item { Column(Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(20.dp)) {
                 Text(error, style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
                 if (vm.route in setOf("lib/cloud", "lib/likes") &&
                     error == io.github.currencortex.music.core.network.ErrorKind.NeteaseBindingRequired.message)
-                    TextButton("登录网易云", onClick = { navigate("user/binding") })
+                    TextButton("登录网易云", onClick = { navigate("user/binding") }, material = ButtonMaterial.None)
                 else if (vm.route.startsWith("kugou/") && !kugouAccount.loggedIn &&
                     (vm.route == "kugou/likes" || vm.route.startsWith("kugou/user-playlist/")))
-                    TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") })
+                    TextButton("登录酷狗音乐", onClick = { navigate("kugou/account") }, material = ButtonMaterial.None)
                 else if (vm.route.startsWith("bili/") && !vm.container.biliSession.loggedIn &&
                     (vm.route == "bili/later" || vm.route.startsWith("bili/folder/") || vm.route.startsWith("bili/season/")))
-                    TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") })
+                    TextButton("登录哔哩哔哩", onClick = { navigate("bili/account") }, material = ButtonMaterial.None)
                 else if (qishuiFavorites && !qishuiAccount.hasAccountSession)
-                    TextButton("登录汽水音乐", onClick = { navigate("qishui/account") })
-                else TextButton("重试", onClick = ::refresh)
+                    TextButton("登录汽水音乐", onClick = { navigate("qishui/account") }, material = ButtonMaterial.None)
+                else TextButton("重试", onClick = ::refresh, material = ButtonMaterial.None)
             } } }
             if (room != null && localMusic == null) item {
                 Text("点击歌曲，为当前房间点歌", Modifier.then(itemSurfaceOnly).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -786,6 +800,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
             if (!state.loading && songs.isEmpty() && state.error == null && localMusic?.allowed != false) item {
                 Text(if (query.isNotBlank()) "没有找到匹配的歌曲" else if (localMusic != null) "未找到音乐文件，下拉重新扫描"
+                    else if (cachedTracks != null) "播放在线歌曲后，已写入缓存的歌曲会在这里显示"
                     else if (vm.route == "lib/cloud") "云盘里还没有歌曲，请先在网易云音乐上传音乐。"
                     else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
                     else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"
@@ -803,7 +818,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     .then(itemBg)
                     .padding(horizontal = if (inWideCard) 6.dp else 16.dp)) {
                     CompositionLocalProvider(LocalGlassBackdrop provides trackBackdrop) {
-                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource,
+                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource &&
+                            currentSong?.neteaseCloud == song.neteaseCloud,
                             liked = localMusic == null && when (song.musicSource) {
                                 io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
                                 io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes
@@ -825,6 +841,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             selectionEnabled = !batch.running && supportsBatchFavorite(song), onSelect = {
                                 val key = favoriteSelectionKey(song)
                                 selectedKeys = if (key in selectedKeys) selectedKeys - key else selectedKeys + key
+                            },
+                            cacheStatus = when {
+                                cachedTracks == null -> null
+                                song in cachedTracks -> "已缓存"
+                                song in previewTracks -> "试听片段"
+                                else -> "部分缓存"
                             },
                             trackNumber = if (inWideCard) index + 1 else null,
                             inWideCard = inWideCard,
@@ -955,12 +977,12 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (localMusic != null) {
-                                        WidePlaylistSecondaryPill("扫描范围", Icons.Default.Search, localMusic.chooseScope,
+                                        WidePlaylistSecondaryPill("扫描范围", MusicIcons.Search, localMusic.chooseScope,
                                             Modifier.weight(1f).testTag("local_music_scope"))
                                     } else {
-                                        WidePlaylistSecondaryPill("分享", Icons.Default.Share, ::share,
+                                        WidePlaylistSecondaryPill("分享", MusicIcons.Share, ::share,
                                             Modifier.weight(1f).testTag("playlist_share"), enabled = state.title.isNotBlank())
-                                        WidePlaylistSecondaryPill("${collectionKind}信息", Icons.Default.Info, { infoOpen = true },
+                                        WidePlaylistSecondaryPill("${collectionKind}信息", MusicIcons.Info, { infoOpen = true },
                                             Modifier.weight(1f).testTag("playlist_info"))
                                     }
                                 }
@@ -1066,14 +1088,16 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
         if (subscribable) MusicDestinationRow("分享歌单", { menuOpen = false; share() },
             modifier = Modifier.testTag("playlist_share"), enabled = state.title.isNotBlank(), chevron = false)
-        MusicDestinationRow("CD 唱片架", {
-            menuOpen = false
-            scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
-        }, modifier = Modifier.testTag("playlist_record_shelf_menu"), chevron = false)
-        MusicDestinationRow("立体缎带", {
-            menuOpen = false
-            scope.launch { vm.container.settings.edit { it.copy(playlistDepthRibbon = true, playlistRecordShelf = false) } }
-        }, modifier = Modifier.testTag("playlist_depth_ribbon_toggle"), chevron = false)
+        if (allowAlternateLayout) {
+            MusicDestinationRow("CD 唱片架", {
+                menuOpen = false
+                scope.launch { vm.container.settings.edit { it.copy(playlistRecordShelf = true, playlistDepthRibbon = false) } }
+            }, modifier = Modifier.testTag("playlist_record_shelf_menu"), chevron = false)
+            MusicDestinationRow("立体缎带", {
+                menuOpen = false
+                scope.launch { vm.container.settings.edit { it.copy(playlistDepthRibbon = true, playlistRecordShelf = false) } }
+            }, modifier = Modifier.testTag("playlist_depth_ribbon_toggle"), chevron = false)
+        }
         MusicDestinationRow("${collectionKind}信息", { menuOpen = false; infoOpen = true }, modifier = Modifier.testTag("playlist_menu_info"), chevron = false)
         MusicDestinationRow(if (localMusic != null) "重新扫描本地音乐" else "刷新歌单", { menuOpen = false; refresh() }, chevron = false)
         if (state.playlist?.editable(account.account?.id ?: 0) == true && state.playlist?.source !in setOf("qqmusic", "kugou", "qishui", "bilibili")) {
@@ -1185,6 +1209,7 @@ private fun formatTrackDuration(durationMs: Long): String {
     trackNumber: Int? = null,
     inWideCard: Boolean = false,
     showAlbumColumn: Boolean = false,
+    cacheStatus: String? = null,
     extra: @Composable () -> Unit) {
     val host = LocalSongMenu.current
     var menu by remember(song.id) { mutableStateOf<SongMenu?>(null) }
@@ -1259,6 +1284,7 @@ private fun formatTrackDuration(durationMs: Long): String {
                 if (liked) Image(painterResource(R.drawable.player_symbol_favorite_fill1), "已喜欢", Modifier.size(12.dp),
                     colorFilter = ColorFilter.tint(colors.primary))
                 val subtitle = if (pending) "正在提交点歌…"
+                else if (cacheStatus != null) cacheSubtitle(song, cacheStatus)
                 else if (showAlbumColumn) song.artists.ifBlank { song.album }
                 else MusicTextFormat.joinMetadata(song.artists, song.album)
                 Text(subtitle, style = MusicTheme.typography.trackSubtitle, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -1292,7 +1318,7 @@ private fun formatTrackDuration(durationMs: Long): String {
             if (onPoster) {
                 Box(Modifier.size(48.dp).clip(CircleShape).clickable(enabled = !pending, role = Role.Button) { openMenu(false) }
                     .testTag("song_menu_${song.id}"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.MoreVert, "歌曲操作", Modifier.size(20.dp).rotate(90f), tint = Color.White.copy(alpha = .85f))
+                    Icon(MusicIcons.More, "歌曲操作", Modifier.size(20.dp).rotate(90f), tint = Color.White.copy(alpha = .85f))
                 }
             } else if (inWideCard) {
                 Box(
@@ -1304,10 +1330,10 @@ private fun formatTrackDuration(durationMs: Long): String {
                         .semantics { contentDescription = "歌曲操作" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Default.MoreVert, null, Modifier.size(19.dp), tint = colors.labelPrimary.copy(alpha = .46f))
+                    Icon(MusicIcons.More, null, Modifier.size(19.dp), tint = colors.labelPrimary.copy(alpha = .46f))
                 }
             } else {
-                PlaylistIconAction(Icons.Default.MoreVert, "歌曲操作", {
+                PlaylistIconAction(MusicIcons.More, "歌曲操作", {
                     openMenu(preview = false)
                 }, Modifier.testTag("song_menu_${song.id}"), ink = colors.labelPrimary.copy(alpha = .4f),
                     background = Color.Transparent, enabled = !pending)

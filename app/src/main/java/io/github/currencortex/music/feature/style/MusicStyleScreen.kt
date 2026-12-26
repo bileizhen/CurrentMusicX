@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -180,7 +177,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item {
                 Row(Modifier.clickable(role = Role.Button, onClick = onBack).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.labelPrimary)
+                    Icon(MusicIcons.Back, contentDescription = null, modifier = Modifier.size(22.dp), tint = colors.labelPrimary)
                     Text("返回", Modifier.padding(horizontal = 10.dp), style = MusicTheme.typography.buttonSecondary, color = colors.labelPrimary)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -222,7 +219,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, role = Role.Button) {
                         vm.container.playerController.setMode(PlaybackMode.LIST); play(state.songs, 0)
                     }.testTag("style_play_all"), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(28.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .35f))
+                        Icon(MusicIcons.Play, contentDescription = null, modifier = Modifier.size(26.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else .35f))
                         Text("播放全部", Modifier.padding(start = 4.dp), style = MusicTheme.typography.subsectionTitle,
                             color = colors.labelPrimary.copy(alpha = if (enabled) 1f else .4f))
                     }

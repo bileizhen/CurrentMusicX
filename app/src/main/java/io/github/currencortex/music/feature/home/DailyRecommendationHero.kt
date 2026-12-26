@@ -96,12 +96,12 @@ import kotlinx.coroutines.launch
                         Text(metaSubtitle, style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant)
                     }
                 }
-                GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 34.dp)
+                GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 30.dp)
             }
         } else {
             Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("每日推荐", Modifier.weight(1f), style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary)
-                GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 36.dp)
+                GlassActionButton("全部", { entry.open(onOpen) }, Modifier.testTag("open_daily"), fillWidth = false, minHeight = 30.dp)
             }
             if (metaSubtitle.isNotBlank()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

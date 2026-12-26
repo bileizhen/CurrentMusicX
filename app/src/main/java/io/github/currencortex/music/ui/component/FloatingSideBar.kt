@@ -73,6 +73,7 @@ internal data class DuoSideAction(
     labels: List<String>,
     icons: List<ImageVector>,
     onSelect: (Int) -> Unit,
+    selectedIcons: List<ImageVector> = icons,
     actions: List<DuoSideAction> = emptyList(),
     compact: Boolean = false,
     tabTags: List<String>? = null,
@@ -93,6 +94,7 @@ internal data class DuoSideAction(
                 labels = labels,
                 icons = icons,
                 onSelect = onSelect,
+                selectedIcons = selectedIcons,
                 showLabels = !compact,
                 tabTags = tabTags,
                 avatarTabIndex = avatarTabIndex,
@@ -179,7 +181,8 @@ internal data class DuoSideAction(
 @Composable internal fun FloatingSideBar(selected: Int, labels: List<String>, icons: List<ImageVector>,
     onSelect: (Int) -> Unit, modifier: Modifier = Modifier, showLabels: Boolean = true,
     tabTags: List<String>? = null, avatarTabIndex: Int? = null,
-    avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null) {
+    avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null,
+    selectedIcons: List<ImageVector> = icons) {
     val surface = LocalMusicDockSurface.current
     val dark = isInDarkTheme()
     val shape = remember { RoundedCornerShape(30.dp) }
@@ -270,7 +273,8 @@ internal data class DuoSideAction(
                                 .testTag("side_tab_indicator").clip(CircleShape)
                                 .background(primary.copy(alpha = if (dark) .20f else .12f)))
                             SideTabLabels(selected, labels, icons, onSelect, itemHeight, showLabels = showLabels,
-                                tabTags = tabTags, avatarTabIndex = avatarTabIndex, avatarContent = avatarContent)
+                                tabTags = tabTags, avatarTabIndex = avatarTabIndex, avatarContent = avatarContent,
+                                selectedIcons = selectedIcons)
                         }
                     }
                 }
@@ -281,7 +285,8 @@ internal data class DuoSideAction(
                             SideTabLabels(selected, labels, icons, {}, itemHeight, showLabels = showLabels, mirror = true,
                                 modifier = Modifier.graphicsLayer { translationY = if (scrollable) -scroll.value.toFloat() else 0f },
                                 mirrorScale = { 1f + .2f * motion.pressProgress },
-                                tabTags = tabTags, avatarTabIndex = avatarTabIndex, avatarContent = avatarContent)
+                                tabTags = tabTags, avatarTabIndex = avatarTabIndex, avatarContent = avatarContent,
+                                selectedIcons = selectedIcons)
                         }
                     }
                 }
@@ -294,7 +299,8 @@ internal data class DuoSideAction(
     onSelect: (Int) -> Unit, itemHeight: Dp, showLabels: Boolean = true, mirror: Boolean = false,
     modifier: Modifier = Modifier, mirrorScale: () -> Float = { 1f },
     tabTags: List<String>? = null, avatarTabIndex: Int? = null,
-    avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null) {
+    avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null,
+    selectedIcons: List<ImageVector> = icons) {
     Column(modifier.fillMaxWidth().padding(6.dp).then(if (mirror) Modifier else Modifier.selectableGroup()),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -324,7 +330,7 @@ internal data class DuoSideAction(
                     Column(Modifier.graphicsLayer { if (mirror) { scaleX = mirrorScale(); scaleY = scaleX } },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Icon(icons[index], null, Modifier.size(if (showLabels) 20.dp else 23.dp), tint = tint.value)
+                        Icon(if (mirror || selected == index) selectedIcons[index] else icons[index], null, Modifier.size(if (showLabels) 20.dp else 23.dp), tint = tint.value)
                         if (showLabels) {
                             val labelStyle = MusicTheme.typography.navLabel
                             Text(label, Modifier.clearAndSetSemantics {}, color = tint.value,

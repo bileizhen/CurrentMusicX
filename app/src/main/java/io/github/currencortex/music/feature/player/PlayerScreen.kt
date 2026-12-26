@@ -67,6 +67,7 @@ import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.suqi8.coui.kmp.basic.*
+import io.github.suqi8.coui.kmp.theme.DarkStyle
 import io.github.suqi8.coui.kmp.theme.darkColorScheme
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
@@ -574,7 +575,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             pagerScrolling = { pager.isScrollInProgress },
             excludedArea = { controlsCoordinates },
             side = {
-                NestedMusicTheme(colors = colors, isDark = true) {
+                NestedMusicTheme(colors = colors, isDark = true, darkStyle = DarkStyle.Enhanced) {
                     if (sidePage.direction > 0f) PlayerListeningPage(vm.container, onPlay = sidePage::close,
                         onBinding = { sidePage.close(); onAiNavigate(when {
                             vm.container.activePersonalRoamingIsKugou -> "kugou/account"
@@ -624,7 +625,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             )
         }
         // The artwork viewport uses light ink; dialogs below inherit the app appearance.
-        NestedMusicTheme(colors = colors, isDark = true) {
+        NestedMusicTheme(colors = colors, isDark = true, darkStyle = DarkStyle.Enhanced) {
         CompositionLocalProvider(LocalIndication provides indication) {
         CompositionLocalProvider(LocalPlayerPagerArtwork provides pagerArtwork, LocalPlayerCoverMotion provides coverMotion) {
         Box(Modifier.fillMaxSize().onGloballyPositioned { pagerArtwork.root = it; pagerArtwork.updateBounds() }) {

@@ -11,6 +11,7 @@ import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.library.CatalogEntry
 import io.github.currencortex.music.data.library.CatalogPage
+import io.github.currencortex.music.data.qqmusic.decodeHtmlEntities
 import io.github.currencortex.music.data.song.AudioSource
 import io.github.currencortex.music.data.song.CommentSort
 import io.github.currencortex.music.data.song.NeteaseComment
@@ -54,6 +55,10 @@ data class BiliFolderSelection(val aid: Long, val folders: List<BiliFolder>)
 
 // Only an explicitly filled heart can request removal. A late refresh must not invert a tap.
 internal fun biliLikeTarget(displayed: Boolean?, desired: Boolean? = null) = desired ?: (displayed != true)
+
+/** Search endpoints return highlighted HTML text. Strip tags first so an escaped "<" survives. */
+internal fun biliSearchText(value: String): String =
+    value.replace(Regex("<[^>]*>"), "").decodeHtmlEntities().trim()
 
 internal fun parseBiliFolders(data: JsonObject, requireFavState: Boolean): List<BiliFolder> =
     (data["list"] as? JsonArray).orEmpty().map { entry ->
@@ -513,7 +518,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val results = (data["result"] as? JsonArray).orEmpty().mapNotNull { entry ->
             val user = entry.jsonObject
             val mid = user["mid"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 } ?: return@mapNotNull null
-            val name = clean(user["uname"]?.jsonPrimitive?.contentOrNull.orEmpty())
+            val name = biliSearchText(user["uname"]?.jsonPrimitive?.contentOrNull.orEmpty())
             val avatar = secureUrl(user["upic"]?.jsonPrimitive?.contentOrNull.orEmpty())
             CatalogEntry(mid, name, avatar, "${user["fans"]?.jsonPrimitive?.longOrNull ?: 0} 粉丝 · ${user["videos"]?.jsonPrimitive?.intOrNull ?: 0} 个投稿")
         }.distinctBy { it.id }
@@ -599,9 +604,9 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val songs = data["result"]?.jsonArray.orEmpty().mapNotNull { element ->
             val row = element.jsonObject
             val bvid = row["bvid"]?.jsonPrimitive?.content?.takeIf { it.matches(BVID) } ?: return@mapNotNull null
-            val title = clean(row["title"]?.jsonPrimitive?.content.orEmpty())
+            val title = biliSearchText(row["title"]?.jsonPrimitive?.content.orEmpty())
             val cover = secureUrl(row["pic"]?.jsonPrimitive?.content.orEmpty())
-            val owner = clean(row["author"]?.jsonPrimitive?.content.orEmpty()).ifBlank { "哔哩哔哩" }
+            val owner = biliSearchText(row["author"]?.jsonPrimitive?.content.orEmpty()).ifBlank { "哔哩哔哩" }
             val durationSec = parseDuration(row["duration"]?.jsonPrimitive?.content.orEmpty())
             song(bvid, title, owner, cover, durationSec * 1000L, row["mid"]?.jsonPrimitive?.longOrNull)
         }.distinctBy { it.externalIds.bilibiliBvid }

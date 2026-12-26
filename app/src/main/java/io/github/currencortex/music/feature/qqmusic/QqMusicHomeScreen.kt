@@ -340,7 +340,7 @@ fun QqMusicHomeScreen(
                                         playlistsRoute = "qq/playlists",
                                         fourthTitle = "排行榜",
                                         fourthSubtitle = "热门流行榜单",
-                                        fourthIcon = MusicIcons.Play,
+                                        fourthIcon = MusicIcons.Ranking,
                                         fourthTag = "open_qq_charts",
                                         fourthRoute = "qq/charts",
                                     ),
@@ -351,9 +351,6 @@ fun QqMusicHomeScreen(
                             }
                         } else {
                             item(key = "daily") { dailyHero(false) }
-                            item(key = "personal-roaming") {
-                                HomePersonalRoamingEntry({ navigate("qq/roaming") }, guessYouLike = true)
-                            }
                             item(key = "shortcuts") {
                                 HomeLibraryShortcuts(
                                     navigate = navigate,
@@ -361,10 +358,13 @@ fun QqMusicHomeScreen(
                                     likesRoute = "qq/likes",
                                     playlistsRoute = "qq/playlists",
                                     fourthTitle = "排行榜",
-                                    fourthIcon = MusicIcons.Play,
+                                    fourthIcon = MusicIcons.Ranking,
                                     fourthTag = "open_qq_charts",
                                     fourthRoute = "qq/charts",
                                 )
+                            }
+                            item(key = "personal-roaming") {
+                                HomePersonalRoamingEntry({ navigate("qq/roaming") }, guessYouLike = true)
                             }
                             if (!qqAccount.loggedIn) item(key = "qq-login") {
                                 MusicTextAction("登录 QQ 音乐，获取个人推荐与完整播放权限 ›", { navigate("qq/account") })

@@ -1,17 +1,13 @@
 package io.github.currencortex.music.feature.profile
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,7 +16,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,12 +32,14 @@ import io.github.currencortex.music.ui.component.SongRowUi
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.suqi8.coui.kmp.basic.Chip
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Folder
 import io.github.suqi8.coui.kmp.icon.extended.Phone
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
 
 internal fun listeningPlatformIconRes(platform: String): Int? = when (ListeningPlatform.canonicalize(platform)) {
     ListeningPlatform.NETEASE -> R.drawable.ic_platform_netease
@@ -177,7 +174,7 @@ internal fun ListeningPlatformFilterRow(
     val activeSelected = selectedPlatform?.let(ListeningPlatform::canonicalize)?.takeIf { it.isNotEmpty() }
     LazyRow(
         modifier = modifier.fillMaxWidth().testTag("discover_platform_filters"),
-        contentPadding = PaddingValues(horizontal = 20.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -216,44 +213,16 @@ private fun PlatformFilterPill(
     tag: String,
     onClick: () -> Unit,
 ) {
-    val colors = COUITheme.colorScheme
-    val background by animateColorAsState(
-        targetValue = if (selected) colors.primary.copy(alpha = 0.14f) else colors.cardBackground,
-        animationSpec = tween(180),
-        label = "platform filter background",
+    Chip(
+        selected = selected,
+        onClick = onClick,
+        label = label,
+        modifier = Modifier.testTag(tag),
+        icon = if (platform != null) {
+            { ListeningPlatformIcon(platform, size = 14.dp, tint = LocalContentColor.current) }
+        } else null,
+        count = count?.toString(),
     )
-    val contentColor = if (selected) colors.primary else colors.labelSecondaryVariant
-    val countColor = if (selected) colors.primary else colors.labelSecondaryVariant
-    Row(
-        modifier = Modifier
-            .heightIn(min = 34.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(background)
-            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        if (platform != null) {
-            ListeningPlatformIcon(platform, size = 14.dp, tint = contentColor)
-        }
-        Text(
-            text = label,
-            style = if (selected) MusicTheme.typography.chipLabel else MusicTheme.typography.trackSubtitle,
-            color = contentColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (count != null) {
-            Text(
-                text = count.toString(),
-                style = MusicTheme.typography.numericTimer,
-                color = countColor,
-                maxLines = 1,
-            )
-        }
-    }
 }
 
 @Composable

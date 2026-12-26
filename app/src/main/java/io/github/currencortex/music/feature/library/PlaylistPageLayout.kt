@@ -46,7 +46,7 @@ internal val LocalDetailBarStyle = compositionLocalOf<((DetailBarStyle?) -> Unit
     heroHeightPx: Int, tag: String, toolbar: @Composable (Float) -> Unit,
     pinnedBackdrop: Boolean = false, poster: Boolean = false, initialHeroHeight: Dp = 240.dp,
     portrait: Boolean = false, posterPull: PlaylistPullMotion? = null, posterTint: MutableState<Color?>? = null,
-    content: @Composable (Dp) -> Unit) {
+    recordPlaceholder: Boolean = false, content: @Composable (Dp) -> Unit) {
     PosterTheme(poster, posterTint) {
     val colors = COUITheme.colorScheme
     val density = LocalDensity.current
@@ -105,7 +105,7 @@ internal val LocalDetailBarStyle = compositionLocalOf<((DetailBarStyle?) -> Unit
                 PlaylistPoster(cover, colors.background, Modifier.fillMaxWidth()
                     .height(topInset + heroHeight + 8.dp).graphicsLayer {
                         translationY = if (list.firstVisibleItemIndex == 0) -list.firstVisibleItemScrollOffset.toFloat() else -size.height
-                    }, artworkVisible, list, posterPull, posterTint, portrait)
+                    }, artworkVisible, list, posterPull, posterTint, portrait, recordPlaceholder)
             } else {
                 PlaylistArtworkBackground(cover, colors.background, Modifier.fillMaxWidth()
                     .height(topInset + heroHeight + 8.dp).graphicsLayer {

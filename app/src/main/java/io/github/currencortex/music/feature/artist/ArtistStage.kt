@@ -6,9 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +57,7 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                         color = COUITheme.colorScheme.labelPrimary.copy(alpha = ((progress - .65f) / .35f).coerceIn(0f, 1f)),
                         textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     GlassIconButton(reload, "刷新音乐人") {
-                        Icon(Icons.Default.Refresh, null, Modifier.size(21.dp), tint = COUITheme.colorScheme.labelPrimary)
+                        Icon(MusicIcons.Update, null, Modifier.size(21.dp), tint = COUITheme.colorScheme.labelPrimary)
                     }
                 }
             }) { inset ->
@@ -84,7 +81,7 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                         Box(Modifier.size(72.dp).clip(CircleShape).background(Color.White.copy(alpha = if (enabled) 1f else .6f))
                             .testTag(if (prefix == "artist") "play_library_all" else "qq_artist_play_all")
                             .clickable(enabled, role = Role.Button) { start(false) }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.PlayArrow, "播放热门歌曲", Modifier.size(45.dp), tint = posterInk(tint.value))
+                            Icon(MusicIcons.Play, "播放热门歌曲", Modifier.size(45.dp), tint = posterInk(tint.value))
                         }
                         Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .16f))
                             .clickable(enabled, role = Role.Button) { start(true) }, contentAlignment = Alignment.Center) {

@@ -58,9 +58,8 @@ import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlowDefaults
-import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
-import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.effect.rememberSpringChainState
 import io.github.suqi8.coui.kmp.effect.springChain
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -337,12 +336,8 @@ fun SettingsScreen(
     val backgroundColor = colors.background
     val rootBackgroundActive = onBack == null && io.github.currencortex.music.ui.component.LocalRootBackgroundActive.current
     val isDark = COUITheme.isDark
-    val backdrop = if (!rootBackgroundActive && Build.VERSION.SDK_INT >= 33 && LocalView.current.isHardwareAccelerated && isRuntimeShaderSupported()) {
-        rememberLayerBackdrop {
-            drawRect(backgroundColor)
-            drawContent()
-        }
-    } else null
+    val backdrop = rememberCouiGlowBackdrop(backgroundColor, enabled = !rootBackgroundActive)
+    val popupMaterialBlur = rememberCouiPopupMaterialBlur(backdrop)
     val updateProgress = updateTransfer.download
     val updateTitle = when (updateProgress) {
         is io.github.currencortex.music.core.update.UpdateDownloadState.Downloading ->
@@ -385,7 +380,10 @@ fun SettingsScreen(
             colors.labelSecondaryVariant, onAbout),
     )
 
-    CompositionLocalProvider(LocalPageContainerSource provides (onNavigateFrom ?: LocalPageContainerSource.current)) {
+    CompositionLocalProvider(
+        LocalPageContainerSource provides (onNavigateFrom ?: LocalPageContainerSource.current),
+        LocalPopupMaterialBlur provides popupMaterialBlur,
+    ) {
         SettingsUiScope {
             Scaffold(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),

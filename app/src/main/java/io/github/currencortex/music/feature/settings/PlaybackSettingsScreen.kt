@@ -166,7 +166,7 @@ import kotlin.math.roundToInt
         } }
         item("bluetooth_lyrics") { SettingsSection("蓝牙歌词") {
             SettingsSwitch("显示蓝牙歌词", settings.bluetoothLyrics, vm::bluetoothLyrics,
-                summary = "在系统媒体卡片、锁屏和蓝牙车机显示当前歌词，关闭后显示歌名",
+                summary = "在系统媒体卡片、锁屏和蓝牙车机显示当前歌词，歌名与歌手显示在同一行",
                 modifier = Modifier.testTag("bluetooth_lyrics"))
         } }
         item("lyricon_lyrics") { SettingsSection("词幕状态栏歌词") {

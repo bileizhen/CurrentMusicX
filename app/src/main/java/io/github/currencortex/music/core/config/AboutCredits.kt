@@ -52,6 +52,15 @@ object AboutCredits {
                     "新增歌词渲染质量设置与低内存设备自动省电降级，并为歌词舞台增加副歌识别、随节奏呼吸的律动辉光及中文词组发光权重。\n" +
                     "新增液态玻璃透镜滑块组件，在支持设备上实时折射背景并带有按压弹性形变，应用于均衡器十段频点调节。",
                 githubUrl = "https://github.com/TusanWave"),
+            AboutMember("3318142877", "GrayArashi", "歌词解析 · 内嵌歌词 · 酷狗音源",
+                detail = "修复逐字歌词中括号内的文字丢失，让括号原文在逐字歌词里完整保留。\n" +
+                    "修复单个逐字时间越界即拒绝整份 KRC / YRC 歌词的问题，越界时间不再让整份歌词失效。\n" +
+                    "没有翻译的歌词行不再显示“//”标记。\n" +
+                    "酷狗歌词空白行不再显示时间标记，也不再让翻译与正文错位。\n" +
+                    "增强 LRC 中相邻字时间重叠时的逐字时间保留，不因时间重叠而丢失逐字进度。\n" +
+                    "本地 Opus 文件可以读取内嵌歌词，并修复大封面 FLAC 读不到内嵌歌词和响度标签的问题。\n" +
+                    "酷狗查询失败或超时时不再缓存残缺歌曲信息，切歌打断会员查询后重新确认会员状态。",
+                githubUrl = "https://github.com/GrayArashiAI"),
         )),
         AboutSection("CDN 组", listOf(
             AboutMember("2536843865", "Hutao_felicity", "CDN · currentmusic.geekertao.com",

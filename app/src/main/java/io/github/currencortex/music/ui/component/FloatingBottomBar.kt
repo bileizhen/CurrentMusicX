@@ -88,6 +88,7 @@ import kotlin.math.sign
 import kotlin.math.sin
 
 val LocalFloatingBottomBarTabScale = staticCompositionLocalOf { { 1f } }
+val LocalFloatingBottomBarSelectedLayer = staticCompositionLocalOf { false }
 
 internal val iosIndicatorSpecular: Highlight = Highlight(
     width = 1.dp,
@@ -353,7 +354,8 @@ fun FloatingBottomBar(
             CompositionLocalProvider(
                 LocalFloatingBottomBarTabScale provides {
                     lerp(1f, 1.2f, dampedDragAnimation.pressProgress)
-                }
+                },
+                LocalFloatingBottomBarSelectedLayer provides true,
             ) {
                 Row(
                     Modifier

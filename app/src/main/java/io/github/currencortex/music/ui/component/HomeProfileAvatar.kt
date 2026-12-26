@@ -7,8 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -111,7 +109,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }) {
                 Box(Modifier.fillMaxSize().clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = .08f)),
                     contentAlignment = Alignment.Center) {
-                    if (failed) Icon(Icons.Default.Person, null, Modifier.size(avatarSize * .56f).testTag("home_avatar_fallback"),
+                    if (failed) Icon(MusicIcons.Account, null, Modifier.size(avatarSize * .56f).testTag("home_avatar_fallback"),
                         tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
                     if (url != null) AsyncImage(rememberAvatarRequest(url), contentDescription = null,
                         contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
@@ -147,7 +145,7 @@ internal fun boundedDecorationScale(scale: Double) = scale.takeIf { it.isFinite(
     Box(Modifier.size(avatarSize), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = .08f)),
             contentAlignment = Alignment.Center) {
-            if (url == null) Icon(Icons.Default.Person, null, Modifier.size(avatarSize * .56f),
+            if (url == null) Icon(MusicIcons.Account, null, Modifier.size(avatarSize * .56f),
                 tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
             if (url != null) AsyncImage(rememberAvatarRequest(url), contentDescription = null,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -164,7 +162,7 @@ internal fun boundedDecorationScale(scale: Double) = scale.takeIf { it.isFinite(
         contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = .08f)),
             contentAlignment = Alignment.Center) {
-        if (url == null) Icon(Icons.Default.Person, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
+        if (url == null) Icon(MusicIcons.Account, null, Modifier.size(32.dp), tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
         if (url != null) AsyncImage(rememberAvatarRequest(url), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         if (decorationUrl != null) DecorationImage(rememberDecorationRequest(decorationUrl), null,

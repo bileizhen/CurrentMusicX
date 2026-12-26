@@ -2,23 +2,30 @@ package io.github.currencortex.music.feature.search
 
 import io.github.currencortex.music.data.bilibili.biliCreatorRoute
 import androidx.compose.foundation.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import io.github.currencortex.music.core.media.PlayerController
@@ -79,7 +86,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         SearchCategory.PLAYLIST -> playlistScroll
     }
     var inputFocused by remember { mutableStateOf(false) }
-    var target by remember { mutableStateOf<Rect?>(null) }
+    val targetBounds = remember { object { var rect: Rect? = null } }
+    var bodyReady by remember(sheet != null) { mutableStateOf(sheet == null) }
+    LaunchedEffect(sheet) {
+        if (sheet != null && !bodyReady) {
+            // Mount the search bar first so frame 0 stays light; compose landing cards once flight begins.
+            withFrameNanos { }
+            bodyReady = true
+        }
+    }
     LaunchedEffect(roomName != null, ownerRevision, qqMusic, kugouMusic, qishuiMusic, bilibiliMusic) {
         if (state.category !in categories) vm.select(categories.first())
         // The app's platform flag can update before the ViewModel has cleared the previous
@@ -93,8 +108,23 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
         if (roomName == null && expectedPlatform == platform) vm.loadLanding()
     }
-    LaunchedEffect(autoFocus) {
-        if (autoFocus) { withFrameNanos { }; requester.requestFocus(); keyboard?.show(); onFocused() }
+    LaunchedEffect(autoFocus, sheet) {
+        if (autoFocus) {
+            if (sheet != null) {
+                // Wait until the search bar is nearly settled at the top before launching IMM / soft
+                // keyboard so IME window creation never stalls the search bar's upward flight.
+                snapshotFlow { !sheet.isOpen || sheet.progress >= 0.78f }.first { it }
+                if (!sheet.isOpen) {
+                    onFocused()
+                    return@LaunchedEffect
+                }
+            } else {
+                withFrameNanos { }
+            }
+            requester.requestFocus()
+            keyboard?.show()
+            onFocused()
+        }
     }
     LaunchedEffect(state.submitted) { lyricScroll.scrollToItem(0); songScroll.scrollToItem(0); artistScroll.scrollToItem(0); albumScroll.scrollToItem(0); playlistScroll.scrollToItem(0) }
     val categoryTabs = remember(categories, platform) { categories.map { it.route to it.labelFor(platform) } }
@@ -111,15 +141,73 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     fun back() { focus.clearFocus(); keyboard?.hide(); onBack?.invoke() }
     val colors = COUITheme.colorScheme
     val showSuggestions = inputFocused && state.query.isNotBlank() && state.query.trim() != state.submitted && suggestions.query == state.query.trim()
-    var headerHeight by remember { mutableIntStateOf(0) }
-    val density = LocalDensity.current
-    val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val toolbarHeight = with(density) { if (headerHeight > 0) headerHeight.toDp() - status else 72.dp }
+    val activePlatform = when {
+        roomName != null -> MusicPlatform.NETEASE
+        kugouMusic -> MusicPlatform.KUGOU
+        qqMusic -> MusicPlatform.QQ_MUSIC
+        qishuiMusic -> MusicPlatform.QISHUI
+        bilibiliMusic -> MusicPlatform.BILIBILI
+        else -> MusicPlatform.NETEASE
+    }
+    val searchPlaceholder = when (activePlatform) {
+        MusicPlatform.QQ_MUSIC -> "搜索 QQ 音乐歌曲、歌手、专辑、歌单"
+        MusicPlatform.KUGOU -> "搜索酷狗音乐歌曲、歌手、专辑、歌单"
+        MusicPlatform.QISHUI -> "搜索汽水音乐歌曲、歌单"
+        MusicPlatform.BILIBILI -> "搜索视频、UP 主或 BV 号"
+        MusicPlatform.NETEASE -> "搜索歌曲、歌手或歌词"
+    }
+    val searchLeading: (@Composable () -> Unit)? = if (sheet != null && roomName == null) {
+        {
+            // Match the Home search bar's 48dp platform icon slot pixel-for-pixel so opening and
+            // closing the search sheet never snaps the leading icon or shifts the placeholder text.
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                    ) {
+                        if (state.query.isBlank()) {
+                            requester.requestFocus()
+                            keyboard?.show()
+                        } else {
+                            submit()
+                        }
+                    }
+                    .testTag("submit_search")
+                    .semantics { contentDescription = "搜索" },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    painter = painterResource(platformIcon(activePlatform)),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp).clip(CircleShape),
+                )
+            }
+        }
+    } else null
     val windowLayout = LocalMusicWindowLayout.current
+    val sheetExpansion: (() -> Float)? = remember(sheet) { sheet?.let { { it.progress } } }
+    val imeInsets = WindowInsets.ime
+    val frozenImeBottomPx = remember { mutableIntStateOf(0) }
+    val bodyMotionModifier = Modifier.graphicsLayer {
+        val p = sheet?.progress ?: 1f
+        if (sheet != null) {
+            val opening = sheet.isOpen
+            translationY = (if (opening) 52.dp else 32.dp).toPx() * (1f - p)
+            // Stagger body fade against SearchSheetHost's background alpha so Home and Search
+            // content never double-expose on top of each other mid-transition.
+            alpha = if (opening) {
+                ((p - 0.38f) / 0.54f).coerceIn(0f, 1f)
+            } else {
+                ((p - 0.55f) / 0.45f).coerceIn(0f, 1f)
+            }
+        }
+    }
     SettingsUiScope {
     Box(Modifier.fillMaxSize()) {
     BoxWithConstraints(Modifier.widthIn(max = windowLayout.contentMaxWidth).fillMaxSize().align(Alignment.TopCenter)) {
-        val height = with(density) { maxHeight.toPx() }
         val entryColumns = when {
             maxWidth >= 1060.dp -> 3
             maxWidth >= 680.dp -> 2
@@ -129,9 +217,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         val entryRows = remember(page.entries, entryColumns) { page.entries.chunked(entryColumns) }
         val songRows = remember(page.songs, songColumns) { page.songs.chunked(songColumns) }
         val horizontalPad = if (maxWidth >= 820.dp) 20.dp else 16.dp
-        SettingsScrollLayout(Modifier.fillMaxSize().then(if (sheet != null) Modifier.imePadding() else Modifier),
-            toolbarHeight = toolbarHeight, topBar = {
-            Column(Modifier.fillMaxWidth().onSizeChanged { headerHeight = it.height }.statusBarsPadding().testTag("search_toolbar")) {
+        SettingsScrollLayout(
+            modifier = Modifier.fillMaxSize(),
+            toolbarHeight = 72.dp,
+            drawBackground = sheet == null,
+            enableGlowBackdrop = sheet == null,
+            headerScrimAlpha = { sheet?.progress ?: 1f },
+            topBar = {
+            Column(Modifier.fillMaxWidth().statusBarsPadding().testTag("search_toolbar")) {
             Row(Modifier.fillMaxWidth().padding(horizontal = horizontalPad, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null && sheet == null) {
                     GlassIconButton(::back, "返回", Modifier.testTag(if (roomName != null) "room_search_back" else "search_back")) {
@@ -139,27 +232,56 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     }
                     Spacer(Modifier.width(12.dp))
                 }
-                Box(Modifier.weight(1f).height(48.dp).onGloballyPositioned { target = it.boundsInRoot() }) {
+                Box(Modifier.weight(1f).height(48.dp).onPlaced { targetBounds.rect = it.boundsInRoot() }) {
                     MusicSearchBar(state.query, { if (state.query.isBlank()) { requester.requestFocus(); keyboard?.show() } else submit() },
                         Modifier.fillMaxSize().graphicsLayer {
-                            val source = sheet?.source; val end = target; val p = sheet?.progress ?: 1f
-                            if (source != null && end != null && end.width > 0 && end.height > 0) {
-                                translationX = (source.left - end.left) * (1f - p)
-                                translationY = (source.top - end.top) * (1f - p)
+                            val source = sheet?.source
+                            val end = targetBounds.rect
+                            val p = sheet?.progress ?: 1f
+                            if (source != null) {
+                                if (end != null && end.width > 0f && end.height > 0f) {
+                                    translationX = (source.left - end.left) * (1f - p)
+                                    translationY = (source.top - end.top) * (1f - p)
+                                } else if (p < 0.05f) {
+                                    alpha = 0f
+                                }
                             }
                         }.testTag("search_header_field"), onInput = vm::input, requester = requester,
-                        placeholder = if (bilibiliMusic) "搜索视频、UP 主或 BV 号" else "搜索歌曲、歌手或歌词",
-                        onInputFocus = { inputFocused = it }, onCancel = ::back)
+                        placeholder = searchPlaceholder,
+                        onInputFocus = { inputFocused = it }, onCancel = ::back,
+                        leadingContent = searchLeading,
+                        expansionOverride = sheetExpansion)
                 }
             }
 
             }
         }) { topInset ->
-            Box(Modifier.fillMaxSize()) {
-            if (!showSuggestions) SpringLazyColumn(Modifier.fillMaxSize().testTag("search_screen").graphicsLayer {
-                val p = sheet?.progress ?: 1f
-                translationY = height * (1f - p); alpha = (p / .65f).coerceIn(0f, 1f)
-            }, state = scroll, contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 32.dp + bottomInset),
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (sheet != null) {
+                            // Apply live IME inset in layout phase while open, and freeze it while
+                            // closing so keyboard dismissal never re-measures the fading list.
+                            Modifier.layout { measurable, constraints ->
+                                val imePx = if (sheet.isOpen) {
+                                    val bottom = imeInsets.getBottom(this)
+                                    frozenImeBottomPx.intValue = bottom
+                                    bottom
+                                } else {
+                                    frozenImeBottomPx.intValue
+                                }
+                                val height = (constraints.maxHeight - imePx).coerceAtLeast(0)
+                                val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+                                layout(constraints.maxWidth, constraints.maxHeight) {
+                                    placeable.place(0, 0)
+                                }
+                            }
+                        } else Modifier,
+                    ),
+            ) {
+            if (bodyReady && !showSuggestions) SpringLazyColumn(Modifier.fillMaxSize().testTag("search_screen").then(bodyMotionModifier),
+                state = scroll, contentPadding = PaddingValues(start = horizontalPad, top = topInset + 8.dp, end = horizontalPad, bottom = 32.dp + bottomInset),
                 verticalArrangement = Arrangement.spacedBy(if (state.searched) 6.dp else 16.dp)) {
                 item(key = "search_categories") {
                     categoryStrip()
@@ -282,11 +404,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             MusicTextAction("加载更多", { vm.search(more = true) }, Modifier.fillMaxWidth().testTag("search_load_more"), enabled = !page.loading)
         }
             }
-                if (showSuggestions) SearchSuggestionsContent(state.query.trim(), suggestions, ::submit,
-                    Modifier.fillMaxSize().padding(top = topInset).background(colors.background).graphicsLayer {
-                        val p = sheet?.progress ?: 1f
-                        translationY = height * (1f - p); alpha = (p / .65f).coerceIn(0f, 1f)
-                    }, header = categoryStrip)
+                if (bodyReady && showSuggestions) SearchSuggestionsContent(state.query.trim(), suggestions, ::submit,
+                    Modifier.fillMaxSize().padding(top = topInset).background(colors.background).then(bodyMotionModifier),
+                    header = categoryStrip)
 
             }
         }

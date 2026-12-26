@@ -8,12 +8,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.component.LocalMusicDialogBackdrop
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
 import io.github.suqi8.coui.kmp.layout.DialogButtonBar
 import io.github.suqi8.coui.kmp.layout.DialogButtonBarAction
+import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 
 /**
- * A ColorOS settings dialog: COUI's native panel and capsule button bar.
+ * A ColorOS 17 dialog: COUI's native blurred panel, material stroke and capsule button bar.
  *
  * A destructive action takes the neutral slot, which COUI draws in the error colour; the
  * remaining action keeps the filled, recommended style.
@@ -35,10 +38,16 @@ import io.github.suqi8.coui.kmp.overlay.OverlayDialog
     renderInRootScaffold: Boolean = true,
     content: @Composable ColumnScope.() -> Unit = {},
 ) {
+    val blur = if (renderInRootScaffold) {
+        rememberCouiPanelBlur(LocalMusicDialogBackdrop.current, MaterialBlurDefaults::dialog)
+    } else null
     OverlayDialog(
         show = show,
         title = title,
         summary = summary,
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: DialogDefaults.backgroundColor(),
+        materialStroke = blur != null,
         renderInRootScaffold = renderInRootScaffold,
         onDismissRequest = onDismissRequest,
     ) {

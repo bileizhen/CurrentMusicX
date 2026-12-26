@@ -32,7 +32,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable
 fun PlainFloatingBar(selected: Int, labels: List<String>, icons: List<ImageVector>, onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier, embedded: Boolean = false) {
+    modifier: Modifier = Modifier, embedded: Boolean = false, selectedIcons: List<ImageVector> = icons) {
     val background = if (isInDarkTheme()) COUITheme.colorScheme.cardBackground else Color.White
     Row(
         modifier.fillMaxWidth().height(64.dp).testTag("plain_floating_bar").then(rootNavigationSwipe(selected, onSelect))
@@ -40,16 +40,17 @@ fun PlainFloatingBar(selected: Int, labels: List<String>, icons: List<ImageVecto
             .padding(4.dp).selectableGroup(),
     ) {
         labels.forEachIndexed { index, label ->
-            val tint = if (selected == index) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary
+            val active = selected == index
+            val tint = if (active) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary
             Column(
                 Modifier.weight(1f).fillMaxHeight().testTag("tab_$index").clip(CircleShape)
-                    .background(if (selected == index) tint.copy(alpha = .12f) else Color.Transparent)
-                    .selectable(selected == index, interactionSource = null, indication = null,
+                    .background(if (active) tint.copy(alpha = .12f) else Color.Transparent)
+                    .selectable(active, interactionSource = null, indication = null,
                         role = Role.Tab, onClick = { onSelect(index) }),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
             ) {
-                Icon(icons[index], null, tint = tint)
+                Icon(if (active) selectedIcons[index] else icons[index], null, tint = tint)
                 Text(label, style = MusicTheme.typography.navLabel, color = tint)
             }
         }
@@ -57,14 +58,16 @@ fun PlainFloatingBar(selected: Int, labels: List<String>, icons: List<ImageVecto
 }
 
 @Composable
-fun StandardNavigationBar(selected: Int, labels: List<String>, icons: List<ImageVector>, onSelect: (Int) -> Unit) {
+fun StandardNavigationBar(selected: Int, labels: List<String>, icons: List<ImageVector>, onSelect: (Int) -> Unit,
+    selectedIcons: List<ImageVector> = icons) {
     NavigationBar(modifier = Modifier.testTag("standard_navigation_bar").then(rootNavigationSwipe(selected, onSelect))) {
         labels.forEachIndexed { index, label ->
+            val active = selected == index
             NavigationBarItem(
                 modifier = Modifier.weight(1f).testTag("tab_$index"),
-                selected = selected == index,
+                selected = active,
                 onClick = { onSelect(index) },
-                icon = icons[index],
+                icon = if (active) selectedIcons[index] else icons[index],
                 label = label,
             )
         }
@@ -72,7 +75,8 @@ fun StandardNavigationBar(selected: Int, labels: List<String>, icons: List<Image
 }
 
 @Composable
-fun MainSidebar(selected: Int, labels: List<String>, icons: List<ImageVector>, onSelect: (Int) -> Unit) {
+fun MainSidebar(selected: Int, labels: List<String>, icons: List<ImageVector>, onSelect: (Int) -> Unit,
+    selectedIcons: List<ImageVector> = icons) {
     Column(
         Modifier.width(200.dp).fillMaxHeight().background(COUITheme.colorScheme.cardBackground)
             .padding(16.dp).selectableGroup(),
@@ -80,16 +84,17 @@ fun MainSidebar(selected: Int, labels: List<String>, icons: List<ImageVector>, o
     ) {
         Text("CurrentMusic", style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.labelPrimary)
         labels.forEachIndexed { index, label ->
-            val tint = if (selected == index) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant
+            val active = selected == index
+            val tint = if (active) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant
             Row(
                 Modifier.fillMaxWidth().height(56.dp).clip(CircleShape)
-                    .background(if (selected == index) tint.copy(alpha = .12f) else Color.Transparent)
-                    .selectable(selected == index, interactionSource = null, indication = null,
+                    .background(if (active) tint.copy(alpha = .12f) else Color.Transparent)
+                    .selectable(active, interactionSource = null, indication = null,
                         role = Role.Tab, onClick = { onSelect(index) })
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(icons[index], null, tint = tint)
+                Icon(if (active) selectedIcons[index] else icons[index], null, tint = tint)
                 Text(label, style = MusicTheme.typography.buttonSecondary, color = tint)
             }
         }

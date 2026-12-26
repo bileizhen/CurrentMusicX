@@ -92,7 +92,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("暂时无法打开 MV", style = MusicTheme.typography.pageTitle, color = colors.labelPrimary)
                 Text(state.error ?: "未找到视频信息", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
-                TextButton("重新加载", onRetry, Modifier.testTag("mv_detail_retry"))
+                TextButton("重新加载", onRetry, Modifier.testTag("mv_detail_retry"),
+                    material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
             }
         }
     }
@@ -137,8 +138,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
         Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton("播放 MV", onPlay, Modifier.weight(1f).testTag("play_mv"),
-                colors = ButtonDefaults.textButtonColors(color = colors.primary, textColor = colors.labelOnColor))
-            TextButton(downloadLabel, onDownload, Modifier.weight(1f).testTag("mv_detail_download"))
+                colors = ButtonDefaults.textButtonColors(color = colors.primary, textColor = colors.labelOnColor),
+                material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
+            TextButton(downloadLabel, onDownload, Modifier.weight(1f).testTag("mv_detail_download"),
+                material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None)
         }
         mv.desc?.trim()?.takeIf { it.isNotBlank() }?.let { description ->
             Text("视频简介", Modifier.padding(top = MusicTypographySpacing.SectionGapAbove, bottom = MusicTypographySpacing.SectionGapBelow),

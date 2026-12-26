@@ -22,10 +22,11 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
-import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.theme.MusicUiLineHeightStyle
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
+import io.github.suqi8.coui.kmp.icon.COUIIcons
+import io.github.suqi8.coui.kmp.icon.basic.Search
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import java.util.Locale
 
@@ -44,20 +45,20 @@ private fun limitSearchInput(text: String): String {
     clearTag: String = "${inputTag}_clear", onActivate: (() -> Unit)? = null, enabled: Boolean = true,
     leadingContent: (@Composable () -> Unit)? = null) {
     val colors = COUITheme.colorScheme
-    val inputStyle = COUITheme.textStyles.bodyXL.copy(lineHeightStyle = MusicUiLineHeightStyle)
+    val inputStyle = COUITheme.textStyles.bodyL.copy(lineHeight = 20.sp, lineHeightStyle = MusicUiLineHeightStyle)
     val keyboard = LocalSoftwareKeyboardController.current
     Row(modifier.fillMaxSize().then(if (onActivate != null && leadingContent == null) Modifier.clickable(enabled = enabled, role = Role.Button,
         interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onActivate) else Modifier),
         verticalAlignment = Alignment.CenterVertically) {
         if (leadingContent != null) leadingContent()
-        else Box(Modifier.width(41.dp).fillMaxHeight().clickable(enabled = enabled,
+        else Box(Modifier.width(42.dp).fillMaxHeight().clickable(enabled = enabled,
             interactionSource = remember { MutableInteractionSource() }, indication = null) {
             if (onSubmit != null) onSubmit()
             else if (onActivate != null) onActivate()
             else { requester.requestFocus(); keyboard?.show() }
         }.then(if (submitTag != null) Modifier.testTag(submitTag).semantics { contentDescription = "搜索" } else Modifier),
             contentAlignment = Alignment.CenterStart) {
-            Icon(MusicIcons.Search, null, Modifier.padding(start = 12.dp).size(20.dp), tint = colors.labelPrimary)
+            Icon(COUIIcons.Basic.Search, null, Modifier.padding(start = 14.dp).size(20.dp), tint = colors.labelSecondary)
         }
         if (onActivate != null) BoxWithConstraints(
             Modifier.weight(1f).fillMaxHeight().then(if (leadingContent != null) Modifier
@@ -70,7 +71,7 @@ private fun limitSearchInput(text: String): String {
             val textAlpha = if (leadingContent == null) 1f else ((maxWidth - 40.dp) / 56.dp).coerceIn(0f, 1f)
             Text(value.ifEmpty { placeholder }, Modifier.padding(end = 12.dp).graphicsLayer { alpha = textAlpha },
                 style = inputStyle, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (value.isEmpty()) colors.labelSecondaryVariant else colors.labelPrimary)
+                color = if (value.isEmpty()) colors.labelSecondary else colors.labelPrimary)
         }
         else BasicTextField(value, { onValueChange(limitSearchInput(it)) }, Modifier.weight(1f)
             .padding(end = if (value.isEmpty()) 12.dp else 0.dp).focusRequester(requester).onFocusChanged {
@@ -82,20 +83,20 @@ private fun limitSearchInput(text: String): String {
             // Selection sheets keep focus; a catalog search supplies its submit action.
             keyboardActions = KeyboardActions(onSearch = { onSubmit?.invoke() }), decorationBox = { input -> Box {
                 if (value.isEmpty()) Text(placeholder, style = inputStyle,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, color = colors.labelSecondary)
                 input()
             } })
-        if (onActivate == null && value.isNotEmpty()) Box(Modifier.width(49.dp).fillMaxHeight()
+        if (onActivate == null && value.isNotEmpty()) Box(Modifier.width(44.dp).fillMaxHeight()
             .testTag(clearTag).clickable(enabled = enabled, role = Role.Button,
                 interactionSource = remember { MutableInteractionSource() }, indication = null) { onValueChange("") }
             .semantics { contentDescription = "清除搜索" }, contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(24.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
-                drawCircle(colors.labelPrimary)
-                val reach = size.minDimension * .145f
+            Canvas(Modifier.size(18.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+                drawCircle(colors.labelTertiary)
+                val reach = size.minDimension * .18f
                 drawLine(Color.Transparent, center - Offset(reach, reach), center + Offset(reach, reach),
-                    1.7.dp.toPx(), StrokeCap.Round, blendMode = BlendMode.Clear)
+                    1.6.dp.toPx(), StrokeCap.Round, blendMode = BlendMode.Clear)
                 drawLine(Color.Transparent, center + Offset(reach, -reach), center + Offset(-reach, reach),
-                    1.7.dp.toPx(), StrokeCap.Round, blendMode = BlendMode.Clear)
+                    1.6.dp.toPx(), StrokeCap.Round, blendMode = BlendMode.Clear)
             }
         }
     }

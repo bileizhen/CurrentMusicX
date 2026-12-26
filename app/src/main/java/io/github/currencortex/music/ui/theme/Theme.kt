@@ -19,6 +19,7 @@ import io.github.currencortex.music.ui.component.nativeui.LocalLiquidGlassEnable
 import io.github.currencortex.music.ui.component.nativeui.ThemeCrossFade
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.theme.Colors
+import io.github.suqi8.coui.kmp.theme.DarkStyle
 
 val LocalDarkTheme = staticCompositionLocalOf { false }
 @Composable fun isInDarkTheme() = LocalDarkTheme.current
@@ -36,7 +37,6 @@ fun LeiTheme(
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    val colors = rememberAppearanceColors(settings, dark)
     val context = LocalContext.current
     val darkBars = darkSystemBars ?: dark
     LaunchedEffect(darkBars, darkStatusBars, enforceNavigationBarContrast) {
@@ -57,19 +57,25 @@ fun LeiTheme(
     val scaled = remember(density.density, density.fontScale, settings.uiScale, settings.customTextScale, settings.textScale) {
         Density(density.density * settings.uiScale, if (settings.customTextScale) settings.textScale else density.fontScale)
     }
-    CompositionLocalProvider(
-        LocalDarkTheme provides dark,
-        LocalDensity provides scaled,
-        LocalCustomFont provides resolvedFont.fontFamily,
-        LocalCustomTypeface provides resolvedFont.typeface,
-        LocalAppearanceFontProfile provides resolvedFont.profile,
-        LocalMusicTypography provides musicTypography,
-        LocalLiquidGlassEnabled provides (settings.liquidGlass && Build.VERSION.SDK_INT >= 33),
-        LocalGlassBlurEnabled provides settings.blur,
-    ) {
-        COUITheme(colors = colors, textStyles = couiStyles) {
-            ThemeCrossFade(listOf(dark, settings.monet, settings.primaryColor, settings.colorStyle, settings.pureBlack)) {
-                content()
+    // Outer COUITheme reads ColorOS's live system dark style so rememberAppearanceColors can
+    // lift opaque card tiers in lockstep with the page background, while pureBlack pins Enhanced.
+    COUITheme {
+        val effectiveDarkStyle = if (settings.pureBlack) DarkStyle.Enhanced else COUITheme.systemDarkStyle
+        val colors = rememberAppearanceColors(settings, dark, effectiveDarkStyle)
+        CompositionLocalProvider(
+            LocalDarkTheme provides dark,
+            LocalDensity provides scaled,
+            LocalCustomFont provides resolvedFont.fontFamily,
+            LocalCustomTypeface provides resolvedFont.typeface,
+            LocalAppearanceFontProfile provides resolvedFont.profile,
+            LocalMusicTypography provides musicTypography,
+            LocalLiquidGlassEnabled provides (settings.liquidGlass && Build.VERSION.SDK_INT >= 33),
+            LocalGlassBlurEnabled provides settings.blur,
+        ) {
+            COUITheme(colors = colors, textStyles = couiStyles, darkStyle = effectiveDarkStyle) {
+                ThemeCrossFade(listOf(dark, settings.monet, settings.primaryColor, settings.colorStyle, settings.pureBlack, effectiveDarkStyle)) {
+                    content()
+                }
             }
         }
     }
@@ -87,6 +93,7 @@ fun LeiTheme(
 fun NestedMusicTheme(
     colors: Colors,
     isDark: Boolean = colors.isDark,
+    darkStyle: DarkStyle? = COUITheme.darkStyle,
     content: @Composable () -> Unit,
 ) {
     val parentDark = LocalDarkTheme.current
@@ -106,6 +113,6 @@ fun NestedMusicTheme(
         LocalDarkTheme provides isDark,
         LocalMusicTypography provides typography,
     ) {
-        COUITheme(colors = colors, textStyles = textStyles, content = content)
+        COUITheme(colors = colors, textStyles = textStyles, darkStyle = darkStyle, content = content)
     }
 }

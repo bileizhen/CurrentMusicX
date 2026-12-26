@@ -167,24 +167,25 @@ internal fun BilibiliHomeScreen(
                                             HomeShortcutItem("收藏夹", "B 站收藏夹", MusicIcons.Heart, "bili_favorites") { navigate("bili/folders") },
                                             HomeShortcutItem("歌单", "收藏的合集", MusicIcons.List, "open_playlists") { navigate("bili/playlists") },
                                             HomeShortcutItem("稍后再看", "待听视频", MusicIcons.Headphones, "bili_later") { navigate("bili/later") },
-                                            HomeShortcutItem("最近播放", "播放记录", MusicIcons.Update, "bili_recent") { navigate("bili/recent") },
+                                            HomeShortcutItem("最近播放", "播放记录", MusicIcons.Recent, "bili_recent") { navigate("bili/recent") },
                                         ),
                                     )
                                 }
                             } else {
                                 item("recommendations") { dailyHero(false) }
+                                item("shortcuts") {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag("home_shortcuts"),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        HomeShortcut("收藏夹", MusicIcons.Heart, "bili_favorites", { navigate("bili/folders") }, Modifier.weight(1f))
+                                        HomeShortcut("歌单", MusicIcons.List, "open_playlists", { navigate("bili/playlists") }, Modifier.weight(1f))
+                                        HomeShortcut("稍后再看", MusicIcons.Headphones, "bili_later", { navigate("bili/later") }, Modifier.weight(1f))
+                                        HomeShortcut("最近播放", MusicIcons.Recent, "bili_recent", { navigate("bili/recent") }, Modifier.weight(1f))
+                                    }
+                                }
                                 item("personal-roaming") {
                                     HomePersonalRoamingEntry({ navigate("bili/roaming") }, guessYouLike = true)
-                                }
-                                item("shortcuts") {
-                                    SettingsGroup {
-                                        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp)) {
-                                            HomeShortcut("收藏夹", MusicIcons.Heart, "bili_favorites", { navigate("bili/folders") }, Modifier.weight(1f))
-                                            HomeShortcut("歌单", MusicIcons.List, "open_playlists", { navigate("bili/playlists") }, Modifier.weight(1f))
-                                            HomeShortcut("稍后再看", MusicIcons.Headphones, "bili_later", { navigate("bili/later") }, Modifier.weight(1f))
-                                            HomeShortcut("最近播放", MusicIcons.Update, "bili_recent", { navigate("bili/recent") }, Modifier.weight(1f))
-                                        }
-                                    }
                                 }
                             }
                             if (error != null && picks.isNotEmpty()) item("retry") { MusicTextAction("刷新失败，重试", ::reload) }

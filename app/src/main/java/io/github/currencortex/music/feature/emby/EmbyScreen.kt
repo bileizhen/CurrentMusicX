@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -36,6 +34,7 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
         val kinds = listOf("songs", "artists", "playlists", "likes")
         val labels = listOf("歌曲", "艺术家", "歌单", "我喜欢")
         val icons = listOf(MusicIcons.Headphones, MusicIcons.Account, MusicIcons.List, MusicIcons.Heart)
+        val selectedIcons = listOf(MusicIcons.Headphones, MusicIcons.AccountFilled, MusicIcons.List, MusicIcons.HeartFilled)
     }
 }
 
@@ -69,7 +68,7 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
                 searching = it
                 if (!it && state.route.kind == "search") vm.back()
             }, query, { query = it },
-                action = GlassToolbarAction(Icons.Outlined.Refresh, "刷新曲库", { vm.refresh() }, "emby_refresh"),
+                action = GlassToolbarAction(MusicIcons.Update, "刷新曲库", { vm.refresh() }, "emby_refresh"),
                 trailing = GlassToolbarAction(MusicIcons.Account, "账号设置", { settings = true }, "emby_account"),
                 modifier = Modifier.testTag("emby_screen_toolbar"), inputTag = "emby_query", searchTag = "emby_search",
                 placeholder = "搜索 Emby 歌曲", onSubmit = { vm.search(query) })

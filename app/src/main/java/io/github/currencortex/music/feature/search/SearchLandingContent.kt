@@ -5,8 +5,6 @@ import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -48,7 +46,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 SectionTitle("搜索历史", Modifier.weight(1f))
                 if (history.isNotEmpty()) Box(Modifier.size(36.dp).clickable(role = Role.Button, onClick = onClearHistory)
                     .testTag("search_clear_history"), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Delete, "清空搜索历史", Modifier.size(18.dp), tint = colors.labelPrimary.copy(alpha = .38f))
+                    Icon(MusicIcons.Trash, "清空搜索历史", Modifier.size(18.dp), tint = colors.labelPrimary.copy(alpha = .38f))
                 }
             }
             if (history.isEmpty()) Text("搜索过的音乐会留在这里", Modifier.padding(top = MusicTypographySpacing.SectionGapBelow),
@@ -76,7 +74,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 SectionTitle("猜你喜欢", Modifier.weight(1f))
                 Box(Modifier.size(36.dp).clickable(role = Role.Button) { recommendationOffset = (recommendationOffset + 6) % unique.size },
                     contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Refresh, "换一批", Modifier.size(18.dp), tint = colors.labelPrimary.copy(alpha = .38f))
+                    Icon(MusicIcons.Update, "换一批", Modifier.size(18.dp), tint = colors.labelPrimary.copy(alpha = .38f))
                 }
             }
             val offset = recommendationOffset % unique.size

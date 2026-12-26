@@ -211,7 +211,7 @@ private fun FontPreviewPage(
     val dark = isInDarkTheme()
     val density = LocalDensity.current
     val resolvedPreview = rememberAppearanceFont(selected)
-    val previewTypography = rememberCurrentMusicTypography(resolvedPreview.fontFamily, resolvedPreview.profile, dark)
+    val previewTypography = rememberCurrentMusicTypography(resolvedPreview.fontFamily ?: COUITheme.fontFamily, resolvedPreview.profile, dark)
     val previewDensity = remember(density.density, draftScale) { Density(density.density, draftScale) }
     Column(modifier) {
         CompositionLocalProvider(LocalDensity provides previewDensity) {
@@ -366,6 +366,7 @@ private fun FontPanel(
                 .testTag("font_apply"),
             enabled = changed,
             colors = ButtonDefaults.buttonColorsPrimary(),
+            material = io.github.suqi8.coui.kmp.basic.ButtonMaterial.None,
             insideMargin = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
         ) {
             Text(
@@ -387,7 +388,7 @@ private fun FontTypeCard(
     val colors = COUITheme.colorScheme
     val dark = isInDarkTheme()
     val resolved = rememberAppearanceFont(font.key)
-    val cardTypography = rememberCurrentMusicTypography(resolved.fontFamily, resolved.profile, dark)
+    val cardTypography = rememberCurrentMusicTypography(resolved.fontFamily ?: COUITheme.fontFamily, resolved.profile, dark)
     val stroke = if (selected) colors.primary else colors.divider.copy(alpha = 0.45f)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(

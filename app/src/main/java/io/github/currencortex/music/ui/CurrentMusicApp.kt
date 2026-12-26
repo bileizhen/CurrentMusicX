@@ -26,9 +26,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.ui.platform.testTag
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.CompositionLocalProvider
@@ -127,8 +124,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -154,7 +149,7 @@ import io.github.currencortex.music.feature.account.MusicAccountScreen
 import io.github.currencortex.music.feature.account.musicAccountRoutes
 import io.github.currencortex.music.feature.room.*
 
-private fun isPlaylistRoute(route: String) = route == "lib/local" ||
+private fun isPlaylistRoute(route: String) = route == "lib/local" || route == "lib/cached" ||
     route.startsWith("lib/playlist/") || route.startsWith("lib/ncmplaylist/") ||
     route.startsWith("lib/album/") || route.startsWith("qq/playlist/") ||
     route.startsWith("qq/chart/") || route.startsWith("qq/album/") ||
@@ -405,7 +400,9 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val searchSheet = remember { io.github.currencortex.music.feature.search.SearchSheetState(searchOpen) }
         var searchBounds by remember { mutableStateOf<Rect?>(null) }
         var searchFocus by remember { mutableStateOf(false) }
-        val searchPresented by remember(searchOpen) { derivedStateOf { searchOpen || searchSheet.progress > .0001f } }
+        val searchPresented by remember(searchOpen) {
+            derivedStateOf { searchOpen || searchSheet.progress > io.github.currencortex.music.feature.search.SearchSheetSettleThreshold }
+        }
         val sceneStack = remember(backStack) { backStack.filter { it != PLAYER.toString() && it != SEARCH.toString() } }
         // Search belongs to the retained root scene. Keep it ready for back navigation,
         // but it must not pause a detail page that was opened from its results.
@@ -725,7 +722,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
         val predictiveBack = settings.predictiveBack && Build.VERSION.SDK_INT >= 34
         val labels = listOf("首页", "发现", "我的", "设置")
-        val icons = listOf(Icons.Default.Home, Icons.Default.Star, Icons.Default.Person, Icons.Default.Settings)
+        val icons = listOf(MusicIcons.Home, MusicIcons.Star, MusicIcons.Account, MusicIcons.Settings)
+        val selectedIcons = listOf(MusicIcons.HomeFilled, MusicIcons.StarFilled, MusicIcons.AccountFilled, MusicIcons.SettingsFilled)
         fun selectTab(index: Int) {
             if (selected == index) return
             cancelPendingRoamingStart()
@@ -868,6 +866,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val dockSelected = embyDock?.selected ?: selected
         val dockLabels = if (hasEmbyDock) io.github.currencortex.music.feature.emby.EmbyNavigation.labels else labels
         val dockIcons = if (hasEmbyDock) io.github.currencortex.music.feature.emby.EmbyNavigation.icons else icons
+        val dockSelectedIcons = if (hasEmbyDock) io.github.currencortex.music.feature.emby.EmbyNavigation.selectedIcons else selectedIcons
         val dockSelect: (Int) -> Unit = embyDock?.onSelect ?: ::selectTab
         val sideRailSelect: (Int) -> Unit = embyDock?.onSelect ?: ::switchRootTab
         val dockPage = if (hasEmbyDock) 100 + dockSelected else selected * 4 + if (selected == DISCOVER_TAB) discoverPager.targetPage else 0
@@ -1657,6 +1656,13 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     ::navigateBack, ::navigateLibrary) { songs, index ->
                                     playWithPermission { container.playerController.playList(songs, index) }
                                 }
+                            route == "lib/cached" -> {
+                                val detailVm: LibraryDetailViewModel = viewModel(key = route, factory = viewModelFactory { LibraryDetailViewModel(container, route) })
+                                CachedPlaylistScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary,
+                                    playComplete = { songs -> playWithPermission { container.playerController.playCompleteCache(songs) } }) { songs, index ->
+                                    playWithPermission { container.playerController.playList(songs, index) }
+                                }
+                            }
                             route == "lib/local" -> {
                                 val detailVm: LibraryDetailViewModel = viewModel(key = route, factory = viewModelFactory { LibraryDetailViewModel(container, route) })
                                 LocalMusicScreen(detailVm, libraryVm, ::navigateBack, ::navigateLibrary) { songs, index ->
@@ -1833,7 +1839,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     .then(if (playerPresented || miniQueueOpen) Modifier.clearAndSetSemantics {} else Modifier)
                     .graphicsLayer { alpha = 1f - playerSheetSurfaceAlpha(playerExpansion.value) },
                 onOrigin = { dockOrigin = it }, mini = miniBody,
-                navigation = glassNavigation ?: { mod -> PlainFloatingBar(dockSelected, dockLabels, dockIcons, dockSelect, mod, embedded = true) },
+                navigation = glassNavigation ?: { mod -> PlainFloatingBar(dockSelected, dockLabels, dockIcons, dockSelect, mod, embedded = true, selectedIcons = dockSelectedIcons) },
                 glow = {
                     glow?.invoke(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(88.dp))
                 })
@@ -1850,7 +1856,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
         if (standardNavigation) ScrollCollapsingNavigation(
             expanded = !dockCollapsed, modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().widthIn(max = 480.dp)) {
-            StandardNavigationBar(dockSelected, dockLabels, dockIcons, dockSelect)
+            StandardNavigationBar(dockSelected, dockLabels, dockIcons, dockSelect, selectedIcons = dockSelectedIcons)
             if (glowOnStandardBar) glow?.invoke(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(48.dp))
         }
         if (renderSideRail) {
@@ -1864,6 +1870,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             val railSelected = if (hasEmbyDock) dockSelected else SIDE_TAB_ORDER.indexOf(selected).coerceAtLeast(0)
             val railLabels = if (hasEmbyDock) dockLabels else remember(labels) { SIDE_TAB_ORDER.map { labels[it] } }
             val railIcons = if (hasEmbyDock) dockIcons else remember(icons) { SIDE_TAB_ORDER.map { icons[it] } }
+            val railSelectedIcons = if (hasEmbyDock) dockSelectedIcons else remember(selectedIcons) { SIDE_TAB_ORDER.map { selectedIcons[it] } }
             val railTabTags = if (hasEmbyDock) null else SIDE_TAB_TAGS
             val railOnSelect: (Int) -> Unit = if (hasEmbyDock) sideRailSelect else { pos -> sideRailSelect(SIDE_TAB_ORDER[pos]) }
             val avatarSize = if (windowLayout.compactSideRail) 34.dp else 36.dp
@@ -1872,6 +1879,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 labels = railLabels,
                 icons = railIcons,
                 onSelect = railOnSelect,
+                selectedIcons = railSelectedIcons,
                 actions = if (showSideMini) emptyList() else railActions,
                 compact = windowLayout.compactSideRail,
                 tabTags = railTabTags,
@@ -1941,7 +1949,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
         if (Build.VERSION.SDK_INT >= 33 && LocalView.current.isHardwareAccelerated) {
             HighApiFloatingNavigation(dockSelected, dockLabels, dockIcons, dockSelect, settings.blur, settings.liquidGlass,
-                content = page, overlay = miniOverlay)
+                content = page, overlay = miniOverlay, selectedIcons = dockSelectedIcons)
         } else {
             Box(Modifier.fillMaxSize()) {
                 page()

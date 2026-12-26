@@ -152,6 +152,133 @@ private fun readVorbisLyrics(data: ByteArray, candidates: LinkedHashSet<String>)
         }
     }
 }
+
+/**
+ * Read lyric comments from the OpusTags packet of an Ogg Opus file; null when the file is not one.
+ * jaudiotagger only understands Ogg Vorbis, so every Opus file failed there.
+ */
+internal fun opusEmbeddedLyricsCandidates(file: java.io.File): List<String>? {
+    val candidates = linkedSetOf<String>()
+    val isOpus = readOpusComments(file, EMBEDDED_LYRIC_KEYS, LyricsFileCodec.MAX_BYTES) { _, value ->
+        if (value.isNotBlank()) candidates.add(value)
+        candidates.size < MAX_EMBEDDED_CANDIDATES
+    }
+    return if (isOpus) candidates.toList() else null
+}
+
+/**
+ * Passes the comments named in [keys] (upper case) to [onComment] until it returns false; the result
+ * is false when the file is not Ogg Opus. The packet usually also holds the cover as base64 and then
+ * spans many pages: other comments, and those longer than [maxBytes], are skipped unread.
+ */
+internal fun readOpusComments(file: java.io.File, keys: Set<String>, maxBytes: Int,
+    onComment: (key: String, value: String) -> Boolean): Boolean =
+    java.io.FileInputStream(file).buffered().use { input ->
+        val packets = OggPacketReader(java.io.DataInputStream(input))
+        val isOpus = try {
+            packets.nextPacket()
+            packets.read(8).contentEquals("OpusHead".toByteArray(Charsets.US_ASCII))
+        } catch (_: IOException) { false }
+        if (!isOpus) return false
+        val longestKey = keys.maxOf(String::length)
+        try {
+            packets.nextPacket()
+            if (packets.read(8).contentEquals("OpusTags".toByteArray(Charsets.US_ASCII))) {
+                packets.skip(packets.le32()) // vendor string
+                val count = packets.le32()
+                var index = 0
+                while (index++ < count) {
+                    val length = packets.le32()
+                    val head = packets.read(minOf(length, longestKey + 1))
+                    val rest = length - head.size
+                    val separator = head.indexOf('='.code.toByte())
+                    val key = if (separator < 0) "" else
+                        String(head, 0, separator, Charsets.US_ASCII).uppercase(Locale.ROOT)
+                    if (key in keys && length <= maxBytes) {
+                        val bytes = head.copyOfRange(separator + 1, head.size) + packets.read(rest)
+                        if (!onComment(key, String(bytes, Charsets.UTF_8))) break
+                    } else packets.skip(rest)
+                }
+            }
+        } catch (_: IOException) {
+            // A truncated packet still yields the comments read so far.
+        }
+        true
+    }
+
+/** Joins the packets of the first logical stream across pages; never reads past the current packet. */
+private class OggPacketReader(private val input: java.io.DataInputStream) {
+    private val scratch = ByteArray(255)
+    private var serial: Int? = null
+    private var lacing = ByteArray(0)
+    private var segment = 0
+    private var left = 0
+    private var continues = false
+
+    fun nextPacket() {
+        while (advance()) skip(left)
+        continues = true
+    }
+
+    fun read(length: Int): ByteArray {
+        if (length < 0) throw IOException("invalid ogg packet length")
+        val data = ByteArray(length)
+        var offset = 0
+        while (offset < length) {
+            if (!advance()) throw IOException("truncated ogg packet")
+            val count = minOf(left, length - offset)
+            input.readFully(data, offset, count)
+            left -= count
+            offset += count
+        }
+        return data
+    }
+
+    fun skip(length: Int) {
+        if (length < 0) throw IOException("invalid ogg packet length")
+        var pending = length
+        while (pending > 0) {
+            if (!advance()) throw IOException("truncated ogg packet")
+            val count = minOf(left, pending)
+            input.readFully(scratch, 0, count)
+            left -= count
+            pending -= count
+        }
+    }
+
+    fun le32(): Int = read(4).foldRight(0) { byte, value -> (value shl 8) or (byte.toInt() and 255) }
+
+    /** Moves to the next unread byte of this packet, or returns false at its end. */
+    private fun advance(): Boolean {
+        while (left == 0) {
+            if (!continues) return false
+            while (segment == lacing.size) readPage()
+            left = lacing[segment++].toInt() and 255
+            continues = left == 255
+        }
+        return true
+    }
+
+    private fun readPage() {
+        while (true) {
+            val header = ByteArray(27)
+            input.readFully(header)
+            if (String(header, 0, 4, Charsets.US_ASCII) != "OggS") throw IOException("invalid ogg page")
+            val table = ByteArray(header[26].toInt() and 255)
+            input.readFully(table)
+            val pageSerial = (14..17).fold(0) { value, at -> (value shl 8) or (header[at].toInt() and 255) }
+            if (serial == null) serial = pageSerial
+            if (pageSerial == serial) {
+                lacing = table
+                segment = 0
+                return
+            }
+            // A page of another multiplexed stream.
+            table.forEach { input.readFully(scratch, 0, it.toInt() and 255) }
+        }
+    }
+}
+
 private val timedEmbeddedMarkup = Regex(
     "(?:\\[|<)\\d+[:,]|\\[bg:|<(?:[\\w.-]+:)?tt(?:\\s|>)|WEBVTT|LyricContent=", RegexOption.IGNORE_CASE,
 )

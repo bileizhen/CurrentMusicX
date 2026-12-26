@@ -54,6 +54,7 @@ import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.BasicComponent
 import io.github.suqi8.coui.kmp.basic.Button
 import io.github.suqi8.coui.kmp.basic.ButtonDefaults
+import io.github.suqi8.coui.kmp.basic.ButtonMaterial
 import io.github.suqi8.coui.kmp.basic.COUIScrollBehavior
 import io.github.suqi8.coui.kmp.basic.Card
 import io.github.suqi8.coui.kmp.basic.DropdownItem
@@ -67,9 +68,8 @@ import io.github.suqi8.coui.kmp.basic.TopAppBar
 import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
-import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
-import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.effect.rememberSpringChainState
 import io.github.suqi8.coui.kmp.effect.springChain
 import io.github.suqi8.coui.kmp.icon.COUIIcons
@@ -90,15 +90,13 @@ import io.github.suqi8.coui.kmp.utils.overScrollVertical
 /** Limits the settings preference controls to settings; music/library rows keep their own design. */
 internal val LocalSettingsComponents = compositionLocalOf { false }
 
-/**
- * Whether the current screen is an actual settings page (one built by [SettingsPage] /
- * [SettingsNativePage]). Several product pages also call [SettingsUiScope] to reuse the list
- * chrome, so [LocalSettingsComponents] alone cannot decide between a ColorOS settings row and
- * the app's own denser row; this local can.
- */
-internal val LocalCouiSettingsPage = compositionLocalOf { false }
+/** Controls whether shared components render COUI 17 native widgets (unified across all pages). */
+internal val LocalCouiSettingsPage = compositionLocalOf { true }
 
-@Composable internal fun SettingsUiScope(couiPage: Boolean = false, content: @Composable () -> Unit) {
+/** True inside a top bar's `actions` row so text actions render as COUI [ToolbarTextButton]. */
+internal val LocalInTopAppBarActions = compositionLocalOf { false }
+
+@Composable internal fun SettingsUiScope(couiPage: Boolean = true, content: @Composable () -> Unit) {
     CompositionLocalProvider(
         LocalSettingsComponents provides true,
         LocalCouiSettingsPage provides couiPage,
@@ -143,12 +141,8 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
  * under the page, then the content. Sampling a transparent layer makes the downscaled
  * glow blur step into hard blocks behind high-contrast rows.
  */
-@Composable private fun rememberGlowBackdrop(): LayerBackdrop? {
-    if (android.os.Build.VERSION.SDK_INT < 33 || !LocalView.current.isHardwareAccelerated ||
-        !isRuntimeShaderSupported()) return null
-    val background = COUITheme.colorScheme.background
-    return rememberLayerBackdrop { drawRect(background); drawContent() }
-}
+@Composable private fun rememberGlowBackdrop(): LayerBackdrop? =
+    rememberCouiGlowBackdrop(COUITheme.colorScheme.background)
 
 @Composable internal fun SettingsNativePage(title: String, tag: String, onBack: (() -> Unit)? = null,
     subtitle: String? = null, padding: PaddingValues = PaddingValues(16.dp, 8.dp, 16.dp, 32.dp),
@@ -168,10 +162,10 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
     // COUI's page scaffold records the window fill under the page for this sample; without it
     // the downscaled glow blur steps visibly where the list is transparent.
     val glowBackdrop = rememberGlowBackdrop()
+    val popupMaterialBlur = rememberCouiPopupMaterialBlur(glowBackdrop)
     val scrollBehavior = COUIScrollBehavior()
-    // Settings pages opt into COUI's native cards, rows and buttons; product pages that only
-    // reuse SettingsUiScope keep the app's own density and glass controls.
     SettingsUiScope(couiPage = true) {
+        CompositionLocalProvider(LocalPopupMaterialBlur provides popupMaterialBlur) {
         Scaffold(
             modifier = modifier.fillMaxSize().testTag("settings_page_$tag"),
             containerColor = COUITheme.colorScheme.background,
@@ -185,9 +179,6 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
                             minWidth = 44.dp,
                             minHeight = 44.dp,
                             cornerRadius = 22.dp,
-                            // No material: the bar is a transparent glow, and a material button without
-                            // a backdrop falls back to a flat disc that reads as a defect.
-                            material = false,
                         ) { Icon(COUIIcons.Back, contentDescription = "返回") }
                     }
                 }
@@ -206,13 +197,16 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
                 val barColor = if (glowBackdrop != null) Color.Transparent else COUITheme.colorScheme.background
                 // Pushed settings pages keep COUI's pinned small bar; the About page opts into the
                 // collapsing large title.
+                val wrappedActions: @Composable RowScope.() -> Unit = {
+                    CompositionLocalProvider(LocalInTopAppBarActions provides true) { actions() }
+                }
                 if (largeTitle) {
                     TopAppBar(
                         title = title,
                         modifier = Modifier.testTag("${tag}_toolbar"),
                         subtitle = subtitle.orEmpty(),
                         navigationIcon = navigationIcon,
-                        actions = actions,
+                        actions = wrappedActions,
                         color = barColor,
                         scrollBehavior = scrollBehavior,
                         glow = glow,
@@ -224,7 +218,7 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
                         modifier = Modifier.testTag("${tag}_toolbar"),
                         subtitle = subtitle.orEmpty(),
                         navigationIcon = navigationIcon,
-                        actions = actions,
+                        actions = wrappedActions,
                         color = barColor,
                         scrollBehavior = scrollBehavior,
                         glow = glow,
@@ -251,39 +245,42 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
                 springChainSettingsItems(springChainState) { content() }
             }
         }
+        }
     }
 }
 
-/** Utility-page toolbar for callers that do not own a COUI Scaffold. */
+/** Shared COUI 17 small top bar for subpages hosted inside [SettingsScrollLayout]. */
 @Composable internal fun SettingsTopBar(title: String, onBack: (() -> Unit)? = null, tag: String = "settings_toolbar",
     backTag: String = "navigate_back", titleModifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {}) {
     val dispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val inSplitDetail = io.github.currencortex.music.ui.component.LocalInSplitDetailPane.current
-    val inherited = LocalGlassBackdrop.current
-    val ownBackdrop = if (inherited == null) rememberGlassBackdrop() else null
-    val backdrop = inherited ?: ownBackdrop
-    Box(Modifier.fillMaxWidth().statusBarsPadding()) {
-        if (inherited == null) Box(Modifier.matchParentSize().then(if (ownBackdrop != null) Modifier.layerBackdrop(ownBackdrop) else Modifier)
-            .background(COUITheme.colorScheme.background))
-        CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
-            Row(Modifier.fillMaxWidth().height(SettingsToolbarHeight).padding(horizontal = 16.dp).testTag(tag),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (!inSplitDetail) {
-                    GlassIconButton({ if (onBack != null) onBack() else dispatcher?.onBackPressed() }, "返回",
-                        Modifier.testTag(backTag)) { Icon(MusicIcons.Back, null) }
-                }
-                Text(title, Modifier.weight(1f).then(titleModifier), style = COUITheme.textStyles.headlineXS,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                actions()
+    SmallTopAppBar(
+        title = title,
+        modifier = Modifier.testTag(tag).then(titleModifier),
+        color = Color.Transparent,
+        navigationIcon = {
+            if (!inSplitDetail) {
+                IconButton(
+                    onClick = { if (onBack != null) onBack() else dispatcher?.onBackPressed() },
+                    modifier = Modifier.testTag(backTag),
+                    minWidth = 44.dp,
+                    minHeight = 44.dp,
+                    cornerRadius = 22.dp,
+                ) { Icon(COUIIcons.Back, contentDescription = "返回") }
             }
-        }
-    }
+        },
+        actions = {
+            CompositionLocalProvider(LocalInTopAppBarActions provides true) { actions() }
+        },
+        showDivider = false,
+    )
 }
 
 /**
- * A full-width COUI action button for settings forms and receipts. The primary style is the
- * filled ColorOS button; [destructive] uses the error colour instead.
+ * A COUI action button for settings forms and inline actions. Full-width buttons use COUI's large
+ * capsule metrics; compact (`fillWidth = false`) buttons use COUI's small capsule metrics so short
+ * labels never stretch to the 132dp large-button minimum width.
  */
 @Composable internal fun SettingsActionButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     primary: Boolean = false, destructive: Boolean = false, enabled: Boolean = true, fillWidth: Boolean = true) {
@@ -291,35 +288,30 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
     val buttonColors = when {
         destructive -> ButtonDefaults.buttonColors(color = colors.error, contentColor = colors.onError)
         primary -> ButtonDefaults.buttonColorsPrimary()
-        else -> ButtonDefaults.buttonColors()
+        else -> ButtonDefaults.buttonColors(
+            color = if (fillWidth) colors.secondaryButton else colors.container8,
+        )
     }
     Button(
         onClick = onClick,
         modifier = if (fillWidth) modifier.fillMaxWidth() else modifier,
         enabled = enabled,
+        minWidth = if (fillWidth) ButtonDefaults.MinWidth else ButtonDefaults.MinWidthSmall,
+        minHeight = if (fillWidth) ButtonDefaults.MinHeight else 32.dp,
         colors = buttonColors,
+        insideMargin = if (fillWidth) ButtonDefaults.InsideMargin else PaddingValues(horizontal = 14.dp, vertical = 5.dp),
+        material = ButtonMaterial.None,
     ) {
-        Text(label, style = COUITheme.textStyles.buttonL)
+        Text(
+            text = label,
+            style = if (fillWidth) MusicTheme.typography.buttonPrimary else COUITheme.textStyles.buttonS,
+        )
     }
 }
 
-/**
- * The rounded card that groups preference rows. Settings pages use COUI's [Card] so their
- * surface matches the ColorOS settings home; product pages keep the app's own squircle card,
- * which is what their surrounding artwork and spacing were designed against.
- */
+/** Rounded COUI 17 card that groups preference rows across all pages. */
 @Composable internal fun SettingsGroup(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    if (LocalCouiSettingsPage.current) {
-        Card(modifier = modifier.fillMaxWidth(), content = content)
-    } else {
-        Column(modifier.fillMaxWidth().squircleSurface(
-            color = COUITheme.colorScheme.cardBackground,
-            cornerRadius = 24.dp,
-            weight = SquircleDefaults.Weight,
-        )) {
-            Column(content = content)
-        }
-    }
+    Card(modifier = modifier.fillMaxWidth(), content = content)
 }
 
 /** Same section hierarchy as the appearance page: category heading, one card, footer outside the card. */
@@ -351,72 +343,36 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
 }
 
 /**
- * A preference row.
- *
- * Settings pages use COUI's native row: a clickable button row with no caller-supplied
- * [trailing] content is an [ArrowPreference] (COUI draws the chevron), and anything that owns
- * its end slot is a [BasicComponent]. Product pages keep the app's denser row so their pages,
- * which were laid out against it, do not shift.
+ * COUI 17 preference row: clickable button rows with no caller-supplied [trailing] content render
+ * as [ArrowPreference] (native chevron), and rows owning their end slot render as [BasicComponent].
  */
 @Composable internal fun SettingsPreference(title: String, summary: String? = null, modifier: Modifier = Modifier,
     enabled: Boolean = true, onClick: (() -> Unit)? = null, role: Role = Role.Button,
     leading: (@Composable () -> Unit)? = null, trailing: (@Composable () -> Unit)? = null,
     footer: (@Composable () -> Unit)? = null) {
-    if (LocalCouiSettingsPage.current) {
-        val endActions: @Composable RowScope.() -> Unit = trailing?.let { action -> { action() } } ?: {}
-        // The caller's trailing content owns the whole end slot; only a bare row gets the chevron.
-        if (onClick != null && role == Role.Button && trailing == null) {
-            ArrowPreference(
-                title = title,
-                modifier = modifier,
-                summary = summary,
-                startAction = leading,
-                bottomAction = footer,
-                onClick = onClick,
-                enabled = enabled,
-            )
-        } else {
-            BasicComponent(
-                modifier = modifier,
-                title = title,
-                summary = summary,
-                startAction = leading,
-                endActions = endActions,
-                bottomAction = footer,
-                onClick = onClick,
-                enabled = enabled,
-                role = role,
-            )
-        }
-        return
-    }
-    val interactions = remember { MutableInteractionSource() }
-    val ink = COUITheme.colorScheme.labelPrimary
-    Column(modifier.fillMaxWidth().settingsPressFeedback(interactions).then(if (onClick != null) Modifier.clickable(
-        enabled = enabled, role = role, interactionSource = interactions, indication = null, onClick = onClick,
-    ) else Modifier)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            leading?.invoke()
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MusicTheme.typography.preferenceTitle,
-                    color = ink.copy(alpha = if (enabled) 1f else .38f))
-                summary?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MusicTheme.typography.preferenceSummary,
-                        color = COUITheme.colorScheme.labelSecondaryVariant.let { color ->
-                            color.copy(alpha = color.alpha * (if (enabled) 1f else .45f))
-                        })
-                }
-            }
-            if (trailing != null) trailing()
-            else if (onClick != null && role == Role.Button) Icon(
-                COUIIcons.Basic.ArrowRight,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = COUITheme.colorScheme.labelTertiary,
-            )
-        }
-        footer?.let { Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) { it() } }
+    val endActions: @Composable RowScope.() -> Unit = trailing?.let { action -> { action() } } ?: {}
+    if (onClick != null && role == Role.Button && trailing == null) {
+        ArrowPreference(
+            title = title,
+            modifier = modifier,
+            summary = summary,
+            startAction = leading,
+            bottomAction = footer,
+            onClick = onClick,
+            enabled = enabled,
+        )
+    } else {
+        BasicComponent(
+            modifier = modifier,
+            title = title,
+            summary = summary,
+            startAction = leading,
+            endActions = endActions,
+            bottomAction = footer,
+            onClick = onClick,
+            enabled = enabled,
+            role = role,
+        )
     }
 }
 
@@ -435,20 +391,15 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
 
 @Composable internal fun SettingsChoiceRow(title: String, selected: Boolean, onClick: () -> Unit,
     modifier: Modifier = Modifier, summary: String? = null, enabled: Boolean = true, leading: (@Composable () -> Unit)? = null) {
-    if (LocalCouiSettingsPage.current) {
-        RadioButtonPreference(
-            title = title,
-            selected = selected,
-            onClick = onClick,
-            modifier = modifier,
-            summary = summary,
-            startAction = leading,
-            enabled = enabled,
-        )
-    } else {
-        SettingsPreference(title, summary, modifier.semantics { this.selected = selected }, enabled, onClick,
-            Role.RadioButton, leading, trailing = { SettingsSelectionCheck(selected) })
-    }
+    RadioButtonPreference(
+        title = title,
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+        summary = summary,
+        startAction = leading,
+        enabled = enabled,
+    )
 }
 
 @Immutable internal data class SettingsOption(val id: String, val label: String, val selected: Boolean,
@@ -473,7 +424,7 @@ internal val LocalCouiSettingsPage = compositionLocalOf { false }
             DropdownItem(
                 text = option.label,
                 summary = option.summary,
-                icon = option.leadingContent?.let { content -> { _: Modifier -> content() } },
+                leadingContent = option.leadingContent,
             )
         },
         selectedIndex = selectedIndex,
