@@ -22,6 +22,7 @@ import io.github.currencortex.music.data.feedback.FeedbackRepository
 import io.github.currencortex.music.data.feedback.FeedbackStatus
 import io.github.currencortex.music.data.feedback.FeedbackSubmission
 import io.github.currencortex.music.data.feedback.feedbackContentLength
+import io.github.currencortex.music.data.feedback.feedbackRefreshBatch
 import io.github.currencortex.music.data.feedback.trimFeedbackContent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -137,7 +138,14 @@ internal class FeedbackViewModel(
         failures.update { it + (owner to (it[owner].orEmpty() - id)) }
         viewModelScope.launch {
             try {
-                val progress = fetchProgress(record.issueNumber)
+                val progress = try {
+                    fetchProgress(record.issueNumber)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    store.history.recordRefreshFailure(owner, id)
+                    throw error
+                }
                 store.history.updateProgress(owner, id, progress)
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -189,16 +197,7 @@ internal class FeedbackViewModel(
     private suspend fun restoreSubmission(owner: FeedbackOwner, records: List<FeedbackRecord>) {
         if (owner() != owner) return
         // GitHub's public API has a shared quota. Refresh only a few stale entries on each visit.
-        val now = System.currentTimeMillis()
-        records.filter {
-            val age = now - (it.progress?.checkedAt ?: 0L)
-            val interval = when {
-                it.progress?.releaseLookupFailed == true -> FeedbackProgressClient.RELEASE_RETRY_MS
-                it.handled -> CLOSED_REFRESH_MS
-                else -> OPEN_REFRESH_MS
-            }
-            age !in 0 until interval
-        }.sortedBy { it.progress?.checkedAt ?: 0L }.take(3).forEach { refresh(owner, it) }
+        feedbackRefreshBatch(records, syncing.value[owner].orEmpty()).forEach { refresh(owner, it) }
         if (attempts.value[owner] != null) return
         val saved = store.read(owner) ?: return
         // A process death after archiving but before clearing the retry payload is harmless.
@@ -471,7 +470,5 @@ internal class FeedbackViewModel(
     private companion object {
         const val RECEIPT_RETENTION_MS = 7L * 24 * 60 * 60 * 1000
         const val POLLING_WINDOW_MS = 90_000L
-        const val CLOSED_REFRESH_MS = 24L * 60 * 60 * 1000
-        const val OPEN_REFRESH_MS = 15L * 60 * 1000
     }
 }

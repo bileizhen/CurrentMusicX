@@ -25,10 +25,36 @@ internal data class FeedbackRecord(
     val exportAudio: Boolean = false,
     val progress: FeedbackProgress? = null,
     val description: String? = null,
+    val lastRefreshFailureAt: Long = 0L,
 ) {
     val handled get() = progress?.status == FeedbackResolution.COMPLETED || progress?.status == FeedbackResolution.CLOSED
     val issueUrl get() = "$FEEDBACK_ISSUES_URL/$issueNumber"
 }
+
+private const val CLOSED_REFRESH_MS = 24L * 60 * 60 * 1000
+private const val OPEN_REFRESH_MS = 15L * 60 * 1000
+private const val FAILED_RETRY_MS = 5L * 60 * 1000
+
+/** Keep the last successful check visible, but give other reports a turn after a failure. */
+internal fun feedbackRefreshBatch(
+    records: List<FeedbackRecord>,
+    refreshing: Set<String>,
+    now: Long = System.currentTimeMillis(),
+): List<FeedbackRecord> = records.filter { record ->
+    val checked = record.progress?.checkedAt
+    val interval = when {
+        record.progress?.releaseLookupFailed == true -> FeedbackProgressClient.RELEASE_RETRY_MS
+        record.handled -> CLOSED_REFRESH_MS
+        else -> OPEN_REFRESH_MS
+    }
+    record.requestId !in refreshing &&
+        (checked == null || now - checked !in 0 until interval) &&
+        (record.lastRefreshFailureAt == 0L || now - record.lastRefreshFailureAt !in 0 until FAILED_RETRY_MS)
+}.sortedBy { record ->
+    // Ignore timestamps in the future after a wall-clock correction.
+    maxOf(record.progress?.checkedAt?.takeIf { it <= now } ?: 0L,
+        record.lastRefreshFailureAt.takeIf { it <= now } ?: 0L)
+}.take(3)
 
 /** Serialize read/modify/write so a late network reply cannot overwrite a newer submission. */
 internal class FeedbackHistory(private val storage: (FeedbackOwner) -> TokenStore) {
@@ -52,8 +78,13 @@ internal class FeedbackHistory(private val storage: (FeedbackOwner) -> TokenStor
                 val updated = if (progress.releaseLookupFailed && previous?.pullRequest == progress.pullRequest) {
                     progress.copy(releaseTag = previous?.releaseTag)
                 } else progress
-                record.copy(progress = updated)
+                record.copy(progress = updated, lastRefreshFailureAt = 0L)
             }
+        }
+
+    suspend fun recordRefreshFailure(owner: FeedbackOwner, requestId: String, now: Long = System.currentTimeMillis()) =
+        change(owner) { entries ->
+            entries.map { if (it.requestId == requestId) it.copy(lastRefreshFailureAt = now) else it }
         }
 
     suspend fun remove(owner: FeedbackOwner, requestId: String) = change(owner) { entries ->
