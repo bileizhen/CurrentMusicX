@@ -1013,25 +1013,28 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
     suspend fun addToPlaylist(id: String, songs: List<Song>) = editTracks(id, songs, "add")
     suspend fun add(id: String, songs: List<Song>) = addToPlaylist(id, songs)
     suspend fun removeFromPlaylist(id: String, songs: List<Song>) = editTracks(id, songs, "del")
-    private suspend fun editTracks(id: String, songs: List<Song>, op: String) = withWriteOwner {
-        if (songs.isEmpty()) return@withWriteOwner
-        val initialIdentity = audioIdentity; val initialGeneration = generation
-        val unique = songs.distinctBy(::mid)
-        val tid = remoteId(id)
-        val expectedStatus = if (op == "add") "present" else "absent"
-        unique.chunked(PLAYLIST_TRACK_CHUNK_SIZE).forEach { chunk ->
-            currentCoroutineContext().ensureActive()
-            val full = chunk.map { numericSong(it) }
-            if (initialIdentity != audioIdentity || initialGeneration != generation) throw ApiException(ErrorKind.AudioSourceChanged)
-            val raw = write("user/playlist/tracks", buildJsonObject {
-                put("tid", tid); put("op", op); put("songs", buildJsonArray { full.forEach { song ->
-                    val numeric = song.qqMusic?.songId?.takeIf { it > 0 } ?: throw ApiException(ErrorKind.Parse)
-                    add(buildJsonObject { put("id", numeric); put("type", 0) })
-                } })
-            })
-            val verifiedStatus = (raw["verification"] as? JsonObject)?.text("status")
-            if (!raw.flag("changed") && verifiedStatus != expectedStatus)
-                throw ApiException(ErrorKind.Server, userMessage = "QQ 音乐未确认歌单变更，请刷新歌单查看")
+    private suspend fun editTracks(id: String, songs: List<Song>, op: String) {
+        if (songs.isEmpty()) return
+        val expected = audioSnapshot()
+        withWriteOwner(expected) {
+            val unique = songs.distinctBy(::mid)
+            val tid = remoteId(id)
+            val expectedStatus = if (op == "add") "present" else "absent"
+            unique.chunked(PLAYLIST_TRACK_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                if (audioSnapshot() != expected) throw ApiException(ErrorKind.AudioSourceChanged)
+                val full = chunk.map { numericSong(it) }
+                if (audioSnapshot() != expected) throw ApiException(ErrorKind.AudioSourceChanged)
+                val raw = write("user/playlist/tracks", buildJsonObject {
+                    put("tid", tid); put("op", op); put("songs", buildJsonArray { full.forEach { song ->
+                        val numeric = song.qqMusic?.songId?.takeIf { it > 0 } ?: throw ApiException(ErrorKind.Parse)
+                        add(buildJsonObject { put("id", numeric); put("type", 0) })
+                    } })
+                }, expectedAudio = expected)
+                val verifiedStatus = (raw["verification"] as? JsonObject)?.text("status")
+                if (!raw.flag("changed") && verifiedStatus != expectedStatus)
+                    throw ApiException(ErrorKind.Server, userMessage = "QQ 音乐未确认歌单变更，请刷新歌单查看")
+            }
         }
     }
     suspend fun albumDetail(id: String): QqAlbumDetail {
