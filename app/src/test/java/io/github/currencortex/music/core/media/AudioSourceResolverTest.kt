@@ -8,6 +8,7 @@ import io.github.currencortex.music.core.alt.BiliSessionStore
 import io.github.currencortex.music.core.download.DownloadedSongRecord
 import io.github.currencortex.music.core.security.TokenStore
 import io.github.currencortex.music.validateBilibiliAudioRequest
+import io.github.currencortex.music.trackUsesDetachedServerSource
 import io.github.currencortex.music.validateQqAudioRequest
 import io.github.currencortex.music.data.settings.AudioProvider
 import io.github.currencortex.music.data.settings.AudioSourceAccess
@@ -738,5 +739,41 @@ class AudioSourceResolverTest {
         val offline = resolver.resolveOfflineFallback(AudioRequest(qqSong.id, AudioQuality.LOSSLESS, 7L, session, provider, qqSong))
         assertNotNull(offline)
         assertEquals("master", offline!!.source.level)
+    }
+
+    @Test
+    fun `trackUsesDetachedServerSource covers qqmusic netease and kugou server tracks`() {
+        val owner = ServerAudioSourceOwner(session.server, 7L)
+        val qqOnly = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = ServerAudioSource("qq-engine", "QQ 音源", listOf("qqmusic")),
+            serverSourceOwner = owner,
+        )
+        val ytOnly = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = ServerAudioSource("yt-engine", "YT 音源", listOf("ytmusic")),
+            serverSourceOwner = owner,
+        )
+        val neteaseOnly = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = ServerAudioSource("ncm-engine", "网易音源", listOf("netease")),
+            serverSourceOwner = owner,
+        )
+        val qqSong = song.copy(musicSource = MusicSource.QQ_MUSIC)
+        val kugouSong = song.copy(musicSource = MusicSource.KUGOU)
+        val neteaseCloudSong = song.copy(musicSource = MusicSource.NETEASE, neteaseCloud = true)
+        val videoSong = qqSong.copy(video = true)
+
+        assertTrue(trackUsesDetachedServerSource(qqSong, qqOnly))
+        assertTrue(trackUsesDetachedServerSource(qqSong, ytOnly))
+        assertFalse(trackUsesDetachedServerSource(qqSong, neteaseOnly))
+        assertFalse(trackUsesDetachedServerSource(qqSong, AudioSourceAccess(AudioProvider.NETEASE)))
+        assertFalse(trackUsesDetachedServerSource(qqSong, null))
+
+        assertTrue(trackUsesDetachedServerSource(song, qqOnly))
+        assertTrue(trackUsesDetachedServerSource(kugouSong, qqOnly))
+        assertFalse(trackUsesDetachedServerSource(neteaseCloudSong, qqOnly))
+        assertFalse(trackUsesDetachedServerSource(videoSong, qqOnly))
+        assertFalse(trackUsesDetachedServerSource(null, qqOnly))
     }
 }

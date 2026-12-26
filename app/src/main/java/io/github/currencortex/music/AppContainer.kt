@@ -1233,11 +1233,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 val detached = audioSettings.detachedServerSource()
                 val loadedInfo = playerController.state.value.audioInfo
                 val loadedBelongsToServer = loadedInfo == null || loadedInfo.provider == AudioProvider.SERVER
-                val trackUsesDetachedServer = detached != null && track != null && !track.video && (
-                    (track.musicSource == MusicSource.NETEASE && !track.neteaseCloud &&
-                        usesServerAudioSourceForNetease(detached)) ||
-                    (track.musicSource == MusicSource.KUGOU && usesServerAudioSourceForKugou(detached))
-                )
+                val trackUsesDetachedServer = trackUsesDetachedServerSource(track, detached)
                 if (trackUsesDetachedServer && loadedBelongsToServer) {
                     appResult { playerController.discardLoadedLocalAudio() }
                 }
@@ -1384,6 +1380,20 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         audioCache.close()
         bannerVideoCache.close()
         trackLoudnessStore.close()
+    }
+}
+
+internal fun trackUsesDetachedServerSource(
+    track: io.github.currencortex.music.data.song.Song?,
+    detached: AudioSourceAccess?,
+): Boolean {
+    if (detached == null || detached.provider != AudioProvider.SERVER || track == null || track.video) return false
+    val source = detached.serverSource ?: return false
+    return when (track.musicSource) {
+        MusicSource.NETEASE -> !track.neteaseCloud && (source.supportsNetease() || source.supportsQqmusic() || source.supportsYtmusic())
+        MusicSource.QQ_MUSIC -> source.supportsQqmusic() || source.supportsYtmusic()
+        MusicSource.KUGOU -> source.supportsKugou() || source.supportsQqmusic() || source.supportsYtmusic()
+        else -> false
     }
 }
 

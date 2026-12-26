@@ -255,7 +255,11 @@ class MusicRepository(private val api: ApiClient,
         } else {
             throw ApiException(ErrorKind.AudioUnavailable, userMessage = "当前服务器音源暂不支持此平台")
         }
-        val defaultSource = if (source.supportsKugou()) "currentmusic-engine:kugou" else "currentmusic-engine:ytmusic"
+        val defaultSource = when {
+            source.supportsKugou() -> "currentmusic-engine:kugou"
+            source.supportsQqmusic() -> "currentmusic-engine:qqmusic"
+            else -> "currentmusic-engine:ytmusic"
+        }
         return buildServerAudioSource(dto, quality, access, defaultSource = defaultSource)
     }
     private fun shouldFallbackToServerQq(error: ApiException, source: ServerAudioSource, song: Song?): Boolean =
