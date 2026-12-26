@@ -338,6 +338,8 @@ data class EmbyNavigation(val selected: Int, val onSelect: (Int) -> Unit) {
                             onMultiSelect = { selection.enter(rowKey) },
                             selectionMode = selection.active,
                             selectionChecked = selection.isSelected(rowKey),
+                            selectionPrevChecked = rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                            selectionNextChecked = rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
                             selectionEnabled = !selection.busy,
                             onSelect = { selection.toggle(rowKey) },
                         ) {

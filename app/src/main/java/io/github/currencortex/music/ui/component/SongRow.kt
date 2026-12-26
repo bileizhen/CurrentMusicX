@@ -1,5 +1,7 @@
 package io.github.currencortex.music.ui.component
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -24,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
@@ -91,6 +94,9 @@ fun coverRequestUrl(url: String, pixels: Int): String {
     leading: (@Composable () -> Unit)? = null,
     selectionMode: Boolean = false,
     selectionChecked: Boolean = false,
+    selectionPrevChecked: Boolean = false,
+    selectionNextChecked: Boolean = false,
+    selectionInnerCorner: Dp = 0.dp,
     selectionEnabled: Boolean = true,
     onSelect: (() -> Unit)? = null,
     onMultiSelect: (() -> Unit)? = null,
@@ -135,17 +141,29 @@ fun coverRequestUrl(url: String, pixels: Int): String {
         if (host == null) menu = value else host(value)
     }
     val pending = request?.pending?.invoke(row.song.id) == true
-    val rowShape = remember { RoundedCornerShape(14.dp) }
-    val rowHighlight = if (selectionMode && selectionChecked) {
-        COUITheme.colorScheme.primary.copy(alpha = 0.08f)
-    } else {
-        Color.Transparent
-    }
+    val rowShape = rememberMultiSelectRowShape(
+        checked = selectionMode && selectionChecked,
+        prevChecked = selectionMode && selectionPrevChecked,
+        nextChecked = selectionMode && selectionNextChecked,
+        outerCorner = if (selectionMode) 16.dp else 14.dp,
+        innerCorner = selectionInnerCorner,
+    )
+    val rowHighlight = multiSelectRowHighlightColor(selectionMode && selectionChecked)
+    val horizontalPadding by animateDpAsState(
+        targetValue = if (selectionMode) 12.dp else 0.dp,
+        animationSpec = tween(180),
+        label = "song_row_horizontal_padding",
+    )
+    val showConnectedDivider = selectionMode && selectionChecked && selectionNextChecked && selectionInnerCorner == 0.dp
     Row(
         Modifier
             .fillMaxWidth()
             .clip(rowShape)
             .background(rowHighlight)
+            .multiSelectConnectedDivider(
+                visible = showConnectedDivider,
+                color = COUITheme.colorScheme.labelPrimary.copy(alpha = 0.07f),
+            )
             .testTag("song_row_${row.song.id}")
             .combinedClickable(
                 enabled = if (selectionMode) selectionEnabled else !pending,
@@ -155,7 +173,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                 onLongClick = if (selectionMode) null else ({ if (!coverBounds.isEmpty) openMenu(coverBounds) }),
             )
             .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) }
-            .padding(vertical = if (row.compact) 6.dp else 8.dp),
+            .padding(horizontal = horizontalPadding, vertical = if (row.compact) 6.dp else 8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
     ) {
         MultiSelectCheckbox(
@@ -168,7 +186,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
             coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                 coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
         }, cornerRadius = if (row.compact) 8.dp else 22.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp),
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = if (selectionMode) 4.dp else 12.dp),
             verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             Text(row.title,
                 style = if (row.compact) MusicTheme.typography.trackTitleCompact else MusicTheme.typography.trackTitle,

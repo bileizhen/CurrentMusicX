@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.*
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import io.github.currencortex.music.ui.component.MultiSelectTitlePill
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
@@ -121,14 +122,12 @@ internal val BarSearchPanesKey = SemanticsPropertyKey<BarSearchPanes>("BarSearch
                 ) {
                     Icon(COUIIcons.Close, null)
                 }
-                Text(
-                    text = selectionTitle.ifBlank { "选择歌曲" },
-                    modifier = Modifier.weight(1f).testTag("multi_select_title"),
-                    style = COUITheme.textStyles.headlineS,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = colors.labelPrimary,
-                )
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    MultiSelectTitlePill(title = selectionTitle)
+                }
                 ToolbarTextButton(
                     text = if (allSelected) "取消全选" else "全选",
                     onClick = {
@@ -137,6 +136,7 @@ internal val BarSearchPanesKey = SemanticsPropertyKey<BarSearchPanes>("BarSearch
                     },
                     modifier = Modifier.testTag("multi_select_toggle_all"),
                     enabled = !selectionBusy && onSelectionToggleAll != null,
+                    minHeight = 44.dp,
                 )
             }
             return@Crossfade

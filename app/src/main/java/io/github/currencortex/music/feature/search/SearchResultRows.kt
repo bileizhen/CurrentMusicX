@@ -1,6 +1,8 @@
 package io.github.currencortex.music.feature.search
 
 import io.github.currencortex.music.data.bilibili.biliLikeTarget
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -32,6 +34,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.data.song.MusicSource
@@ -98,6 +101,9 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
     retryLyric: () -> Unit = {},
     selectionMode: Boolean = false,
     selectionChecked: Boolean = false,
+    selectionPrevChecked: Boolean = false,
+    selectionNextChecked: Boolean = false,
+    selectionInnerCorner: Dp = 0.dp,
     selectionEnabled: Boolean = true,
     onSelect: (() -> Unit)? = null,
     onMultiSelect: (() -> Unit)? = null,
@@ -139,12 +145,20 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         if (host == null) localMenu = menu else host(menu)
     }
     val rowEnabled = if (selectionMode) selectionEnabled else !pending
-    val rowShape = remember { RoundedCornerShape(14.dp) }
-    val rowHighlight = if (selectionMode && selectionChecked) {
-        colors.primary.copy(alpha = 0.08f)
-    } else {
-        Color.Transparent
-    }
+    val rowShape = rememberMultiSelectRowShape(
+        checked = selectionMode && selectionChecked,
+        prevChecked = selectionMode && selectionPrevChecked,
+        nextChecked = selectionMode && selectionNextChecked,
+        outerCorner = if (selectionMode) 16.dp else 14.dp,
+        innerCorner = selectionInnerCorner,
+    )
+    val rowHighlight = multiSelectRowHighlightColor(selectionMode && selectionChecked)
+    val horizontalPadding by animateDpAsState(
+        targetValue = if (selectionMode) 12.dp else 0.dp,
+        animationSpec = tween(180),
+        label = "search_row_horizontal_padding",
+    )
+    val showConnectedDivider = selectionMode && selectionChecked && selectionNextChecked && selectionInnerCorner == 0.dp
     ElasticPress(
         Modifier
             .fillMaxWidth()
@@ -171,8 +185,12 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
             .fillMaxWidth()
             .clip(rowShape)
             .background(rowHighlight)
+            .multiSelectConnectedDivider(
+                visible = showConnectedDivider,
+                color = colors.labelPrimary.copy(alpha = 0.07f),
+            )
             .heightIn(min = 72.dp)
-            .padding(vertical = 10.dp),
+            .padding(horizontal = horizontalPadding, vertical = 10.dp),
         verticalAlignment = if (compactActions) Alignment.Top else Alignment.CenterVertically,
     ) {
         Box(
@@ -187,7 +205,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
         }
         MusicCover(song.cover, Modifier.size(52.dp).testTag("search_result_cover_${song.id}"), cornerRadius = 10.dp)
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f).padding(end = if (compactActions || selectionMode) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+        Column(Modifier.weight(1f).padding(end = if (selectionMode) 4.dp else if (compactActions) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             val subtitle = if (pending) "正在提交点歌…" else MusicTextFormat.joinMetadata(song.artists, song.album)
             val subtitleBlock = @Composable {
                 if (subtitle.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {

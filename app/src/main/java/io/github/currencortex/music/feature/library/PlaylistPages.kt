@@ -1,6 +1,7 @@
 package io.github.currencortex.music.feature.library
 
 import android.content.Intent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -43,7 +44,9 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -663,7 +666,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         val trackListContent: LazyListScope.(Boolean, Boolean, Boolean) -> Unit = { includeHero, inWideCard, showAlbumColumn ->
             if (includeHero) item(key = "hero") {
                 Column(Modifier.fillMaxWidth().onSizeChanged { heroHeightPx = it.height }
-                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp).testTag("playlist_hero")) {
+                    .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = if (poster) 18.dp else 24.dp).testTag("playlist_hero")) {
                     if (poster) {
                         Spacer(Modifier.height(posterSpace))
                         Column(Modifier.fillMaxWidth().clickable { infoOpen = true },
@@ -723,16 +726,29 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
             val filterCountLabel = "找到 ${MusicTextFormat.valueWithUnit(songs.size, "首")} / 共 ${MusicTextFormat.valueWithUnit(state.songs.size, "首")}"
             if (poster) item(key = "playback") {
-                Row(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface)
-                    .padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier
+                        .zIndex(1f)
+                        .fillMaxWidth()
+                        .playlistPullSurface(pullMotion)
+                        .background(surface)
+                        .padding(start = 20.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
                     Text(if (query.isBlank()) durationSummary else filterCountLabel,
                         Modifier.weight(1f), style = MusicTheme.typography.numericCounter, color = MusicInk.MediaSecondary)
                     PlaylistIconAction(MusicIcons.Sort, "歌曲排序", { sortOpen = true }, Modifier.testTag("playlist_sort"),
                         ink = COUITheme.colorScheme.labelPrimary)
                 }
             } else if (!inWideCard) item(key = "playback") {
-                Column(Modifier.fillMaxWidth().playlistPullSurface(pullMotion).background(surface)
-                    .testTag("playlist_playback_panel")) {
+                Column(
+                    Modifier
+                        .zIndex(1f)
+                        .fillMaxWidth()
+                        .playlistPullSurface(pullMotion)
+                        .background(surface)
+                        .testTag("playlist_playback_panel"),
+                ) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         MusicTransportButton("播放全部", { start(false) }, Modifier.size(48.dp).testTag("play_library_all"),
                             prominent = true, enabled = songs.isNotEmpty() && playControlsEnabled)
@@ -849,7 +865,10 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                                 library.clearBatchFavoriteResult()
                                 selection.enter(rowKey)
                             }) else null,
-                            selectionMode = selection.active, selectionChecked = selection.isSelected(rowKey),
+                            selectionMode = selection.active,
+                            selectionChecked = selection.isSelected(rowKey),
+                            selectionPrevChecked = rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                            selectionNextChecked = rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
                             selectionEnabled = !selectionBusy, onSelect = { selection.toggle(rowKey) },
                             cacheStatus = when {
                                 cachedTracks == null -> null
@@ -1253,7 +1272,10 @@ private fun formatTrackDuration(durationMs: Long): String {
 
 @Composable internal fun PlaylistTrack(song: Song, selected: Boolean, liked: Boolean, play: () -> Unit,
     next: () -> Unit, enqueue: () -> Unit, onMultiSelect: (() -> Unit)? = null,
-    selectionMode: Boolean = false, selectionChecked: Boolean = false, selectionEnabled: Boolean = true,
+    selectionMode: Boolean = false, selectionChecked: Boolean = false,
+    selectionPrevChecked: Boolean = false, selectionNextChecked: Boolean = false,
+    selectionInnerCorner: Dp = 0.dp,
+    selectionEnabled: Boolean = true,
     onSelect: () -> Unit = {},
     trackNumber: Int? = null,
     inWideCard: Boolean = false,
@@ -1285,16 +1307,33 @@ private fun formatTrackDuration(durationMs: Long): String {
     }
     val colors = COUITheme.colorScheme
     val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
-    val rowShape = remember { RoundedCornerShape(14.dp) }
+    val rowShape = rememberMultiSelectRowShape(
+        checked = selectionMode && selectionChecked,
+        prevChecked = selectionMode && selectionPrevChecked,
+        nextChecked = selectionMode && selectionNextChecked,
+        outerCorner = if (selectionMode) 16.dp else 14.dp,
+        innerCorner = selectionInnerCorner,
+    )
     val onPoster = LocalPosterSurface.current != null
+    val multiSelectHighlight = multiSelectRowHighlightColor(selectionMode && selectionChecked)
     val rowHighlight = when {
-        selectionMode && selectionChecked -> colors.primary.copy(alpha = 0.08f)
+        selectionMode -> multiSelectHighlight
         (inWideCard || onPoster) && selected -> colors.primary.copy(alpha = if (dark) .14f else .09f)
         else -> Color.Transparent
     }
+    val horizontalPadding by animateDpAsState(
+        targetValue = if (selectionMode) 12.dp else if (inWideCard) 8.dp else 4.dp,
+        animationSpec = tween(180),
+        label = "playlist_track_horizontal_padding",
+    )
+    val showConnectedDivider = selectionMode && selectionChecked && selectionNextChecked && selectionInnerCorner == 0.dp
     Row(Modifier.fillMaxWidth()
         .clip(rowShape)
         .background(rowHighlight)
+        .multiSelectConnectedDivider(
+            visible = showConnectedDivider,
+            color = colors.labelPrimary.copy(alpha = 0.07f),
+        )
         .testTag("playlist_song_${song.id}")
         .combinedClickable(
             enabled = if (selectionMode) selectionEnabled else !pending,
@@ -1306,7 +1345,7 @@ private fun formatTrackDuration(durationMs: Long): String {
                 if (!selectionEnabled) disabled()
             }
         }
-        .padding(horizontal = if (inWideCard) 8.dp else 4.dp, vertical = if (inWideCard) 8.dp else 9.dp),
+        .padding(horizontal = horizontalPadding, vertical = if (inWideCard) 8.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically) {
         MultiSelectCheckbox(
             visible = selectionMode,
@@ -1328,7 +1367,7 @@ private fun formatTrackDuration(durationMs: Long): String {
             coverBounds = Rect(coordinates.localToWindow(Offset.Zero),
                 coordinates.localToWindow(Offset(coordinates.size.width.toFloat(), coordinates.size.height.toFloat())))
         }, cornerRadius = 10.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
+        Column(Modifier.weight(1f).padding(start = 12.dp, end = if (selectionMode && !inWideCard) 4.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(song.name, Modifier.weight(1f, fill = false),
                     style = MusicTheme.typography.trackTitle,

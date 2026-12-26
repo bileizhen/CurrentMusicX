@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.currencortex.music.ui.component
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.data.song.EmbyTrackRef
@@ -501,5 +502,90 @@ class MultiSelectStateTest {
         assertFalse(registry.hasBackHandler)
         assertEquals(0.dp, registry.activeBottomBarHeight)
         assertFalse(registry.dispatchBack())
+    }
+
+    @Test
+    fun multiSelectCornerRadiiGroupsConsecutiveSelectedRowsWithoutNotches() {
+        // Unchecked rows always keep outer corners regardless of neighbor selection.
+        assertEquals(
+            MultiSelectRowCornerRadii(16.dp, 16.dp),
+            multiSelectCornerRadii(checked = false, prevChecked = true, nextChecked = true),
+        )
+        // Single isolated selected row keeps rounded top and bottom corners.
+        assertEquals(
+            MultiSelectRowCornerRadii(16.dp, 16.dp),
+            multiSelectCornerRadii(checked = true, prevChecked = false, nextChecked = false),
+        )
+        // First row of a consecutive selected run rounds top only.
+        assertEquals(
+            MultiSelectRowCornerRadii(16.dp, 0.dp),
+            multiSelectCornerRadii(checked = true, prevChecked = false, nextChecked = true),
+        )
+        // Middle row of a consecutive selected run flattens both edges to merge seamlessly.
+        assertEquals(
+            MultiSelectRowCornerRadii(0.dp, 0.dp),
+            multiSelectCornerRadii(checked = true, prevChecked = true, nextChecked = true),
+        )
+        // Last row of a consecutive selected run rounds bottom only.
+        assertEquals(
+            MultiSelectRowCornerRadii(0.dp, 16.dp),
+            multiSelectCornerRadii(checked = true, prevChecked = true, nextChecked = false),
+        )
+        // Spaced lists can soften inner edges with a custom innerCorner.
+        assertEquals(
+            MultiSelectRowCornerRadii(16.dp, 4.dp),
+            multiSelectCornerRadii(
+                checked = true,
+                prevChecked = false,
+                nextChecked = true,
+                outerCorner = 16.dp,
+                innerCorner = 4.dp,
+            ),
+        )
+        assertEquals(
+            MultiSelectRowCornerRadii(4.dp, 4.dp),
+            multiSelectCornerRadii(
+                checked = true,
+                prevChecked = true,
+                nextChecked = true,
+                outerCorner = 16.dp,
+                innerCorner = 4.dp,
+            ),
+        )
+    }
+
+    @Test
+    fun multiSelectCheckmarkForegroundEnsuresContrastOnLightPrimary() {
+        val posterBackground = Color(0xFF2B2A2F)
+        val posterPrimary = Color(0xFFE3E2E5) // near-white PosterTheme primary
+        val darkBluePrimary = Color(0xFF1A6BFF)
+
+        // PosterTheme near-white primary on dark surface switches checkmark to dark background ink.
+        assertEquals(
+            posterBackground,
+            multiSelectCheckmarkForeground(
+                primary = posterPrimary,
+                onPrimary = Color.White,
+                background = posterBackground,
+            ),
+        )
+        // High-luminance primary on a light surface falls back to dark neutral ink.
+        assertEquals(
+            Color(0xFF1C1C1E),
+            multiSelectCheckmarkForeground(
+                primary = Color.White,
+                onPrimary = Color.White,
+                background = Color(0xFFF7F7F7),
+            ),
+        )
+        // Saturated accent primary preserves standard COUI onPrimary ink.
+        assertEquals(
+            Color.White,
+            multiSelectCheckmarkForeground(
+                primary = darkBluePrimary,
+                onPrimary = Color.White,
+                background = Color.White,
+            ),
+        )
     }
 }

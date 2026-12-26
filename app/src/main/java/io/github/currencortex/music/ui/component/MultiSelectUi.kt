@@ -4,6 +4,8 @@ package io.github.currencortex.music.ui.component
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -20,10 +22,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -36,7 +40,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -61,6 +69,8 @@ import io.github.currencortex.music.ui.theme.LocalCustomTypeface
 import io.github.currencortex.music.ui.theme.LocalDarkTheme
 import io.github.currencortex.music.ui.theme.LocalMusicTypography
 import io.github.suqi8.coui.kmp.basic.Checkbox
+import io.github.suqi8.coui.kmp.basic.CheckboxDefaults
+import io.github.suqi8.coui.kmp.basic.CheckboxStyle
 import io.github.suqi8.coui.kmp.basic.DropdownDefaults
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
 import io.github.suqi8.coui.kmp.basic.DropdownItem
@@ -320,9 +330,56 @@ fun MultiSelectTopBar(
     onToggleSelectAll: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = Color.Transparent,
+    titlePill: Boolean = false,
 ) {
     val haptic = rememberCouiHaptic()
     val title = if (selectedCount > 0) "已选择 $selectedCount 首" else "选择歌曲"
+    if (titlePill) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .height(72.dp)
+                .padding(horizontal = 16.dp)
+                .testTag("multi_select_top_bar"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            IconButton(
+                onClick = {
+                    haptic(CouiHapticEffect.Switch)
+                    onClose()
+                },
+                modifier = Modifier.testTag("multi_select_close"),
+                enabled = !busy,
+                minWidth = 44.dp,
+                minHeight = 44.dp,
+                cornerRadius = 22.dp,
+            ) {
+                Icon(
+                    imageVector = COUIIcons.Close,
+                    contentDescription = "关闭",
+                    tint = COUITheme.colorScheme.labelPrimary,
+                )
+            }
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                MultiSelectTitlePill(title = title)
+            }
+            ToolbarTextButton(
+                text = if (allSelected) "取消全选" else "全选",
+                onClick = {
+                    haptic(CouiHapticEffect.Switch)
+                    onToggleSelectAll()
+                },
+                modifier = Modifier.testTag("multi_select_toggle_all"),
+                enabled = !busy,
+                minHeight = 44.dp,
+            )
+        }
+        return
+    }
     SmallTopAppBar(
         title = title,
         modifier = modifier.testTag("multi_select_top_bar"),
@@ -361,6 +418,160 @@ fun MultiSelectTopBar(
     )
 }
 
+/**
+ * Matching 44dp COUI 17 frosted glass capsule for the multi-select count title when overlaid on
+ * scrolling poster artwork or translucent toolbars.
+ */
+@Composable
+fun MultiSelectTitlePill(
+    title: String,
+    modifier: Modifier = Modifier,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .materialPanel(
+                interactionSource = interactionSource,
+                cornerRadius = COUIRoundCorner.Full,
+                motionEnabled = false,
+                spotLightSuppressed = { true },
+            )
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = title.ifBlank { "选择歌曲" },
+            modifier = Modifier.testTag("multi_select_title"),
+            style = COUITheme.textStyles.headlineXS,
+            color = COUITheme.colorScheme.labelPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Immutable
+data class MultiSelectRowCornerRadii(
+    val top: Dp,
+    val bottom: Dp,
+)
+
+/**
+ * Computes top and bottom corner radii for a multi-select row so consecutive selected rows merge
+ * into one continuous ColorOS-style rounded group instead of pinching into notches.
+ */
+fun multiSelectCornerRadii(
+    checked: Boolean,
+    prevChecked: Boolean = false,
+    nextChecked: Boolean = false,
+    outerCorner: Dp = 16.dp,
+    innerCorner: Dp = 0.dp,
+): MultiSelectRowCornerRadii {
+    if (!checked) return MultiSelectRowCornerRadii(outerCorner, outerCorner)
+    return MultiSelectRowCornerRadii(
+        top = if (prevChecked) innerCorner else outerCorner,
+        bottom = if (nextChecked) innerCorner else outerCorner,
+    )
+}
+
+/** Smoothly animated grouped corner shape for multi-select song rows. */
+@Composable
+fun rememberMultiSelectRowShape(
+    checked: Boolean,
+    prevChecked: Boolean = false,
+    nextChecked: Boolean = false,
+    outerCorner: Dp = 16.dp,
+    innerCorner: Dp = 0.dp,
+): Shape {
+    val target = multiSelectCornerRadii(
+        checked = checked,
+        prevChecked = prevChecked,
+        nextChecked = nextChecked,
+        outerCorner = outerCorner,
+        innerCorner = innerCorner,
+    )
+    val topCorner by animateDpAsState(
+        targetValue = target.top,
+        animationSpec = tween(180),
+        label = "multi_select_row_top_corner",
+    )
+    val bottomCorner by animateDpAsState(
+        targetValue = target.bottom,
+        animationSpec = tween(180),
+        label = "multi_select_row_bottom_corner",
+    )
+    return RoundedCornerShape(
+        topStart = topCorner,
+        topEnd = topCorner,
+        bottomStart = bottomCorner,
+        bottomEnd = bottomCorner,
+    )
+}
+
+/** Subtle animated ColorOS-style selection tint tuned for PosterTheme, Dark, and Light surfaces. */
+@Composable
+fun multiSelectRowHighlightColor(selected: Boolean): Color {
+    val colors = COUITheme.colorScheme
+    val target = if (selected) {
+        val alpha = when {
+            colors.primary.luminance() > 0.6f -> 0.10f
+            COUITheme.isDark -> 0.12f
+            else -> 0.09f
+        }
+        colors.primary.copy(alpha = alpha)
+    } else {
+        Color.Transparent
+    }
+    val animated by animateColorAsState(
+        targetValue = target,
+        animationSpec = tween(160),
+        label = "multi_select_row_highlight",
+    )
+    return animated
+}
+
+/**
+ * Draws a subtle ColorOS-style 0.5dp inset hairline at the bottom of a selected row when directly
+ * connected to the next selected row, without altering row height.
+ */
+fun Modifier.multiSelectConnectedDivider(
+    visible: Boolean,
+    color: Color,
+    horizontalInset: Dp = 16.dp,
+): Modifier = if (!visible) {
+    this
+} else {
+    drawWithContent {
+        drawContent()
+        val strokePx = 0.5.dp.toPx().coerceAtLeast(1f)
+        val insetPx = horizontalInset.toPx()
+        if (size.width > insetPx * 2f) {
+            val y = size.height - strokePx / 2f
+            drawLine(
+                color = color,
+                start = Offset(insetPx, y),
+                end = Offset(size.width - insetPx, y),
+                strokeWidth = strokePx,
+            )
+        }
+    }
+}
+
+/**
+ * Picks high-contrast checkmark ink for COUI [Checkbox] when a scoped theme (such as `PosterTheme`)
+ * sets `primary` to near-white while keeping `onPrimary` white.
+ */
+internal fun multiSelectCheckmarkForeground(
+    primary: Color,
+    onPrimary: Color,
+    background: Color,
+): Color = if (primary.luminance() > 0.6f) {
+    if (background.luminance() < 0.35f) background else Color(0xFF1C1C1E)
+} else {
+    onPrimary
+}
+
 /** Animated COUI 17 row checkbox; uses `onClick = null` so the enclosing clickable row owns input. */
 @Composable
 fun MultiSelectCheckbox(
@@ -369,6 +580,25 @@ fun MultiSelectCheckbox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val colors = COUITheme.colorScheme
+    val checkedForeground = multiSelectCheckmarkForeground(
+        primary = colors.primary,
+        onPrimary = colors.onPrimary,
+        background = colors.background,
+    )
+    val disabledCheckedForeground = if (colors.disable.luminance() > 0.6f) {
+        if (colors.background.luminance() < 0.35f) {
+            colors.background.copy(alpha = 0.6f)
+        } else {
+            Color(0x991C1C1E)
+        }
+    } else {
+        colors.disabledOnPrimaryButton
+    }
+    val checkboxColors = CheckboxDefaults.checkboxColors(
+        checkedForegroundColor = checkedForeground,
+        disabledCheckedForegroundColor = disabledCheckedForeground,
+    )
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
@@ -376,13 +606,15 @@ fun MultiSelectCheckbox(
         exit = shrinkHorizontally(tween(160), shrinkTowards = Alignment.Start) + fadeOut(tween(140)),
     ) {
         Box(
-            modifier = Modifier.padding(end = 12.dp),
+            modifier = Modifier.padding(end = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
             Checkbox(
                 state = ToggleableState(checked),
                 onClick = null,
+                colors = checkboxColors,
                 enabled = enabled,
+                style = CheckboxStyle.Default,
             )
         }
     }

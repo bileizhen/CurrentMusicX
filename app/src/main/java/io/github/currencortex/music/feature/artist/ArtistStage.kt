@@ -120,6 +120,7 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                                 busy = selectionBusy,
                                 onClose = closeSelection,
                                 onToggleSelectAll = { onSelectionToggleAll?.invoke() },
+                                titlePill = true,
                             )
                         }
                     } else {

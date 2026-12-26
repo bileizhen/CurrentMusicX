@@ -252,6 +252,9 @@ internal fun FavoriteAlbumsScreen(
                             onQueue = { container.playerController.add(song) },
                             selectionMode = selection.active,
                             selectionChecked = selection.isSelected(rowKey),
+                            selectionPrevChecked = rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                            selectionNextChecked = rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
+                            selectionInnerCorner = 4.dp,
                             selectionEnabled = !selectionBusy,
                             onSelect = { selection.toggle(rowKey) },
                             onMultiSelect = {

@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStoreOwner
@@ -525,7 +526,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 renderCatalogEntry(entry, Modifier.fillMaxWidth())
             }
         }
-        val renderSongEntry: @Composable (Song, String, Modifier) -> Unit = { song, rowKey, mod ->
+        val renderSongEntry: @Composable (Song, String, Boolean, Boolean, Dp, Modifier) -> Unit =
+            { song, rowKey, prevChecked, nextChecked, innerCorner, mod ->
             Column(mod.testTag("search_song_${song.id}")) {
                 SearchResultSongRow(
                     song = song,
@@ -542,6 +544,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     retryLyric = { vm.retryLyricContext(song.id) },
                     selectionMode = selection.active,
                     selectionChecked = selection.isSelected(rowKey),
+                    selectionPrevChecked = prevChecked,
+                    selectionNextChecked = nextChecked,
+                    selectionInnerCorner = innerCorner,
                     selectionEnabled = !selectionBusy,
                     onSelect = { selection.toggle(rowKey) },
                     onMultiSelect = { enterMultiSelect(rowKey) },
@@ -555,7 +560,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         val flatIndex = rowIndex * songColumns + colIndex
                         Box(Modifier.weight(1f).background(colors.cardBackground, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp)) {
-                            renderSongEntry(song, rowKeys[flatIndex], Modifier.fillMaxWidth())
+                            renderSongEntry(song, rowKeys[flatIndex], false, false, 0.dp, Modifier.fillMaxWidth())
                         }
                     }
                     repeat(songColumns - row.size) { Spacer(Modifier.weight(1f)) }
@@ -563,7 +568,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }
         } else {
             itemsIndexed(page.songs, key = { _, song -> song.id }, contentType = { _, _ -> category }) { index, song ->
-                renderSongEntry(song, rowKeys[index], Modifier.fillMaxWidth())
+                renderSongEntry(
+                    song,
+                    rowKeys[index],
+                    rowKeys.getOrNull(index - 1)?.let(selection::isSelected) == true,
+                    rowKeys.getOrNull(index + 1)?.let(selection::isSelected) == true,
+                    4.dp,
+                    Modifier.fillMaxWidth(),
+                )
             }
         }
         if (page.loading && page.count > 0) item { LoadingSongList(2, searchActions = quickActions != null) }
