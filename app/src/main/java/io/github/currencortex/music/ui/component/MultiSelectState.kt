@@ -8,7 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.state.ToggleableState
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
+import java.util.Locale
 
 /**
  * Canonical track identity ignoring per-playlist entry IDs (such as KuGou `fileId`) and row
@@ -17,32 +19,106 @@ import io.github.currencortex.music.data.song.Song
  */
 fun songTrackDedupeKey(song: Song): String = buildString {
     append(song.musicSource.name)
-    append(':')
-    when {
-        !song.qishui?.id.isNullOrBlank() -> append("qishui:").append(song.qishui.id)
-        !song.privateIdentity.isNullOrBlank() -> append("private:").append(song.privateIdentity)
-        song.localUri.isNotBlank() -> append("local:").append(song.localUri)
-        !song.kugou?.hash.isNullOrBlank() -> append("kugou:").append(song.kugou.hash)
-        !song.qqMusic?.mid.isNullOrBlank() -> append("qq:").append(song.qqMusic.mid)
-        !song.externalIds.bilibiliBvid.isNullOrBlank() -> {
-            append("bili:").append(song.externalIds.bilibiliBvid)
-            song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)?.let { cid ->
-                append(':').append(cid)
-            }
-        }
-        else -> append("id:").append(song.id)
-    }
     if (song.neteaseCloud) append(":cloud")
     if (song.video) append(":video")
+    append(':')
+    when (song.musicSource) {
+        MusicSource.EMBY -> {
+            val identity = song.emby?.identity?.trim().orEmpty()
+            val trackId = song.emby?.id?.trim()?.takeIf(String::isNotBlank)
+            append("emby:")
+            append(identity.length).append(':').append(identity).append(':')
+            if (trackId != null) append("track:").append(trackId) else append("id:").append(song.id)
+        }
+        MusicSource.NAVIDROME -> {
+            val identity = song.navidrome?.identity?.trim().orEmpty()
+            val trackId = song.navidrome?.id?.trim()?.takeIf(String::isNotBlank)
+            append("navidrome:")
+            append(identity.length).append(':').append(identity).append(':')
+            if (trackId != null) append("track:").append(trackId) else append("id:").append(song.id)
+        }
+        MusicSource.QISHUI -> {
+            val trackId = song.qishui?.id?.trim()?.takeIf(String::isNotBlank)
+                ?: song.externalIds.qishuiId?.trim()?.takeIf(String::isNotBlank)
+            if (trackId != null) append("qishui:").append(trackId) else append("id:").append(song.id)
+        }
+        MusicSource.LOCAL -> {
+            val uri = song.localUri.trim().takeIf(String::isNotBlank)
+            if (uri != null) append("local:").append(uri) else append("id:").append(song.id)
+        }
+        MusicSource.KUGOU -> {
+            val hash = song.kugou?.hash?.trim()?.takeIf(String::isNotBlank)?.uppercase(Locale.ROOT)
+                ?: song.externalIds.kugouId?.trim()?.takeIf(String::isNotBlank)?.uppercase(Locale.ROOT)
+            val mvHash = if (song.video) {
+                song.kugou?.mvHash?.trim()?.takeIf(String::isNotBlank)?.uppercase(Locale.ROOT)
+            } else {
+                null
+            }
+            val albumAudioId = song.kugou?.albumAudioId?.takeIf { it > 0L }
+            val audioId = song.kugou?.audioId?.takeIf { it > 0L }
+            when {
+                hash != null -> append("kugou:hash:").append(hash)
+                mvHash != null -> append("kugou:mv:").append(mvHash)
+                albumAudioId != null -> append("kugou:aaid:").append(albumAudioId)
+                audioId != null -> append("kugou:aid:").append(audioId)
+                else -> append("id:").append(song.id)
+            }
+        }
+        MusicSource.QQ_MUSIC -> {
+            val mid = song.qqMusic?.mid?.trim()?.takeIf(String::isNotBlank)
+                ?: song.externalIds.qqMusicId?.trim()?.takeIf(String::isNotBlank)
+            val songId = song.qqMusic?.songId?.takeIf { it > 0L }
+            val mvVid = if (song.video) {
+                song.qqMusic?.mvVid?.trim()?.takeIf(String::isNotBlank)
+            } else {
+                null
+            }
+            when {
+                mid != null -> append("qq:mid:").append(mid)
+                songId != null -> append("qq:songId:").append(songId)
+                mvVid != null -> append("qq:mv:").append(mvVid)
+                else -> append("id:").append(song.id)
+            }
+        }
+        MusicSource.BILIBILI -> {
+            val bvid = song.externalIds.bilibiliBvid?.trim()?.takeIf(String::isNotBlank)
+            val cid = song.externalIds.bilibiliCid?.trim()?.takeIf(String::isNotBlank)
+            if (bvid != null) {
+                append("bili:").append(bvid.length).append(':').append(bvid)
+            } else {
+                append("id:").append(song.id)
+            }
+            if (cid != null) {
+                append(":cid:").append(cid)
+            }
+        }
+        MusicSource.NETEASE -> {
+            val neteaseId = song.id.takeIf { it != 0L }?.toString()
+                ?: song.externalIds.neteaseId?.trim()?.takeIf(String::isNotBlank)
+            if (neteaseId != null) append("id:").append(neteaseId) else append("id:").append(song.id)
+        }
+        MusicSource.APPLE_MUSIC -> {
+            val appleId = song.externalIds.appleMusicId?.trim()?.takeIf(String::isNotBlank)
+            if (appleId != null) append("apple:").append(appleId) else append("id:").append(song.id)
+        }
+        MusicSource.SPOTIFY -> {
+            val spotifyId = song.externalIds.spotifyId?.trim()?.takeIf(String::isNotBlank)
+            if (spotifyId != null) append("spotify:").append(spotifyId) else append("id:").append(song.id)
+        }
+        MusicSource.SERVICE -> {
+            append("id:").append(song.id)
+        }
+    }
 }
 
 /**
  * Canonical selection identity distinguishing per-playlist entries (including KuGou `fileId`),
- * Qishui IDs, private library identities, local URIs, NetEase cloud flag, video flag, and song ID.
+ * Qishui IDs, Emby/Navidrome `(serverIdentity, trackId)` pairs, local URIs, NetEase cloud flag,
+ * video flag, and song ID.
  */
 fun songSelectionIdentity(song: Song): String {
     val base = songTrackDedupeKey(song)
-    val kugouFileId = song.kugou?.fileId ?: 0
+    val kugouFileId = if (song.musicSource == MusicSource.KUGOU) song.kugou?.fileId ?: 0 else 0
     return if (kugouFileId != 0) "$base:file:$kugouFileId" else base
 }
 
