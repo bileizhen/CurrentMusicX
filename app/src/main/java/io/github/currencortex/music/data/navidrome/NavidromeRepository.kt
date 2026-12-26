@@ -120,10 +120,9 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
         val access = client.current()
         return client.request("getPlaylists", expected = access)["playlists"]?.jsonObject?.objects("playlist").orEmpty().map { entry(it, access) }
     }
-    suspend fun playlist(id: String): List<Song> {
-        val access = client.current()
-        return client.request("getPlaylist", listOf("id" to id), access)["playlist"]?.jsonObject?.objects("entry").orEmpty().map { song(it, access) }
-    }
+    suspend fun playlist(id: String): List<Song> = playlistFor(id, client.current())
+    private suspend fun playlistFor(id: String, access: NavidromeAccess): List<Song> =
+        client.request("getPlaylist", listOf("id" to id), access)["playlist"]?.jsonObject?.objects("entry").orEmpty().map { song(it, access) }
     suspend fun starred(): List<Song> {
         val access = client.current()
         return client.request("getStarred2", expected = access)["starred2"]?.jsonObject?.objects("song").orEmpty().map { song(it, access) }
@@ -157,7 +156,7 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
                 completed += chunk.size
             }
         } finally {
-            if (completed > 0) changed()
+            if (completed > 0 && state.value.revision == access.revision) changed()
         }
         return completed
     }
@@ -187,7 +186,7 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
                 added = true
             }
         } finally {
-            if (added) changed()
+            if (added && state.value.revision == access.revision) changed()
         }
     }
     suspend fun remove(playlist: String, index: Int) {
@@ -196,7 +195,7 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
     suspend fun removeAll(playlist: String, targets: List<Pair<String, Int>>): Int {
         if (targets.isEmpty()) return 0
         val access = client.current()
-        val fresh = playlist(playlist)
+        val fresh = playlistFor(playlist, access)
         client.ensure(access)
         val indices = resolveNavidromeRemovalIndices(fresh, targets)
         if (indices.isEmpty()) throw ApiException(ErrorKind.NotFound)
@@ -214,7 +213,7 @@ class NavidromeRepository(private val vault: TokenStore, scope: CoroutineScope) 
                 removed += chunk.size
             }
         } finally {
-            if (removed > 0) changed()
+            if (removed > 0 && state.value.revision == access.revision) changed()
         }
         return removed
     }

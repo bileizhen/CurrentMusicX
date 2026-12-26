@@ -467,10 +467,11 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
         if (targets.isEmpty()) return@withContext 0
         writes.withLock {
-            requireLoggedIn()
-            val cookie = session.cookieHeader()
-            val csrf = session.cookies["bili_jct"].orEmpty()
-            requireRevision(revision)
+            val (cookie, csrf) = synchronized(session) {
+                requireRevision(revision)
+                requireLoggedIn()
+                session.cookieHeader() to session.cookies["bili_jct"].orEmpty()
+            }
             targets.forEachIndexed { index, song ->
                 currentCoroutineContext().ensureActive()
                 requireRevision(revision)
@@ -496,10 +497,11 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val folders = folderIds.filter { it > 0L }.distinct()
         if (targets.isEmpty() || folders.isEmpty()) return@withContext 0
         writes.withLock {
-            requireLoggedIn()
-            val cookie = session.cookieHeader()
-            val csrf = session.cookies["bili_jct"].orEmpty()
-            requireRevision(revision)
+            val (cookie, csrf) = synchronized(session) {
+                requireRevision(revision)
+                requireLoggedIn()
+                session.cookieHeader() to session.cookies["bili_jct"].orEmpty()
+            }
             val addIds = folders.joinToString(",")
             var completed = 0
             try {
@@ -527,7 +529,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                     onProgress?.invoke(completed, targets.size)
                 }
             } finally {
-                if (completed > 0) libraryRevision.update { it + 1 }
+                if (completed > 0 && session.isSameAuthSession(revision)) libraryRevision.update { it + 1 }
             }
             completed
         }
@@ -543,10 +545,11 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
         if (targets.isEmpty()) return@withContext 0
         writes.withLock {
-            requireLoggedIn()
-            val cookie = session.cookieHeader()
-            val csrf = session.cookies["bili_jct"].orEmpty()
-            requireRevision(revision)
+            val (cookie, csrf) = synchronized(session) {
+                requireRevision(revision)
+                requireLoggedIn()
+                session.cookieHeader() to session.cookies["bili_jct"].orEmpty()
+            }
             val resolved = targets.map { song ->
                 currentCoroutineContext().ensureActive()
                 requireRevision(revision)
@@ -598,7 +601,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                     }
                 }
             } finally {
-                if (completed > 0) libraryRevision.update { it + 1 }
+                if (completed > 0 && session.isSameAuthSession(revision)) libraryRevision.update { it + 1 }
             }
             completed
         }
