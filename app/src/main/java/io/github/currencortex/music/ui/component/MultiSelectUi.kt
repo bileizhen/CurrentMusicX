@@ -2,6 +2,8 @@
 package io.github.currencortex.music.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
@@ -15,9 +17,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -26,6 +31,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,9 +51,15 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.round
 import io.github.currencortex.music.ui.component.nativeui.isCouiMaterialBlurActive
 import io.github.currencortex.music.ui.component.nativeui.rememberCouiMaterialBackdrop
 import io.github.currencortex.music.ui.component.nativeui.rememberCouiPopupMaterialBlur
+import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
+import io.github.currencortex.music.ui.theme.LocalCustomFont
+import io.github.currencortex.music.ui.theme.LocalCustomTypeface
+import io.github.currencortex.music.ui.theme.LocalDarkTheme
+import io.github.currencortex.music.ui.theme.LocalMusicTypography
 import io.github.suqi8.coui.kmp.basic.Checkbox
 import io.github.suqi8.coui.kmp.basic.DropdownDefaults
 import io.github.suqi8.coui.kmp.basic.DropdownImpl
@@ -59,6 +73,7 @@ import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.InfiniteProgressIndicator
 import io.github.suqi8.coui.kmp.basic.ListPopupColumn
 import io.github.suqi8.coui.kmp.basic.PopupPositionProvider
+import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.ToolbarTextButton
@@ -74,6 +89,8 @@ import io.github.suqi8.coui.kmp.icon.extended.More
 import io.github.suqi8.coui.kmp.overlay.OverlayListPopup
 import io.github.suqi8.coui.kmp.theme.COUIRoundCorner
 import io.github.suqi8.coui.kmp.theme.COUITheme
+import io.github.suqi8.coui.kmp.theme.LocalContentColor
+import io.github.suqi8.coui.kmp.utils.COUIPopupUtils
 import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import kotlinx.coroutines.delay
@@ -96,7 +113,7 @@ val MultiSelectBottomBarClearance: Dp = FloatingEditToolbarDefaults.MinHeight + 
  * Shared COUI 17 multi-select container:
  * - Records [content] and the bottom [FloatingNavigationBarScrim] into one [LayerBackdrop].
  * - Draws COUI [FloatingEditToolbar] (plus optional busy pill and upward-opening overflow
- *   [OverlayListPopup]) outside the recording with [LocalMaterialBackdrop] so there is never
+ *   [ThemedOverlayListPopup]) outside the recording with [LocalMaterialBackdrop] so there is never
  *   self-sampling.
  */
 @Composable
@@ -240,8 +257,9 @@ fun MultiSelectContainer(
                         val positionProvider = remember {
                             AboveAnchorToolbarPopupPositionProvider { moreAnchorBounds }
                         }
-                        OverlayListPopup(
+                        ThemedOverlayListPopup(
                             show = overflowOpen && showToolbar,
+                            anchorBoundsInWindow = moreAnchorBounds,
                             popupPositionProvider = positionProvider,
                             alignment = PopupPositionProvider.Align.TopEnd,
                             onDismissRequest = { overflowOpen = false },
@@ -251,6 +269,11 @@ fun MultiSelectContainer(
                             ListPopupColumn {
                                 overflowActions.forEachIndexed { index, action ->
                                     val itemEnabled = action.enabled && !busy
+                                    val iconTint = when {
+                                        !itemEnabled -> dropdownColors.disabledContentColor
+                                        action.destructive -> dropdownColors.alertContentColor
+                                        else -> dropdownColors.contentColor
+                                    }
                                     DropdownImpl(
                                         item = DropdownItem(
                                             text = action.label,
@@ -261,6 +284,7 @@ fun MultiSelectContainer(
                                                     imageVector = action.icon,
                                                     contentDescription = null,
                                                     modifier = iconModifier,
+                                                    tint = iconTint,
                                                 )
                                             },
                                         ),
@@ -397,6 +421,156 @@ private fun MultiSelectBusyPill(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+/**
+ * Root-hosted COUI [OverlayListPopup] that preserves the caller's scoped [COUITheme],
+ * [LocalContentColor], and typography locals inside the root `Scaffold`'s popup host.
+ *
+ * Without this, pages rendered inside a nested theme override such as `PosterTheme` (dark surface
+ * inside a light-mode app) evaluate dark popup blur at the call site while `ListPopupContent` and
+ * `DropdownImpl` execute in the root `Scaffold` under the root light theme — producing light-mode
+ * rim strokes/shadows and black text/icons on dark charcoal blurred glass.
+ *
+ * Mirrors `MusicOverlayDialog`: mounts a full-window transparent local [Scaffold] inside the root
+ * `PopupLayout` with `LocalPopupMaterialBlur = null` outside that [Scaffold] (so COUI marks its
+ * local popup host as outside any recorded backdrop) and re-provides the caller's
+ * [LocalPopupMaterialBlur] inside it for [OverlayListPopup] (`renderInRootScaffold = false`).
+ */
+@Composable
+private fun ThemedOverlayListPopup(
+    show: Boolean,
+    anchorBoundsInWindow: IntRect,
+    popupPositionProvider: PopupPositionProvider,
+    alignment: PopupPositionProvider.Align,
+    onDismissRequest: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    enableWindowDim: Boolean = false,
+    renderInRootScaffold: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    val hostVisible = remember { mutableStateOf(show) }
+    if (show && !hostVisible.value) {
+        hostVisible.value = true
+    }
+    LaunchedEffect(show, hostVisible.value) {
+        if (!show && hostVisible.value) {
+            // Fallback in case show flips true -> false before the inner popup mounts/animates.
+            delay(500L)
+            hostVisible.value = false
+        }
+    }
+
+    val currentShow = rememberUpdatedState(show)
+    val currentAnchorBounds = rememberUpdatedState(anchorBoundsInWindow)
+    val currentPositionProvider = rememberUpdatedState(popupPositionProvider)
+    val currentAlignment = rememberUpdatedState(alignment)
+    val currentDismiss = rememberUpdatedState(onDismissRequest)
+    val currentModifier = rememberUpdatedState(modifier)
+    val currentEnableWindowDim = rememberUpdatedState(enableWindowDim)
+    val currentContent = rememberUpdatedState(content)
+
+    val colors = rememberUpdatedState(COUITheme.colorScheme)
+    val textStyles = rememberUpdatedState(COUITheme.textStyles)
+    val darkStyle = rememberUpdatedState(COUITheme.darkStyle)
+    val darkTheme = rememberUpdatedState(LocalDarkTheme.current)
+    val musicTypography = rememberUpdatedState(LocalMusicTypography.current)
+    val customFont = rememberUpdatedState(LocalCustomFont.current)
+    val customTypeface = rememberUpdatedState(LocalCustomTypeface.current)
+    val fontProfile = rememberUpdatedState(LocalAppearanceFontProfile.current)
+    val materialEffectEnabled = rememberUpdatedState(LocalCOUIMaterialEffectEnabled.current)
+    val popupMaterialBlur = rememberUpdatedState(LocalPopupMaterialBlur.current)
+
+    // Keep the root-hosted lambda identity stable so recomposing the caller cannot feed back into
+    // re-registering the same root popup entry.
+    val retainedHostContent: @Composable () -> Unit = remember {
+        {
+            CompositionLocalProvider(
+                LocalDarkTheme provides darkTheme.value,
+                LocalMusicTypography provides musicTypography.value,
+                LocalCustomFont provides customFont.value,
+                LocalCustomTypeface provides customTypeface.value,
+                LocalAppearanceFontProfile provides fontProfile.value,
+                LocalCOUIMaterialEffectEnabled provides materialEffectEnabled.value,
+                LocalPopupMaterialBlur provides null,
+            ) {
+                COUITheme(
+                    colors = colors.value,
+                    textStyles = textStyles.value,
+                    darkStyle = darkStyle.value,
+                ) {
+                    CompositionLocalProvider(
+                        LocalContentColor provides colors.value.labelPrimary,
+                    ) {
+                        Scaffold(
+                            containerColor = Color.Transparent,
+                            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        ) {
+                            CompositionLocalProvider(
+                                LocalPopupMaterialBlur provides popupMaterialBlur.value,
+                            ) {
+                                var hostOriginInWindow by remember { mutableStateOf(IntOffset.Zero) }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .onGloballyPositioned { coords ->
+                                            hostOriginInWindow = coords.positionInWindow().round()
+                                        },
+                                ) {
+                                    val anchor = currentAnchorBounds.value
+                                    val density = LocalDensity.current
+                                    val anchorModifier = if (!anchor.isEmpty) {
+                                        with(density) {
+                                            Modifier
+                                                .offset {
+                                                    IntOffset(
+                                                        x = anchor.left - hostOriginInWindow.x,
+                                                        y = anchor.top - hostOriginInWindow.y,
+                                                    )
+                                                }
+                                                .size(
+                                                    width = anchor.width.toDp(),
+                                                    height = anchor.height.toDp(),
+                                                )
+                                        }
+                                    } else {
+                                        Modifier.fillMaxSize()
+                                    }
+                                    Box(modifier = anchorModifier) {
+                                        OverlayListPopup(
+                                            show = currentShow.value,
+                                            popupModifier = currentModifier.value,
+                                            popupPositionProvider = currentPositionProvider.value,
+                                            alignment = currentAlignment.value,
+                                            enableWindowDim = currentEnableWindowDim.value,
+                                            onDismissRequest = { currentDismiss.value?.invoke() },
+                                            onDismissFinished = {
+                                                if (!currentShow.value) {
+                                                    hostVisible.value = false
+                                                }
+                                            },
+                                            renderInRootScaffold = false,
+                                            content = currentContent.value,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    COUIPopupUtils.PopupLayout(
+        visible = hostVisible,
+        enterTransition = EnterTransition.None,
+        exitTransition = ExitTransition.None,
+        enableWindowDim = false,
+        enableBackHandler = false,
+        renderInRootScaffold = renderInRootScaffold,
+        content = retainedHostContent,
+    )
 }
 
 private class AboveAnchorToolbarPopupPositionProvider(
