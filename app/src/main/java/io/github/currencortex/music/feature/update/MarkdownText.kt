@@ -69,6 +69,34 @@ private fun imageBlock(match: MatchResult): MarkdownBlock {
     else MarkdownBlock(MarkdownKind.TEXT, alt.ifBlank { "图片地址不可用" })
 }
 
+/**
+ * The marker run opening a fenced code block, or null. Text after a backtick fence cannot contain
+ * backticks, so a one-line ```code``` stays inline instead of swallowing everything after it.
+ */
+private fun openingFence(line: String): String? {
+    val mark = line.firstOrNull()?.takeIf { it == '`' || it == '~' } ?: return null
+    val run = line.takeWhile { it == mark }
+    return run.takeIf { it.length >= 3 && (mark == '~' || '`' !in line.substring(it.length)) }
+}
+
+/** A closing fence uses the same marker and is at least as long as the opening one. */
+private fun closesFence(line: String, fence: String): Boolean =
+    line.length >= fence.length && line.all { it == fence[0] }
+
+/** Finds the start index of the next run of exactly [count] backticks at or after [start], or -1. */
+private fun findClosingBackticks(text: String, start: Int, count: Int): Int {
+    var index = start
+    while (index < text.length) {
+        if (text[index] == '`') {
+            var end = index + 1
+            while (end < text.length && text[end] == '`') end++
+            if (end - index == count) return index
+            index = end
+        } else index++
+    }
+    return -1
+}
+
 internal fun markdownBlocks(markdown: String): List<MarkdownBlock> {
     val blocks = mutableListOf<MarkdownBlock>()
     var fence: String? = null
@@ -86,9 +114,11 @@ internal fun markdownBlocks(markdown: String): List<MarkdownBlock> {
                 }
                 raw.startsWith("<!--", index) -> { inComment = true; index += 4 }
                 raw[index] == '`' -> {
-                    val ticks = raw.substring(index).takeWhile { it == '`' }
-                    val end = raw.indexOf(ticks, index + ticks.length)
-                    val next = if (end < 0) index + ticks.length else end + ticks.length
+                    var runEnd = index + 1
+                    while (runEnd < raw.length && raw[runEnd] == '`') runEnd++
+                    val count = runEnd - index
+                    val close = findClosingBackticks(raw, runEnd, count)
+                    val next = if (close < 0) runEnd else close + count
                     append(raw.substring(index, next)); index = next
                 }
                 else -> append(raw[index++])
@@ -112,13 +142,14 @@ internal fun markdownBlocks(markdown: String): List<MarkdownBlock> {
     for (raw in markdown.replace("\r\n", "\n").lines()) {
         if (fence != null) {
             val line = raw.trim()
-            if (line.startsWith(fence) && line.removePrefix(fence).isBlank()) {
+            if (closesFence(line, fence)) {
                 blocks += MarkdownBlock(MarkdownKind.CODE, code.joinToString("\n")); code.clear(); fence = null
             } else code += raw
             continue
         }
         val line = visibleLine(raw).trim()
-        if (line.startsWith("```") || line.startsWith("~~~")) { fence = line.take(3); continue }
+        fence = openingFence(line)
+        if (fence != null) continue
         var cursor = 0
         for (image in imageSyntax.findAll(line)) {
             appendText(line.substring(cursor, image.range.first).trim())
@@ -224,7 +255,13 @@ private fun ReleaseNoteImage(url: String, alt: String, compact: Boolean = false)
     }
 }
 
-private val inlineSyntax = Regex("""\*\*(.+?)\*\*|\[([^]]+)]\(([^)]+)\)|`([^`]+)`|(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)|<(https?://[^\s<>]+)>|(https?://[^\s<>]+)""")
+private val inlineSyntax = Regex("""\*\*(.+?)\*\*|\[([^]]+)]\(([^)]+)\)|(?<!`)(`++)(.+?)(?<!`)\4(?!`)|(?<!\*)\*([^*]+)\*(?!\*)|(?<!_)_([^_]+)_(?!_)|<(https?://[^\s<>]+)>|(https?://[^\s<>]+)""")
+
+/** Strips one CommonMark padding space from each end when the span isn't all spaces. */
+private fun codeSpanText(raw: String): String =
+    if (raw.length >= 2 && raw.startsWith(' ') && raw.endsWith(' ') && raw.any { it != ' ' })
+        raw.substring(1, raw.length - 1)
+    else raw
 
 /** GitHub-generated notes use bare PR URLs; retain their targets with compact readable labels. */
 private fun webLinkLabel(url: String): String {
@@ -254,9 +291,9 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
         val match = inlineSyntax.find(text, cursor) ?: run { builder.append(text.substring(cursor)); return builder.toAnnotatedString() }
         builder.append(text.substring(cursor, match.range.first))
         val bold = match.groups[1]
-        val code = match.groups[4]
-        val italic = match.groups[5] ?: match.groups[6]
-        val autoLink = match.groups[7] ?: match.groups[8]
+        val code = match.groups[5]
+        val italic = match.groups[6] ?: match.groups[7]
+        val autoLink = match.groups[8] ?: match.groups[9]
         when {
             bold != null -> {
                 val start = builder.length
@@ -265,7 +302,7 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
             }
             code != null -> {
                 val start = builder.length
-                builder.append(code.value)
+                builder.append(codeSpanText(code.value))
                 builder.addStyle(SpanStyle(fontFamily = FontFamily.Monospace, fontSize = 0.86.em, fontFeatureSettings = "tnum, lnum"), start, builder.length)
             }
             italic != null -> {
@@ -276,7 +313,7 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
             else -> {
                 val start = builder.length
                 val url = if (autoLink != null) {
-                    if (match.groups[8] != null) bareUrlEnd(autoLink.value) else autoLink.value
+                    if (match.groups[9] != null) bareUrlEnd(autoLink.value) else autoLink.value
                 } else match.groupValues[3]
                 builder.append(if (autoLink != null && isWebLink(url)) webLinkLabel(url)
                     else if (autoLink != null) url else match.groupValues[2])
@@ -285,7 +322,7 @@ internal fun inlineMarkdown(text: String, linkStyle: SpanStyle, onLinkClick: (St
                     builder.addLink(LinkAnnotation.Clickable(tag = url, styles = TextLinkStyles(linkStyle),
                         linkInteractionListener = { onLinkClick(url) }), start, builder.length)
                 }
-                if (match.groups[8] != null) builder.append(autoLink!!.value.removePrefix(url))
+                if (match.groups[9] != null) builder.append(autoLink!!.value.removePrefix(url))
             }
         }
         cursor = match.range.last + 1
