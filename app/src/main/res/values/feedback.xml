@@ -62,4 +62,5 @@
     <string name="feedback_released">正式版 %1$s</string>
     <string name="feedback_load_history_failed">本机历史读取失败，仍可查询上次提交结果。</string>
     <string name="feedback_load_history_retry">重试读取</string>
+    <string name="feedback_release_sync_failed">发布版本暂时无法更新，请稍后刷新。</string>
 </resources>

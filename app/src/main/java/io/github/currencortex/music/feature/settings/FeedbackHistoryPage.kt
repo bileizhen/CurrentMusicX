@@ -200,6 +200,9 @@ private fun FeedbackCard(
                 }
             }
             if (failed) Text(stringResource(R.string.feedback_sync_failed), style = styles.bodyS, color = colors.error)
+            else if (progress?.releaseLookupFailed == true) {
+                Text(stringResource(R.string.feedback_release_sync_failed), style = styles.bodyS, color = colors.labelSecondary)
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween) {
                 MusicTextAction("Issue #${record.issueNumber}", { onOpen(record.issueUrl) })

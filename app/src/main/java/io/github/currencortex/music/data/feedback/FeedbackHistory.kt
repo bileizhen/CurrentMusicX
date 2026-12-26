@@ -45,7 +45,15 @@ internal class FeedbackHistory(private val storage: (FeedbackOwner) -> TokenStor
 
     suspend fun updateProgress(owner: FeedbackOwner, requestId: String, progress: FeedbackProgress) =
         change(owner) { entries ->
-            entries.map { if (it.requestId == requestId) it.copy(progress = progress) else it }
+            entries.map { record ->
+                if (record.requestId != requestId) return@map record
+                val previous = record.progress
+                // Only the release index failed. Keep the link for this PR, never for a replacement PR.
+                val updated = if (progress.releaseLookupFailed && previous?.pullRequest == progress.pullRequest) {
+                    progress.copy(releaseTag = previous?.releaseTag)
+                } else progress
+                record.copy(progress = updated)
+            }
         }
 
     suspend fun remove(owner: FeedbackOwner, requestId: String) = change(owner) { entries ->

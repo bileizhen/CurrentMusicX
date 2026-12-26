@@ -62,4 +62,5 @@
     <string name="feedback_released">Release %1$s</string>
     <string name="feedback_load_history_failed">History could not be loaded. You can still check your last submission.</string>
     <string name="feedback_load_history_retry">Retry</string>
+    <string name="feedback_release_sync_failed">Could not update release information. Try refreshing later.</string>
 </resources>

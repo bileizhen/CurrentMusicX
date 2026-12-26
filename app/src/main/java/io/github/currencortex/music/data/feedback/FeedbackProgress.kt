@@ -18,6 +18,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -36,6 +37,7 @@ internal data class FeedbackProgress(
     @EncodeDefault
     val checkedAt: Long = System.currentTimeMillis(),
     val releaseTag: String? = null,
+    val releaseLookupFailed: Boolean = false,
 )
 
 @Serializable
@@ -49,7 +51,7 @@ private val lastPage = Regex("[?&]page=([1-9][0-9]*)(?:&[^>]*)?>;\\s*rel=\"last\
 private val team = setOf("OWNER", "MEMBER", "COLLABORATOR")
 private val closedWithoutCompletion = setOf("重复", "无效", "不处理", "不予处理", "自动关闭待补充")
 
-internal class FeedbackProgressClient {
+internal class FeedbackProgressClient(private val calls: Call.Factory = http) {
     suspend fun fetch(issueNumber: Int): FeedbackProgress = withContext(Dispatchers.IO) {
         require(issueNumber > 0)
         val url = "$REPO/issues/$issueNumber"
@@ -60,15 +62,17 @@ internal class FeedbackProgressClient {
         val end = first.last?.takeIf { it > 1 }?.let { get("$timeline&page=$it").json.jsonArray }
         val progress = issue.progress(first.json.jsonArray + end.orEmpty())
         val pr = progress.pullRequest ?: return@withContext progress
-        progress.copy(releaseTag = releases()[pr])
+        val releases = releases()
+        progress.copy(releaseTag = releases?.get(pr), releaseLookupFailed = releases == null)
     }
 
     private val releaseLock = Mutex()
     private var nextCheck = 0L
-    private var tagsByPr = emptyMap<Int, String>()
+    // Null also covers the retry window after a failed fetch. An empty index is a valid result.
+    private var tagsByPr: Map<Int, String>? = null
 
     // One index for all reports. A failure here must not hide the issue status or team reply.
-    private suspend fun releases(): Map<Int, String> = releaseLock.withLock {
+    private suspend fun releases(): Map<Int, String>? = releaseLock.withLock {
         val now = System.currentTimeMillis()
         if (now >= nextCheck) {
             try {
@@ -77,7 +81,8 @@ internal class FeedbackProgressClient {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                nextCheck = now + TimeUnit.MINUTES.toMillis(5)
+                tagsByPr = null
+                nextCheck = now + RELEASE_RETRY_MS
             }
         }
         tagsByPr
@@ -91,7 +96,7 @@ internal class FeedbackProgressClient {
             .header("User-Agent", "CurrentMusicX-Android")
             .header("Accept", "application/vnd.github+json")
             .build()
-        return http.newCall(request).readResponse { response ->
+        return calls.newCall(request).readResponse { response ->
             val exhausted = response.header("X-RateLimit-Remaining") == "0"
             if (exhausted || response.code == 403 || response.code == 429) {
                 val now = System.currentTimeMillis()
@@ -107,7 +112,8 @@ internal class FeedbackProgressClient {
         }
     }
 
-    private companion object {
+    companion object {
+        const val RELEASE_RETRY_MS = 5L * 60 * 1000
         private val retryAt = AtomicLong()
         private val http by lazy {
             OkHttpClient.Builder()

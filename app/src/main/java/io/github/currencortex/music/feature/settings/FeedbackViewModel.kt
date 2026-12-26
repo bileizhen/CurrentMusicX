@@ -192,7 +192,12 @@ internal class FeedbackViewModel(
         val now = System.currentTimeMillis()
         records.filter {
             val age = now - (it.progress?.checkedAt ?: 0L)
-            age !in 0 until (if (it.handled) CLOSED_REFRESH_MS else OPEN_REFRESH_MS)
+            val interval = when {
+                it.progress?.releaseLookupFailed == true -> FeedbackProgressClient.RELEASE_RETRY_MS
+                it.handled -> CLOSED_REFRESH_MS
+                else -> OPEN_REFRESH_MS
+            }
+            age !in 0 until interval
         }.sortedBy { it.progress?.checkedAt ?: 0L }.take(3).forEach { refresh(owner, it) }
         if (attempts.value[owner] != null) return
         val saved = store.read(owner) ?: return
