@@ -605,7 +605,8 @@ class DynamicCoverRepository(
         private val EMPTY_ARRAY = JsonArray(emptyList())
         private val SCRIPT_PATH_REGEX = Regex("""src=["']([^"']*assets/index~[^"']+\.js)["']""")
         private val JWT_REGEX = Regex("""eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10,}""")
-        private val BRACKETED_SUFFIX_REGEX = Regex("""\s*[\(\[（【][^()\[\]（）【】]*(?:Deluxe|Expanded|Remaster|Edition|Version|Bonus|Live|EP|Single|Explicit|Clean|Audio|版|专辑|精选)[^()\[\]（）【】]*[\)\]）】]""", RegexOption.IGNORE_CASE)
+        // Short labels must be whole words: "EP" is also in "Sleep" and "Keep", "Live" in "Alive".
+        private val BRACKETED_SUFFIX_REGEX = Regex("""\s*[\(\[（【][^()\[\]（）【】]*(?:Deluxe|Expanded|Remaster|Bonus|Explicit|Audio|(?<![A-Za-z])(?:Edition|Version|(?:Live|EPs?|Singles?|Clean)(?![A-Za-z]))|版|专辑|精选)[^()\[\]（）【】]*[\)\]）】]""", RegexOption.IGNORE_CASE)
         private val WHITESPACE_PUNCT_REGEX = Regex("""[\s\p{Punct}]+""")
 
         internal suspend fun resolveConceptMotion(
