@@ -7,6 +7,7 @@ import io.github.currencortex.music.core.media.KugouOriginalPreset
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.kugou.KugouMusicRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -28,7 +29,28 @@ internal data class KugouEffectEntitlement(
     val allowed: Boolean,
     val message: String? = null,
     val expiresAtMs: Long? = null,
+    /** The check itself did not complete, so this is no verdict on the account's membership. */
+    val unverified: Boolean = false,
 )
+
+/** Finds [rawId] in the first lookup that has it; a miss only counts when every lookup answered. */
+internal suspend fun findSavedOnlineEffect(
+    rawId: String,
+    lookups: List<suspend () -> List<KugouOnlineSoundEffect>>,
+): KugouOnlineSoundEffect? {
+    var failure: Exception? = null
+    for (lookup in lookups) {
+        try {
+            lookup().firstOrNull { it.id == rawId }?.let { return it }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            failure = failure ?: error
+        }
+    }
+    failure?.let { throw it }
+    return null
+}
 
 /**
  * Fetches official Kugou sound-effect catalogs, checks live Kugou account VIP/SVIP entitlement,
@@ -59,15 +81,16 @@ internal class KugouSoundEffectsRepository(
         return cachedOnlineEffects[rawId]
     }
 
+    /** Null means the effect is gone; throws when the catalog could not be read. */
     suspend fun resolveSaved(saved: io.github.currencortex.music.data.settings.SavedKugouSoundEffect): KugouEffectChoice? {
         KugouSoundEffect.byId(saved.effectId)?.let { return KugouEffectChoice.BuiltIn(it) }
         if (!saved.effectId.startsWith("online:")) return null
         findOnlineByChoiceId(saved.effectId)?.let { return KugouEffectChoice.Online(it) }
         val rawId = saved.effectId.removePrefix("online:")
-        val found = runCatching { search(saved.name, page = 1, pageSize = 20) }.getOrNull()
-            ?.firstOrNull { it.id == rawId }
-            ?: runCatching { vipSoundList() }.getOrNull()?.firstOrNull { it.id == rawId }
-            ?: runCatching { dtsList() }.getOrNull()?.firstOrNull { it.id == rawId }
+        val found = findSavedOnlineEffect(
+            rawId,
+            listOf({ search(saved.name, page = 1, pageSize = 20) }, { vipSoundList() }, { dtsList() }),
+        )
         return found?.let(KugouEffectChoice::Online)
     }
 
@@ -90,6 +113,7 @@ internal class KugouSoundEffectsRepository(
                 } else {
                     e.userMessage ?: "酷狗会员权益校验失败，请稍后重试"
                 },
+                unverified = e.kind != ErrorKind.Unauthorized,
             )
         }
         val expiresAtMs = parseExpireMs(vip.expireTime)
