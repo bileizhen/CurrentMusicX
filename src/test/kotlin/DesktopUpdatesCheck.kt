@@ -15,6 +15,8 @@ fun main() {
         startupJob.cancel()
     }
 
+    queueStoreCheck()
+
     // 1. Build info parsing & default channel selection
     val stableBuild = DesktopBuildInfo.parse(Properties(), "1.6.31")
     check(stableBuild.channel == DesktopUpdateChannel.STABLE && stableBuild.defaultChannel == DesktopUpdateChannel.STABLE && stableBuild.ciBuild == 0)

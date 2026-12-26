@@ -109,6 +109,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
  private var hide:Job?=null
  fun info(text:String){notice=text;hide?.cancel();hide=scope.launch{delay(3600);notice=""}}
  private var pendingRestore:Pair<String,Double>?=null
+ private val queueStore=QueueStore(File(support,"queue.json"))
  private var checkpoint=System.nanoTime()
  fun store(){
   if(busy)return
@@ -134,6 +135,8 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
    val tmp=File.createTempFile("songs",".tmp",support)
    tmp.outputStream().use{p.store(it,null)}
    Files.move(tmp.toPath(),stateFile.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE)
+   // Until the last online song is back, desk.songs is still empty and must not replace the saved list.
+   if(track!=null||pendingRestore==null)queueStore.save(desk.songs)
   }.onFailure{info("未能保存资料库")}
  }
  suspend fun start(){
@@ -164,14 +167,18 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
   val initial=files.indexOfFirst{it.stable()==p["current"]}.coerceAtLeast(0)
   withContext(Dispatchers.IO){val folders=FolderIndex();files.map{readTrack(it,seq++,folders)}}.also{items.addAll(it)}
   queue.replace(items.map{it.song},initial)
+  val list=withContext(Dispatchers.IO){queueStore.load()}
   busy=false
   val at=p.getProperty("position")?.toDoubleOrNull()?.takeIf{it.isFinite()&&it>=0}?:0.0
   val saved=p.getProperty("lastOnline")
   val song=saved?.let{runCatching{Json.decodeFromString<Song>(it)}.getOrNull()}
   if(song!=null){
    pendingRestore=saved to at
-   desk.play(listOf(song),0,restore=at)
+   val i=list.positionOf(song)
+   if(i>=0)desk.play(list,i,restore=at) else desk.play(listOf(song),0,restore=at)
   }else if(items.isNotEmpty()){
+   val local=items[initial].song
+   if(local.cover==p["current"]&&list.positionOf(local)>=0)desk.songs=list
    select(initial,false)
    if(key==p["current"]&&at>0&&at<dur){seek(at);store()}
   }
