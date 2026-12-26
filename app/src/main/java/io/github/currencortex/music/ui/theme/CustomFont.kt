@@ -117,8 +117,14 @@ fun resolveCustomTypeface(context: Context, name: String, weight: Int = 400): Ty
                     builder.setFontVariationSettings("'wght' $clampedWeight")
                 }
                 val built = builder.build()
-                if (built != null && !isVariable && Build.VERSION.SDK_INT >= 28 && clampedWeight != 400) {
-                    Typeface.create(built, clampedWeight, false)
+                if (built != null && !isVariable && clampedWeight != 400) {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        Typeface.create(built, clampedWeight, false)
+                    } else if (clampedWeight >= 500) {
+                        Typeface.create(built, Typeface.BOLD)
+                    } else {
+                        built
+                    }
                 } else {
                     built
                 }
@@ -141,7 +147,11 @@ private fun loadVariableResourceTypeface(context: Context, resId: Int, weight: I
     }
     return runCatching {
         val base = ResourcesCompat.getFont(context, resId) ?: return@runCatching null
-        if (Build.VERSION.SDK_INT >= 28 && weight != 400) Typeface.create(base, weight, false) else base
+        when {
+            Build.VERSION.SDK_INT >= 28 && weight != 400 -> Typeface.create(base, weight, false)
+            Build.VERSION.SDK_INT < 28 && weight >= 500 -> Typeface.create(base, Typeface.BOLD)
+            else -> base
+        }
     }.getOrNull()
 }
 

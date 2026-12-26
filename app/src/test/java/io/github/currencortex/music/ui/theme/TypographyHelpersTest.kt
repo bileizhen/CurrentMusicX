@@ -1,5 +1,6 @@
 package io.github.currencortex.music.ui.theme
 
+import android.graphics.Typeface
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
@@ -121,6 +122,34 @@ class TypographyHelpersTest {
 
         assertEquals("tnum, lnum, kern, chws", buildCanvasFeatureString("kern", tabularNumbers = true, wenkaiPunctuation = true))
         assertEquals("tnum, lnum, kern", buildCanvasFeatureString("tnum, lnum, kern", tabularNumbers = true))
+    }
+
+    @Test
+    fun preApi28CanvasTypefacePreservesMediumAndSemiboldHierarchyForCustomFonts() {
+        // Custom base retains custom family and steps up to BOLD from weight 500+
+        assertEquals(Typeface.NORMAL, CanvasTypography.preApi28Style(400, hasCustomBase = true))
+        assertEquals(Typeface.NORMAL, CanvasTypography.preApi28Style(450, hasCustomBase = true))
+        assertEquals(Typeface.BOLD, CanvasTypography.preApi28Style(500, hasCustomBase = true))
+        assertEquals(Typeface.BOLD, CanvasTypography.preApi28Style(550, hasCustomBase = true))
+        assertEquals(Typeface.BOLD, CanvasTypography.preApi28Style(600, hasCustomBase = true))
+        assertEquals(Typeface.BOLD, CanvasTypography.preApi28Style(649, hasCustomBase = true))
+        assertEquals(Typeface.BOLD, CanvasTypography.preApi28Style(700, hasCustomBase = true))
+        assertFalse(CanvasTypography.usesPreApi28SystemMedium(500, hasCustomBase = true))
+        assertFalse(CanvasTypography.usesPreApi28SystemMedium(600, hasCustomBase = true))
+
+        // System base (null) keeps sans-serif-medium for 500..649 and BOLD for >= 650
+        assertFalse(CanvasTypography.usesPreApi28SystemMedium(400, hasCustomBase = false))
+        assertTrue(CanvasTypography.usesPreApi28SystemMedium(500, hasCustomBase = false))
+        assertTrue(CanvasTypography.usesPreApi28SystemMedium(600, hasCustomBase = false))
+        assertTrue(CanvasTypography.usesPreApi28SystemMedium(649, hasCustomBase = false))
+        assertFalse(CanvasTypography.usesPreApi28SystemMedium(650, hasCustomBase = false))
+        assertEquals(Typeface.NORMAL, CanvasTypography.preApi28Style(600, hasCustomBase = false))
+        assertEquals(Typeface.BOLD, CanvasTypography.preApi28Style(650, hasCustomBase = false))
+
+        // Monospace uses BOLD from 600+
+        assertEquals(Typeface.NORMAL, CanvasTypography.preApi28Style(500, hasCustomBase = true, monospace = true))
+        assertEquals(Typeface.BOLD, CanvasTypography.preApi28Style(600, hasCustomBase = true, monospace = true))
+        assertFalse(CanvasTypography.usesPreApi28SystemMedium(500, hasCustomBase = false, monospace = true))
     }
 
     @Test

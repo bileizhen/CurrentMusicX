@@ -154,9 +154,29 @@ object CanvasTypography {
     /** Computes an optically paired inline monospace size from the surrounding proportional body size. */
     fun inlineMonoSizePx(bodySizePx: Float): Float = bodySizePx * INLINE_MONO_SCALE
 
+    internal fun preApi28Style(
+        weight: Int,
+        hasCustomBase: Boolean,
+        monospace: Boolean = false,
+    ): Int {
+        val clamped = weight.coerceIn(100, 900)
+        return when {
+            monospace -> if (clamped >= 600) Typeface.BOLD else Typeface.NORMAL
+            hasCustomBase -> if (clamped >= 500) Typeface.BOLD else Typeface.NORMAL
+            else -> if (clamped >= 650) Typeface.BOLD else Typeface.NORMAL
+        }
+    }
+
+    internal fun usesPreApi28SystemMedium(
+        weight: Int,
+        hasCustomBase: Boolean,
+        monospace: Boolean = false,
+    ): Boolean = !monospace && !hasCustomBase && weight.coerceIn(100, 900) in 500..649
+
     /**
      * Resolves an Android [Typeface] at [weight] without resorting to harsh synthetic bold where
-     * API 28+ weight creation or `sans-serif-medium` is available.
+     * API 28+ weight creation or `sans-serif-medium` is available, while preserving medium/semibold
+     * hierarchy on API 26–27 for custom [base] families.
      */
     fun resolveTypeface(
         base: Typeface? = null,
@@ -169,18 +189,18 @@ object CanvasTypography {
             return if (Build.VERSION.SDK_INT >= 28) {
                 Typeface.create(mono, clamped, false)
             } else {
-                Typeface.create(mono, if (clamped >= 600) Typeface.BOLD else Typeface.NORMAL)
+                Typeface.create(mono, preApi28Style(clamped, hasCustomBase = base != null, monospace = true))
             }
         }
-        val family = base ?: if (clamped in 500..650 && Build.VERSION.SDK_INT < 28) {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return Typeface.create(base ?: Typeface.DEFAULT, clamped, false)
+        }
+        return if (base != null) {
+            Typeface.create(base, preApi28Style(clamped, hasCustomBase = true))
+        } else if (usesPreApi28SystemMedium(clamped, hasCustomBase = false)) {
             Typeface.create("sans-serif-medium", Typeface.NORMAL)
         } else {
-            Typeface.DEFAULT
-        }
-        return if (Build.VERSION.SDK_INT >= 28) {
-            Typeface.create(family, clamped, false)
-        } else {
-            Typeface.create(family, if (clamped >= 650) Typeface.BOLD else Typeface.NORMAL)
+            Typeface.create(Typeface.DEFAULT, preApi28Style(clamped, hasCustomBase = false))
         }
     }
 
