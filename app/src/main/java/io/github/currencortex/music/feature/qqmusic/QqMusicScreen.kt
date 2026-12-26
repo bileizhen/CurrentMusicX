@@ -1,9 +1,12 @@
 package io.github.currencortex.music.feature.qqmusic
 
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
@@ -24,6 +27,7 @@ import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.qqmusic.*
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.formatNeteaseCount
+import io.github.currencortex.music.feature.library.SongMultiSelectHost
 import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicTextFormat
@@ -302,20 +306,113 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
             }, enabled = !busy, chevron = false)
         }
     }
+    val visibleSongs = page.songs
+    val rowKeys = remember(visibleSongs) { buildSongSelectionKeys(visibleSongs) }
+    val selection = rememberMultiSelectState(route, account.revision, sessionRevision, settings.server, submitted, searchType, radioPage)
+    val batch by libraryVm.batchFavorites.collectAsStateWithLifecycle()
+    val selectionBusy = selection.busy || batch.running
+    LaunchedEffect(rowKeys) { selection.retain(rowKeys.toSet()) }
+    LaunchedEffect(visibleSongs.isEmpty(), selectionBusy) {
+        if (visibleSongs.isEmpty() && selection.active && !selectionBusy) selection.exit()
+    }
+    LaunchedEffect(visibleSongs) {
+        visibleSongs.takeIf { it.isNotEmpty() }?.let(libraryVm::refreshSearchLikes)
+    }
+    fun enterMultiSelect(initialKey: String? = null) {
+        if (visibleSongs.isEmpty() || selectionBusy) return
+        focus.clearFocus()
+        keyboard?.hide()
+        libraryVm.clearBatchFavoriteResult()
+        selection.enter(initialKey)
+    }
     SettingsUiScope {
     MusicPlatformScrollLayout(container, Modifier.fillMaxSize().testTag("qq_music_${route.substringAfterLast('/')}"),
         showPlatformMenu = root, topBar = { platformTitle ->
-        if (root) SettingsRootTopBar("QQ 音乐", titleContent = platformTitle) {
-            MusicTextAction("账号", { navigate("qq/account") })
-        } else SettingsTopBar(if (isSearch) "搜索 QQ 音乐" else pageTitle, onBack)
+        Crossfade(
+            targetState = selection.active,
+            animationSpec = tween(200),
+            label = "qq_music_top_bar",
+        ) { inSelection ->
+            if (inSelection) {
+                MultiSelectTopBar(
+                    selectedCount = selection.selectedCount,
+                    allSelected = selection.allSelected(rowKeys),
+                    busy = selectionBusy,
+                    onClose = { if (!selectionBusy) selection.exit() },
+                    onToggleSelectAll = { selection.toggleSelectAll(rowKeys) },
+                )
+            } else if (root) {
+                SettingsRootTopBar("QQ 音乐", titleContent = platformTitle) {
+                    if (visibleSongs.isNotEmpty()) {
+                        MusicTextAction(
+                            "多选",
+                            { enterMultiSelect() },
+                            modifier = Modifier.testTag("qq_music_multi_select"),
+                            enabled = !selectionBusy,
+                        )
+                    }
+                    MusicTextAction("账号", { navigate("qq/account") })
+                }
+            } else {
+                SettingsTopBar(if (isSearch) "搜索 QQ 音乐" else pageTitle, onBack) {
+                    if (visibleSongs.isNotEmpty()) {
+                        MusicTextAction(
+                            "多选",
+                            { enterMultiSelect() },
+                            modifier = Modifier.testTag("qq_music_multi_select"),
+                            enabled = !selectionBusy,
+                        )
+                    }
+                }
+            }
+        }
     }) { inset ->
-        SpringLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, inset + 8.dp, 16.dp, 32.dp + bottom),
+        val multiSelectClearance = if (selection.active) {
+            MultiSelectBottomBarClearance + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        } else 0.dp
+        val ownedPlaylist = page.playlist?.takeIf { it.nativeOwned }
+        val onRemoveSelected: (suspend (List<IndexedValue<Song>>) -> AppResult<Unit>)? =
+            if (ownedPlaylist != null) {
+                { entries ->
+                    val distinct = distinctSelectedTracks(entries.map { it.value })
+                    val result = appResult<Unit> {
+                        repository.removeFromPlaylist(
+                            ownedPlaylist.remoteId.ifBlank { routeId(route) },
+                            distinct,
+                        )
+                        Unit
+                    }
+                    if (result is AppResult.Success) {
+                        notice = "已移出 ${distinct.size} 首歌曲"
+                        refresh++
+                    }
+                    result
+                }
+            } else null
+        SongMultiSelectHost(
+            selection = selection,
+            songs = visibleSongs,
+            rowKeys = rowKeys,
+            library = libraryVm,
+            play = play,
+            modifier = Modifier.fillMaxSize(),
+            isLikesCollection = route == "qq/likes",
+            canRemove = ownedPlaylist != null,
+            onRemoveSelected = onRemoveSelected,
+            allowLike = true,
+            allowAddToPlaylist = true,
+            allowDownload = true,
+            onAfterBatchLike = if (route == "qq/likes") ({ refresh++ }) else null,
+        ) {
+        SpringLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, inset + 8.dp, 16.dp, 32.dp + bottom + multiSelectClearance),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (route == "home" || isSearch) item {
                 MusicSearchBar(query, {
                     if (isSearch) {
-                        focus.clearFocus(); keyboard?.hide()
-                        offset = 0; submitted = query.trim(); refresh++
+                        if (!selectionBusy) {
+                            focus.clearFocus(); keyboard?.hide()
+                            offset = 0; submitted = query.trim(); refresh++
+                        }
                     }
                     else navigate("qq/search")
                 }, onInput = if (isSearch) ({ query = it }) else null,
@@ -324,7 +421,7 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
             }
             if (isSearch) item {
                 MusicCategoryTabs(listOf("song" to "歌曲", "playlist" to "歌单", "album" to "专辑", "artist" to "歌手"),
-                    searchType, { searchType = it; offset = 0 }, "qq_search_type")
+                    searchType, { if (!selectionBusy) { searchType = it; offset = 0 } }, "qq_search_type")
             }
             if (route == "home") item {
                 SettingsGroup {
@@ -417,18 +514,26 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
             page.playlist?.takeIf { it.count > page.songs.size }?.let { playlist -> item {
                 SettingsHint("已加载 ${MusicTextFormat.valueWithUnit(page.songs.size, "首")}，共 ${MusicTextFormat.valueWithUnit(playlist.count, "首")}")
             } }
-            if (page.songs.isNotEmpty()) item {
-                MusicSectionHeader(if (route == "home") page.title else "${page.songs.size}\u00A0首歌曲", "播放全部") { play(page.songs, 0) }
+            if (visibleSongs.isNotEmpty()) item {
+                MusicSectionHeader(
+                    if (route == "home") page.title else "${visibleSongs.size}\u00A0首歌曲",
+                    if (selection.active) null else "播放全部",
+                ) { play(visibleSongs, 0) }
             }
-            items(page.songs, key = { "song:${it.id}" }) { song ->
-                val index = page.songs.indexOf(song)
+            itemsIndexed(visibleSongs, key = { index, _ -> "song:${rowKeys[index]}" }) { index, song ->
+                val rowKey = rowKeys[index]
                 val ranked = page.chart?.entries?.getOrNull(index)
                 SongRow(
                     row = SongRowUi(song, subtitle = qqSongSubtitle(song, page.rankCounts[song.id])),
-                    onPlay = { play(page.songs, index) },
+                    onPlay = { play(visibleSongs, index) },
                     onNext = { container.playerController.add(song, true) },
                     onQueue = { container.playerController.add(song) },
                     leading = ranked?.let { entry -> { QqRankBadge(entry) } },
+                    selectionMode = selection.active,
+                    selectionChecked = selection.isSelected(rowKey),
+                    selectionEnabled = !selectionBusy,
+                    onSelect = { selection.toggle(rowKey) },
+                    onMultiSelect = { enterMultiSelect(rowKey) },
                     extraActions = { qqSongActions(song) },
                 )
             }
@@ -462,7 +567,7 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
                     route.startsWith("qq/genre/") -> page.playlists.size.coerceAtLeast(1)
                     else -> 30
                 }
-            }, enabled = !loading) }
+            }, enabled = !loading && !selectionBusy) }
             if (!loading && error == null && page.chart != null && page.songs.isEmpty()) item {
                 SettingsHint("该榜单暂时没有歌曲")
             }
@@ -470,6 +575,7 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
                 page.playlists.isEmpty() && page.chartGroups.isEmpty() && page.chart == null) item {
                 SettingsHint(if (isSearch && submitted.isBlank()) "输入关键词，搜索 QQ 音乐曲库" else "暂时没有内容")
             }
+        }
         }
     }
     if (showChartRules) page.chart?.chart?.let { chart ->
