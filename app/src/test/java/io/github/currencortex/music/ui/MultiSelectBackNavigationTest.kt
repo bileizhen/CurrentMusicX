@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.currencortex.music.ui
 
+import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
@@ -296,5 +297,76 @@ class MultiSelectBackNavigationTest {
         assertEquals(1, navDisplayHandler.progressedCount)
         assertEquals(1, navDisplayHandler.completedCount)
         assertEquals(listOf("dismiss_dialog", "exit_multi_select", "nav_pop"), events)
+    }
+
+    @Test
+    fun searchSheetBottomInsetClearsMiniPlayerSpaceWhileMultiSelectHidesDock() {
+        val miniHeight = 72.dp
+        val navBarBottom = 24.dp
+
+        // Phone with a retained player song and multi-select inactive reserves mini + nav bar.
+        assertEquals(
+            miniHeight,
+            resolveMiniBottomInset(
+                miniAvailable = true,
+                hideMiniForMultiSelect = false,
+                miniDockedInSideRail = false,
+                miniHeight = miniHeight,
+            ),
+        )
+        assertEquals(
+            miniHeight + navBarBottom,
+            resolveSearchSheetBottomInset(
+                miniAvailable = true,
+                hideMiniForMultiSelect = false,
+                miniDockedInSideRail = false,
+                miniHeight = miniHeight,
+                navigationBarBottom = navBarBottom,
+            ),
+        )
+
+        // Phone with a retained player song while multi-select is active hides the mini-player,
+        // so SearchSheetHost must clear the mini-player inset and keep only nav bar bottom.
+        assertEquals(
+            0.dp,
+            resolveMiniBottomInset(
+                miniAvailable = true,
+                hideMiniForMultiSelect = true,
+                miniDockedInSideRail = false,
+                miniHeight = miniHeight,
+            ),
+        )
+        assertEquals(
+            navBarBottom,
+            resolveSearchSheetBottomInset(
+                miniAvailable = true,
+                hideMiniForMultiSelect = true,
+                miniDockedInSideRail = false,
+                miniHeight = miniHeight,
+                navigationBarBottom = navBarBottom,
+            ),
+        )
+
+        // Wide layout with side-rail mini or no retained player song never adds bottom mini space.
+        assertEquals(
+            navBarBottom,
+            resolveSearchSheetBottomInset(
+                miniAvailable = true,
+                hideMiniForMultiSelect = false,
+                miniDockedInSideRail = true,
+                miniHeight = miniHeight,
+                navigationBarBottom = navBarBottom,
+            ),
+        )
+        assertEquals(
+            navBarBottom,
+            resolveSearchSheetBottomInset(
+                miniAvailable = false,
+                hideMiniForMultiSelect = false,
+                miniDockedInSideRail = false,
+                miniHeight = miniHeight,
+                navigationBarBottom = navBarBottom,
+            ),
+        )
     }
 }

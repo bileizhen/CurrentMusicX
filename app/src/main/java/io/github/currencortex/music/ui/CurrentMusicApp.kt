@@ -67,6 +67,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -984,10 +985,20 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     Box(Modifier.fillMaxSize()
                         .then(if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
                         .padding(end = if (wideLayout) SideNavigationSpace else 0.dp,
-                        bottom = if (rootFloating || hideMiniForMultiSelect) 0.dp else rootTabSpace + if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp)) {
+                        bottom = if (rootFloating || hideMiniForMultiSelect) 0.dp else rootTabSpace + resolveMiniBottomInset(
+                            miniAvailable = miniAvailable,
+                            hideMiniForMultiSelect = hideMiniForMultiSelect,
+                            miniDockedInSideRail = miniDockedInSideRail,
+                            miniHeight = miniHeight,
+                        ))) {
                         val scrollBottom = if (hideMiniForMultiSelect) 0.dp
                         else if (rootFloating)
-                            (if (wideLayout) 0.dp else 92.dp) + if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp else 0.dp
+                            (if (wideLayout) 0.dp else 92.dp) + resolveMiniBottomInset(
+                                miniAvailable = miniAvailable,
+                                hideMiniForMultiSelect = hideMiniForMultiSelect,
+                                miniDockedInSideRail = miniDockedInSideRail,
+                                miniHeight = miniHeight,
+                            ) else 0.dp
                         val composerBottom = (scrollBottom - if (rootFloating && miniAvailable && settings.floatingBar && !wideLayout)
                             UnifiedMiniScrollClearance else 0.dp).coerceAtLeast(0.dp)
                         CompositionLocalProvider(LocalMusicBottomInset provides scrollBottom,
@@ -1243,7 +1254,15 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         ),
                         onBack = ::navigateBack) {
                         val searchNavBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        CompositionLocalProvider(LocalMusicBottomInset provides (if (miniAvailable && !miniDockedInSideRail) miniHeight else 0.dp) + searchNavBottom) {
+                        CompositionLocalProvider(
+                            LocalMusicBottomInset provides resolveSearchSheetBottomInset(
+                                miniAvailable = miniAvailable,
+                                hideMiniForMultiSelect = hideMiniForMultiSelect,
+                                miniDockedInSideRail = miniDockedInSideRail,
+                                miniHeight = miniHeight,
+                                navigationBarBottom = searchNavBottom,
+                            ),
+                        ) {
                             Box(Modifier.fillMaxSize().then(
                                 if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
                                     .padding(end = SideNavigationSpace) else Modifier
@@ -1769,7 +1788,14 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 val lastContent = remember(page) { mutableStateOf(content) }
                 SideEffect { if (content != null) lastContent.value = content }
                 val ribbonScene = ribbonEnabled.value && supportsPlaylistOverlay(page.route)
-                val miniSpace = if (availableMini.value && !multiSelectHidesMini.value && !miniDockedInSideRail && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font")) miniHeight else 0.dp
+                val miniSpace = if (page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font")) {
+                    resolveMiniBottomInset(
+                        miniAvailable = availableMini.value,
+                        hideMiniForMultiSelect = multiSelectHidesMini.value,
+                        miniDockedInSideRail = miniDockedInSideRail,
+                        miniHeight = miniHeight,
+                    )
+                } else 0.dp
                 val pageEndInset = if (wideLayout && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font") && !ribbonScene) SideNavigationSpace else 0.dp
                 MusicNavigationPage(
                     route = page.route,
@@ -2247,3 +2273,23 @@ internal fun shouldEnableMultiSelectBackHandler(
     overlayBlocking: Boolean,
     multiSelectActive: Boolean,
 ): Boolean = !playerPresented && !overlayBlocking && multiSelectActive
+
+internal fun resolveMiniBottomInset(
+    miniAvailable: Boolean,
+    hideMiniForMultiSelect: Boolean,
+    miniDockedInSideRail: Boolean,
+    miniHeight: Dp,
+): Dp = if (miniAvailable && !hideMiniForMultiSelect && !miniDockedInSideRail) miniHeight else 0.dp
+
+internal fun resolveSearchSheetBottomInset(
+    miniAvailable: Boolean,
+    hideMiniForMultiSelect: Boolean,
+    miniDockedInSideRail: Boolean,
+    miniHeight: Dp,
+    navigationBarBottom: Dp,
+): Dp = resolveMiniBottomInset(
+    miniAvailable = miniAvailable,
+    hideMiniForMultiSelect = hideMiniForMultiSelect,
+    miniDockedInSideRail = miniDockedInSideRail,
+    miniHeight = miniHeight,
+) + navigationBarBottom
