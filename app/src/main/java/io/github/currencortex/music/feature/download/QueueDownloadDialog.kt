@@ -24,7 +24,18 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable internal fun QueueDownloadDialog(container: AppContainer, songs: List<Song>, show: Boolean, onDismiss: () -> Unit) {
     val directory by container.songDownloads.directory.collectAsStateWithLifecycle()
     val settings by container.musicSettings.state.collectAsStateWithLifecycle()
-    val qualities = songs.map { settings.downloadQualityFor(it.musicSource) }.distinct()
+    val downloadable = remember(songs) {
+        songs.filter { it.canDownload }.distinctBy {
+            listOf(it.id, it.musicSource, it.privateIdentity, it.qishui?.id)
+        }
+    }
+    val skippedCount = remember(songs) { songs.count { !it.canDownload } }
+    val qualityLabels = remember(downloadable, settings) {
+        downloadable.map { song ->
+            if (song.privateLibrary) song.originalQualityLabel
+            else settings.downloadQualityFor(song.musicSource).label
+        }.distinct()
+    }
     var error by remember { mutableStateOf<String?>(null) }
     // Per-batch overrides; the persistent defaults live under Settings → Playback → Download files.
     var saveLyricsFileOverride by remember { mutableStateOf<Boolean?>(null) }
@@ -40,14 +51,20 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             error = null; saveLyricsFileOverride = null; saveCoverFileOverride = null
         }
     }
-    MusicOverlayDialog(show = show, title = "下载 ${MusicTextFormat.valueWithUnit(songs.size, "首歌曲")}", onDismissRequest = onDismiss) {
+    MusicOverlayDialog(show = show, title = "下载 ${MusicTextFormat.valueWithUnit(downloadable.size, "首歌曲")}", onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "下载音质：${qualities.joinToString(MusicTextFormat.METADATA_SEPARATOR) { it.label }}",
+                if (qualityLabels.isNotEmpty()) Text(
+                    text = "下载音质：${qualityLabels.joinToString(MusicTextFormat.METADATA_SEPARATOR)}",
                     style = MusicTheme.typography.bodySecondary,
                     color = COUITheme.colorScheme.labelPrimary,
+                )
+                if (skippedCount > 0) Text(
+                    text = "已自动跳过 ${MusicTextFormat.valueWithUnit(skippedCount, "首")}不支持下载的歌曲。",
+                    modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
+                    style = MusicTheme.typography.bodyCompact,
+                    color = COUITheme.colorScheme.labelSecondaryVariant,
                 )
                 MusicDestinationRow("保存位置", { folder.launch(directory) }, summary = directory?.let { android.net.Uri.decode(it.lastPathSegment.orEmpty()) }
                     ?: if (Build.VERSION.SDK_INT >= 29) "Download/CurrentMusic" else "请选择文件夹")
@@ -80,12 +97,22 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         val uid = if (container.nativeNetease != null) container.neteaseSessions.state.value.profile?.uid ?: 0L else -1L
                         container.qqMusic.selectOwner()
                         val qq = container.qqMusic.state.value
-                        if (songs.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC })
+                        if (downloadable.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC })
                             check(qq.loggedIn) { "请先登录 QQ 音乐" }
-                        if (songs.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI } &&
+                        if (downloadable.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI } &&
                             access.provider != io.github.currencortex.music.data.settings.AudioProvider.LX)
                             check(container.qishui.state.value.hasPlaybackSession) { "请先登录汽水音乐" }
-                        songs.distinctBy { it.id to it.musicSource }.forEach { song ->
+                        if (downloadable.any { it.emby != null }) {
+                            val emby = container.emby.state.value
+                            check(emby.configured) { "请先连接 Emby 服务器" }
+                            check(emby.download) { "此 Emby 账号不允许下载" }
+                        }
+                        if (downloadable.any { it.navidrome != null }) {
+                            val navidrome = container.navidrome.state.value
+                            check(navidrome.configured) { "请先连接 Navidrome 服务器" }
+                            check(navidrome.download) { "此 Navidrome 账号不允许下载" }
+                        }
+                        downloadable.forEach { song ->
                             val quality = settings.downloadQualityFor(song.musicSource)
                             if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
                                 container.songDownloads.start(song, quality, 0L, "qishui://account", container.qishuiAudioIdentity(access),
@@ -105,12 +132,24 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 container.songDownloads.start(song, quality, account, server, container.qqAudioIdentity(access),
                                     navidromeRevision = qq.revision.toString(),
                                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            else if (song.emby != null) {
+                                val emby = container.emby.state.value
+                                container.songDownloads.start(song, quality, 0L, emby.server, "emby:" + emby.identity,
+                                    navidromeRevision = emby.revision,
+                                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            }
+                            else if (song.navidrome != null) {
+                                val navidrome = container.navidrome.state.value
+                                container.songDownloads.start(song, quality, 0L, navidrome.server, "navidrome:" + navidrome.identity,
+                                    navidromeRevision = navidrome.revision,
+                                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            }
                             else container.songDownloads.start(song, quality, account, server, access.identity, uid,
                                 lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                         }
                         onDismiss()
                     } catch (e: Exception) { error = e.message ?: "部分下载任务未能创建，请重试" }
-                }, enabled = songs.isNotEmpty() && (Build.VERSION.SDK_INT >= 29 || directory != null),
+                }, enabled = downloadable.isNotEmpty() && (Build.VERSION.SDK_INT >= 29 || directory != null),
                     modifier = Modifier.weight(1f).testTag("queue_download_confirm"))
             }
         }

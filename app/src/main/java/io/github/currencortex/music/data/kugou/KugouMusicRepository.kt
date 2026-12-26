@@ -1940,6 +1940,62 @@ class KugouMusicRepository(
         return target
     }
 
+    suspend fun setLikedBatch(
+        songs: List<Song>,
+        liked: Boolean,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+    ): Int {
+        val targets = songs.filter { it.musicSource == MusicSource.KUGOU && it.kugou != null }
+            .distinctBy { it.kugou?.hash?.lowercase()?.takeIf(String::isNotBlank) ?: it.id.toString() }
+        if (targets.isEmpty()) return 0
+        requireCredentials()
+        if (liked) {
+            var completed = 0
+            targets.chunked(PLAYLIST_TRACK_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                addToPlaylist(KugouProtocol.LIKED_LIST_ID, chunk)
+                completed += chunk.size
+                onProgress?.invoke(completed, targets.size)
+            }
+            return targets.size
+        }
+        val missing = mutableListOf<Song>()
+        val directFileIds = mutableListOf<Int>()
+        synchronized(this) {
+            targets.forEach { song ->
+                val fid = song.kugou?.fileId?.takeIf { it > 0 } ?: likedFileIds[song.id]?.takeIf { it > 0 }
+                if (fid != null) directFileIds += fid else missing += song
+            }
+        }
+        val resolvedFileIds = if (missing.isEmpty()) directFileIds else {
+            val freshLiked = likedSongs(fresh = true)
+            directFileIds + resolveKugouFileIds(freshLiked, missing, directFileIds.toSet())
+        }
+        val uniqueFileIds = resolvedFileIds.filter { it > 0 }.distinct()
+        var removedCount = 0
+        if (uniqueFileIds.isNotEmpty()) {
+            uniqueFileIds.chunked(PLAYLIST_TRACK_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                removeFromPlaylist(KugouProtocol.LIKED_LIST_ID, chunk)
+                removedCount += chunk.size
+                onProgress?.invoke(removedCount.coerceAtMost(targets.size), targets.size)
+            }
+        }
+        val targetIds = targets.map(Song::id).toSet()
+        val targetHashes = targets.mapNotNull { it.kugou?.hash?.lowercase()?.takeIf(String::isNotBlank) }.toSet()
+        synchronized(this) {
+            targetIds.forEach { likedFileIds.remove(it) }
+            likedCache = likedCache?.filterNot {
+                it.id in targetIds || it.kugou?.hash?.lowercase() in targetHashes
+            }
+        }
+        mutableKnownLikes.value = mutableKnownLikes.value + targetIds
+        mutableLiked.value = mutableLiked.value - targetIds
+        mutablePlaylistRevision.value++
+        if (removedCount < targets.size) onProgress?.invoke(targets.size, targets.size)
+        return targets.size
+    }
+
     suspend fun createPlaylist(name: String): Int {
         val clean = name.trim()
         require(clean.isNotEmpty()) { "歌单名称不能为空" }
@@ -2124,115 +2180,151 @@ class KugouMusicRepository(
             song to ref
         }
         if (entries.isEmpty()) throw ApiException(ErrorKind.NotFound, userMessage = "缺少酷狗歌曲信息，无法添加到歌单")
-        val listVer = synchronized(this) { playlistVersions[listId] ?: 0 }
-        val body = buildJsonObject {
-            put("userid", creds.userId.toString())
-            put("token", creds.token)
-            put("listid", listId)
-            put("list_ver", listVer)
-            put("type", 0)
-            put("slow_upload", 0)
-            put("scene", "false;")
-            put("data", buildJsonArray {
-                entries.forEach { (song, ref) ->
-                    val displayName = listOf(song.artists, song.name)
-                        .filter(String::isNotBlank)
-                        .joinToString(" - ")
-                        .ifBlank { song.name }
-                    add(buildJsonObject {
-                        put("number", 1)
-                        put("name", displayName)
-                        put("hash", ref.hash.lowercase())
-                        put("size", 0)
-                        // Request insertion at the head, matching the local liked-song cache.
-                        put("sort", 0)
-                        put("timelen", song.durationMs.coerceAtLeast(0L))
-                        put("bitrate", 128)
-                        put("album_id", ref.albumId.ifBlank { "0" })
-                        put("mixsongid", ref.albumAudioId)
+        var anyAdded = false
+        try {
+            entries.chunked(PLAYLIST_TRACK_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                val listVer = synchronized(this) { playlistVersions[listId] ?: 0 }
+                val body = buildJsonObject {
+                    put("userid", creds.userId.toString())
+                    put("token", creds.token)
+                    put("listid", listId)
+                    put("list_ver", listVer)
+                    put("type", 0)
+                    put("slow_upload", 0)
+                    put("scene", "false;")
+                    put("data", buildJsonArray {
+                        chunk.forEach { (song, ref) ->
+                            val displayName = listOf(song.artists, song.name)
+                                .filter(String::isNotBlank)
+                                .joinToString(" - ")
+                                .ifBlank { song.name }
+                            add(buildJsonObject {
+                                put("number", 1)
+                                put("name", displayName)
+                                put("hash", ref.hash.lowercase())
+                                put("size", 0)
+                                // Request insertion at the head, matching the local liked-song cache.
+                                put("sort", 0)
+                                put("timelen", song.durationMs.coerceAtLeast(0L))
+                                put("bitrate", 128)
+                                put("album_id", ref.albumId.ifBlank { "0" })
+                                put("mixsongid", ref.albumAudioId)
+                            })
+                        }
                     })
                 }
-            })
-        }
-        val data = cloudListPost("v6/add_song", body).obj("data")
-        val newListVer = data.long("list_ver").toInt()
-        val infoItems = data.array("info").mapNotNull { it as? JsonObject }
-        val firstInfo = infoItems.firstOrNull()
-        val firstFileId = firstInfo?.long("fileid", "file_id")?.toInt() ?: 0
-        val firstCode = firstInfo?.takeIf { "code" in it }?.long("code")
-        val firstMsg = firstInfo?.text("error", "error_msg", "errmsg", "msg").orEmpty()
-        client.logEvent(
-            "KuGou v6/add_song result listId=$listId ver=$newListVer info=${infoItems.size} fileId=$firstFileId code=${firstCode ?: 1}" +
-                if (firstMsg.isNotBlank()) " msg=$firstMsg" else "",
-        )
-        synchronized(this) {
-            if (newListVer > 0) playlistVersions[listId] = newListVer
-            if (listId == KugouProtocol.LIKED_LIST_ID) {
-                infoItems.forEach { item ->
-                    val fileId = item.long("fileid", "file_id").toInt()
-                    if (fileId <= 0) return@forEach
-                    val respHash = item.text("hash")
-                    val respMixId = item.long("mixsongid")
-                    val matched = entries.firstOrNull { (_, ref) ->
-                        (respMixId > 0 && ref.albumAudioId == respMixId) ||
-                            (respHash.isNotBlank() && ref.hash.equals(respHash, ignoreCase = true))
-                    }?.first
-                    if (matched != null) likedFileIds[matched.id] = fileId
-                }
-                val addedSongs = entries.map { (song, ref) ->
-                    val fid = likedFileIds[song.id] ?: 0
-                    if (fid > 0) song.copy(kugou = ref.copy(fileId = fid)) else song
-                }
-                likedCache = likedCache?.let { existing ->
-                    val addedIds = addedSongs.map(Song::id).toSet()
-                    val addedHashes = addedSongs.mapNotNull { it.kugou?.hash?.lowercase()?.takeIf(String::isNotBlank) }.toSet()
-                    addedSongs + existing.filterNot {
-                        it.id in addedIds || it.kugou?.hash?.lowercase() in addedHashes
+                val data = cloudListPost("v6/add_song", body).obj("data")
+                anyAdded = true
+                val newListVer = data.long("list_ver").toInt()
+                val infoItems = data.array("info").mapNotNull { it as? JsonObject }
+                val firstInfo = infoItems.firstOrNull()
+                val firstFileId = firstInfo?.long("fileid", "file_id")?.toInt() ?: 0
+                val firstCode = firstInfo?.takeIf { "code" in it }?.long("code")
+                val firstMsg = firstInfo?.text("error", "error_msg", "errmsg", "msg").orEmpty()
+                client.logEvent(
+                    "KuGou v6/add_song result listId=$listId ver=$newListVer info=${infoItems.size} fileId=$firstFileId code=${firstCode ?: 1}" +
+                        if (firstMsg.isNotBlank()) " msg=$firstMsg" else "",
+                )
+                synchronized(this) {
+                    if (newListVer > 0) playlistVersions[listId] = newListVer
+                    if (listId == KugouProtocol.LIKED_LIST_ID) {
+                        infoItems.forEach { item ->
+                            val fileId = item.long("fileid", "file_id").toInt()
+                            if (fileId <= 0) return@forEach
+                            val respHash = item.text("hash")
+                            val respMixId = item.long("mixsongid")
+                            val matched = chunk.firstOrNull { (_, ref) ->
+                                (respMixId > 0 && ref.albumAudioId == respMixId) ||
+                                    (respHash.isNotBlank() && ref.hash.equals(respHash, ignoreCase = true))
+                            }?.first
+                            if (matched != null) likedFileIds[matched.id] = fileId
+                        }
+                        val addedSongs = chunk.map { (song, ref) ->
+                            val fid = likedFileIds[song.id] ?: 0
+                            if (fid > 0) song.copy(kugou = ref.copy(fileId = fid)) else song
+                        }
+                        likedCache = likedCache?.let { existing ->
+                            val addedIds = addedSongs.map(Song::id).toSet()
+                            val addedHashes = addedSongs.mapNotNull { it.kugou?.hash?.lowercase()?.takeIf(String::isNotBlank) }.toSet()
+                            addedSongs + existing.filterNot {
+                                it.id in addedIds || it.kugou?.hash?.lowercase() in addedHashes
+                            }
+                        }
+                        val addedIds = addedSongs.map(Song::id).toSet()
+                        mutableLiked.value = mutableLiked.value + addedIds
+                        mutableKnownLikes.value = mutableKnownLikes.value + addedIds
                     }
                 }
-                val addedIds = addedSongs.map(Song::id).toSet()
-                mutableLiked.value = mutableLiked.value + addedIds
-                mutableKnownLikes.value = mutableKnownLikes.value + addedIds
             }
+        } finally {
+            if (anyAdded) mutablePlaylistRevision.value++
         }
-        mutablePlaylistRevision.value++
     }
 
     suspend fun removeSongFromPlaylist(listId: Int, song: Song) {
-        val fileId = song.kugou?.fileId?.takeIf { it > 0 }
-            ?: userPlaylist(listId).songs.firstOrNull {
-                it.id == song.id || (song.kugou?.hash?.isNotBlank() == true && it.kugou?.hash.equals(song.kugou.hash, true))
-            }?.kugou?.fileId?.takeIf { it > 0 }
-            ?: throw ApiException(ErrorKind.NotFound)
-        removeFromPlaylist(listId, listOf(fileId))
+        removeSongsFromPlaylist(listId, listOf(song))
+    }
+
+    suspend fun removeSongsFromPlaylist(listId: Int, songs: List<Song>) {
+        if (songs.isEmpty()) return
+        val direct = mutableListOf<Int>()
+        val missing = mutableListOf<Song>()
+        songs.forEach { song ->
+            val fid = song.kugou?.fileId?.takeIf { it > 0 }
+            if (fid != null) direct += fid else missing += song
+        }
+        val resolved = if (missing.isEmpty()) direct else {
+            val playlistSongs = mutableListOf<Song>()
+            var page = 1
+            while (page <= 50) {
+                currentCoroutineContext().ensureActive()
+                val pageResult = userPlaylistPage(listId, page = page, pageSize = 300)
+                playlistSongs += pageResult.playlist.songs
+                if (!pageResult.hasMore) break
+                page++
+            }
+            direct + resolveKugouFileIds(playlistSongs, missing, direct.toSet())
+        }
+        val valid = resolved.filter { it > 0 }.distinct()
+        if (valid.isEmpty()) throw ApiException(ErrorKind.NotFound)
+        removeFromPlaylist(listId, valid)
     }
 
     suspend fun removeFromPlaylist(listId: Int, fileIds: List<Int>) {
-        val valid = fileIds.filter { it > 0 }
+        val valid = fileIds.filter { it > 0 }.distinct()
         if (valid.isEmpty()) return
         val (_, creds) = requireCredentials()
-        val listVer = synchronized(this) { playlistVersions[listId] ?: 0 }
-        val body = buildJsonObject {
-            put("userid", creds.userId)
-            put("token", creds.token)
-            put("listid", listId)
-            put("list_ver", listVer)
-            put("type", 0)
-            put("data", buildJsonArray {
-                valid.forEach { id -> add(buildJsonObject { put("fileid", id) }) }
-            })
-        }
-        val data = cloudListPost("v4/delete_songs", body).obj("data")
-        val newListVer = data.long("list_ver").toInt()
-        val validSet = valid.toSet()
-        synchronized(this) {
-            if (newListVer > 0) playlistVersions[listId] = newListVer
-            if (listId == KugouProtocol.LIKED_LIST_ID) {
-                likedCache = likedCache?.filterNot { it.kugou?.fileId in validSet }
-                likedFileIds.entries.removeAll { it.value in validSet }
+        var anyRemoved = false
+        try {
+            valid.chunked(PLAYLIST_TRACK_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                val listVer = synchronized(this) { playlistVersions[listId] ?: 0 }
+                val body = buildJsonObject {
+                    put("userid", creds.userId)
+                    put("token", creds.token)
+                    put("listid", listId)
+                    put("list_ver", listVer)
+                    put("type", 0)
+                    put("data", buildJsonArray {
+                        chunk.forEach { id -> add(buildJsonObject { put("fileid", id) }) }
+                    })
+                }
+                val data = cloudListPost("v4/delete_songs", body).obj("data")
+                anyRemoved = true
+                val newListVer = data.long("list_ver").toInt()
+                val chunkSet = chunk.toSet()
+                synchronized(this) {
+                    if (newListVer > 0) playlistVersions[listId] = newListVer
+                    if (listId == KugouProtocol.LIKED_LIST_ID) {
+                        likedCache = likedCache?.filterNot { it.kugou?.fileId in chunkSet }
+                        likedFileIds.entries.removeAll { it.value in chunkSet }
+                    }
+                }
             }
+        } finally {
+            if (anyRemoved) mutablePlaylistRevision.value++
         }
-        mutablePlaylistRevision.value++
     }
 
     // ---- discovery & catalog ----
@@ -2635,6 +2727,7 @@ class KugouMusicRepository(
 
     private companion object {
         const val PAGE_SIZE = 30
+        const val PLAYLIST_TRACK_CHUNK_SIZE = 100
         const val UNAVAILABLE = "酷狗未提供完整播放地址，VIP 歌曲请先在“我的”页面登录酷狗账号"
         /** The one tier the tracker refuses, rather than demotes, when a song has no such file. */
         const val REFUSED_WITHOUT_DEMOTION = "super"
@@ -2644,4 +2737,33 @@ class KugouMusicRepository(
             "viper_atmos", "viper_tape", "viper_clear",
         )
     }
+}
+
+/**
+ * Matches [targets] without direct `fileId`s against [playlistSongs], consuming each entry's
+ * `fileId` at most once (and skipping any IDs in [alreadyClaimed]) so duplicate tracks resolve
+ * to distinct playlist entries.
+ */
+internal fun resolveKugouFileIds(
+    playlistSongs: List<Song>,
+    targets: List<Song>,
+    alreadyClaimed: Set<Int> = emptySet(),
+): List<Int> {
+    if (targets.isEmpty()) return emptyList()
+    val claimed = alreadyClaimed.toMutableSet()
+    val resolved = ArrayList<Int>(targets.size)
+    targets.forEach { target ->
+        val targetHash = target.kugou?.hash?.takeIf(String::isNotBlank)
+        val match = playlistSongs.firstOrNull { candidate ->
+            val fid = candidate.kugou?.fileId ?: 0
+            fid > 0 && fid !in claimed && (
+                candidate.id == target.id ||
+                    (targetHash != null && candidate.kugou?.hash.equals(targetHash, ignoreCase = true))
+                )
+        }?.kugou?.fileId
+        if (match != null && claimed.add(match)) {
+            resolved += match
+        }
+    }
+    return resolved
 }

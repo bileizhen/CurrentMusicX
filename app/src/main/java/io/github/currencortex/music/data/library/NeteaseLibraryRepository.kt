@@ -179,7 +179,7 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
     }
     suspend fun add(id: Long, song: Song) = addAll(id, listOf(song))
     suspend fun addAll(id: Long, songs: List<Song>) = writeMutex.withLock {
-        require(songs.isNotEmpty() && songs.size <= 1000)
+        if (songs.isEmpty()) return@withLock
         val tracks = songs.associateBy { NeteaseSongActionsRepository.songId(it) ?: throw ApiException(ErrorKind.NotFound) }
         val expected = session()
         val uid = owner(fresh = true)
@@ -188,9 +188,14 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
         if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
         try {
             if (target.nativeLiked) tracks.forEach { (songId, song) ->
+                currentCoroutineContext().ensureActive()
                 actions.setLiked(songId, true, expected, song, expectedUid = uid)
             }
-            else request("playlist/tracks", mapOf("pid" to "$id", "tracks" to tracks.keys.joinToString(","), "op" to "add", "confirm" to "1"), expected)
+            else tracks.keys.chunked(TRACK_BATCH_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                request("playlist/tracks", mapOf("pid" to "$id", "tracks" to chunk.joinToString(","), "op" to "add", "confirm" to "1"), expected)
+            }
         } finally { invalidate() }
     }
     suspend fun create(name: String) = writeMutex.withLock {
@@ -238,10 +243,21 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
         request("playlist/subscribe", mapOf("id" to "$id", "t" to "2"), expected)
         invalidate()
     }
-    suspend fun remove(id: Long, song: Song) = writeMutex.withLock {
-        val songId = NeteaseSongActionsRepository.songId(song) ?: throw ApiException(ErrorKind.NotFound)
+    suspend fun remove(id: Long, song: Song) = removeAll(id, listOf(song))
+    suspend fun removeAll(id: Long, songs: List<Song>) = writeMutex.withLock {
+        if (songs.isEmpty()) return@withLock
+        val songIds = songs.map { NeteaseSongActionsRepository.songId(it) ?: throw ApiException(ErrorKind.NotFound) }.distinct()
         val expected = session(); editable(id, expected)
-        request("playlist/tracks", mapOf("pid" to "$id", "tracks" to "$songId", "op" to "del"), expected); invalidate()
+        try {
+            songIds.chunked(TRACK_BATCH_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+                request("playlist/tracks", mapOf("pid" to "$id", "tracks" to chunk.joinToString(","), "op" to "del"), expected)
+            }
+        } finally { invalidate() }
+    }
+    companion object {
+        internal const val TRACK_BATCH_SIZE = 500
     }
     private fun JsonObject.toPlaylist(uid: Long): Playlist? {
         val id = this["id"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 } ?: return null
@@ -299,4 +315,12 @@ class PrimaryMusicLibrary(private val current: LibraryRepository, private val ne
     }
     suspend fun likedPlaylist(fresh: Boolean = false): Playlist? =
         if (resolveLikeNetease(fresh)) netease.likedPlaylist(fresh) else null
+    suspend fun removeAll(id: Long, songs: List<Song>, source: String = "") {
+        if (songs.isEmpty()) return
+        if (source == "netease" || (source.isEmpty() && resolveNetease())) {
+            netease.removeAll(id, songs)
+        } else {
+            current.removeAll(id, songs)
+        }
+    }
 }

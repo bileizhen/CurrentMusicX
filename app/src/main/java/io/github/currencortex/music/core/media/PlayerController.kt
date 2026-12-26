@@ -319,6 +319,17 @@ class PlayerController(private val context: Context, override val queue: Playbac
         }
         return queue.add(song, next)
     }
+    /** Reports an atomic local batch queue change or dispatches ordered room requests. */
+    fun addAll(songs: List<Song>, next: Boolean = false): Boolean {
+        if (songs.isEmpty()) return false
+        if (state.value.mode == PlayerMode.ROOM) {
+            val room = external ?: return false
+            val ordered = if (next) songs.asReversed() else songs
+            ordered.forEach { room.enqueue(it, next) }
+            return true
+        }
+        return queue.addAll(songs, next)
+    }
     fun move(from: Int, to: Int, expectedSongs: List<Song>) { if (localOnly()) queue.move(from, to, expectedSongs) }
     fun remove(index: Int) { if (!localOnly()) return; if (queue.remove(index)) { if (queue.state.value.current == null) clear() else load(state.value.playing) } }
     fun clear() { if (!localOnly()) return; ++transportGeneration; commandIntent = null; beforeVideo = null; queue.clear(); controller?.stop(); controller?.clearMediaItems(); state.value = PlayerState() }

@@ -1729,6 +1729,43 @@ class QishuiMusicRepository(
         }
     }
 
+    suspend fun setLikedBatch(
+        songs: List<Song>,
+        liked: Boolean,
+        onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+    ): Int {
+        val targets = songs.filter(::accepts).distinctBy(::mediaId)
+        if (targets.isEmpty()) return 0
+        val account = accountSnapshot()
+        val expectedRevision = account.revision
+        val creds = account.credentials
+        if (creds != null) {
+            return likedLock.withLock {
+                targets.forEachIndexed { index, song ->
+                    currentCoroutineContext().ensureActive()
+                    requireRevision(expectedRevision)
+                    setLikedLocked(song, liked, creds, expectedRevision)
+                    onProgress?.invoke(index + 1, targets.size)
+                }
+                targets.size
+            }
+        }
+        requireActiveMobileOrNull(account)
+            ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
+        return likedLock.withLock {
+            targets.forEachIndexed { index, song ->
+                currentCoroutineContext().ensureActive()
+                val latest = accountSnapshot()
+                requireRevision(expectedRevision)
+                val activeMobile = requireActiveMobileOrNull(latest)
+                    ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
+                setMobileLikedLocked(song, liked, activeMobile, expectedRevision)
+                onProgress?.invoke(index + 1, targets.size)
+            }
+            targets.size
+        }
+    }
+
     suspend fun addToPlaylist(id: String, songs: List<Song>) = editPlaylist("append", id, songs)
 
     suspend fun removeFromPlaylist(id: String, songs: List<Song>) = editPlaylist("delete", id, songs)
@@ -1736,40 +1773,51 @@ class QishuiMusicRepository(
     private suspend fun editPlaylist(operation: String, id: String, songs: List<Song>) {
         requireMediaId(id)
         if (songs.isEmpty()) return
-        require(songs.size <= 100) { "单次最多处理 100 首歌曲" }
         val ids = songs.map(::mediaId).distinct()
         val account = accountSnapshot()
         val expectedRevision = account.revision
         val creds = account.credentials
+        var currentMobileCookie = if (creds == null) {
+            (requireActiveMobileOrNull(account)
+                ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")).cookie
+        } else ""
+        var anyCommitted = false
         try {
-            if (creds != null) {
-                client.command("/playlist/$operation/", buildJsonObject {
-                    put("playlist_id", id)
-                    putJsonArray("media") { ids.forEach { trackId -> add(buildJsonObject {
-                        put("id", trackId); put("type", "track")
-                    }) } }
-                }, creds)
-            } else {
-                val activeMobile = requireActiveMobileOrNull(account)
-                    ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
-                val updatedCookie = try {
-                    mobileRepository.editPlaylistMedia(activeMobile.cookie, operation, id, ids)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: ApiException) {
-                    handleMobileApiFailure(failure, expectedRevision, writeOp = true)
+            ids.chunked(PLAYLIST_TRACK_CHUNK_SIZE).forEach { chunk ->
+                currentCoroutineContext().ensureActive()
+                requireRevision(expectedRevision)
+                if (creds != null) {
+                    client.command("/playlist/$operation/", buildJsonObject {
+                        put("playlist_id", id)
+                        putJsonArray("media") { chunk.forEach { trackId -> add(buildJsonObject {
+                            put("id", trackId); put("type", "track")
+                        }) } }
+                    }, creds)
+                } else {
+                    val updatedCookie = try {
+                        mobileRepository.editPlaylistMedia(currentMobileCookie, operation, id, chunk)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (failure: ApiException) {
+                        handleMobileApiFailure(failure, expectedRevision, writeOp = true)
+                    }
+                    currentMobileCookie = updatedCookie
+                    persistRotatedMobileCookie(updatedCookie, expectedRevision)
                 }
-                persistRotatedMobileCookie(updatedCookie, expectedRevision)
+                anyCommitted = true
+                requireRevision(expectedRevision)
             }
-            requireRevision(expectedRevision)
         } finally {
             synchronized(this) { if (revision == expectedRevision) playlistCursors.keys.removeAll { it.startsWith("$id:") } }
             mobileRepository.invalidatePlaylistCursor(id, expectedRevision)
-        }
-        synchronized(this) {
-            requireRevision(expectedRevision)
-            playlistIndex.invalidate()
-            mutablePlaylistRevision.value++
+            if (anyCommitted) {
+                synchronized(this) {
+                    if (revision == expectedRevision) {
+                        playlistIndex.invalidate()
+                        mutablePlaylistRevision.value++
+                    }
+                }
+            }
         }
     }
 
@@ -2267,6 +2315,7 @@ class QishuiMusicRepository(
     companion object {
         private const val PAGE_SIZE = 100
         private const val PAGE_LIMIT = 100
+        internal const val PLAYLIST_TRACK_CHUNK_SIZE = 100
         private const val MAX_SEARCH_REQUESTS = 10
         private const val MAX_CURSOR_PAGES = 500
         private const val MAX_PLAYLIST_CURSORS = 32
