@@ -7,7 +7,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -39,8 +38,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val surfaceAlpha = if (neutralTint) (if (dark) .15f else .08f) else .12f
     val shadowTint = if (neutralTint) (if (dark) Color.White else Color.Black) else primary
     val highlight = if (glass) rememberGravityRotatedHighlight(iosIndicatorSpecular, 90f) else iosIndicatorSpecular
-    mirror(Modifier.clearAndSetSemantics {}.alpha(0f).layerBackdrop(tabs)
-        .then(if (neutralTint) Modifier else Modifier.graphicsLayer(colorFilter = ColorFilter.tint(primary))))
+    // Callers tint text/vector icons inside the mirror themselves so full-color slots
+    // (such as the profile avatar tab or platform logos) are not flattened into a solid circle.
+    mirror(Modifier.clearAndSetSemantics {}.alpha(0f).layerBackdrop(tabs))
     Box(modifier.testTag("side_water_drop")
         .semantics { this[SideWaterDropVisual] = SideWaterDropFrame(motion.value, motion.pressProgress, motion.scaleX, motion.scaleY) }
         .drawBackdrop(backdrop = combined, shape = { shape }, effects = {

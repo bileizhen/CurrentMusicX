@@ -7,20 +7,26 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -125,6 +131,65 @@ class HighApiDockSurfaceIsolationTest {
         compose.waitForIdle()
         assertTrue("UnifiedMusicDock should use LocalMusicUnifiedDockSurface", unifiedSurfaceCalls > 0)
         assertEquals("UnifiedMusicDock should not fall back when unified surface is provided", 0, genericSurfaceCalls)
+    }
+
+    @Test fun selectedAvatarTabPreservesFullColorInsideSideWaterDrop() {
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
+        val icons = listOf(Icons.Filled.Person, Icons.Filled.Home, Icons.Filled.Search, Icons.Filled.Settings)
+        val labels = listOf("我的", "首页", "发现", "设置")
+        compose.setContent {
+            LeiTheme(AppearanceSettings()) {
+                HighApiFloatingNavigation(
+                    selectedIndex = 0,
+                    labels = labels,
+                    icons = icons,
+                    onSelect = {},
+                    blur = true,
+                    glass = true,
+                    content = { Box(Modifier.fillMaxSize().background(Color.Black)) },
+                    overlay = {
+                        Box(Modifier.align(Alignment.CenterEnd).padding(12.dp).height(330.dp)) {
+                            DuoSideRail(
+                                selected = 0,
+                                labels = labels,
+                                icons = icons,
+                                onSelect = {},
+                                compact = true,
+                                avatarTabIndex = 0,
+                                avatarContent = {
+                                    Box(Modifier.size(32.dp).clip(CircleShape).background(Color(0xFF00E676)))
+                                },
+                                bottomContent = { compactPlayer, densePlayer ->
+                                    assertTrue("Short landscape rail should request compact player", compactPlayer)
+                                    assertTrue("Short landscape rail should request dense player", densePlayer)
+                                    val surface = LocalMusicDockSurface.current
+                                    val shape = RoundedCornerShape(26.dp)
+                                    surface(Modifier.fillMaxWidth().height(124.dp).testTag("dense_bottom_capsule"), { shape }) {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            Box(Modifier.size(28.dp).background(Color.Blue))
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        compose.waitForIdle()
+
+        val avatarCenter = sampleCenterPixel("side_water_drop")
+        assertTrue(
+            "Selected avatar inside side waterdrop should stay green, got #${Integer.toHexString(avatarCenter)}",
+            AndroidColor.green(avatarCenter) > 150 && AndroidColor.green(avatarCenter) > AndroidColor.red(avatarCenter) + 60,
+        )
+
+        val topBounds = compose.onNodeWithTag("wide_navigation").getUnclippedBoundsInRoot()
+        val bottomBounds = compose.onNodeWithTag("dense_bottom_capsule").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Top navigation (${topBounds.bottom}) must not overlap bottom dense player (${bottomBounds.top})",
+            topBounds.bottom <= bottomBounds.top,
+        )
     }
 
     private fun sampleCenterPixel(tag: String): Int {

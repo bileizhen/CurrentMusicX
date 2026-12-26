@@ -146,7 +146,7 @@ internal fun boundedDecorationScale(scale: Double) = scale.takeIf { it.isFinite(
         Box(Modifier.fillMaxSize().clip(CircleShape).background(COUITheme.colorScheme.primary.copy(alpha = .08f)),
             contentAlignment = Alignment.Center) {
             if (url == null) Icon(MusicIcons.Account, null, Modifier.size(avatarSize * .56f),
-                tint = COUITheme.colorScheme.labelPrimary.copy(alpha = .55f))
+                tint = COUITheme.colorScheme.primary)
             if (url != null) AsyncImage(rememberAvatarRequest(url), contentDescription = null,
                 contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         }

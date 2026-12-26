@@ -850,15 +850,17 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         val wideFullScreenRoute = sceneStack.last() in setOf("lib/video", "appearance-font") ||
             ((settings.playlistRecordShelf || settings.playlistDepthRibbon) && supportsPlaylistOverlay(sceneStack.last()))
         val sideRailAvatarDocked = wideLayout && !wideFullScreenRoute
-        val railPadding = 12.dp
+        val railPaddingEnd = if (windowLayout.compactSideRail) 10.dp else 12.dp
+        val railPaddingVertical = if (windowLayout.compactSideRail) 8.dp else 12.dp
+        val sideNavSpace = if (windowLayout.compactSideRail) SideNavigationSpaceCompact else SideNavigationSpace
         // The IME hides the dock separately. Keep its placement stable during keyboard animations.
         val railInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
         val railHeight = if (wideLayout && !wideFullScreenRoute) with(density) {
             (constraints.maxHeight - railInsets.getTop(this) - railInsets.getBottom(this) -
-                2 * railPadding.roundToPx()).toDp()
+                2 * railPaddingVertical.roundToPx()).toDp()
         } else 0.dp
-        val sideRailPlatformDocked = railHeight >= 460.dp
-        val miniDockedInSideRail = railHeight >= 380.dp
+        val sideRailPlatformDocked = !windowLayout.compactSideRail && railHeight >= 460.dp
+        val miniDockedInSideRail = railHeight >= SideMiniDockedMinHeight
         val openPlayerFromHeader: () -> Unit = {
             if (currentSong?.video == true) navigateLibrary("lib/video") else navigateTo(PLAYER)
         }
@@ -984,7 +986,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     ) {
                     Box(Modifier.fillMaxSize()
                         .then(if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)) else Modifier)
-                        .padding(end = if (wideLayout) SideNavigationSpace else 0.dp,
+                        .padding(end = if (wideLayout) sideNavSpace else 0.dp,
                         bottom = if (rootFloating || hideMiniForMultiSelect) 0.dp else rootTabSpace + resolveMiniBottomInset(
                             miniAvailable = miniAvailable,
                             hideMiniForMultiSelect = hideMiniForMultiSelect,
@@ -1265,7 +1267,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         ) {
                             Box(Modifier.fillMaxSize().then(
                                 if (wideLayout) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                                    .padding(end = SideNavigationSpace) else Modifier
+                                    .padding(end = sideNavSpace) else Modifier
                             )) {
                             SearchScreen(searchVm, container.playerController,
                                 quickActions = { song, showLike, playNext ->
@@ -1796,7 +1798,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                         miniHeight = miniHeight,
                     )
                 } else 0.dp
-                val pageEndInset = if (wideLayout && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font") && !ribbonScene) SideNavigationSpace else 0.dp
+                val pageEndInset = if (wideLayout && page.route !in setOf(ROOT.toString(), "lib/video", "appearance-font") && !ribbonScene) sideNavSpace else 0.dp
                 MusicNavigationPage(
                     route = page.route,
                     background = when {
@@ -1907,7 +1909,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 })
         } else if (miniRetainedAvailable && !miniDockedInSideRail) RetainedOverlay(dockVisible && !(wideLayout && miniQueueOpen), Modifier.align(Alignment.BottomCenter)
             .then(if (wideLayout) Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(end = if (showSideRail) SideNavigationSpace else 0.dp) else Modifier)
+                .padding(end = if (showSideRail) sideNavSpace else 0.dp) else Modifier)
             .then(if (playerPresented || miniQueueOpen) Modifier.clearAndSetSemantics {} else Modifier)
             .graphicsLayer { alpha = 1f - playerSheetSurfaceAlpha(playerExpansion.value) }) {
             if (wideLayout) {
@@ -1935,7 +1937,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             val railSelectedIcons = if (hasEmbyDock) dockSelectedIcons else remember(selectedIcons) { SIDE_TAB_ORDER.map { selectedIcons[it] } }
             val railTabTags = if (hasEmbyDock) null else SIDE_TAB_TAGS
             val railOnSelect: (Int) -> Unit = if (hasEmbyDock) sideRailSelect else { pos -> sideRailSelect(SIDE_TAB_ORDER[pos]) }
-            val avatarSize = if (windowLayout.compactSideRail) 34.dp else 36.dp
+            val avatarSize = if (windowLayout.compactSideRail) 32.dp else 36.dp
             DuoSideRail(
                 selected = railSelected,
                 labels = railLabels,
@@ -1979,7 +1981,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                     }
                 } else null,
                 bottomContent = if (showSideMini) {
-                    { compactMini ->
+                    { compactMini, denseMini ->
                         SideMiniPlayer(
                             vm = playerVm,
                             onOpen = openPlayerFromMini,
@@ -1998,11 +2000,12 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             onLocateCurrentSong = { currentSongLocateRequests.tryEmit(Unit) },
                             onQueueBounds = { miniQueueBounds = it },
                             compact = compactMini,
+                            dense = denseMini,
                         )
                     }
                 } else null,
                 modifier = Modifier.align(Alignment.CenterEnd).windowInsetsPadding(railInsets)
-                    .padding(end = railPadding, top = railPadding, bottom = railPadding)
+                    .padding(end = railPaddingEnd, top = railPaddingVertical, bottom = railPaddingVertical)
                     .then(if (playerPresented || miniQueueOpen) Modifier.clearAndSetSemantics {} else Modifier)
                     .graphicsLayer { alpha = 1f - playerSheetSurfaceAlpha(playerExpansion.value) },
             )

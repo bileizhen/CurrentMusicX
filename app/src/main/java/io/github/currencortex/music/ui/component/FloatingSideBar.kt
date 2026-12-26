@@ -47,6 +47,8 @@ import kotlin.math.roundToInt
 
 /** The page and mini player reserve this strip; the actual floating panel is narrower. */
 internal val SideNavigationSpace = 84.dp
+internal val SideNavigationSpaceCompact = 72.dp
+internal val SideMiniDockedMinHeight = 292.dp
 internal data class SideWaterDropFrame(val index: Float, val press: Float, val scaleX: Float, val scaleY: Float)
 internal val SideWaterDropVisual = SemanticsPropertyKey<SideWaterDropFrame>("SideWaterDropVisual")
 internal val LocalMusicSideWaterDrop = staticCompositionLocalOf<(@Composable
@@ -80,11 +82,31 @@ internal data class DuoSideAction(
     avatarTabIndex: Int? = null,
     avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null,
     middleContent: (@Composable () -> Unit)? = null,
-    bottomContent: (@Composable (compact: Boolean) -> Unit)? = null,
+    bottomContent: (@Composable (compact: Boolean, dense: Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    BoxWithConstraints(modifier.fillMaxHeight().width(60.dp).testTag("duo_side_rail")) {
+    val railWidth = if (compact) 52.dp else 60.dp
+    BoxWithConstraints(modifier.fillMaxHeight().width(railWidth).testTag("duo_side_rail")) {
+        val densePlayer = compact && maxHeight < 420.dp
         val compactPlayer = compact || maxHeight < 630.dp
+        val bottomReserve = when {
+            bottomContent != null -> when {
+                densePlayer -> 124.dp
+                compactPlayer -> 150.dp
+                else -> 242.dp
+            }
+            actions.isNotEmpty() -> {
+                val itemSize = if (compact) 40.dp else 48.dp
+                itemSize * actions.size + 4.dp * (actions.size - 1) + 12.dp
+            }
+            else -> 0.dp
+        }
+        val middleReserve = when {
+            middleContent != null -> 160.dp
+            bottomReserve > 0.dp -> 8.dp
+            else -> 0.dp
+        }
+        val maxTopHeight = (maxHeight - bottomReserve - middleReserve).coerceAtLeast(120.dp)
         Column(
             modifier = Modifier.fillMaxSize(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -94,22 +116,24 @@ internal data class DuoSideAction(
                 labels = labels,
                 icons = icons,
                 onSelect = onSelect,
+                modifier = Modifier.heightIn(max = maxTopHeight),
                 selectedIcons = selectedIcons,
                 showLabels = !compact,
+                railWidth = railWidth,
                 tabTags = tabTags,
                 avatarTabIndex = avatarTabIndex,
                 avatarContent = avatarContent,
             )
             Box(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(vertical = if (compact) 4.dp else 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 middleContent?.invoke()
             }
             if (bottomContent != null) {
-                bottomContent(compactPlayer)
+                bottomContent(compactPlayer, densePlayer)
             } else if (actions.isNotEmpty()) {
-                DuoSideUtilityCapsule(actions, compact = compact)
+                DuoSideUtilityCapsule(actions, compact = compact, railWidth = railWidth)
             }
         }
     }
@@ -118,14 +142,15 @@ internal data class DuoSideAction(
 @Composable private fun DuoSideUtilityCapsule(
     actions: List<DuoSideAction>,
     compact: Boolean,
+    railWidth: Dp = if (compact) 52.dp else 60.dp,
     modifier: Modifier = Modifier,
 ) {
     val surface = LocalMusicDockSurface.current
     val dark = isInDarkTheme()
-    val shape = remember { RoundedCornerShape(30.dp) }
+    val shape = remember(railWidth) { RoundedCornerShape(railWidth / 2) }
     val primary = COUITheme.colorScheme.primary
-    val itemSize = if (compact) 44.dp else 48.dp
-    ElasticPress(modifier.width(60.dp).testTag("duo_side_utility_capsule")) {
+    val itemSize = if (compact) 40.dp else 48.dp
+    ElasticPress(modifier.width(railWidth).testTag("duo_side_utility_capsule")) {
         surface(
             Modifier.fillMaxWidth()
                 .dropShadow(shape, Shadow(radius = 8.dp, color = Color.Black, alpha = if (dark) .18f else .07f)),
@@ -180,12 +205,13 @@ internal data class DuoSideAction(
 /** A vertical tab capsule using the same material as the music dock. */
 @Composable internal fun FloatingSideBar(selected: Int, labels: List<String>, icons: List<ImageVector>,
     onSelect: (Int) -> Unit, modifier: Modifier = Modifier, showLabels: Boolean = true,
+    railWidth: Dp = if (showLabels) 60.dp else 52.dp,
     tabTags: List<String>? = null, avatarTabIndex: Int? = null,
     avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null,
     selectedIcons: List<ImageVector> = icons) {
     val surface = LocalMusicDockSurface.current
     val dark = isInDarkTheme()
-    val shape = remember { RoundedCornerShape(30.dp) }
+    val shape = remember(railWidth) { RoundedCornerShape(railWidth / 2) }
     val primary = COUITheme.colorScheme.primary
     val scroll = rememberScrollState()
     val density = LocalDensity.current
@@ -194,12 +220,12 @@ internal data class DuoSideAction(
     val select by rememberUpdatedState(onSelect)
     val currentSelected by rememberUpdatedState(selected)
     val touchSlop = LocalViewConfiguration.current.touchSlop
-    BoxWithConstraints(modifier.width(60.dp).testTag("wide_navigation")) {
-        val gap = 4.dp
+    BoxWithConstraints(modifier.width(railWidth).testTag("wide_navigation")) {
+        val gap = if (showLabels) 4.dp else 2.dp
         val padding = 6.dp
-        // Keep every tab button and selection highlight a true square/circle (48x48dp or 44x44dp).
-        val minItem = 44.dp
-        val maxItem = 48.dp
+        // Keep every tab button and selection highlight a concentric circle inside the pill.
+        val minItem = if (showLabels) 44.dp else 36.dp
+        val maxItem = if (showLabels) 48.dp else 40.dp
         val itemHeight = ((maxHeight - padding * 2 - gap * (labels.size - 1)) / labels.size).coerceIn(minItem, maxItem)
         val stride = itemHeight + gap
         val contentHeight = itemHeight * labels.size + gap * (labels.size - 1) + padding * 2
@@ -272,9 +298,9 @@ internal data class DuoSideAction(
                                 .graphicsLayer { translationY = motion.value * stridePx; scaleX = motion.scaleX; scaleY = motion.scaleY }
                                 .testTag("side_tab_indicator").clip(CircleShape)
                                 .background(primary.copy(alpha = if (dark) .20f else .12f)))
-                            SideTabLabels(selected, labels, icons, onSelect, itemHeight, showLabels = showLabels,
-                                tabTags = tabTags, avatarTabIndex = avatarTabIndex, avatarContent = avatarContent,
-                                selectedIcons = selectedIcons)
+                            SideTabLabels(selected, labels, icons, onSelect, itemHeight, padding = padding, gap = gap,
+                                showLabels = showLabels, tabTags = tabTags, avatarTabIndex = avatarTabIndex,
+                                avatarContent = avatarContent, selectedIcons = selectedIcons)
                         }
                     }
                 }
@@ -282,7 +308,8 @@ internal data class DuoSideAction(
                     waterDrop(Modifier.align(Alignment.TopCenter).padding(top = padding).size(itemHeight)
                         .graphicsLayer { translationY = motion.value * stridePx - if (scrollable) scroll.value else 0 }, motion) { mirrorModifier ->
                         Box(mirrorModifier.fillMaxSize().clip(shape)) {
-                            SideTabLabels(selected, labels, icons, {}, itemHeight, showLabels = showLabels, mirror = true,
+                            SideTabLabels(selected, labels, icons, {}, itemHeight, padding = padding, gap = gap,
+                                showLabels = showLabels, mirror = true,
                                 modifier = Modifier.graphicsLayer { translationY = if (scrollable) -scroll.value.toFloat() else 0f },
                                 mirrorScale = { 1f + .2f * motion.pressProgress },
                                 tabTags = tabTags, avatarTabIndex = avatarTabIndex, avatarContent = avatarContent,
@@ -296,14 +323,15 @@ internal data class DuoSideAction(
 }
 
 @Composable private fun SideTabLabels(selected: Int, labels: List<String>, icons: List<ImageVector>,
-    onSelect: (Int) -> Unit, itemHeight: Dp, showLabels: Boolean = true, mirror: Boolean = false,
+    onSelect: (Int) -> Unit, itemHeight: Dp, padding: Dp = 6.dp, gap: Dp = 4.dp,
+    showLabels: Boolean = true, mirror: Boolean = false,
     modifier: Modifier = Modifier, mirrorScale: () -> Float = { 1f },
     tabTags: List<String>? = null, avatarTabIndex: Int? = null,
     avatarContent: (@Composable (mirror: Boolean) -> Unit)? = null,
     selectedIcons: List<ImageVector> = icons) {
-    Column(modifier.fillMaxWidth().padding(6.dp).then(if (mirror) Modifier else Modifier.selectableGroup()),
+    Column(modifier.fillMaxWidth().padding(padding).then(if (mirror) Modifier else Modifier.selectableGroup()),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        verticalArrangement = Arrangement.spacedBy(gap)) {
         labels.forEachIndexed { index, label ->
             val interactions = remember { MutableInteractionSource() }
             val pressed by interactions.collectIsPressedAsState()
@@ -311,6 +339,7 @@ internal data class DuoSideAction(
                 tween(if (pressed) 90 else 150), label = "side tab press")
             val tint = animateColorAsState(if (selected == index) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelPrimary,
                 tween(180), label = "side tab tint")
+            val itemTint = if (mirror) COUITheme.colorScheme.primary else tint.value
             val isAvatarTab = avatarTabIndex == index && avatarContent != null
             val tag = tabTags?.getOrNull(index) ?: "tab_$index"
             Column(Modifier.size(itemHeight)
@@ -330,11 +359,11 @@ internal data class DuoSideAction(
                     Column(Modifier.graphicsLayer { if (mirror) { scaleX = mirrorScale(); scaleY = scaleX } },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Icon(if (mirror || selected == index) selectedIcons[index] else icons[index], null, Modifier.size(if (showLabels) 20.dp else 23.dp), tint = tint.value)
+                        Icon(if (mirror || selected == index) selectedIcons[index] else icons[index], null, Modifier.size(if (showLabels) 20.dp else 21.dp), tint = itemTint)
                         if (showLabels) {
                             val labelStyle = MusicTheme.typography.navLabel
-                            Text(label, Modifier.clearAndSetSemantics {}, color = tint.value,
-                                style = if (selected == index) labelStyle.copy(
+                            Text(label, Modifier.clearAndSetSemantics {}, color = itemTint,
+                                style = if (mirror || selected == index) labelStyle.copy(
                                     fontWeight = MusicTheme.typography.subsectionTitle.fontWeight,
                                 ) else labelStyle,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
