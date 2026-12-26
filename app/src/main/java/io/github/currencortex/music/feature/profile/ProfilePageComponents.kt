@@ -39,7 +39,6 @@ import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TopAppBar
-import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.effect.LocalPopupMaterialBlur
 import io.github.suqi8.coui.kmp.preference.ArrowPreference
@@ -109,7 +108,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val wide = isCouiWideWindow()
     val glow = rememberCouiTopBarGlow(
         backdrop = glowBackdrop,
-        scrollOffsetPx = { scrollBehavior.glowScrollOffsetPx() },
+        scrollOffsetPx = { scrollBehavior.state.glowScrollOffsetPx },
         baseColor = bgColor,
         isDark = COUITheme.isDark,
         rootBackgroundActive = rootBgActive,

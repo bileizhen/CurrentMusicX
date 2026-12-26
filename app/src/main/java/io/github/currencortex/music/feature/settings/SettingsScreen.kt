@@ -17,6 +17,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -771,35 +772,30 @@ private fun SettingsHeaderBackdrop(
 ) {
     Box(Modifier.fillMaxSize()) {
         if (rootBackgroundActive) {
-            val scrimProgress by remember(motionState, glowThresholdPx) {
-                derivedStateOf {
-                    val motion = motionState.value
-                    val glowFraction = if (glowThresholdPx > 0f) {
-                        (motion.glowScrollOffsetPx / glowThresholdPx).coerceIn(0f, 1f)
-                    } else 0f
-                    maxOf(motion.effectiveCollapseFraction, glowFraction)
-                }
-            }
             Box(
                 Modifier
                     .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                baseColor.copy(alpha = 0.22f + 0.56f * scrimProgress),
-                                baseColor.copy(alpha = 0.08f + 0.36f * scrimProgress),
-                                Color.Transparent,
+                    .drawBehind {
+                        val motion = motionState.value
+                        val glowFraction = if (glowThresholdPx > 0f) {
+                            (motion.glowScrollOffsetPx / glowThresholdPx).coerceIn(0f, 1f)
+                        } else 0f
+                        val scrimProgress = maxOf(motion.effectiveCollapseFraction, glowFraction)
+                        drawRect(
+                            Brush.verticalGradient(
+                                listOf(
+                                    baseColor.copy(alpha = 0.22f + 0.56f * scrimProgress),
+                                    baseColor.copy(alpha = 0.08f + 0.36f * scrimProgress),
+                                    Color.Transparent,
+                                ),
                             ),
-                        ),
-                    ),
+                        )
+                    },
             )
         } else if (backdrop != null) {
-            val glowScrollOffsetPx by remember(motionState) {
-                derivedStateOf { motionState.value.glowScrollOffsetPx }
-            }
             TopAppBarGlow(
                 backdrop = backdrop,
-                scrollOffsetPx = glowScrollOffsetPx,
+                scrollOffsetPx = { motionState.value.glowScrollOffsetPx },
                 isDark = isDark,
                 baseColor = baseColor,
                 enabled = true,

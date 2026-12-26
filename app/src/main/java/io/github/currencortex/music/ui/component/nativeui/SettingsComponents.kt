@@ -65,7 +65,6 @@ import io.github.suqi8.coui.kmp.basic.Scaffold
 import io.github.suqi8.coui.kmp.basic.SmallTopAppBar
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TopAppBar
-import io.github.suqi8.coui.kmp.basic.glowScrollOffsetPx
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.TopAppBarGlow
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
@@ -188,7 +187,7 @@ internal val LocalInTopAppBarActions = compositionLocalOf { false }
                     if (glowBackdrop != null) {{
                         TopAppBarGlow(
                             backdrop = glowBackdrop,
-                            scrollOffsetPx = scrollBehavior.glowScrollOffsetPx(),
+                            scrollOffsetPx = { scrollBehavior.state.glowScrollOffsetPx },
                             isDark = COUITheme.isDark,
                             baseColor = COUITheme.colorScheme.background,
                             enabled = true,

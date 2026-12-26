@@ -41,7 +41,7 @@ internal val LocalMusicDialogEdgeToEdge = staticCompositionLocalOf { false }
 /** Capture page content, never the root overlay itself (which would feed back into the blur). */
 @Composable internal fun rememberMusicDialogBackdrop(): LayerBackdrop? =
     if (Build.VERSION.SDK_INT >= 33 && LocalView.current.isHardwareAccelerated && isRuntimeShaderSupported())
-        rememberLayerBackdrop() else null
+        rememberLayerBackdrop(backgroundColor = COUITheme.colorScheme.background) else null
 
 @Composable internal fun Modifier.musicDialogBackdropSource(): Modifier {
     val backdrop = LocalMusicDialogBackdrop.current

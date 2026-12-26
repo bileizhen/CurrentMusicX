@@ -76,6 +76,7 @@ import io.github.suqi8.coui.kmp.nav.core.NavDisplayEffects
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
 import io.github.suqi8.coui.kmp.blur.rememberLayerBackdrop
+import io.github.suqi8.coui.kmp.effect.LocalPanelMaterialBlur
 import io.github.suqi8.coui.kmp.nav.core.NavKey
 import io.github.suqi8.coui.kmp.nav.core.rememberNavSystemCornerRadius
 import io.github.suqi8.coui.kmp.nav.transition.NavSwipeDirection
@@ -751,7 +752,11 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
         }
 
         val dialogBackdrop = rememberMusicDialogBackdrop()
-        CompositionLocalProvider(LocalMusicDialogBackdrop provides dialogBackdrop) {
+        val panelMaterialBlur = io.github.currencortex.music.ui.component.nativeui.rememberCouiPopupMaterialBlur(dialogBackdrop)
+        CompositionLocalProvider(
+            LocalMusicDialogBackdrop provides dialogBackdrop,
+            LocalPanelMaterialBlur provides panelMaterialBlur,
+        ) {
         io.github.suqi8.coui.kmp.basic.Scaffold(contentWindowInsets = WindowInsets(0, 0, 0, 0),
             containerColor = COUITheme.colorScheme.background,
             // The floating dock and mini player sit at the bottom, so snackbars ride above them.

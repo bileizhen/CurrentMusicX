@@ -27,7 +27,7 @@ fun HighApiFloatingNavigation(selectedIndex: Int, labels: List<String>, icons: L
         return
     }
     val surface = COUITheme.colorScheme.surface
-    val backdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    val backdrop = rememberLayerBackdrop(backgroundColor = surface)
     val dockBackdrop = rememberLayerBackdrop()
     val highlight = if (blur && glass) rememberGravityRotatedHighlight(iosIndicatorSpecular, -45f) else iosIndicatorSpecular
     Box(Modifier.fillMaxSize()) {
