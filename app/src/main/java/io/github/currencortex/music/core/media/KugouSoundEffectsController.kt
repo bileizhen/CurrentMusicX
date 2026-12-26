@@ -50,11 +50,13 @@ data class KugouEffectsAccount(val ownerKey: String = ANONYMOUS, val loggedIn: B
 }
 
 private const val ENGINE_MISSING = "尚未下载兼容的酷狗原版音效引擎"
+private const val RESTORE_INCOMPLETE = "上次的酷狗音效未能恢复，请检查网络；下次启动会再次尝试"
 
 /**
  * Manages official Kugou sound effects (free, VIP, SVIP, DTS and cloud presets).
  * Paid effects are only enabled after a live server-side entitlement check against the user's own
  * Kugou account; saved choices are scoped to that account and cleared on logout, switch or expiry.
+ * A restore that could not finish (offline, server error) keeps the saved choice for the next launch.
  */
 class KugouSoundEffectsController internal constructor(
     accounts: Flow<KugouEffectsAccount>,
@@ -157,6 +159,9 @@ class KugouSoundEffectsController internal constructor(
                 loggedIn = owner.loggedIn,
                 unavailableReason = ENGINE_MISSING,
             )
+            if (previousOwner != null && previousOwner.ownerKey != owner.ownerKey) {
+                clearForeignSaved(owner.ownerKey, generation)
+            }
             return
         }
         mutableState.value = mutableState.value.copy(
@@ -179,6 +184,12 @@ class KugouSoundEffectsController internal constructor(
                 val clearedActiveToken = activeToken
                 clearActiveOnly(message)
                 persist(null, clearedActiveToken)
+            } else {
+                val preToken = generation
+                val cleared = clearForeignSaved(owner.ownerKey, preToken)
+                if (cleared && preToken == generation && activeChoice == null && pending?.isActive != true) {
+                    clearMemory()
+                }
             }
         }
 
@@ -189,7 +200,21 @@ class KugouSoundEffectsController internal constructor(
             restoreJob = scope.launch {
                 val saved = readSaved() ?: return@launch
                 if (token != generation || closed || activeChoice != null || !engineAvailable.value) return@launch
-                val choice = runCatching { resolveSaved(saved) }.getOrNull()
+                val choice = try {
+                    resolveSaved(saved)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    if (token == generation && !closed && activeChoice == null && engineAvailable.value) {
+                        val currentOwner = account ?: owner
+                        if (isForeignAccountScoped(saved, currentOwner.ownerKey)) {
+                            persist(null, token)
+                        } else {
+                            mutableState.value = mutableState.value.copy(error = RESTORE_INCOMPLETE)
+                        }
+                    }
+                    return@launch
+                }
                 if (token != generation || closed || activeChoice != null || !engineAvailable.value) return@launch
                 val currentOwner = account ?: owner
                 if (choice == null || (choice.privilege > 0 && saved.ownerKey != currentOwner.ownerKey)) {
@@ -220,6 +245,24 @@ class KugouSoundEffectsController internal constructor(
         if (!closed && token > lastSavedGeneration) {
             lastSavedGeneration = token
         }
+    }
+
+    private fun isForeignAccountScoped(saved: SavedKugouSoundEffect, ownerKey: String): Boolean {
+        val builtin = KugouSoundEffect.byId(saved.effectId)
+        return (builtin == null || builtin.privilege > 0) && saved.ownerKey != ownerKey
+    }
+
+    private suspend fun clearForeignSaved(ownerKey: String, token: Long): Boolean = persistence.withLock {
+        if (closed || token < lastSavedGeneration) return@withLock false
+        val saved = readSaved() ?: return@withLock false
+        if (!isForeignAccountScoped(saved, ownerKey)) return@withLock false
+        if (activeChoice?.id == saved.effectId && (activeChoice?.privilege ?: 0) == 0) return@withLock false
+        if (pending?.isActive == true && requestedPrivilege == 0 && mutableState.value.requestedId == saved.effectId) {
+            return@withLock false
+        }
+        writeSaved(null)
+        if (token > lastSavedGeneration) lastSavedGeneration = token
+        true
     }
 
     fun select(effect: KugouSoundEffect) = select(KugouEffectChoice.BuiltIn(effect))
@@ -257,7 +300,8 @@ class KugouSoundEffectsController internal constructor(
                     val entitlement = verifyEntitlement(choice.privilege)
                     if (token != generation || closed) return@launch
                     if (!entitlement.allowed) {
-                        fail(token, entitlement.message ?: "当前酷狗账号没有该音效的使用权益", restoring)
+                        fail(token, entitlement.message ?: "当前酷狗账号没有该音效的使用权益",
+                            forgetSaved = restoring && !entitlement.unverified)
                         return@launch
                     }
                     if (account?.ownerKey != owner.ownerKey) {
@@ -312,12 +356,12 @@ class KugouSoundEffectsController internal constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                fail(token, failure.message?.take(160) ?: "酷狗音效加载失败，请重试", restoring)
+                fail(token, failure.message?.take(160) ?: "酷狗音效加载失败，请重试", forgetSaved = false)
             }
         }
     }
 
-    private suspend fun fail(token: Long, message: String, restoring: Boolean) {
+    private suspend fun fail(token: Long, message: String, forgetSaved: Boolean) {
         if (token != generation || closed) return
         requestedPrivilege = 0
         mutableState.value = mutableState.value.copy(
@@ -328,7 +372,7 @@ class KugouSoundEffectsController internal constructor(
             restoring = false,
             error = message,
         )
-        if (restoring) persist(null, token)
+        if (forgetSaved) persist(null, token)
     }
 
     private fun watchExpiry(expectedActiveToken: Long, expiresAt: Long?) {
