@@ -463,6 +463,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private fun qishuiAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
+    internal val dtsXPlayback by lazy { DtsXPlaybackSupport(context.applicationContext) }
+    internal fun supportsDtsXFor(quality: AudioQuality): Boolean =
+        quality == AudioQuality.AUTO && dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
+
     suspend fun prepareAudioRequest(
         song: io.github.currencortex.music.data.song.Song,
         quality: AudioQuality,
