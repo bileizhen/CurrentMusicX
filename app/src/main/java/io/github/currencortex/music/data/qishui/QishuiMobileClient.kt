@@ -50,11 +50,12 @@ class QishuiMobileClient(
     private val minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS,
     private val log: (String) -> Unit = {},
     private val sleepMs: suspend (Long) -> Unit = { delay(it) },
+    callTimeoutMs: Long = DEFAULT_CALL_TIMEOUT_MS,
 ) {
     private val http = client.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
-        .callTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(callTimeoutMs, TimeUnit.MILLISECONDS)
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(true)
@@ -75,6 +76,7 @@ class QishuiMobileClient(
     init {
         require(deviceId.matches(NUMERIC_ID_19)) { "deviceId must be 19 digits" }
         require(installId.matches(NUMERIC_ID_19)) { "installId must be 19 digits" }
+        require(callTimeoutMs > 0L) { "callTimeoutMs must be positive" }
     }
 
     data class ResponseData(
@@ -257,6 +259,10 @@ class QishuiMobileClient(
                 }
 
                 override fun onResponse(call: Call, response: Response) {
+                    if (!continuation.isActive) {
+                        response.close()
+                        return
+                    }
                     try {
                         val parsed = parseResponse(response, request.method, path)
                         if (continuation.isActive) continuation.resume(parsed)
@@ -284,6 +290,10 @@ class QishuiMobileClient(
                 }
 
                 override fun onResponse(call: Call, response: Response) {
+                    if (!continuation.isActive) {
+                        response.close()
+                        return
+                    }
                     try {
                         val parsed = parsePassportResponse(response, request.method, path)
                         if (continuation.isActive) continuation.resume(parsed)
@@ -312,6 +322,7 @@ class QishuiMobileClient(
 
                 override fun onResponse(call: Call, response: Response) {
                     response.use { res ->
+                        if (!continuation.isActive) return
                         log("[QishuiMobile] ${request.method} $path -> HTTP ${res.code}")
                         if (continuation.isActive) continuation.resume(res.code to res.headers)
                     }
@@ -476,6 +487,7 @@ class QishuiMobileClient(
 
         const val STATUS_SESSION_EXPIRED = 1000016
         const val STATUS_RISK_CONTROL = 1000062
+        const val DEFAULT_CALL_TIMEOUT_MS = 30_000L
 
         private const val DEFAULT_MIN_INTERVAL_MS = 250L
         private const val MAX_BODY_BYTES = 4 * 1024 * 1024

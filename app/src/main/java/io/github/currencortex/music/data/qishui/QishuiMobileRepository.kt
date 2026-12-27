@@ -16,6 +16,8 @@ import io.github.currencortex.music.data.song.QishuiTrackRef
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongExternalIds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -84,7 +86,12 @@ data class QishuiMobileProfile(
     val membership: QishuiMembership,
     val maxQuality: String,
     val updatedCookie: String,
-)
+) {
+    /** A failed tier lookup keeps the last known tier, unless the account or membership changed. */
+    fun maxQualityOr(known: QishuiMobileCredentials): String = maxQuality.ifBlank {
+        known.maxQuality.takeIf { known.userId == userId && known.membership == membership }.orEmpty()
+    }
+}
 
 data class QishuiMobileQrPollResult(
     val status: QishuiQrStatus,
@@ -291,8 +298,8 @@ class QishuiMobileRepository(
         }
         val membership = QishuiMembership.fromSignals(myInfo.text("vip_stage"), myInfo.bool("is_vip"))
             ?: QishuiMembership.NONE
+        // Blank when the lookup failed: the caller keeps the known tier, or the session shows the default.
         val maxQuality = fetchMaxQualityLabel(mergedCookie)
-            .ifBlank { QishuiMobileSession.defaultMaxQualityLabel(membership) }
         return QishuiMobileProfile(
             userId = userId,
             nickname = myInfo.text("nickname", "public_name"),
@@ -919,7 +926,7 @@ class QishuiMobileRepository(
         }
     }
 
-    private suspend fun fetchMaxQualityLabel(cookie: String): String = runCatching {
+    private suspend fun fetchMaxQualityLabel(cookie: String): String = try {
         val body = buildJsonObject {
             put("includes", JsonArray(listOf(JsonPrimitive("membership"), JsonPrimitive("benefit_base"))))
         }
@@ -928,7 +935,12 @@ class QishuiMobileRepository(
         val quality = obj(benefitBase["quality"])
         val maxLevel = quality.int("max_level") ?: 0
         QishuiMobileSession.qualityLabelFromBenefitLevel(maxLevel)
-    }.getOrDefault("")
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        ""
+    }
 
     /** Parses `items[]` (from `/luna/feed/song-tab`) or `media_resources[]` (from `/luna/feed/playlist-media`). */
     internal fun parseFeedResponse(root: JsonObject, nowMs: Long): QishuiMobileFeedResult {
