@@ -24,6 +24,7 @@ import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
 import io.github.currencortex.music.ui.theme.LocalCustomTypeface
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
+import io.github.currencortex.music.ui.theme.cachedCustomTypeface
 import io.github.currencortex.music.ui.theme.resolveCustomTypeface
 import io.github.suqi8.coui.kmp.theme.Colors
 import kotlinx.coroutines.Dispatchers
@@ -34,15 +35,23 @@ import kotlinx.coroutines.withContext
     val font = LocalCustomTypeface.current
     val profile = LocalAppearanceFontProfile.current
     val fontScale = LocalDensity.current.fontScale
-    val strongFont by produceState<Typeface?>(initialValue = null, context, font, profile) {
-        value = when (profile) {
-            FontOpticalProfile.OPPO_SANS_VAR -> withContext(Dispatchers.IO) {
-                resolveCustomTypeface(context, BUILT_IN_OPPO_FONT, weight = 600)
-            }
-            FontOpticalProfile.WENKAI -> withContext(Dispatchers.IO) {
-                resolveCustomTypeface(context, BUILT_IN_WENKAI_FONT, weight = 500)
-            }
-            else -> null
+    val strongFontSpec = when (profile) {
+        FontOpticalProfile.OPPO_SANS_VAR -> BUILT_IN_OPPO_FONT to 600
+        FontOpticalProfile.WENKAI -> BUILT_IN_WENKAI_FONT to 500
+        else -> null
+    }
+    val cachedStrong = strongFontSpec?.let { (name, weight) -> cachedCustomTypeface(name, weight) }
+    val strongFont by produceState<Typeface?>(initialValue = cachedStrong, context, font, profile) {
+        if (strongFontSpec == null) {
+            value = null
+            return@produceState
+        }
+        cachedCustomTypeface(strongFontSpec.first, strongFontSpec.second)?.let {
+            value = it
+            return@produceState
+        }
+        value = withContext(Dispatchers.IO) {
+            resolveCustomTypeface(context, strongFontSpec.first, weight = strongFontSpec.second)
         }
     }
     val vectors = linkedMapOf("home" to MusicIcons.Home, "home_filled" to MusicIcons.HomeFilled,

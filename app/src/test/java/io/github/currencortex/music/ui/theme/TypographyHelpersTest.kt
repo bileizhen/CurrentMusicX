@@ -1,15 +1,24 @@
 package io.github.currencortex.music.ui.theme
 
 import android.graphics.Typeface
+import androidx.compose.ui.text.font.FontListFontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineBreak
+import io.github.currencortex.music.ui.component.signatureNeedsFallbackTypeface
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class TypographyHelpersTest {
@@ -169,6 +178,95 @@ class TypographyHelpersTest {
             val wenkai = File(fontDir, "lxgw_wenkai_regular.ttf")
             if (oppoSans.isFile) assertTrue("oppo_sans_regular.ttf must be detected as variable wght", hasVariableWeightAxis(oppoSans))
             if (wenkai.isFile) assertFalse("lxgw_wenkai_regular.ttf must be detected as static", hasVariableWeightAxis(wenkai))
+        }
+    }
+
+    @Test
+    fun bundledFontExtractionReusesCachedFilePrunesStaleVersionsAndCleansPartFiles() {
+        val dir = Files.createTempDirectory("bundled-font-test").toFile()
+        try {
+            val staleSamePrefix = File(dir, "lxgw_wenkai_regular_old_100.ttf").apply { writeBytes(ByteArray(32) { 1 }) }
+            val leftoverPart = File(dir, "lxgw_wenkai_regular_old.part").apply { writeBytes(ByteArray(16) { 2 }) }
+            val unrelatedOtherFont = File(dir, "lxgw_wenkai_medium_v1.ttf").apply { writeBytes(ByteArray(32) { 3 }) }
+            val payload = ByteArray(1024) { index -> (index % 127).toByte() }
+
+            var openCount = 0
+            val first = extractBundledFontToDirectory(dir, "lxgw_wenkai_regular", "v2") {
+                openCount++
+                ByteArrayInputStream(payload)
+            }
+            assertEquals(1, openCount)
+            assertTrue(first.isFile)
+            assertEquals("lxgw_wenkai_regular_v2.ttf", first.name)
+            assertEquals(payload.size.toLong(), first.length())
+            assertFalse("Stale version for same prefix should be pruned", staleSamePrefix.exists())
+            assertFalse("Stale .part file for same prefix should be pruned", leftoverPart.exists())
+            assertTrue("Other bundled font files must be preserved", unrelatedOtherFont.exists())
+
+            // Second call with the same stamp reuses the on-disk file without re-opening the stream.
+            val second = extractBundledFontToDirectory(dir, "lxgw_wenkai_regular", "v2") {
+                openCount++
+                ByteArrayInputStream(payload)
+            }
+            assertEquals(1, openCount)
+            assertEquals(first.absolutePath, second.absolutePath)
+
+            // Failed extraction leaves no orphan .part or target file.
+            try {
+                extractBundledFontToDirectory(dir, "oppo_sans_regular", "v2") {
+                    throw IOException("simulated ENOSPC")
+                }
+                fail("Expected IOException")
+            } catch (_: IOException) {
+                // expected
+            }
+            val remainingOppoFiles = dir.listFiles().orEmpty().filter { it.name.startsWith("oppo_sans_regular_") }
+            assertTrue("Failed extraction must leave no partial files: $remainingOppoFiles", remainingOppoFiles.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun bundledFontFamiliesUseAsyncFileBackedFontsWithValueEquality() {
+        val oppoFonts = (OppoSansFontFamily as FontListFontFamily).fonts
+        assertEquals(VariableWeightStops.size, oppoFonts.size)
+        assertTrue(oppoFonts.all { it is BundledFileBackedFont && it.loadingStrategy == FontLoadingStrategy.Async })
+
+        val wenkaiFonts = (WenkaiFontFamily as FontListFontFamily).fonts
+        assertEquals(3, wenkaiFonts.size)
+        assertTrue(wenkaiFonts.all { it is BundledFileBackedFont && it.loadingStrategy == FontLoadingStrategy.Async })
+
+        val a = BundledFileBackedFont(BundledFontSpec.OppoSans, FontWeight(600), variableWeight = 600)
+        val b = BundledFileBackedFont(BundledFontSpec.OppoSans, FontWeight(600), variableWeight = 600)
+        val c = BundledFileBackedFont(BundledFontSpec.OppoSans, FontWeight(500), variableWeight = 500)
+        assertEquals(a, b)
+        assertEquals(a.hashCode(), b.hashCode())
+        assertNotEquals(a, c)
+    }
+
+    @Test
+    fun signatureFallbackTypefaceIsSkippedWhenAllGlyphsExistInStrokeAssets() {
+        val syntheticLatin = JSONObject(mapOf("M" to JSONObject(), "u" to JSONObject()))
+        val syntheticChinese = JSONObject(mapOf("欢" to JSONObject()))
+        assertFalse(signatureNeedsFallbackTypeface(listOf("M", "u"), syntheticLatin, null))
+        assertFalse(signatureNeedsFallbackTypeface(listOf("M", "欢"), syntheticLatin, syntheticChinese))
+        assertTrue(signatureNeedsFallbackTypeface(listOf("M", "迎"), syntheticLatin, syntheticChinese))
+
+        // Verify against the actual bundled signature stroke assets used by AppearanceLaunchThumb.
+        val sigDir = listOf(File("src/main/assets/signature"), File("app/src/main/assets/signature"))
+            .firstOrNull { it.isDirectory }
+        if (sigDir != null) {
+            val parisienne = JSONObject(File(sigDir, "parisienne.json").readText())
+            val wenkai = JSONObject(File(sigDir, "wenkai.json").readText())
+            assertFalse(
+                "Appearance thumbnail 'Music' must not trigger loading 25 MB WenKai fallback font",
+                signatureNeedsFallbackTypeface("Music".map { it.toString() }, parisienne, null),
+            )
+            assertTrue(
+                "Default greeting with uncovered glyphs still requests fallback typeface",
+                signatureNeedsFallbackTypeface("欢迎聆听".map { it.toString() }, parisienne, wenkai),
+            )
         }
     }
 

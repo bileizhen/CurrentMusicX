@@ -52,21 +52,22 @@ import kotlinx.coroutines.*
     val dark = rememberAppearanceColors(config, true)
     val standardDark = rememberAppearanceColors(config.copy(pureBlack = false), true)
     val black = rememberAppearanceColors(config.copy(pureBlack = true), true)
+    val previewRenderer = rememberCurrentMusicPreviewRenderer()
     val colors = COUITheme.colorScheme
     val glass = config.liquidGlass && Build.VERSION.SDK_INT >= 33
     SettingsUiScope {
         SettingsPage("外观", "appearance_screen", onBack, padding = PaddingValues(bottom = 32.dp)) {
-            item("live_preview") { AppearanceLivePreview(config) }
+            item("live_preview") { AppearanceLivePreview(config, renderer = previewRenderer) }
             item("theme_mode") {
                 SettingsPreviewChoiceGroup("主题模式", MusicIcons.Sun, listOf("自动", "浅色", "深色"),
                     config.themeMode.ordinal, { index -> viewModel.edit { it.copy(themeMode = ThemeMode.entries[index]) } }, "appearance_theme") { index ->
-                    AppearanceMiniThumb(if (index == 2) dark else light, config.floatingBar, glass, split = if (index == 0) dark else null)
+                    AppearanceMiniThumb(if (index == 2) dark else light, config.floatingBar, glass, split = if (index == 0) dark else null, renderer = previewRenderer)
                 }
             }
             item("pure_black") {
                 SettingsPreviewChoiceGroup("纯黑模式", MusicIcons.PureBlack, listOf("标准", "纯黑"),
                     if (config.pureBlack) 1 else 0, { index -> viewModel.edit { it.copy(pureBlack = index == 1) } }, "appearance_black") { index ->
-                    AppearanceMiniThumb(if (index == 0) standardDark else black, config.floatingBar, glass)
+                    AppearanceMiniThumb(if (index == 0) standardDark else black, config.floatingBar, glass, renderer = previewRenderer)
                 }
             }
             item("primary_color") { AppearancePalette(config, viewModel) }
@@ -75,7 +76,7 @@ import kotlinx.coroutines.*
                 SettingsPreviewChoiceGroup("液态玻璃", MusicIcons.Drop, listOf("标准", "液态"),
                     if (config.liquidGlass) 1 else 0, { index -> viewModel.edit { it.copy(liquidGlass = index == 1) } },
                     "setting_liquid", enabled = { index -> index == 0 || Build.VERSION.SDK_INT >= 33 }) { index ->
-                    AppearanceMiniThumb(colors, true, index == 1, selected = 1)
+                    AppearanceMiniThumb(colors, true, index == 1, selected = 1, renderer = previewRenderer)
                 }
                 if (Build.VERSION.SDK_INT < 33) SettingsHint("液态效果需要 Android 13 或更高版本")
             }
@@ -83,7 +84,7 @@ import kotlinx.coroutines.*
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsPreviewChoiceGroup("开屏动画", MusicIcons.Play, LaunchStyle.entries.map { it.label },
                         config.launchStyle.ordinal, { index -> viewModel.edit { it.copy(launchStyle = LaunchStyle.entries[index]) } }, "setting_launch_style") { index ->
-                        AppearanceLaunchThumb(LaunchStyle.entries[index], config)
+                        AppearanceLaunchThumb(LaunchStyle.entries[index], config, renderer = previewRenderer)
                     }
                     SettingsGroup(Modifier.padding(horizontal = 16.dp)) {
                         SettingsPreference("预览开屏动画", "查看当前样式与用户名效果", Modifier.testTag("setting_launch_preview"),
