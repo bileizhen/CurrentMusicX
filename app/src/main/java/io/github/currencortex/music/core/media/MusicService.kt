@@ -136,6 +136,7 @@ class MusicService : MediaSessionService() {
                 reconfigureOutput()
             }
         }
+        updateDtsXSupport()
         checkDolbyRoute()
     }
     private fun reportOutput(message: String) {
@@ -537,6 +538,7 @@ class MusicService : MediaSessionService() {
                 playerSlots.keys.toList().forEach {
                     it.setHandleAudioBecomingNoisy(output.mode != io.github.currencortex.music.data.settings.AudioOutputMode.NETEASE_USB)
                 }
+                updateDtsXSupport()
                 engine.configureOutput(output, restart = previous != null)
                 applyOutputDevice()
                 updateEffectDiagnostics()
@@ -1095,7 +1097,7 @@ class MusicService : MediaSessionService() {
             container.sleepTimer.state.value.waitingForSongEnd || container.audioCache.clearing.value ||
             player.currentMediaItem?.mediaId != from.id.toString()) return null
         val next = container.playbackQueue.previewNext()?.takeUnless { it.video || container.autoSkip.skips(it) } ?: return null
-        return TransitionOffer(from, next, audioRequest(next, playbackQuality(next)))
+        return TransitionOffer(from, next, audioRequest(next, playbackQuality(next), allowDtsX = updateDtsXSupport()))
     }
     private fun promoteTransition(song: Song, outgoing: ExoPlayer, incoming: ExoPlayer) {
         failedStagedSpatial = null
