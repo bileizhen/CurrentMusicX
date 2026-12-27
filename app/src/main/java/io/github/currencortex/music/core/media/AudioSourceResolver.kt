@@ -114,7 +114,7 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                 request.accepts(source) && cachedSatisfiesOnlineRequest(source, request.quality, metered, privateLibrary)
             }
         val best = candidates.maxWithOrNull(
-            compareBy<Pair<String, AudioSource>> { it.second.level.equals(request.quality.value, ignoreCase = true) }
+            compareBy<Pair<String, AudioSource>> { canonicalAudioQualityLevel(it.second.level) == request.quality.value }
                 .thenBy { audioQualityRank(it.second.level) }
         ) ?: return null
         return ResolvedAudio(best.second, best.first, refreshAfterMs = Long.MAX_VALUE)
@@ -149,7 +149,7 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
             .maxWithOrNull(
                 compareBy<Pair<String, AudioSource>> { !it.second.preview }
                     .thenBy { !it.second.matched }
-                    .thenBy { it.second.level.equals(request.quality.value, ignoreCase = true) }
+                    .thenBy { canonicalAudioQualityLevel(it.second.level) == request.quality.value }
                     .thenBy { audioQualityRank(it.second.level) }
             ) ?: return null
         return request.copy(quality = AudioQuality.from(best.second.level)) to
@@ -170,7 +170,7 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                         (request.supportsVivid || source.level != AudioQuality.VIVID.value)
                 }
                 .sortedWith(compareByDescending<Pair<String, AudioSource>> { !it.second.matched }
-                    .thenByDescending { it.second.level.equals(preferredQuality.value, ignoreCase = true) }
+                    .thenByDescending { canonicalAudioQualityLevel(it.second.level) == preferredQuality.value }
                     .thenByDescending { audioQualityRank(it.second.level) })
                 .firstOrNull { (_, source) ->
                     val rendition = request.copy(quality = AudioQuality.from(source.level))
@@ -314,7 +314,17 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
     }
 }
 
-internal fun audioQualityRank(level: String): Int = when (level.lowercase(Locale.ROOT)) {
+internal fun canonicalAudioQualityLevel(level: String): String = when (val normalized = level.lowercase(Locale.ROOT)) {
+    "master" -> AudioQuality.QQ_MASTER.value
+    "atmos2" -> AudioQuality.QQ_STUDIO.value
+    "atmos" -> AudioQuality.QQ_SURROUND.value
+    "ogg320" -> AudioQuality.EXHIGH.value
+    "ogg192" -> AudioQuality.HIGHER.value
+    "m4a" -> AudioQuality.STANDARD.value
+    else -> normalized
+}
+
+internal fun audioQualityRank(level: String): Int = when (canonicalAudioQualityLevel(level)) {
     "standard" -> 10
     "higher" -> 20
     "exhigh" -> 30
@@ -327,7 +337,7 @@ internal fun audioQualityRank(level: String): Int = when (level.lowercase(Locale
 }
 
 internal fun isSpatialAudioLevel(level: String): Boolean =
-    level.lowercase(Locale.ROOT) in setOf(
+    canonicalAudioQualityLevel(level) in setOf(
         "sky", "vivid", "dolby", "qq_surround", "qq_dts_x", "kugou_viper_atmos",
     )
 
@@ -337,7 +347,7 @@ internal fun isOriginalLibraryLevel(level: String): Boolean =
 internal fun downloadSatisfiesRequest(source: AudioSource, requested: AudioQuality,
     privateLibrary: Boolean = false): Boolean {
     if (requested == AudioQuality.AUTO || privateLibrary || isOriginalLibraryLevel(source.level)) return true
-    if (source.level.equals(requested.value, ignoreCase = true)) return true
+    if (canonicalAudioQualityLevel(source.level) == requested.value) return true
     if (source.level == "local" || source.level.isBlank()) return false
     if (isSpatialAudioLevel(requested.value) || isSpatialAudioLevel(source.level)) return false
     val actualRank = audioQualityRank(source.level)
@@ -349,7 +359,7 @@ internal fun cachedSatisfiesOnlineRequest(source: AudioSource, requested: AudioQ
     privateLibrary: Boolean = false): Boolean {
     if (source.preview || source.matched) return false
     if (privateLibrary || isOriginalLibraryLevel(source.level)) return true
-    if (source.level.equals(requested.value, ignoreCase = true)) return true
+    if (canonicalAudioQualityLevel(source.level) == requested.value) return true
     if (requested == AudioQuality.AUTO) {
         return metered && !isSpatialAudioLevel(source.level) &&
             audioQualityRank(source.level) >= audioQualityRank(AudioQuality.LOSSLESS.value)

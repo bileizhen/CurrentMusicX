@@ -430,16 +430,23 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     internal fun qqAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
         qqAudioIdentity(qqMusic.audioIdentity, access)
 
-    private fun qqAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
-        if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
+    internal fun usesServerAudioSourceForQq(access: AudioSourceAccess = audioSettings.access()): Boolean =
+        access.provider == AudioProvider.SERVER &&
+            access.serverSource?.let { it.supportsQqmusic() || it.supportsYtmusic() } == true
+
+    private fun qqAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String = when {
+        access.provider == AudioProvider.LX -> "$accountIdentity:${access.identity}"
+        usesServerAudioSourceForQq(access) -> "qqmusic:${access.identity}"
+        else -> accountIdentity
+    }
 
     internal fun usesServerAudioSourceForNetease(access: AudioSourceAccess = audioSettings.access()): Boolean =
         access.provider == AudioProvider.SERVER &&
-            access.serverSource?.let { it.supportsNetease() || it.supportsYtmusic() } == true
+            access.serverSource?.let { it.supportsNetease() || it.supportsQqmusic() || it.supportsYtmusic() } == true
 
     internal fun usesServerAudioSourceForKugou(access: AudioSourceAccess = audioSettings.access()): Boolean =
         access.provider == AudioProvider.SERVER &&
-            access.serverSource?.let { it.supportsKugou() || it.supportsYtmusic() } == true
+            access.serverSource?.let { it.supportsKugou() || it.supportsQqmusic() || it.supportsYtmusic() } == true
 
     internal fun kugouAudioIdentity(access: AudioSourceAccess = audioSettings.access()): String =
         kugouAudioIdentity(kugou.audioIdentity, access)
@@ -470,9 +477,14 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
+            val access = audioSettings.access()
+            if (usesServerAudioSourceForQq(access)) {
+                return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
+                    projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song)
+            }
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
-                qqMusic.session(), qqAudioIdentity(), song)
+                qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             val access = audioSettings.access()
@@ -525,9 +537,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         MusicSource.QISHUI -> songDownloads.ownerKey(song, 0L, "qishui://account",
             qishuiAudioIdentity(), qishui.state.value.revision.toString())
         MusicSource.QQ_MUSIC -> {
-            qqMusic.selectOwner()
-            songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
-                accountRepository.server, qqAudioIdentity(), qqMusic.state.value.revision.toString())
+            val access = audioSettings.access()
+            if (usesServerAudioSourceForQq(access)) {
+                songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
+                    accountRepository.server, qqAudioIdentity(qqMusic.audioIdentity, access))
+            } else {
+                qqMusic.selectOwner()
+                songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
+                    accountRepository.server, qqAudioIdentity(qqMusic.audioIdentity, access), qqMusic.state.value.revision.toString())
+            }
         }
         MusicSource.KUGOU -> {
             val access = audioSettings.access()
@@ -583,18 +601,19 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         { audioSession() },
         currentProvider = { audioSettings.access().identity },
         validateRequest = { request -> request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC }?.let {
-            qqMusic.selectOwner()
-            if (request.session != qqMusic.session() ||
-                request.accountId != (accountRepository.state.value.account?.id ?: 0L)) false
-            else {
-                val accountIdentity = qqMusic.audioIdentity
-                if (request.providerIdentity.substringBefore(":lx:") != accountIdentity) false
-                else {
-                    if (request.providerIdentity != qqAudioIdentity(accountIdentity, audioSettings.access()))
-                        throw ApiException(ErrorKind.AudioSourceChanged)
-                    true
-                }
-            }
+            validateQqAudioRequest(
+                request = request,
+                projectSession = projectSession(),
+                accountId = accountRepository.state.value.account?.id ?: 0L,
+                access = audioSettings.access(),
+                usesServerForQq = ::usesServerAudioSourceForQq,
+                qqMusicSession = {
+                    qqMusic.selectOwner()
+                    qqMusic.session()
+                },
+                qqAccountIdentity = { qqMusic.audioIdentity },
+                resolveIdentity = ::qqAudioIdentity,
+            )
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI }?.let {
             validateBilibiliAudioRequest(request, biliSession)
         } ?: request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU }?.let {
@@ -1214,11 +1233,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 val detached = audioSettings.detachedServerSource()
                 val loadedInfo = playerController.state.value.audioInfo
                 val loadedBelongsToServer = loadedInfo == null || loadedInfo.provider == AudioProvider.SERVER
-                val trackUsesDetachedServer = detached != null && track != null && !track.video && (
-                    (track.musicSource == MusicSource.NETEASE && !track.neteaseCloud &&
-                        usesServerAudioSourceForNetease(detached)) ||
-                    (track.musicSource == MusicSource.KUGOU && usesServerAudioSourceForKugou(detached))
-                )
+                val trackUsesDetachedServer = trackUsesDetachedServerSource(track, detached)
                 if (trackUsesDetachedServer && loadedBelongsToServer) {
                     appResult { playerController.discardLoadedLocalAudio() }
                 }
@@ -1366,6 +1381,47 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         bannerVideoCache.close()
         trackLoudnessStore.close()
     }
+}
+
+internal fun trackUsesDetachedServerSource(
+    track: io.github.currencortex.music.data.song.Song?,
+    detached: AudioSourceAccess?,
+): Boolean {
+    if (detached == null || detached.provider != AudioProvider.SERVER || track == null || track.video) return false
+    val source = detached.serverSource ?: return false
+    return when (track.musicSource) {
+        MusicSource.NETEASE -> !track.neteaseCloud && (source.supportsNetease() || source.supportsQqmusic() || source.supportsYtmusic())
+        MusicSource.QQ_MUSIC -> source.supportsQqmusic() || source.supportsYtmusic()
+        MusicSource.KUGOU -> source.supportsKugou() || source.supportsQqmusic() || source.supportsYtmusic()
+        else -> false
+    }
+}
+
+internal fun validateQqAudioRequest(
+    request: io.github.currencortex.music.core.media.AudioRequest,
+    projectSession: RequestSession,
+    accountId: Long,
+    access: AudioSourceAccess,
+    usesServerForQq: (AudioSourceAccess) -> Boolean,
+    qqMusicSession: () -> RequestSession,
+    qqAccountIdentity: () -> String,
+    resolveIdentity: (String, AudioSourceAccess) -> String,
+): Boolean {
+    if (request.providerIdentity.startsWith("qqmusic:${io.github.currencortex.music.data.song.SERVER_AUDIO_SOURCE_IDENTITY_PREFIX}")) {
+        if (request.session != projectSession || request.accountId != accountId) return false
+        if (!usesServerForQq(access) || request.providerIdentity != "qqmusic:${access.identity}") {
+            throw ApiException(ErrorKind.AudioSourceChanged)
+        }
+        return true
+    }
+    val expectedSession = qqMusicSession()
+    if (request.session != expectedSession || request.accountId != accountId) return false
+    val accountIdentity = qqAccountIdentity()
+    if (request.providerIdentity.substringBefore(":lx:") != accountIdentity) return false
+    if (request.providerIdentity != resolveIdentity(accountIdentity, access)) {
+        throw ApiException(ErrorKind.AudioSourceChanged)
+    }
+    return true
 }
 
 internal fun validateBilibiliAudioRequest(
