@@ -364,7 +364,7 @@ class QishuiMusicRepository(
                 nickname = profile.nickname.ifBlank { active.nickname },
                 avatar = profile.avatar.ifBlank { active.avatar },
                 membership = profile.membership,
-                maxQuality = profile.maxQuality.ifBlank { active.maxQuality },
+                maxQuality = profile.maxQualityOr(active),
                 installId = mobileInstallId,
             )
             val identityChanged = updated.userId != active.userId || updated.cookie != active.cookie
@@ -407,7 +407,7 @@ class QishuiMusicRepository(
                 nickname = profile.nickname.ifBlank { active.nickname },
                 avatar = profile.avatar.ifBlank { active.avatar },
                 membership = profile.membership,
-                maxQuality = profile.maxQuality.ifBlank { active.maxQuality },
+                maxQuality = profile.maxQualityOr(active),
                 installId = mobileInstallId,
             )
             mobileSession.store(updated)
