@@ -252,6 +252,7 @@ class QishuiMobileClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     log("[QishuiMobile] ${request.method} $path -> network error")
+                    // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
                     continuation.resumeWithException(
                         ApiException(ErrorKind.Network, userMessage = "汽水手机版接口暂时无法连接"),
                     )
@@ -282,6 +283,7 @@ class QishuiMobileClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     log("[QishuiMobile] ${request.method} $path -> network error")
+                    // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
                     continuation.resumeWithException(
                         ApiException(ErrorKind.Network, userMessage = "汽水扫码服务暂时无法连接"),
                     )
@@ -312,6 +314,7 @@ class QishuiMobileClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     log("[QishuiMobile] ${request.method} $path -> redirect network error")
+                    // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
                     continuation.resumeWithException(
                         ApiException(ErrorKind.Network, userMessage = "汽水登录回调连接失败"),
                     )
