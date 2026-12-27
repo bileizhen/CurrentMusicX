@@ -686,15 +686,18 @@ class KugouMusicRepository(
         }
         val isVip = data.long("is_vip") == 1L || data.long("m_is_vip") == 1L || activeBusi.isNotEmpty()
         val rawVipType = data.long("vip_type", "m_type").toInt()
+        // An end time can outlive its membership: only one still ahead says anything about the current status.
+        val now = client.nowMillis()
         val effectiveVipType = when {
-            hasSvipBusi || data.long("su_vip_y_endtime") > 0L || data.text("su_vip_end_time").isNotBlank() || rawVipType == 6 -> 6
+            hasSvipBusi || rawVipType == 6 ||
+                listOf("su_vip_y_endtime", "su_vip_end_time").any { KugouParsing.isAhead(data.text(it), now) } -> 6
             rawVipType > 0 -> rawVipType
             isVip -> 1
             else -> 0
         }
-        val expire = data.text("su_vip_end_time", "vip_end_time", "m_end_time").ifBlank {
-            activeBusi.firstNotNullOfOrNull { it.text("vip_end_time", "end_time").takeIf(String::isNotBlank) }.orEmpty()
-        }
+        val endTimes = (listOf("su_vip_end_time", "vip_end_time", "m_end_time").map { data.text(it) } +
+            activeBusi.map { it.text("vip_end_time", "end_time") }).filter(String::isNotBlank)
+        val expire = endTimes.firstOrNull { KugouParsing.isAhead(it, now) } ?: endTimes.firstOrNull().orEmpty()
         val label = when {
             effectiveVipType == 6 -> "超级 VIP"
             isVip -> "酷狗 VIP"
