@@ -35,6 +35,7 @@ import java.util.TimeZone
  */
 internal object KugouParsing {
     private val HASH = Regex("[0-9A-F]{32}")
+    private val DAY = Regex("\\d{4}-\\d{2}-\\d{2}")
     private fun isNonZeroHash(value: String): Boolean = HASH.matches(value) && value.any { it != '0' }
 
     fun songs(values: JsonArray?): List<Song> = values.orEmpty().mapNotNull { (it as? JsonObject)?.let(::song) }
@@ -740,6 +741,15 @@ internal object KugouParsing {
             if (parsed != null) return parsed
         }
         return 0L
+    }
+
+    /** Whether the end time [raw] is later than [nowMs]. A bare date lasts through its day; an unknown format counts as ahead. */
+    fun isAhead(raw: String, nowMs: Long): Boolean {
+        val text = raw.trim()
+        if (text.isBlank() || text.startsWith("0000") || text.toLongOrNull()?.let { it <= 0L } == true) return false
+        val end = parseDateMillis(text)
+        val lastsAllDay = DAY.matches(text)
+        return end == 0L || (if (lastsAllDay) end + 86_400_000L else end) > nowMs
     }
 
     private fun parseCommentTime(raw: String): Long {
