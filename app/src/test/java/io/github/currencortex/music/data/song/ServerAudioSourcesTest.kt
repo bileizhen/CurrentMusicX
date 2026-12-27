@@ -588,6 +588,7 @@ class ServerAudioSourcesTest {
         assertEquals("支持QQ 音乐曲库", qqOnly.platformSummary())
 
         assertEquals("auto", serverQqPlaybackLevel(AudioQuality.AUTO))
+        assertEquals("dtsx", serverQqPlaybackLevel(AudioQuality.QQ_DTS_X))
         assertEquals("master", serverQqPlaybackLevel(AudioQuality.QQ_MASTER))
         assertEquals("master", serverQqPlaybackLevel(AudioQuality.JYMASTER))
         assertEquals("atmos2", serverQqPlaybackLevel(AudioQuality.QQ_STUDIO))
@@ -619,6 +620,8 @@ class ServerAudioSourcesTest {
         )
         assertEquals("004UgE7o1Gvsui", serverQqTrackId(extSong))
 
+        assertEquals("DTS:X", AudioSource("https://music.example.test/dx", "dtsx", 0, 0).qualityLabel)
+        assertTrue(AudioSource("https://music.example.test/dx", "dtsx", 0, 0).highSpec)
         assertEquals("臻品母带", AudioSource("https://music.example.test/m", "master", 0, 0).qualityLabel)
         assertEquals("臻品音质 2.0", AudioSource("https://music.example.test/a2", "atmos2", 0, 0).qualityLabel)
         assertEquals("臻品全景声", AudioSource("https://music.example.test/a", "atmos", 0, 0).qualityLabel)

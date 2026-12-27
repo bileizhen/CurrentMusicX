@@ -315,6 +315,7 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
 }
 
 internal fun canonicalAudioQualityLevel(level: String): String = when (val normalized = level.lowercase(Locale.ROOT)) {
+    "dtsx" -> AudioQuality.QQ_DTS_X.value
     "master" -> AudioQuality.QQ_MASTER.value
     "atmos2" -> AudioQuality.QQ_STUDIO.value
     "atmos" -> AudioQuality.QQ_SURROUND.value

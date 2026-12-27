@@ -691,6 +691,7 @@ class AudioSourceResolverTest {
 
     @Test
     fun `qq server quality aliases participate in ranking matching and cache selection`() = runBlocking {
+        assertEquals("qq_dts_x", canonicalAudioQualityLevel("dtsx"))
         assertEquals("qq_master", canonicalAudioQualityLevel("master"))
         assertEquals("qq_studio", canonicalAudioQualityLevel("atmos2"))
         assertEquals("qq_surround", canonicalAudioQualityLevel("atmos"))
@@ -698,6 +699,7 @@ class AudioSourceResolverTest {
         assertEquals("higher", canonicalAudioQualityLevel("ogg192"))
         assertEquals("standard", canonicalAudioQualityLevel("m4a"))
 
+        assertEquals(AudioQuality.QQ_DTS_X, AudioQuality.from("dtsx"))
         assertEquals(AudioQuality.QQ_MASTER, AudioQuality.from("master"))
         assertEquals(AudioQuality.QQ_STUDIO, AudioQuality.from("atmos2"))
         assertEquals(AudioQuality.QQ_SURROUND, AudioQuality.from("atmos"))
@@ -710,6 +712,7 @@ class AudioSourceResolverTest {
         assertTrue(audioQualityRank("ogg320") == audioQualityRank("exhigh"))
         assertTrue(audioQualityRank("ogg192") == audioQualityRank("higher"))
         assertTrue(audioQualityRank("m4a") == audioQualityRank("standard"))
+        assertTrue(isSpatialAudioLevel("dtsx"))
         assertTrue(isSpatialAudioLevel("atmos"))
 
         val masterDownload = AudioSource("content://dl/master.flac", "master", 96000, 2, "flac", source = "download")

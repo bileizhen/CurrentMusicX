@@ -19,6 +19,7 @@ enum class AudioQuality(val value: String, val label: String) {
     companion object {
         fun from(value: String): AudioQuality = entries.firstOrNull { it.value == value }
             ?: when (value.lowercase(java.util.Locale.ROOT)) {
+                "dtsx" -> QQ_DTS_X
                 "master" -> QQ_MASTER
                 "atmos2" -> QQ_STUDIO
                 "atmos" -> QQ_SURROUND

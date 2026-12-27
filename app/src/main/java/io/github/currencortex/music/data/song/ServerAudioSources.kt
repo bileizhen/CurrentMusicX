@@ -80,6 +80,7 @@ internal fun serverQqTrackId(song: Song): String? {
 
 internal fun serverQqPlaybackLevel(quality: AudioQuality): String = when (quality) {
     AudioQuality.AUTO -> "auto"
+    AudioQuality.QQ_DTS_X -> "dtsx"
     AudioQuality.QQ_MASTER, AudioQuality.JYMASTER -> "master"
     AudioQuality.QQ_STUDIO, AudioQuality.JYEFFECT -> "atmos2"
     AudioQuality.QQ_SURROUND, AudioQuality.SKY, AudioQuality.VIVID, AudioQuality.DOLBY -> "atmos"

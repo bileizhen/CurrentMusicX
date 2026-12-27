@@ -118,6 +118,7 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
             else -> "匹配音源"
         }
     } else when (level) {
+        "dtsx" -> "DTS:X"
         "master" -> "臻品母带"
         "atmos2" -> "臻品音质 2.0"
         "atmos" -> "臻品全景声"
@@ -138,7 +139,7 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
         // Some audio providers omit numeric specifications for these high-spec levels.
         ((sampleRate <= 0 || channelCount <= 0) && level in setOf(
             "hires", "jymaster", "sky", "jyeffect", "flac24bit",
-            "master", "atmos2", "atmos",
+            "dtsx", "master", "atmos2", "atmos",
             "qq_master", "qq_surround", "qq_studio", "qq_nac", "qq_dts_x",
             "kugou_viper_master", "kugou_viper_clear", "kugou_viper_atmos",
         ))
