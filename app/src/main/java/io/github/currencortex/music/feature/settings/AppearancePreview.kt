@@ -28,9 +28,11 @@ import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.theme.Colors
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
-@Composable internal fun AppearanceLivePreview(config: AppearanceSettings) {
+@Composable internal fun AppearanceLivePreview(
+    config: AppearanceSettings,
+    renderer: CurrentMusicPreviewRenderer = rememberCurrentMusicPreviewRenderer(),
+) {
     val colors = COUITheme.colorScheme
-    val renderer = rememberCurrentMusicPreviewRenderer()
     var selected by remember { mutableIntStateOf(0) }
     var previous by remember { mutableStateOf<Int?>(null) }
     val progress = remember { Animatable(1f) }
@@ -75,9 +77,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
 }
 
-@Composable internal fun AppearanceMiniThumb(colors: Colors, floating: Boolean, glass: Boolean,
-    split: Colors? = null, modifier: Modifier = Modifier, selected: Int = 0) {
-    val renderer = rememberCurrentMusicPreviewRenderer()
+@Composable internal fun AppearanceMiniThumb(
+    colors: Colors,
+    floating: Boolean,
+    glass: Boolean,
+    split: Colors? = null,
+    modifier: Modifier = Modifier,
+    selected: Int = 0,
+    renderer: CurrentMusicPreviewRenderer = rememberCurrentMusicPreviewRenderer(),
+) {
     Canvas(modifier.width((30f * 96 / 66).dp).height(30.dp).clip(RoundedCornerShape(8.dp))) {
         fun paint(palette: Colors) = withTransform({
             scale(size.width / 96, size.width / 96, pivot = Offset.Zero)

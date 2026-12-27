@@ -23,10 +23,14 @@ import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Static launch scenes in the same 96:66 frame as the other appearance choices. */
-@Composable internal fun AppearanceLaunchThumb(style: LaunchStyle, config: AppearanceSettings) {
+@Composable internal fun AppearanceLaunchThumb(
+    style: LaunchStyle,
+    config: AppearanceSettings,
+    renderer: CurrentMusicPreviewRenderer = rememberCurrentMusicPreviewRenderer(),
+) {
     val colors = COUITheme.colorScheme
     if (style == LaunchStyle.NONE) {
-        AppearanceMiniThumb(colors, true, config.liquidGlass)
+        AppearanceMiniThumb(colors, true, config.liquidGlass, renderer = renderer)
         return
     }
     if (style == LaunchStyle.SIGNATURE) {
