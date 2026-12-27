@@ -1,5 +1,6 @@
 package io.github.currencortex.music.ui.component
 
+import android.graphics.Typeface
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
@@ -14,7 +15,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import io.github.currencortex.music.R
+import io.github.currencortex.music.ui.theme.BUILT_IN_WENKAI_FONT
+import io.github.currencortex.music.ui.theme.resolveCustomTypeface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -72,12 +74,26 @@ internal const val SIGNATURE_DURATION_MS = 2100L
         value = null
         value = withContext(Dispatchers.Default) {
             try {
-                val (latin, chinese) = SignatureGlyphs.load(context.assets, name)
-                SignatureLaunchRenderer(name, latin, chinese, context.resources.getFont(R.font.lxgw_wenkai_regular))
+                val (latin, chinese) = withContext(Dispatchers.IO) {
+                    SignatureGlyphs.load(context.assets, name)
+                }
+                val needsFallback = signatureNeedsFallbackTypeface(
+                    clusters = signatureDisplayClusters(name),
+                    latin = latin,
+                    chinese = chinese,
+                )
+                val fallbackTypeface = if (needsFallback) {
+                    withContext(Dispatchers.IO) {
+                        resolveCustomTypeface(context, BUILT_IN_WENKAI_FONT, weight = 400)
+                    } ?: Typeface.DEFAULT
+                } else {
+                    Typeface.DEFAULT
+                }
+                SignatureLaunchRenderer(name, latin, chinese, fallbackTypeface)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                // A corrupt/missing optional artwork asset must never prevent opening the app.
+            } catch (_: Throwable) {
+                // A corrupt/missing optional asset or low-memory condition must never crash the app.
                 SignatureLaunchRenderer(name, org.json.JSONObject(), null)
             }
         }
