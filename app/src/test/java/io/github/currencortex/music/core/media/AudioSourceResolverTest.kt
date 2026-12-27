@@ -810,5 +810,29 @@ class AudioSourceResolverTest {
         val offline = resolver.resolveOfflineFallback(autoNoDts)
         assertNotNull(offline)
         assertEquals("master", offline!!.source.level)
+
+        // Non-server QQ direct/LX keeps legacy cache key and respects detected DTS:X capability for complete cache.
+        val directProvider = "qq:10001"
+        val directNoDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, directProvider, qqSong, supportsDtsX = false)
+        val directWithDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, directProvider, qqSong, supportsDtsX = true)
+        assertEquals(directNoDts.key, directWithDts.key)
+        assertFalse(directWithDts.key.endsWith(":prefer-dtsx"))
+
+        val directCache = FakeAudioCacheStore()
+        directCache.putComplete(directWithDts.key, AudioSource("https://cdn.example/direct_dtsx.mp4", "qq_dts_x", 48000, 6, "mp4"))
+        val directResolver = AudioSourceResolver(
+            cache = directCache,
+            currentSession = { session },
+            currentProvider = { directProvider },
+            load = { _, _, _ -> throw IOException("offline") },
+        )
+        val cachedDts = directResolver.resolveCompleteCache(directWithDts, AudioQuality.AUTO)
+        assertEquals("qq_dts_x", cachedDts.source.level)
+        try {
+            directResolver.resolveCompleteCache(directNoDts, AudioQuality.AUTO)
+            fail("Expected NotFound when device does not support DTS:X")
+        } catch (e: ApiException) {
+            assertEquals(ErrorKind.NotFound, e.kind)
+        }
     }
 }

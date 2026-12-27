@@ -15,9 +15,14 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
     val supportsDtsX: Boolean = false) {
     val songPrefix get() = AudioCache.songKeyPrefix(session.server, accountId, songId, providerIdentity)
 
+    private val dtsxAuto get() = quality == AudioQuality.AUTO &&
+        (providerIdentity.startsWith("qqmusic:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
+            providerIdentity.startsWith("kugou:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
+            providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
+
     val key get() = AudioCache.key(session.server, accountId, songId, quality, providerIdentity, supportsDolby) +
         (if (supportsVivid) ":prefer-vivid" else "") +
-        (if (quality == AudioQuality.AUTO && supportsDtsX) ":prefer-dtsx" else "")
+        (if (dtsxAuto && supportsDtsX) ":prefer-dtsx" else "")
 
     internal val neteaseAuto get() = quality == AudioQuality.AUTO &&
         (providerIdentity == "netease" || providerIdentity == "netease-cloud")
@@ -25,11 +30,6 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
     private val dolbyAuto get() = quality == AudioQuality.AUTO &&
         (providerIdentity == "netease" ||
             providerIdentity.startsWith("bilibili:") ||
-            providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
-
-    private val dtsxAuto get() = quality == AudioQuality.AUTO &&
-        (providerIdentity.startsWith("qqmusic:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
-            providerIdentity.startsWith("kugou:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
             providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
 
     internal fun accepts(source: AudioSource): Boolean =
