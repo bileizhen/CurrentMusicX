@@ -779,4 +779,36 @@ class AudioSourceResolverTest {
         assertFalse(trackUsesDetachedServerSource(videoSong, qqOnly))
         assertFalse(trackUsesDetachedServerSource(null, qqOnly))
     }
+
+    @Test
+    fun `dtsx auto preference checks decoder gates cache key and filters unsupported cache`() = runBlocking {
+        assertTrue(canPreferDtsX(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) { true })
+        assertFalse(canPreferDtsX(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) { false })
+        assertFalse(canPreferDtsX(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.BIT_PERFECT) { true })
+
+        val qqSong = song.copy(musicSource = MusicSource.QQ_MUSIC)
+        val provider = "qqmusic:server-source:currentmusic-engine"
+        val autoNoDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, provider, qqSong, supportsDtsX = false)
+        val autoWithDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, provider, qqSong, supportsDtsX = true)
+        assertNotEquals(autoNoDts.key, autoWithDts.key)
+        assertTrue(autoWithDts.key.endsWith(":prefer-dtsx"))
+
+        val dtsSource = AudioSource("https://cdn.example/dt03.mp4", "dtsx", 48000, 6, "mp4")
+        val masterSource = AudioSource("https://cdn.example/master.flac", "master", 192000, 2, "flac")
+        assertFalse(autoNoDts.accepts(dtsSource))
+        assertTrue(autoWithDts.accepts(dtsSource))
+
+        val cache = FakeAudioCacheStore()
+        cache.putComplete(autoWithDts.key, dtsSource)
+        cache.putComplete(autoNoDts.key, masterSource)
+        val resolver = AudioSourceResolver(
+            cache = cache,
+            currentSession = { session },
+            currentProvider = { provider },
+            load = { _, _, _ -> throw IOException("offline") },
+        )
+        val offline = resolver.resolveOfflineFallback(autoNoDts)
+        assertNotNull(offline)
+        assertEquals("master", offline!!.source.level)
+    }
 }

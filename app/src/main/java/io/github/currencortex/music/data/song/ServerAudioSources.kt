@@ -135,13 +135,14 @@ class ServerAudioSources(private val api: ApiClient) {
     }
 
     suspend fun resolve(source: ServerAudioSource, id: Long, quality: AudioQuality, session: RequestSession,
-        refresh: Boolean, supportsDolby: Boolean): SongUrlDto {
+        refresh: Boolean, supportsDolby: Boolean, supportsDtsX: Boolean = false): SongUrlDto {
         require(source.supported() && source.supportsNetease())
         val query = buildMap {
             put("id", id.toString())
             put("level", quality.value)
             if (refresh) put("refresh", "1")
             if (quality == AudioQuality.AUTO && supportsDolby) put("supportsDolby", "1")
+            if (quality == AudioQuality.AUTO && supportsDtsX) put("supportsDtsX", "1")
         }
         val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,
             expectedSession = session, projectOnly = true)
@@ -149,7 +150,7 @@ class ServerAudioSources(private val api: ApiClient) {
     }
 
     suspend fun resolveQqmusic(source: ServerAudioSource, songMid: String, level: String, session: RequestSession,
-        refresh: Boolean = false): SongUrlDto {
+        refresh: Boolean = false, supportsDtsX: Boolean = false): SongUrlDto {
         require(source.supported() && source.supportsQqmusic())
         val cleanId = songMid.trim()
         require(qqSongMidPattern.matches(cleanId))
@@ -158,6 +159,7 @@ class ServerAudioSources(private val api: ApiClient) {
             put("id", cleanId)
             put("level", level)
             if (refresh) put("refresh", "1")
+            if (level == "auto" && supportsDtsX) put("supportsDtsX", "1")
         }
         val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,
             expectedSession = session, projectOnly = true)
@@ -165,7 +167,7 @@ class ServerAudioSources(private val api: ApiClient) {
     }
 
     suspend fun resolveQqmusicMatch(source: ServerAudioSource, title: String, artist: String, durationMs: Long,
-        level: String, session: RequestSession): SongUrlDto {
+        level: String, session: RequestSession, supportsDtsX: Boolean = false): SongUrlDto {
         require(source.supported() && source.supportsQqmusic())
         val cleanTitle = title.trim().take(200)
         require(cleanTitle.isNotEmpty())
@@ -175,6 +177,7 @@ class ServerAudioSources(private val api: ApiClient) {
             artist.trim().take(200).takeIf(String::isNotEmpty)?.let { put("artist", it) }
             if (durationMs > 0L) put("durationMs", durationMs.toString())
             put("level", level)
+            if (level == "auto" && supportsDtsX) put("supportsDtsX", "1")
         }
         val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,
             expectedSession = session, projectOnly = true)

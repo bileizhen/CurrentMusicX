@@ -11,11 +11,13 @@ import java.util.Locale
 
 data class AudioRequest(val songId: Long, val quality: AudioQuality, val accountId: Long, val session: RequestSession,
     val providerIdentity: String = "netease", val song: io.github.currencortex.music.data.song.Song? = null,
-    val refresh: Boolean = false, val supportsDolby: Boolean = false, val supportsVivid: Boolean = false) {
+    val refresh: Boolean = false, val supportsDolby: Boolean = false, val supportsVivid: Boolean = false,
+    val supportsDtsX: Boolean = false) {
     val songPrefix get() = AudioCache.songKeyPrefix(session.server, accountId, songId, providerIdentity)
 
     val key get() = AudioCache.key(session.server, accountId, songId, quality, providerIdentity, supportsDolby) +
-        if (supportsVivid) ":prefer-vivid" else ""
+        (if (supportsVivid) ":prefer-vivid" else "") +
+        (if (quality == AudioQuality.AUTO && supportsDtsX) ":prefer-dtsx" else "")
 
     internal val neteaseAuto get() = quality == AudioQuality.AUTO &&
         (providerIdentity == "netease" || providerIdentity == "netease-cloud")
@@ -25,9 +27,15 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
             providerIdentity.startsWith("bilibili:") ||
             providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
 
+    private val dtsxAuto get() = quality == AudioQuality.AUTO &&
+        (providerIdentity.startsWith("qqmusic:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
+            providerIdentity.startsWith("kugou:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
+            providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
+
     internal fun accepts(source: AudioSource): Boolean =
         (!dolbyAuto || supportsDolby || source.level != AudioQuality.DOLBY.value) &&
-            (!neteaseAuto || supportsVivid || source.level != AudioQuality.VIVID.value)
+            (!neteaseAuto || supportsVivid || source.level != AudioQuality.VIVID.value) &&
+            (!dtsxAuto || supportsDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
 
     private fun dolbyCandidates(): List<AudioRequest> =
         if (dolbyAuto) listOf(this, copy(supportsDolby = !supportsDolby)) else listOf(this)
@@ -144,7 +152,9 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                     (request.supportsDolby || request.quality == AudioQuality.DOLBY ||
                         source.level != AudioQuality.DOLBY.value) &&
                     (request.supportsVivid || request.quality == AudioQuality.VIVID ||
-                        source.level != AudioQuality.VIVID.value)
+                        source.level != AudioQuality.VIVID.value) &&
+                    (request.supportsDtsX || request.quality == AudioQuality.QQ_DTS_X ||
+                        canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
             }
             .maxWithOrNull(
                 compareBy<Pair<String, AudioSource>> { !it.second.preview }
@@ -167,7 +177,8 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                         (!excludeSpatial || !isSpatialAudioLevel(source.level)) &&
                         request.accepts(source) &&
                         (request.supportsDolby || source.level != AudioQuality.DOLBY.value) &&
-                        (request.supportsVivid || source.level != AudioQuality.VIVID.value)
+                        (request.supportsVivid || source.level != AudioQuality.VIVID.value) &&
+                        (request.supportsDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
                 }
                 .sortedWith(compareByDescending<Pair<String, AudioSource>> { !it.second.matched }
                     .thenByDescending { canonicalAudioQualityLevel(it.second.level) == preferredQuality.value }

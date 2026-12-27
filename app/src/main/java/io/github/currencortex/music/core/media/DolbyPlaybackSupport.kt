@@ -63,6 +63,34 @@ internal fun canPreferDolby(mode: PlayerMode, output: AudioOutputMode,
     routeSupportsPcm: () -> Boolean, decoderAvailable: () -> Boolean): Boolean =
     mode == PlayerMode.LOCAL && output == AudioOutputMode.AUDIO_TRACK && routeSupportsPcm() && decoderAvailable()
 
+/** Checks whether MediaCodec exposes a DTS:X (`audio/vnd.dts.uhd;profile=p2`) decoder on this device. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class DtsXPlaybackSupport(private val context: Context) {
+    private val hasDecoder by lazy {
+        runCatching {
+            val format = Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_DTS_X)
+                .setSampleRate(SOURCE_RATE)
+                .setChannelCount(CHANNELS)
+                .build()
+            MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.AUDIO_DTS_X, false, false)
+                .any { it.isFormatSupported(context, format) }
+        }.getOrDefault(false)
+    }
+
+    fun supports(mode: PlayerMode, output: AudioOutputSettings): Boolean =
+        canPreferDtsX(mode, output.mode, decoderAvailable = { hasDecoder })
+
+    private companion object {
+        const val SOURCE_RATE = 48_000
+        const val CHANNELS = 6
+    }
+}
+
+internal fun canPreferDtsX(mode: PlayerMode, output: AudioOutputMode,
+    decoderAvailable: () -> Boolean): Boolean =
+    mode == PlayerMode.LOCAL && output == AudioOutputMode.AUDIO_TRACK && decoderAvailable()
+
 /**
  * Stock Media3 Mp4Extractor does not parse Audio Vivid (`av3a` / AVS3-P3) sample entries,
  * causing zero selected audio tracks and immediate STATE_ENDED with no decoder error.
