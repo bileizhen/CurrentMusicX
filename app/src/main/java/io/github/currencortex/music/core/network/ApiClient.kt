@@ -286,6 +286,7 @@ class ApiClient(
             }
             val serverAudioUnavailable = serverAudioSource && errorCode?.lowercase() in setOf(
                 "playback_unavailable", "playback_format_unavailable", "playback_match_failed",
+                "qq_playback_unavailable", "qq_session_unavailable", "qq_catalog_unavailable",
             )
             throw ApiException(when {
                 serverAudioUnavailable -> ErrorKind.AudioUnavailable

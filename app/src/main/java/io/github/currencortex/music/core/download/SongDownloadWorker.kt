@@ -115,6 +115,14 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
                 return
             }
             if (qq) {
+                if (container.usesServerAudioSourceForQq()) {
+                    check(inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
+                        inputData.getString("server") == container.accountRepository.server &&
+                        inputData.getString("provider") == container.qqAudioIdentity()) {
+                        "QQ 音乐账号或音源已变化，请重新开始下载"
+                    }
+                    return
+                }
                 container.qqMusic.selectOwner()
                 val account = container.qqMusic.state.value
                 check(account.loggedIn &&
@@ -156,7 +164,10 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
             else if (kugou) {
                 if (container.usesServerAudioSourceForKugou()) container.projectSession()
                 else container.kugou.session()
-            } else if (qq) container.qqMusic.session()
+            } else if (qq) {
+                if (container.usesServerAudioSourceForQq()) container.projectSession()
+                else container.qqMusic.session()
+            }
             else if (emby) container.emby.session()
             else if (nav) container.navidrome.session() else container.musicSession()
         val session = currentSession()
@@ -164,7 +175,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
             resolve = { track, quality -> verifySession(); if (emby) container.emby.source(track, download = true)
                 else if (nav) container.navidrome.source(track, quality, download = true)
                 else container.musicRepository.source(track, quality, if (qq || kugou || qishui) session else container.audioSession(), forDownload = true) },
-            detail = { track -> if (kugou && container.usesServerAudioSourceForKugou()) track else container.musicRepository.detail(track) },
+            detail = { track -> if ((kugou && container.usesServerAudioSourceForKugou()) || (qq && container.usesServerAudioSourceForQq())) track else container.musicRepository.detail(track) },
             lyrics = { track -> container.lyricsRepository.load(track).document },
             store = SongDownloadStore(applicationContext),
             guard = { verifySession(); check(session == currentSession()) { "账号已变化，请重新开始下载" } },

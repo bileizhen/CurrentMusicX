@@ -16,5 +16,16 @@ enum class AudioQuality(val value: String, val label: String) {
 
     val qqOnly: Boolean get() = value.startsWith("qq_")
     val kugouOnly: Boolean get() = value.startsWith("kugou_")
-    companion object { fun from(value: String) = entries.firstOrNull { it.value == value } ?: AUTO }
+    companion object {
+        fun from(value: String): AudioQuality = entries.firstOrNull { it.value == value }
+            ?: when (value.lowercase(java.util.Locale.ROOT)) {
+                "master" -> QQ_MASTER
+                "atmos2" -> QQ_STUDIO
+                "atmos" -> QQ_SURROUND
+                "ogg320" -> EXHIGH
+                "ogg192" -> HIGHER
+                "m4a" -> STANDARD
+                else -> AUTO
+            }
+    }
 }

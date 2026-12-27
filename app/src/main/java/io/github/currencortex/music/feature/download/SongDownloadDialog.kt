@@ -54,9 +54,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
             manager.ownerKey(song, 0L, "qishui://account", container.qishuiAudioIdentity(), qishuiAccount.revision.toString())
         } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
-            container.qqMusic.selectOwner()
-            manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
-                container.qqAudioIdentity(), container.qqMusic.state.value.revision.toString())
+            if (container.usesServerAudioSourceForQq()) {
+                manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
+                    container.qqAudioIdentity())
+            } else {
+                container.qqMusic.selectOwner()
+                manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
+                    container.qqAudioIdentity(), container.qqMusic.state.value.revision.toString())
+            }
         } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             if (container.usesServerAudioSourceForKugou()) {
                 manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
@@ -99,13 +104,19 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                 }
             } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
-                container.qqMusic.selectOwner()
-                val account = container.qqMusic.state.value
-                if (!account.loggedIn) { context.showMusicError("请先登录 QQ 音乐"); return }
-                manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
-                    container.accountRepository.server, container.qqAudioIdentity(),
-                    navidromeRevision = account.revision.toString(),
-                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                if (container.usesServerAudioSourceForQq()) {
+                    manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
+                        container.accountRepository.server, container.qqAudioIdentity(),
+                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                } else {
+                    container.qqMusic.selectOwner()
+                    val account = container.qqMusic.state.value
+                    if (!account.loggedIn) { context.showMusicError("请先登录 QQ 音乐"); return }
+                    manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
+                        container.accountRepository.server, container.qqAudioIdentity(),
+                        navidromeRevision = account.revision.toString(),
+                        lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                }
             } else if (song.emby != null) {
                 val account = container.emby.state.value
                 if (!account.download) { context.showMusicError("此 Emby 账号不允许下载"); return }
