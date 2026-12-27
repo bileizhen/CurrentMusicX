@@ -25,4 +25,21 @@ class TranslationPlaceholderTest {
         val lines = LyricsFileCodec.decode(source.toByteArray(), "song.krc").document.lines
         assertEquals(listOf("", "你好"), lines.map { it.translation })
     }
+
+    @Test fun alignsSlightlyShiftedAndSplitQqTranslationsAndFiltersCopyright() {
+        val lines = LyricsParser.parse(buildJsonObject {
+            put("lrc", "[00:27.76]瞳映る 静かな世界 なにを見てたんだろう\n[00:39.15]優しい思い出")
+            put("tlyric", "[00:00.00]TME享有本翻译作品的著作权\n[00:19.49]//\n[00:27.99]静谧的世界映入眸中\n[00:34.06]依然在不懈地凝望着什么呢\n[00:39.20]温柔的回忆")
+        }).lines
+        assertEquals(listOf("静谧的世界映入眸中 依然在不懈地凝望着什么呢", "温柔的回忆"), lines.map { it.translation })
+    }
+
+    @Test fun mergesYtlrcAndFallsBackToTlyricForMissingLines() {
+        val lines = LyricsParser.parse(buildJsonObject {
+            put("yrc", "[1000,1000](1000,500,0)Hello (1500,500,0)world\n[3000,1000](3000,1000,0)Bye")
+            put("ytlrc", "[00:01.00]你好世界")
+            put("tlyric", "[00:01.00]旧译文\n[00:03.00]再见")
+        }).lines
+        assertEquals(listOf("你好世界", "再见"), lines.map { it.translation })
+    }
 }

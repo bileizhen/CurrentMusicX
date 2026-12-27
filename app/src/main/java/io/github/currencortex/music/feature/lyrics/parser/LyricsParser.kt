@@ -41,11 +41,16 @@ object LyricsParser {
                 parsedLrc.lines to parsedLrc.metadata.format.ifBlank { "LRC" }
             }
         }
-        val translations = lrc(raw(obj["ytlrc"]).ifBlank { raw(obj["tlyric"]) }).lines.associateBy { it.startTimeMs }
-        val romanizations = lrc(raw(obj["yromalrc"]).ifBlank { raw(obj["romalrc"]) }).lines.associateBy { it.startTimeMs }
-        val merged = lines.map { it.copy(
-            translation = it.translation.ifBlank { translations[it.startTimeMs]?.text.orEmpty().withoutTranslationPlaceholder() },
-            romanization = it.romanization.ifBlank { romanizations[it.startTimeMs]?.text.orEmpty() }) }
+        val ytlrcMap = mergeAuxiliaryLines(lines, lrc(raw(obj["ytlrc"])).lines, cleanTranslation = true)
+        val tlyricMap = mergeAuxiliaryLines(lines, lrc(raw(obj["tlyric"])).lines, cleanTranslation = true)
+        val yromalrcMap = mergeAuxiliaryLines(lines, lrc(raw(obj["yromalrc"])).lines, cleanTranslation = false)
+        val romalrcMap = mergeAuxiliaryLines(lines, lrc(raw(obj["romalrc"])).lines, cleanTranslation = false)
+        val merged = lines.mapIndexed { index, line ->
+            line.copy(
+                translation = line.translation.ifBlank { ytlrcMap[index] ?: tlyricMap[index].orEmpty() },
+                romanization = line.romanization.ifBlank { yromalrcMap[index] ?: romalrcMap[index].orEmpty() },
+            )
+        }
         // Preserve an explicit provider verdict; an empty lyric alone never means instrumental.
         val pure = (listOf(obj) + listOf("lrc", "yrc", "ytlrc", "tlyric").mapNotNull { obj[it] as? JsonObject })
             .any { (it["pureMusic"] as? JsonPrimitive)?.booleanOrNull == true } ||
@@ -139,4 +144,61 @@ object LyricsParser {
                 ?: nextStarts[line.startTimeMs] ?: maxOf(line.startTimeMs + 5000, line.words.maxOfOrNull { it.endTimeMs } ?: 0)) },
             metadata = LyricsMetadata(format = format))
     }
+}
+
+internal fun mergeAuxiliaryLines(
+    mainLines: List<LyricLine>,
+    auxLines: List<LyricLine>,
+    cleanTranslation: Boolean,
+    toleranceMs: Long = 350L,
+): Map<Int, String> {
+    if (mainLines.isEmpty() || auxLines.isEmpty()) return emptyMap()
+    val cleaned = auxLines.mapNotNull { row ->
+        val raw = row.text.trim()
+        val value = if (cleanTranslation) {
+            val noPlaceholder = raw.withoutTranslationPlaceholder()
+            if (noPlaceholder.isBlank() ||
+                noPlaceholder.contains("TME享有本翻译作品的著作权") ||
+                noPlaceholder.contains("腾讯音乐享有本翻译作品的著作权")
+            ) "" else noPlaceholder
+        } else {
+            raw
+        }
+        if (value.isBlank()) null else row.startTimeMs to value
+    }.sortedBy { it.first }
+    if (cleaned.isEmpty()) return emptyMap()
+
+    val used = BooleanArray(cleaned.size)
+    val out = mutableMapOf<Int, String>()
+
+    // Pass 1: exact timestamp matches.
+    val byTime = mutableMapOf<Long, MutableList<Int>>()
+    cleaned.forEachIndexed { idx, (time, _) -> byTime.getOrPut(time) { mutableListOf() }.add(idx) }
+    mainLines.forEachIndexed { lineIndex, line ->
+        val bucket = byTime[line.startTimeMs] ?: return@forEachIndexed
+        val hit = bucket.firstOrNull { !used[it] } ?: return@forEachIndexed
+        used[hit] = true
+        out[lineIndex] = cleaned[hit].second
+    }
+
+    // Pass 2: window alignment (handles ±350ms drift and split-line QQ translations).
+    mainLines.forEachIndexed { lineIndex, line ->
+        if (out.containsKey(lineIndex)) return@forEachIndexed
+        val lo = line.startTimeMs - toleranceMs
+        val hi = mainLines.getOrNull(lineIndex + 1)?.let { it.startTimeMs - toleranceMs }
+            ?: (line.startTimeMs + 5000L + toleranceMs)
+        val parts = mutableListOf<String>()
+        for (idx in cleaned.indices) {
+            if (used[idx]) continue
+            val t = cleaned[idx].first
+            if (t < lo) continue
+            if (t >= hi) break
+            used[idx] = true
+            parts += cleaned[idx].second
+        }
+        if (parts.isNotEmpty()) {
+            out[lineIndex] = parts.joinToString(" ")
+        }
+    }
+    return out
 }

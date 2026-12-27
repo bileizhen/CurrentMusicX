@@ -2139,13 +2139,40 @@ class QqDirectMusicClient(
             if (text.isBlank()) return ""
             return runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
         }
+        val rawTrans = decoded("trans")
+        val translation = rawTrans.ifBlank { playLyricTranslation(mid) }
         return buildJsonObject {
             put("lrc", decoded("lyric"))
-            put("tlyric", decoded("trans"))
+            put("tlyric", translation)
             put("romalrc", decoded("roma"))
             put("source", "QQ 音乐直连")
         }
     }
+
+    private fun playLyricTranslation(mid: String): String = runCatching {
+        val data = cgi("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", buildJsonObject {
+            put("songMID", mid)
+            put("songName", "")
+            put("singerName", "")
+            put("albumName", "")
+            put("interval", 0)
+            put("crypt", 0)
+            put("ct", 19)
+            put("cv", 2111)
+            put("lrc_t", 0)
+            put("qrc", 0)
+            put("qrc_t", 0)
+            put("roma", 0)
+            put("roma_t", 0)
+            put("trans", 1)
+            put("trans_t", 0)
+            put("type", 0)
+        }, null)
+        val encoded = data.firstText("trans")
+        if (encoded.isBlank()) return@runCatching ""
+        val decoded = String(Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+        if (Regex("\\[\\d{1,3}:\\d{2}").containsMatchIn(decoded)) decoded else ""
+    }.getOrDefault("")
 
     private fun playlist(query: Map<String, String>, rawFull: Boolean = false,
         credential: DirectCredential? = null, aiDissInfo: Boolean = false,
