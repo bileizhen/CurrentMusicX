@@ -39,6 +39,7 @@ import io.github.currencortex.music.data.song.*
 import io.github.currencortex.music.ui.component.MusicTextAction
 import io.github.currencortex.music.ui.component.qualityFileSummary
 import io.github.currencortex.music.core.media.AudioQuality
+import io.github.currencortex.music.core.media.canonicalAudioQualityLevel
 import io.github.currencortex.music.ui.component.MusicBottomSheet
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
@@ -218,9 +219,13 @@ internal fun shouldShowQqQualityFallbackNotice(
     isQq: Boolean,
     selected: AudioQuality,
     info: io.github.currencortex.music.core.media.AudioStreamInfo,
-): Boolean = isQq && !info.matched && info.requestedLevel == selected.value && selected != AudioQuality.AUTO &&
-    info.level.isNotBlank() && info.level != selected.value &&
-    !(selected == AudioQuality.HIGHER && info.level == AudioQuality.EXHIGH.value)
+): Boolean {
+    if (!isQq || info.matched || selected == AudioQuality.AUTO || info.level.isBlank()) return false
+    // Server sources name the same tiers differently, such as "master" for qq_master.
+    val actual = canonicalAudioQualityLevel(info.level)
+    return canonicalAudioQualityLevel(info.requestedLevel) == selected.value && actual != selected.value &&
+        !(selected == AudioQuality.HIGHER && actual == AudioQuality.EXHIGH.value)
+}
 
 internal fun neteasePlaybackNotice(
     isNetease: Boolean,
