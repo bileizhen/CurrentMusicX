@@ -323,7 +323,10 @@ private fun formatSpeed(bytesPerSec: Long): String = when {
     else -> ""
 }
 
-internal class DesktopUpdater(private val s: Library) {
+internal class DesktopUpdater(
+    private val s: Library,
+    private val findRelease: (DesktopUpdateChannel, Boolean, String?) -> DesktopRelease? = ::checkDesktopRelease,
+) {
     private val windows = System.getProperty("os.name").startsWith("Windows")
     private var job: Job? = null
     private var launchChecked = false
@@ -390,6 +393,7 @@ internal class DesktopUpdater(private val s: Library) {
     }
 
     fun cancel() {
+        if (checking) status = "已取消检查" else if (downloading) status = "已取消下载"
         job?.cancel()
         job = null
         checking = false
@@ -397,6 +401,9 @@ internal class DesktopUpdater(private val s: Library) {
         speedBytesPerSec = 0L
         activeSourceLabel = ""
     }
+
+    /** A blocking request outlives its cancellation, so a replaced job must not touch the newer one's state. */
+    private fun CoroutineScope.isLatest(): Boolean = job === coroutineContext[Job]
 
     fun checkOnLaunch() {
         if (launchChecked || !s.opt.autoCheckUpdates) return
@@ -418,7 +425,7 @@ internal class DesktopUpdater(private val s: Library) {
         job = s.scope.launch {
             try {
                 val serverUrl = runCatching { s.desk.community.accounts.server }.getOrNull()
-                val latest = withContext(Dispatchers.IO) { checkDesktopRelease(channel, windows, serverUrl) }
+                val latest = withContext(Dispatchers.IO) { findRelease(channel, windows, serverUrl) }
                 ensureActive()
                 if (latest == null) {
                     available = null
@@ -446,16 +453,17 @@ internal class DesktopUpdater(private val s: Library) {
                     }
                 }
             } catch (e: CancellationException) {
-                if (manual) status = "已取消检查"
                 throw e
             } catch (e: Exception) {
-                if (manual) {
+                if (manual && isLatest()) {
                     error = describeUpdateError(e)
                     status = ""
                 }
             } finally {
-                checking = false
-                if (job === coroutineContext[Job]) job = null
+                if (isLatest()) {
+                    checking = false
+                    job = null
+                }
             }
         }
     }
@@ -546,16 +554,19 @@ internal class DesktopUpdater(private val s: Library) {
                     "SHA-256 校验通过，点击下方按钮打开磁盘映像"
                 }
             } catch (e: CancellationException) {
-                status = "已取消下载"
                 throw e
             } catch (e: Exception) {
-                error = describeUpdateError(e)
-                status = ""
+                if (isLatest()) {
+                    error = describeUpdateError(e)
+                    status = ""
+                }
             } finally {
-                downloading = false
-                speedBytesPerSec = 0L
-                activeSourceLabel = ""
-                if (job === coroutineContext[Job]) job = null
+                if (isLatest()) {
+                    downloading = false
+                    speedBytesPerSec = 0L
+                    activeSourceLabel = ""
+                    job = null
+                }
             }
         }
     }
