@@ -372,4 +372,27 @@ class AudioQualityProbeTest {
         job.join()
         assertTrue(cancelled)
     }
+
+    @Test
+    fun serverProbeMappingsCoverQqmusicSvipTiers() {
+        assertEquals("standard", serverProbeLevelFor(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.STANDARD))
+        assertEquals("exhigh", serverProbeLevelFor(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.HIGH))
+        assertEquals("lossless", serverProbeLevelFor(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.LOSSLESS))
+        assertEquals("hires", serverProbeLevelFor(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.HIRES))
+        assertEquals("master", serverProbeLevelFor(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.MASTER))
+        assertNull(serverProbeLevelFor(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.FLAC_24BIT))
+
+        assertEquals(
+            TierProbeOutcome.Available,
+            evaluateResolvedSource(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.MASTER, "https://music.example.test/m", "master"),
+        )
+        assertEquals(
+            TierProbeOutcome.Available,
+            evaluateResolvedSource(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.HIGH, "https://music.example.test/o", "ogg320"),
+        )
+        assertEquals(
+            TierProbeOutcome.Available,
+            evaluateResolvedSource(QualityProbePlatform.QQ_MUSIC, QualityProbeTier.STANDARD, "https://music.example.test/a", "m4a"),
+        )
+    }
 }

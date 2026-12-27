@@ -111,8 +111,19 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
     val lxSourceId get() = source.takeIf { it.startsWith("lx:") }?.removePrefix("lx:")
     val matched get() = level == "matched" || source == "netease-match"
     val qualityLabel get() = if (matched) {
-        if (matchSource.equals("ytmusic", ignoreCase = true)) "YT Music 匹配" else "匹配音源"
+        when (matchSource.lowercase(java.util.Locale.ROOT)) {
+            "ytmusic" -> "YT Music 匹配"
+            "qqmusic" -> "QQ 音乐匹配"
+            "kugou" -> "酷狗匹配"
+            else -> "匹配音源"
+        }
     } else when (level) {
+        "master" -> "臻品母带"
+        "atmos2" -> "臻品音质 2.0"
+        "atmos" -> "臻品全景声"
+        "ogg320" -> "OGG 320k"
+        "ogg192" -> "OGG 192k"
+        "m4a" -> "M4A 96k"
         "high" -> "高品质"
         "flac24bit" -> "24bit"
         "qq_ogg_640" -> "640 kbps OGG"
@@ -127,6 +138,7 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
         // Some audio providers omit numeric specifications for these high-spec levels.
         ((sampleRate <= 0 || channelCount <= 0) && level in setOf(
             "hires", "jymaster", "sky", "jyeffect", "flac24bit",
+            "master", "atmos2", "atmos",
             "qq_master", "qq_surround", "qq_studio", "qq_nac", "qq_dts_x",
             "kugou_viper_master", "kugou_viper_clear", "kugou_viper_atmos",
         ))
