@@ -1496,7 +1496,7 @@ class MusicService : MediaSessionService() {
                     val candidate = audioRequest(song, quality,
                         allowDolby = quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
                         allowVivid = supportsVividPlayback(),
-                        allowDtsX = quality == AudioQuality.AUTO && updateDtsXSupport())
+                        allowDtsX = updateDtsXSupport())
                     val offline = runCatching { container.audioSources.resolveOfflineFallback(candidate) }.getOrNull()
                         ?.takeUnless { currentUri.startsWith("cache://audio/") && it.source.url == currentUri }
                     val resolved = offline ?: if (online) {
@@ -1653,7 +1653,7 @@ class MusicService : MediaSessionService() {
                         val request = audioRequest(song, quality,
                             allowDolby = !retryWithoutDolby && quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
                             allowVivid = !retryWithoutVivid && supportsVividPlayback(),
-                            allowDtsX = !retryWithoutSpatial && quality == AudioQuality.AUTO && updateDtsXSupport())
+                            allowDtsX = !retryWithoutSpatial && updateDtsXSupport())
                             .let { candidate ->
                                 if (stagedFailure != null &&
                                     candidate.copy(supportsDolby = stagedFailure.offer.request.supportsDolby) == stagedFailure.offer.request) {

@@ -18,8 +18,8 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
     private val main = container.playerController
     private val owner = container.musicSession()
     private val dtsXPlayback = DtsXPlaybackSupport(context.applicationContext)
-    private fun supportsDtsXFor(quality: AudioQuality): Boolean =
-        quality == AudioQuality.AUTO && dtsXPlayback.supports(main.state.value.mode, container.audioOutput.state.value)
+    private fun supportsDtsX(): Boolean =
+        dtsXPlayback.supports(main.state.value.mode, container.audioOutput.state.value)
     private var pauseRevision: Long? = null
     private var resumeMain = false
     private var blocked = false
@@ -85,7 +85,7 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
         coroutineScope {
             val quality = container.musicSettings.state.value
                 .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
-            val request = container.prepareAudioRequest(song, quality, supportsDtsX = supportsDtsXFor(quality))
+            val request = container.prepareAudioRequest(song, quality, supportsDtsX = supportsDtsX())
             audioOwner = request
             val clip = async { container.musicRepository.previewClip(song) }
             val resolved = container.audioSources.resolve(request)

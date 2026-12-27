@@ -96,7 +96,7 @@ class EffectsAuditionController internal constructor(private val context: Contex
         val quality = container.musicSettings.state.value
             .qualityFor(current.musicSource, container.playbackNetworkStatus.value.kind)
         val audio = container.audioSources.resolve(
-            container.audioRequest(current, quality, supportsDtsX = container.supportsDtsXFor(quality))
+            container.audioRequest(current, quality, supportsDtsX = container.supportsDtsX())
         )
         container.neteaseSessions.check(owner)
         Audition(audio.source.url, effect, audio.key, container.playerController.state.value.positionMs, deadline)

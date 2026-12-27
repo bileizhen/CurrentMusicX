@@ -834,5 +834,12 @@ class AudioSourceResolverTest {
         } catch (e: ApiException) {
             assertEquals(ErrorKind.NotFound, e.kind)
         }
+
+        // Fixed quality offline fallback preserves device DTS:X capability while keeping cache key untouched.
+        val fixedWithDts = AudioRequest(qqSong.id, AudioQuality.EXHIGH, 7L, session, directProvider, qqSong, supportsDtsX = true)
+        val fixedNoDts = AudioRequest(qqSong.id, AudioQuality.EXHIGH, 7L, session, directProvider, qqSong, supportsDtsX = false)
+        assertEquals(fixedNoDts.key, fixedWithDts.key)
+        assertEquals("qq_dts_x", directResolver.resolveOfflineFallback(fixedWithDts)!!.source.level)
+        assertNull(directResolver.resolveOfflineFallback(fixedNoDts))
     }
 }

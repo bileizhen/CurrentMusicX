@@ -464,8 +464,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
     internal val dtsXPlayback by lazy { DtsXPlaybackSupport(context.applicationContext) }
-    internal fun supportsDtsXFor(quality: AudioQuality): Boolean =
-        quality == AudioQuality.AUTO && dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
+    internal fun supportsDtsX(): Boolean =
+        dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
 
     suspend fun prepareAudioRequest(
         song: io.github.currencortex.music.data.song.Song,
@@ -487,19 +487,19 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             if (usesServerAudioSourceForQq(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                     projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                    supportsDtsX = supportsDtsX && quality == AudioQuality.AUTO)
+                    supportsDtsX = supportsDtsX)
             }
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                 qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                supportsDtsX = supportsDtsX && quality == AudioQuality.AUTO)
+                supportsDtsX = supportsDtsX)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             val access = audioSettings.access()
             if (usesServerAudioSourceForKugou(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                     projectSession(), kugouAudioIdentity(kugou.audioIdentity, access), song,
-                    supportsDtsX = supportsDtsX && quality == AudioQuality.AUTO)
+                    supportsDtsX = supportsDtsX)
             }
             return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(kugou.audioIdentity, access), song)
         }
@@ -538,7 +538,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 supportsVivid = supportsVivid && quality == AudioQuality.AUTO)
         }
         return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L, audioSession(), access.identity, song,
-            supportsDolby = preferDolby, supportsDtsX = supportsDtsX && quality == AudioQuality.AUTO)
+            supportsDolby = preferDolby, supportsDtsX = supportsDtsX)
     }
     val announcements = io.github.currencortex.music.data.announcement.AnnouncementRepository(apiClient)
     val announcementPreferences = io.github.currencortex.music.data.announcement.AnnouncementPreferences(settingsStore)
