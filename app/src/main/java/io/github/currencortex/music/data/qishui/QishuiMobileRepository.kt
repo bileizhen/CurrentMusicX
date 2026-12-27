@@ -16,6 +16,8 @@ import io.github.currencortex.music.data.song.QishuiTrackRef
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongExternalIds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -85,9 +87,10 @@ data class QishuiMobileProfile(
     val maxQuality: String,
     val updatedCookie: String,
 ) {
-    /** A failed tier lookup keeps the last known tier, unless the membership it came from changed. */
-    fun maxQualityOr(known: QishuiMobileCredentials): String =
-        maxQuality.ifBlank { known.maxQuality.takeIf { known.membership == membership }.orEmpty() }
+    /** A failed tier lookup keeps the last known tier, unless the account or membership changed. */
+    fun maxQualityOr(known: QishuiMobileCredentials): String = maxQuality.ifBlank {
+        known.maxQuality.takeIf { known.userId == userId && known.membership == membership }.orEmpty()
+    }
 }
 
 data class QishuiMobileQrPollResult(
@@ -935,6 +938,7 @@ class QishuiMobileRepository(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
         ""
     }
 

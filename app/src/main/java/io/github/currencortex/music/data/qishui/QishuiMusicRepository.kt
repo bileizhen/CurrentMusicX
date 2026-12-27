@@ -59,6 +59,7 @@ class QishuiMusicRepository(
     mobilePassportBaseUrl: String = mobileApiBaseUrl,
     mobileMinIntervalMs: Long = 250L,
     private val clockMs: () -> Long = System::currentTimeMillis,
+    mobileCallTimeoutMs: Long = QishuiMobileClient.DEFAULT_CALL_TIMEOUT_MS,
 ) {
     private data class PendingQr(val token: String, val expiresAt: Long)
     private data class AccountSnapshot(
@@ -143,6 +144,7 @@ class QishuiMusicRepository(
         clockMs = clockMs,
         minIntervalMs = mobileMinIntervalMs,
         log = log,
+        callTimeoutMs = mobileCallTimeoutMs,
     )
     private val mobileRepository = QishuiMobileRepository(mobileClient, clockMs)
 
