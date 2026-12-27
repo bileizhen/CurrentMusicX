@@ -11,24 +11,53 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.icu.text.BreakIterator
+import java.lang.ref.SoftReference
 import org.json.JSONObject
 import kotlin.math.*
 
 /** Bundled Tegaki 1.1.0 centre lines, not font outlines. See legal/NOTICES.md. */
 internal object SignatureGlyphs {
-    private var latin: JSONObject? = null
-    private var chinese: JSONObject? = null
+    private var latin: SoftReference<JSONObject>? = null
+    private var chinese: SoftReference<JSONObject>? = null
 
     @Synchronized fun load(assets: AssetManager, name: String): Pair<JSONObject, JSONObject?> {
         fun read(file: String) = assets.open("signature/$file.json").bufferedReader().use { JSONObject(it.readText()) }
-        val first = latin ?: read("parisienne").also { latin = it }
-        val second = if (name.any { it.code > 127 }) chinese ?: read("wenkai").also { chinese = it } else null
+        val first = latin?.get() ?: read("parisienne").also { latin = SoftReference(it) }
+        val second = if (name.any { it.code > 127 }) {
+            chinese?.get() ?: read("wenkai").also { chinese = SoftReference(it) }
+        } else {
+            null
+        }
         return first to second
     }
 }
 
 internal fun signatureName(username: String): String = username
     .replace(Regex("[\\p{Cc}\\p{Zl}\\p{Zp}]+"), " ").trim().ifEmpty { "欢迎聆听" }
+
+internal fun signatureDisplayClusters(username: String): List<String> {
+    val name = signatureName(username)
+    val iterator = BreakIterator.getCharacterInstance().apply { setText(name) }
+    val clusters = buildList {
+        var start = iterator.first()
+        var end = iterator.next()
+        while (end != BreakIterator.DONE) {
+            add(name.substring(start, end))
+            start = end
+            end = iterator.next()
+        }
+    }
+    // Bound hostile/abnormally long account names without splitting surrogate pairs or emoji.
+    return if (clusters.size > 64) clusters.take(63) + "…" else clusters
+}
+
+internal fun signatureNeedsFallbackTypeface(
+    clusters: List<String>,
+    latin: JSONObject,
+    chinese: JSONObject?,
+): Boolean = clusters.any { cluster ->
+    latin.optJSONObject(cluster) == null && chinese?.optJSONObject(cluster) == null
+}
 
 /** Prepared on a worker; draw() only samples the active stroke and paints cached paths. */
 internal class SignatureLaunchRenderer(
@@ -96,22 +125,10 @@ internal class SignatureLaunchRenderer(
     internal val fallbackCount get() = fallback.size
 
     init {
-        val name = signatureName(username)
-        val iterator = BreakIterator.getCharacterInstance().apply { setText(name) }
-        val clusters = buildList {
-            var start = iterator.first()
-            var end = iterator.next()
-            while (end != BreakIterator.DONE) {
-                add(name.substring(start, end))
-                start = end
-                end = iterator.next()
-            }
-        }
+        val display = signatureDisplayClusters(username)
         var x = 0f
         var y = 0f
         var maxX = 0f
-        // Bound hostile/abnormally long account names without splitting surrogate pairs or emoji.
-        val display = if (clusters.size > 64) clusters.take(63) + "…" else clusters
         for (cluster in display) {
             val primary = latin.optJSONObject(cluster)
             val glyph = primary ?: chinese?.optJSONObject(cluster)

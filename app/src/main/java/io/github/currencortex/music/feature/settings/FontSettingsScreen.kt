@@ -210,7 +210,7 @@ private fun FontPreviewPage(
     val colors = COUITheme.colorScheme
     val dark = isInDarkTheme()
     val density = LocalDensity.current
-    val resolvedPreview = rememberAppearanceFont(selected)
+    val resolvedPreview = rememberAppearanceFont(selected, loadCanvasTypeface = false)
     val previewTypography = rememberCurrentMusicTypography(resolvedPreview.fontFamily ?: COUITheme.fontFamily, resolvedPreview.profile, dark)
     val previewDensity = remember(density.density, draftScale) { Density(density.density, draftScale) }
     Column(modifier) {
@@ -387,7 +387,7 @@ private fun FontTypeCard(
 ) {
     val colors = COUITheme.colorScheme
     val dark = isInDarkTheme()
-    val resolved = rememberAppearanceFont(font.key)
+    val resolved = rememberAppearanceFont(font.key, loadCanvasTypeface = false)
     val cardTypography = rememberCurrentMusicTypography(resolved.fontFamily ?: COUITheme.fontFamily, resolved.profile, dark)
     val stroke = if (selected) colors.primary else colors.divider.copy(alpha = 0.45f)
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
