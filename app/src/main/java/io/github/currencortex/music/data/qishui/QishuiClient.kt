@@ -4,7 +4,6 @@ package io.github.currencortex.music.data.qishui
 
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -163,10 +162,8 @@ class QishuiClient(
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
                 if (!continuation.isActive) return
-                continuation.resumeWithException(
-                    if (call.isCanceled()) CancellationException()
-                    else api(ErrorKind.Network, "汽水分享页暂时无法连接")
-                )
+                // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
+                continuation.resumeWithException(api(ErrorKind.Network, "汽水分享页暂时无法连接"))
             }
 
             override fun onResponse(call: Call, response: Response) {
@@ -284,8 +281,8 @@ class QishuiClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     log("[Qishui] Network failure path=${request.url.encodedPath} ${e.javaClass.simpleName}")
-                    continuation.resumeWithException(
-                        if (call.isCanceled()) CancellationException() else e)
+                    // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
+                    continuation.resumeWithException(e)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
