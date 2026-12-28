@@ -208,7 +208,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 @Composable internal fun ProfileLibrarySection(navigate: (String) -> Unit, platform: MusicPlatform = MusicPlatform.NETEASE,
-    showLikes: Boolean = true) {
+    showLikes: Boolean = true, showAggregate: Boolean = false) {
     val qq = platform == MusicPlatform.QQ_MUSIC
     val kugou = platform == MusicPlatform.KUGOU
     val qishui = platform == MusicPlatform.QISHUI
@@ -221,7 +221,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     navigate(when { qishui -> "qishui/likes"; kugou -> "kugou/likes"; qq -> "qq/likes"; else -> "lib/likes" })
                 }
             }
-            item {
+            if (showAggregate) item {
                 ProfileDestination("流声聚合歌单", "全平台我喜欢自动聚合", COUIIcons.Favorites, "open_aggregate_favorites", iconColor = colors.primary) {
                     navigate("lib/aggregate-favorites")
                 }

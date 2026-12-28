@@ -44,6 +44,9 @@ class AggregateFavoritesSyncCoordinator(
             val neteaseFlow = container.neteaseSessions.state
                 .map { if (it.loggedIn && !it.stale) it.profile?.uid ?: 0L else 0L }
                 .distinctUntilChanged()
+            val bindingFlow = container.bindingRepository.state
+                .map { if (it != null && it.bound && !it.stale) it.profile?.uid ?: 0L else 0L }
+                .distinctUntilChanged()
             val kugouFlow = container.kugou.state
                 .map { if (it.loggedIn) it.userId else 0L }
                 .distinctUntilChanged()
@@ -57,7 +60,7 @@ class AggregateFavoritesSyncCoordinator(
 
             combine(
                 combine(accountFlow, serverFlow) { a, s -> a to s },
-                combine(neteaseFlow, kugouFlow, qqFlow) { n, k, q -> Triple(n, k, q) },
+                combine(neteaseFlow, bindingFlow, kugouFlow, qqFlow) { n, b, k, q -> listOf(n, b, k, q) },
                 combine(qishuiFlow, biliFlow) { qs, b -> qs to b },
             ) { (accountId, server), _, _ ->
                 if (accountId > 0L) "$server|$accountId" else ""

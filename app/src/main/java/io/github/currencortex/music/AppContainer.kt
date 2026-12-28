@@ -553,27 +553,31 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     val announcements = io.github.currencortex.music.data.announcement.AnnouncementRepository(apiClient)
     val announcementPreferences = io.github.currencortex.music.data.announcement.AnnouncementPreferences(settingsStore)
     internal fun downloadOwnerKey(song: io.github.currencortex.music.data.song.Song): String = when (song.musicSource) {
-        MusicSource.QISHUI -> songDownloads.ownerKey(song, 0L, "qishui://account",
-            qishuiAudioIdentity(), qishui.state.value.revision.toString())
+        MusicSource.QISHUI -> {
+            val identity = if (song.directPlaybackOnly) qishui.audioIdentity else qishuiAudioIdentity()
+            songDownloads.ownerKey(song, 0L, "qishui://account", identity, qishui.state.value.revision.toString())
+        }
         MusicSource.QQ_MUSIC -> {
             val access = audioSettings.access()
-            if (usesServerAudioSourceForQq(access)) {
+            if (!song.directPlaybackOnly && usesServerAudioSourceForQq(access)) {
                 songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
                     accountRepository.server, qqAudioIdentity(qqMusic.audioIdentity, access))
             } else {
                 qqMusic.selectOwner()
+                val identity = if (song.directPlaybackOnly) qqMusic.audioIdentity else qqAudioIdentity(qqMusic.audioIdentity, access)
                 songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
-                    accountRepository.server, qqAudioIdentity(qqMusic.audioIdentity, access), qqMusic.state.value.revision.toString())
+                    accountRepository.server, identity, qqMusic.state.value.revision.toString())
             }
         }
         MusicSource.KUGOU -> {
             val access = audioSettings.access()
-            if (usesServerAudioSourceForKugou(access)) {
+            if (!song.directPlaybackOnly && usesServerAudioSourceForKugou(access)) {
                 songDownloads.ownerKey(song, accountRepository.state.value.account?.id ?: 0L,
                     accountRepository.server, kugouAudioIdentity(access))
             } else {
+                val identity = if (song.directPlaybackOnly) kugou.audioIdentity else kugouAudioIdentity(access)
                 songDownloads.ownerKey(song, 0L, "kugou://account",
-                    kugouAudioIdentity(access), kugou.state.value.revision.toString())
+                    identity, kugou.state.value.revision.toString())
             }
         }
         else -> ""

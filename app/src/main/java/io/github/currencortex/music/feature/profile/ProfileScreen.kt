@@ -393,7 +393,7 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                 }
             }
             if (privateOwnProfile) {
-                item("library") { ProfileLibrarySection(navigate, platform, showLikes = !privateOwnProfile) }
+                item("library") { ProfileLibrarySection(navigate, platform, showLikes = !privateOwnProfile, showAggregate = true) }
                 item("services") { ProfileServicesSection(navigate, tasksEnabled == true,
                     navidromeConfigured = navidromeAccount.configured, embyConfigured = embyAccount.configured,
                     service = musicAccounts(vm.container).first { it.platform == platform }) }
