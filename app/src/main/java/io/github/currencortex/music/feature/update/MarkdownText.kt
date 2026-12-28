@@ -1,5 +1,6 @@
 // Adapted from XBlocker ui/MarkdownText.kt (MIT, Copyright 2026 XBlocker contributors).
 package io.github.currencortex.music.feature.update
+import io.github.currencortex.music.ui.component.squircleDp
 
 import android.content.Context
 import android.content.Intent
@@ -9,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -236,7 +236,7 @@ private fun ReleaseNoteImage(url: String, alt: String, compact: Boolean = false)
     val imageSize = if (compact) Modifier.heightIn(max = 152.dp).aspectRatio(16f / 9f)
         else Modifier.heightIn(max = 240.dp).aspectRatio(ratio)
     Box(Modifier.fillMaxWidth().then(imageSize)
-        .clip(RoundedCornerShape(16.dp)).background(COUITheme.colorScheme.labelPrimary.copy(alpha = .05f))
+        .clip(squircleDp(16.dp)).background(COUITheme.colorScheme.labelPrimary.copy(alpha = .05f))
         .testTag("update_note_image"), contentAlignment = Alignment.Center) {
         AsyncImage(model = remember(context, url, attempt) {
             ImageRequest.Builder(context).data(url).size(1200, 1200)

@@ -7,7 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
+import io.github.suqi8.coui.kmp.squircle.squircleBorder
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -174,9 +175,9 @@ private fun Decoration.label() = name.ifBlank { id }.removePrefix("key-").ifBlan
 @Composable private fun DecorationTile(item: Decoration, selected: Boolean, worn: Boolean, busy: Boolean,
     onClick: () -> Unit, avatar: @Composable (String, Dp) -> Unit) {
     val colors = COUITheme.colorScheme
-    val shape = RoundedCornerShape(16.dp)
+    val shape = squircleDp(16.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(if (selected) colors.primary.copy(alpha = .08f) else colors.cardBackground)
-        .border(if (selected) 1.5.dp else 0.dp, if (selected) colors.primary.copy(alpha = .65f) else androidx.compose.ui.graphics.Color.Transparent, shape)
+        .squircleBorder(width = if (selected) 1.5.dp else 0.dp, color = if (selected) colors.primary.copy(alpha = .65f) else androidx.compose.ui.graphics.Color.Transparent, cornerRadius = 16.dp, weight = SquircleDefaults.Weight)
         .clickable(enabled = !busy, role = Role.RadioButton, onClick = onClick).semantics { this.selected = selected }
         .testTag("decoration_${item.id.ifEmpty { "none" }}").padding(horizontal = 6.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally) {

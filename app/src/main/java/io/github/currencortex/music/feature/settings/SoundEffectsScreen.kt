@@ -1,4 +1,5 @@
 package io.github.currencortex.music.feature.settings
+import io.github.currencortex.music.ui.component.squircleDp
 
 
 import android.content.ActivityNotFoundException
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -276,7 +276,7 @@ import kotlinx.serialization.json.*
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("官方精选音效", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                     Text(if (expandedCatalog) "收起" else "更多 ›",
-                        Modifier.testTag("sound_catalog_expand").clip(RoundedCornerShape(8.dp))
+                        Modifier.testTag("sound_catalog_expand").clip(squircleDp(8.dp))
                             .clickable(role = Role.Button) { catalogOpen = true }
                             .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                         style = MusicTheme.typography.actionLink, color = colors.labelSecondaryVariant)
@@ -425,7 +425,7 @@ import kotlinx.serialization.json.*
                             verticalAlignment = Alignment.CenterVertically) {
                             Text("酷狗官方音效", Modifier.weight(1f), style = MusicTheme.typography.subsectionTitle, color = colors.labelPrimary)
                             Text("更多 ›",
-                                Modifier.testTag("kugou_catalog_expand").clip(RoundedCornerShape(8.dp))
+                                Modifier.testTag("kugou_catalog_expand").clip(squircleDp(8.dp))
                                     .clickable(role = Role.Button) { kugouCatalogOpen = true }
                                     .padding(start = 12.dp, top = 4.dp, bottom = 4.dp),
                                 style = MusicTheme.typography.actionLink, color = colors.labelSecondaryVariant)
@@ -768,7 +768,7 @@ import kotlinx.serialization.json.*
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1A18)),
+                Modifier.size(40.dp).clip(squircleDp(10.dp)).background(Color(0xFF1D1A18)),
                 contentAlignment = Alignment.Center,
             ) {
                 KugouEffectIcon(effect.activeImageUrl, Modifier.size(30.dp))
@@ -842,7 +842,7 @@ import kotlinx.serialization.json.*
             }
             Box(
                 Modifier.padding(top = 10.dp, bottom = 12.dp).width(60.dp).heightIn(min = 32.dp)
-                    .clip(RoundedCornerShape(32.dp))
+                    .clip(squircleDp(32.dp))
                     .background(if (chosen) viperGold else Color(0xFF2E2A26))
                     .testTag("kugou_apply_${effect.id}")
                     .clickable(role = Role.Button, onClick = onApply)
@@ -876,7 +876,7 @@ import kotlinx.serialization.json.*
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF1D1A18)),
+                Modifier.size(40.dp).clip(squircleDp(10.dp)).background(Color(0xFF1D1A18)),
                 contentAlignment = Alignment.Center,
             ) {
                 KugouEffectIcon(iconUrl, Modifier.size(30.dp))

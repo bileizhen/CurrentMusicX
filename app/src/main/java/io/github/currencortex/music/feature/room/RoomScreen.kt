@@ -6,7 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -39,6 +38,7 @@ import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.util.collectAsPageState
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlinx.coroutines.launch
@@ -164,7 +164,7 @@ import kotlinx.serialization.json.*
                     "#${detail.room.code}",
                     style = MusicTheme.typography.codeInline,
                     color = COUITheme.colorScheme.labelPrimary,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                    modifier = Modifier.clip(squircleDp(6.dp))
                         .background(COUITheme.colorScheme.labelPrimary.copy(alpha = .06f))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )

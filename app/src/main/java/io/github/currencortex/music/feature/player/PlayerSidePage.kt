@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,6 +28,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.component.nativeui.LocalGlassBackdrop
 import io.github.currencortex.music.ui.component.nativeui.rememberGlassBackdrop
 import io.github.suqi8.coui.kmp.blur.layerBackdrop
@@ -226,7 +226,7 @@ internal class PlayerSidePageState(private val scope: CoroutineScope) {
             scaleX = 1f - .28f * p
             scaleY = scaleX
             translationX = state.direction * size.width * SIDE_TRAVEL * p
-            shape = RoundedCornerShape((12f * p).dp)
+            shape = squircleDp((12f * p).dp)
             clip = p > 0f
             shadowElevation = 12.dp.toPx() * p
         }.testTag("player_side_foreground")) {

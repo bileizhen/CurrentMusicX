@@ -3,7 +3,6 @@ package io.github.currencortex.music.feature.about
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +29,7 @@ import io.github.currencortex.music.feature.settings.formatStorageSize
 import io.github.currencortex.music.feature.settings.storageBarColors
 import io.github.currencortex.music.feature.settings.storageBarSegments
 import io.github.currencortex.music.ui.component.HeroTextMotion
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.component.LocalMusicPageActive
 import io.github.currencortex.music.ui.component.PageContainerOrigin
 import io.github.currencortex.music.ui.component.heroTextMotionElement
@@ -311,7 +311,7 @@ private fun AboutHero(state: AboutUiState, updateState: UpdateState,
     val heroLayer = rememberGraphicsLayer()
     val heroMotion = remember { HeroTextMotion() }
     Box(
-        Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(24.dp)).testTag("about_hero")
+        Modifier.fillMaxWidth().height(240.dp).clip(squircleDp(24.dp)).testTag("about_hero")
             .onGloballyPositioned { heroOrigin = it }
             .drawWithContent {
                 heroLayer.record { this@drawWithContent.drawContent() }

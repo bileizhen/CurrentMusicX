@@ -4,7 +4,6 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import android.app.ActivityManager
 import android.content.Context
@@ -28,6 +27,7 @@ import io.github.currencortex.music.feature.lyrics.timeline.*
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.domain.withDetectedChorus
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicInk
 import io.github.currencortex.music.ui.theme.MusicTheme
 
@@ -167,7 +167,7 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
             LyricsInterludeView(interlude!!, effectivePosition, Modifier.align(Alignment.TopStart).padding(16.dp))
         if (!minimal && browseAnchor != null) BasicText("回到当前歌词",
             Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).testTag("lyrics_follow")
-                .background(Color.White.copy(alpha = .14f), RoundedCornerShape(24.dp))
+                .background(Color.White.copy(alpha = .14f), squircleDp(24.dp))
                 .clickable(role = Role.Button) { followRequest++ }.padding(horizontal = 20.dp, vertical = 14.dp),
             style = MusicTheme.typography.actionLink.copy(color = MusicInk.MediaPrimary))
     }

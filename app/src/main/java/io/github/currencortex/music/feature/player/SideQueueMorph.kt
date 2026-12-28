@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -73,6 +72,7 @@ import io.github.currencortex.music.ui.component.NavigationGlow
 import io.github.currencortex.music.ui.component.iosIndicatorSpecular
 import io.github.currencortex.music.ui.component.musicGlassMaterial
 import io.github.currencortex.music.ui.component.rememberGravityRotatedHighlight
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.isInDarkTheme
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
@@ -158,7 +158,7 @@ internal fun SideQueueMorphingControlBar(
     val view = LocalView.current
     val useHighApiGlass = Build.VERSION.SDK_INT >= 33 && backdrop != null &&
         isRuntimeShaderSupported() && view.isHardwareAccelerated
-    val pillShape = remember { RoundedCornerShape(30.dp) }
+    val pillShape = remember { squircleDp(30.dp) }
 
     val curLeft = lerpFloat(startRect.left, endRect.left, p)
     val curTop = lerpFloat(startRect.top, endRect.top, p)

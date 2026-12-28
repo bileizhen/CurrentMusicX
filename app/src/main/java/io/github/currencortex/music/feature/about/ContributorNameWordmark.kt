@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.CanvasTextRole
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
@@ -117,7 +117,7 @@ internal fun ContributorNameWordmark(names: List<String>, modifier: Modifier = M
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2.6f)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(squircleDp(16.dp))
                 .onSizeChanged { viewport = it }
                 .transformable(state = transformState, canPan = { zoom > 1f })
                 .semantics { contentDescription = "CurrentMusic" },

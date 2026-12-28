@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -190,7 +189,7 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                     if (release != null) {
                         val source = rememberAlbumSource(release.cover, release.name)
                         Row(Modifier.padding(top = 23.dp).widthIn(max = 440.dp).fillMaxWidth().then(source.modifier)
-                            .clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = .16f))
+                            .clip(squircleDp(22.dp)).background(Color.White.copy(alpha = .16f))
                             .clickable(enabled = heroInteractive, role = Role.Button) { source.open { navigate(release.route) } }
                             .padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                             MusicCover(release.cover, Modifier.size(56.dp), 240, cornerRadius = 10.dp)

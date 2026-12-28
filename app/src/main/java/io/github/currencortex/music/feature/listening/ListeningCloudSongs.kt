@@ -22,7 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
+import io.github.currencortex.music.ui.component.squircleTop
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -168,7 +169,7 @@ private val WallListBackground: Color @Composable get() = if (FootprintDark) Foo
                 }
             }
             item(key="rank_heading") {
-                Column(Modifier.fillMaxWidth().background(WallListBackground,RoundedCornerShape(topStart=(10*s).dp,topEnd=(10*s).dp))
+                Column(Modifier.fillMaxWidth().background(WallListBackground,squircleTop((10*s).dp))
                     .padding(top=(20*s).dp,bottom=(14.667f*s).dp)) {
                     Row(Modifier.fillMaxWidth().padding(horizontal=(14*s).dp),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.SpaceBetween) {
@@ -203,7 +204,7 @@ private val WallListBackground: Color @Composable get() = if (FootprintDark) Foo
             if(selected) ListeningPlayingIcon(playing,Modifier.size((16*s).dp))
             else FootprintText("${index+1}",size=15.333f,numeric=true,weight=FontWeight.Bold,color=FootprintInk.copy(alpha=.8f))
         }
-        FootprintCover(song.coverUrl,song.name,Modifier.size((48*s).dp).clip(RoundedCornerShape((8*s).dp)))
+        FootprintCover(song.coverUrl,song.name,Modifier.size((48*s).dp).clip(squircleDp((8*s).dp)))
         Column(Modifier.weight(1f).padding(start=(9*s).dp,end=(8*s).dp),verticalArrangement=Arrangement.spacedBy((3*s).dp)) {
             FootprintText(song.name,size=16.667f,weight=FontWeight.SemiBold,maxLines=1,color=if(selected) FootprintRed else FootprintInk.copy(alpha=.9f))
             FootprintText(MusicTextFormat.joinMetadata(song.artists, song.albumName),size=12f,color=FootprintMuted,maxLines=1)
@@ -235,7 +236,7 @@ private val WallListBackground: Color @Composable get() = if (FootprintDark) Foo
                 Row(Modifier.fillMaxWidth().padding(bottom=(20*s).dp).clickable(enabled=song.id!=null,role=Role.Button) {
                     song.id?.let { play(ListeningMonthlyAction.Song(it,song.name,song.artists,song.coverUrl)) }
                 },verticalAlignment=Alignment.CenterVertically) {
-                    FootprintCover(song.coverUrl,song.name,Modifier.size((40*s).dp).clip(RoundedCornerShape((4*s).dp)))
+                    FootprintCover(song.coverUrl,song.name,Modifier.size((40*s).dp).clip(squircleDp((4*s).dp)))
                     if(selected) ListeningPlayingIcon(true,Modifier.padding(start=(10*s).dp).size((16*s).dp))
                     Column(Modifier.weight(1f).padding(start=(10*s).dp,end=(10*s).dp),verticalArrangement=Arrangement.spacedBy((4*s).dp)) {
                         FootprintText(song.name+song.aliasName.takeIf(String::isNotBlank)?.let { "（$it）" }.orEmpty(),size=16f,maxLines=1,

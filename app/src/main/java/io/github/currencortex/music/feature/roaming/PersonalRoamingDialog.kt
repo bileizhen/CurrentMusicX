@@ -3,7 +3,6 @@ package io.github.currencortex.music.feature.roaming
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -156,7 +155,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     group.forEach { scene ->
                         val selected = !shortcutUnavailable && choice.key == scene.key
-                        Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp))
+                        Column(Modifier.weight(1f).clip(squircleDp(14.dp))
                             .background(if (selected) colors.primary.copy(alpha = .1f) else Color.Transparent)
                             .selectable(selected, enabled = state.ready && !state.loading, role = Role.RadioButton,
                                 onClick = { selectChoice(scene) }).testTag("roaming_scene_${scene.code}")

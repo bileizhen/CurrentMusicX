@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,6 +36,9 @@ import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.theme.MusicInk
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.component.squircleDp
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
+import io.github.suqi8.coui.kmp.squircle.squircleBorder
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -109,13 +111,13 @@ private val masterDiyOptions = listOf(
                         color = MusicInk.PosterSubtitle, style = MusicTheme.typography.navLabel)
                 }
                 Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = pageWidth * 1.47f)
-                    .clip(RoundedCornerShape(20.dp)).background(Color.White.copy(alpha = .06f))
-                    .border(1.dp, Color.White.copy(alpha = .06f), RoundedCornerShape(20.dp)),
+                    .clip(squircleDp(20.dp)).background(Color.White.copy(alpha = .06f))
+                    .squircleBorder(width = 1.dp, color = Color.White.copy(alpha = .06f), cornerRadius = 20.dp, weight = SquircleDefaults.Weight),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.fillMaxWidth().height(174.dp), contentAlignment = Alignment.BottomCenter) {
                         EffectsArtwork(NativeEffectsAssets.local(if (animated) "ai_master_detail_waves.webp" else "ai_master_detail_waves.png"),
                             Modifier.fillMaxWidth().height(174.dp).graphicsLayer { alpha = .30f }, animated = animated)
-                        Box(Modifier.padding(bottom = 12.dp).size(100.dp).clip(RoundedCornerShape(4.dp))
+                        Box(Modifier.padding(bottom = 12.dp).size(100.dp).clip(squircleDp(4.dp))
                             .background(Color(0xFF5C513A)).clickable(enabled = song != null, role = Role.Button,
                                 onClick = if (previewing) onPreviewStop else onPlayback).testTag("sound_ai_master_song_playback")) {
                             if (song != null && song.cover.isNotBlank()) EffectsArtwork(song.cover, Modifier.fillMaxSize(), "当前歌曲封面")
@@ -221,9 +223,9 @@ private val masterDiyOptions = listOf(
                 for (column in 0..1) {
                     val option = masterDiyOptions.getOrNull(row * 2 + column)
                     val chosen = option != null && option.key in draft
-                    Box(Modifier.weight(1f).heightIn(min = 110.dp).clip(RoundedCornerShape(8.dp))
+                    Box(Modifier.weight(1f).heightIn(min = 110.dp).clip(squircleDp(8.dp))
                         .background(if (chosen) colors.primary.copy(alpha = .10f) else colors.labelPrimary.copy(alpha = .06f))
-                        .border(if (chosen) 1.dp else 0.dp, if (chosen) colors.primary else Color.Transparent, RoundedCornerShape(8.dp))
+                        .border(if (chosen) 1.dp else 0.dp, if (chosen) colors.primary else Color.Transparent, squircleDp(8.dp))
                         .then(if (option != null) Modifier.toggleable(value = chosen, role = Role.Checkbox) { checked ->
                             draft = if (checked) draft + option.key else draft - option.key
                         }.testTag("sound_ai_master_diy_${option.icon}") else Modifier),

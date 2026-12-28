@@ -5,7 +5,7 @@ import android.net.Uri
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +51,7 @@ import kotlin.math.roundToInt
     val previewSize = minOf(280, (LocalConfiguration.current.screenHeightDp * .36f).roundToInt()).coerceAtLeast(120).dp
     MusicDialog("裁剪头像", onDismiss) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Box(Modifier.size(previewSize).clip(RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(previewSize).clip(squircleDp(16.dp)), contentAlignment = Alignment.Center) {
                 if (image != null) Canvas(Modifier.fillMaxSize().testTag("avatar_crop_preview")
                     .semantics { contentDescription = "头像裁剪区域，可拖动和双指缩放" }
                     .pointerInput(image, busy) {

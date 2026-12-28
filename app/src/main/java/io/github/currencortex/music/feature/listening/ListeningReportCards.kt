@@ -10,7 +10,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -67,7 +67,7 @@ internal val LocalListeningExportDepth = staticCompositionLocalOf<MutableIntStat
     val scale = LocalFootprintScale.current
     val images = covers.filter(String::isNotBlank).take(20)
     Column(Modifier.fillMaxWidth().testTag("listening_record_wall")) {
-        Box(Modifier.fillMaxWidth().aspectRatio(.8f).clip(RoundedCornerShape((20 * scale).dp))
+        Box(Modifier.fillMaxWidth().aspectRatio(.8f).clip(squircleDp((20 * scale).dp))
             .background(FootprintPale).then(if (onRank != null && (songCount ?: 0) > 0)
                 Modifier.clickable(role = Role.Button, onClick = onRank) else Modifier)) {
             if (images.isNotEmpty()) ListeningMovingWall(images)
@@ -166,7 +166,7 @@ internal val LocalListeningExportDepth = staticCompositionLocalOf<MutableIntStat
                     }
                     FootprintCover(fact.cover, fact.detail.ifBlank { fact.title }, Modifier.align(Alignment.CenterStart)
                         .offset(x = ((if (isTop) 116f else 122f) * scale).dp).size(((if (isTop) 84f else 55f) * scale).dp)
-                        .clip(RoundedCornerShape((6.667f * scale).dp)).clickable(enabled = fact.songId != null) {
+                        .clip(squircleDp((6.667f * scale).dp)).clickable(enabled = fact.songId != null) {
                             fact.songId?.let { onAction(ListeningMonthlyAction.Song(it, fact.detail, cover = fact.cover)) }
                         })
                     Column(Modifier.align(Alignment.CenterStart).padding(start = ((if (isTop) 215f else 190f) * scale).dp,
@@ -221,7 +221,7 @@ internal val LocalListeningExportDepth = staticCompositionLocalOf<MutableIntStat
                                 weight = FontWeight.Bold, maxLines = if (index == 2) 2 else 1)
                             Spacer(Modifier.height((listOf(16f, 10f, 5f)[index] * scale).dp))
                             FootprintCover(fact.cover, fact.detail.ifBlank { fact.title }, Modifier.size((width * scale).dp)
-                                .clip(RoundedCornerShape((listOf(12f, 8f, 6f)[index] * scale).dp)))
+                                .clip(squircleDp((listOf(12f, 8f, 6f)[index] * scale).dp)))
                             if (fact.detail.isNotBlank()) FootprintText(fact.detail, Modifier.padding(top = (8 * scale).dp),
                                 size = 16f, weight = FontWeight.SemiBold, maxLines = 1)
                             }
@@ -287,7 +287,7 @@ internal val LocalListeningExportDepth = staticCompositionLocalOf<MutableIntStat
                 layout(placeable.width, (placeable.height - overlap).coerceAtLeast(0)) {
                     placeable.placeRelative(0, -overlap)
                 }
-            }.dropShadow(RoundedCornerShape((20 * scale).dp), Shadow(
+            }.dropShadow(squircleDp((20 * scale).dp), Shadow(
                 radius = (25.5015f * scale).dp, color = Color.Black.copy(alpha = .06f),
                 offset = DpOffset(0.dp, (3.798f * scale).dp)))
                 .testTag("listening_year_${entry.year}")) {
@@ -309,7 +309,7 @@ internal val LocalListeningExportDepth = staticCompositionLocalOf<MutableIntStat
                             .padding(start = (20 * scale).dp, end = (15 * scale).dp, top = (23.333f * scale).dp),
                             horizontalArrangement = Arrangement.spacedBy((13.333f * scale).dp), verticalAlignment = Alignment.CenterVertically) {
                             AsyncImage(link.cover, link.title, Modifier.size((108.333f * scale).dp, (74 * scale).dp)
-                                .clip(RoundedCornerShape((6.667f * scale).dp)), contentScale = ContentScale.Crop)
+                                .clip(squircleDp((6.667f * scale).dp)), contentScale = ContentScale.Crop)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy((7 * scale).dp)) {
                                 FootprintText(link.title, size = 20f, weight = FontWeight.Black, maxLines = 2)
                                 FootprintText(link.subtitle, size = 15f, weight = FontWeight.Medium, color = FootprintMuted, maxLines = 2)

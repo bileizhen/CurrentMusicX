@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -31,6 +30,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.NestedMusicTheme
 import io.github.currencortex.music.ui.theme.rememberAppearanceColors
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Text
@@ -95,7 +95,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     listOf(light, dark).forEachIndexed { index, palette ->
                         Canvas(Modifier.width(screenWidth).aspectRatio(3f / 4).graphicsLayer {
-                            shape = RoundedCornerShape(14.dp); clip = true
+                            shape = squircleDp(14.dp); clip = true
                             compositingStrategy = CompositingStrategy.Offscreen
                         }
                             .testTag(if (index == 0) "appearance_color_preview_light" else "appearance_color_preview_dark")) {

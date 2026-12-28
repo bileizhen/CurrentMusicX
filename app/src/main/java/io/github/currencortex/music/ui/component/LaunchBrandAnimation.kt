@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -190,7 +189,7 @@ private fun curve(start: Offset, control: Offset, end: Offset, progress: Float):
             }
         if (blurEnabled && backdrop != null) Canvas(wordmark.testTag("launch_wordmark")
             .graphicsLayer { alpha = 1f - smooth(state.flight.value) }
-            .textureBlur(backdrop = backdrop, shape = RoundedCornerShape(0.dp), blurRadius = 150f,
+            .textureBlur(backdrop = backdrop, shape = squircleDp(0.dp), blurRadius = 150f,
                 colors = inkColors, contentBlendMode = BlendMode.DstIn, enabled = true)) {
             drawWordmark(layout, state.reveal.value, Color.White)
         }

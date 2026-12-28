@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -92,7 +92,7 @@ internal fun ListeningPlatformBadge(
     val colors = COUITheme.colorScheme
     Row(
         modifier = modifier
-            .background(colors.primary.copy(alpha = 0.1f), RoundedCornerShape(6.dp))
+            .background(colors.primary.copy(alpha = 0.1f), squircleDp(6.dp))
             .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -269,7 +269,7 @@ internal fun ProfileListeningStatusContent(
                 Box(
                     modifier = Modifier
                         .size(52.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(squircleDp(12.dp))
                         .background(colors.fillThin),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -316,7 +316,7 @@ internal fun ProfileListeningStatusContent(
         Box(
             modifier = Modifier
                 .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(squircleDp(12.dp))
                 .background(colors.primary.copy(alpha = 0.1f)),
             contentAlignment = Alignment.Center,
         ) {

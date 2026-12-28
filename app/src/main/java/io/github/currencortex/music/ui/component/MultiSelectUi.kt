@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -501,7 +500,7 @@ fun rememberMultiSelectRowShape(
         animationSpec = tween(180),
         label = "multi_select_row_bottom_corner",
     )
-    return RoundedCornerShape(
+    return squircleCorners(
         topStart = topCorner,
         topEnd = topCorner,
         bottomStart = bottomCorner,

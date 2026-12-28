@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import kotlin.math.round
@@ -387,7 +387,7 @@ internal fun Modifier.playerSharedText(role: PlayerPagerArtworkRole?, subtitle: 
             val angle = if (transfer.square) 0f else rotation?.value ?: 0f
             rotationZ = if (q == 0f) angle else (angle - round(angle / 360f) * 360f) * (1 - q)
             val radius = frame?.bounds?.let { transfer.cornerRadius(it, with(density) { 8.dp.toPx() }) } ?: 0f
-            shape = RoundedCornerShape(with(density) { (radius / scale.coerceAtLeast(.001f)).toDp() })
+            shape = squircleDp(with(density) { (radius / scale.coerceAtLeast(.001f)).toDp() })
             clip = true
         }, motion = LocalPlayerCoverMotion.current, pixels = 800, cornerRadius = 0.dp)
     if (drawText) PlayerPagerSongText(transfer)

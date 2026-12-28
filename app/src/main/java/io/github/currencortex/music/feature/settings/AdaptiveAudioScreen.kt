@@ -3,7 +3,6 @@ package io.github.currencortex.music.feature.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -24,6 +23,7 @@ import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.IconButton
 import io.github.suqi8.coui.kmp.basic.Slider
@@ -77,7 +77,7 @@ import kotlin.math.roundToInt
                         Row(Modifier.fillMaxWidth().background(COUITheme.colorScheme.primary.copy(alpha = if (live) .08f else .03f))
                             .padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(
+                            Box(Modifier.size(6.dp).clip(squircleDp(3.dp)).background(
                                 if (live) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant))
                             Text(status, Modifier.weight(1f).widthIn(max = MusicTypographySpacing.ProseMaxWidth).testTag("adaptive_status"),
                                 style = COUITheme.textStyles.description,
@@ -206,7 +206,7 @@ import kotlin.math.roundToInt
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(Modifier.size(6.dp).clip(RoundedCornerShape(3.dp)).background(
+                                Box(Modifier.size(6.dp).clip(squircleDp(3.dp)).background(
                                     if (live && runtime.hapticBpm != null) COUITheme.colorScheme.primary
                                     else COUITheme.colorScheme.labelSecondaryVariant))
                                 Text(bpmText, Modifier.weight(1f).testTag("adaptive_haptic_status"),
