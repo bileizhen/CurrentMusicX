@@ -721,7 +721,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     fun editable(playlist: Playlist?, accountId: Long) = playlist?.let {
         if (it.source == "kugou") it.nativeOwned && !it.nativeLiked && container.kugou.state.value.loggedIn else
         if (it.source == "qqmusic") it.nativeOwned && !it.nativeLiked && container.qqMusic.state.value.loggedIn else
-        if (it.source in setOf("qishui", "bilibili")) false else
+        if (it.source in setOf("qishui", "bilibili", "aggregate")) false else
         if (it.source == "netease") it.nativeOwned && !it.nativeLiked &&
             container.bindingRepository.state.value?.let { binding ->
                 binding.bound && !binding.stale && it.ownerId == binding.profile?.uid
@@ -731,7 +731,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     fun removable(playlist: Playlist?, accountId: Long) = playlist?.let {
         if (it.source == "kugou") !it.nativeLiked && container.kugou.state.value.loggedIn && (it.nativeOwned || it.nativeSubscribed) else
         if (it.source == "qqmusic") it.nativeOwned && !it.nativeLiked && container.qqMusic.state.value.loggedIn else
-        if (it.source in setOf("qishui", "bilibili")) false else
+        if (it.source in setOf("qishui", "bilibili", "aggregate")) false else
         if (it.source == "netease") !it.nativeLiked &&
             container.bindingRepository.state.value?.let { binding ->
                 val uid = binding.profile?.uid ?: 0L
@@ -741,7 +741,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         else it.editable(accountId)
     } == true
     fun subscribable(playlist: Playlist?) = playlist?.takeUnless {
-        qqLikedSongs || kugouLikedSongs || qqChart || it.source == "qishui"
+        qqLikedSongs || kugouLikedSongs || qqChart || it.source in setOf("qishui", "aggregate")
     }?.let {
         (it.source == "kugou" && !it.nativeOwned && !it.nativeLiked && container.kugou.state.value.loggedIn) ||
         (it.source == "qqmusic" && !it.nativeOwned && !it.nativeLiked && container.qqMusic.state.value.loggedIn) ||
@@ -806,6 +806,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
             "kugou" -> route.startsWith("kugou/user-playlist/") && editable(target, accountId)
             "qqmusic" -> route.startsWith("qq/playlist/") && editable(target, accountId)
             "netease" -> route.startsWith("lib/ncmplaylist/") && editable(target, accountId)
+            "aggregate" -> false
             else -> route.startsWith("lib/playlist/") && target.editable(accountId)
         }
     }

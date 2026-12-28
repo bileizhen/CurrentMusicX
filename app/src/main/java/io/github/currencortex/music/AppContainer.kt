@@ -331,7 +331,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             owner == serverAudioSourceOwner() && revision == accountRepository.sessionRevision.value
         }
     }
-    private fun directNeteaseSession() =
+    internal fun directNeteaseSession() =
         RequestSession("https://music.163.com/", null, neteaseSessions.state.value.revision)
     fun audioSession() = if (audioSettings.access().provider == AudioProvider.NETEASE)
         directNeteaseSession()

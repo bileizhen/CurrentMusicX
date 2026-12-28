@@ -20,7 +20,7 @@ data class Daily(val songs: List<Song>, val forYou: List<Song>, val artists: Lis
 data class Playlist(val id: Long, val name: String, val description: String, val cover: String, val source: String,
     val ownerId: Long, val count: Int, val songs: List<Song>, val nativeOwned: Boolean = false, val nativeLiked: Boolean = false, val remoteId: String = "",
     val nativeSubscribed: Boolean = false, val nativeSubscriptionKnown: Boolean = true, val playCount: Long = 0) {
-    fun editable(accountId: Long) = source !in setOf("ncm", "netease") && ownerId == accountId && accountId > 0
+    fun editable(accountId: Long) = source !in setOf("ncm", "netease", "aggregate") && ownerId == accountId && accountId > 0
 }
 @Serializable data class PlaylistsDto(val playlists: List<PlaylistDto> = emptyList())
 @Serializable data class SongStatusDto(val liked: List<Long> = emptyList(), val faved: List<Long> = emptyList())

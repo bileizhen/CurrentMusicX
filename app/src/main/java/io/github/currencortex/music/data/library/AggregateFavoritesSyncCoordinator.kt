@@ -31,6 +31,16 @@ class AggregateFavoritesSyncCoordinator(
     private val scope: CoroutineScope,
 ) {
     private val syncMutex = Mutex()
+    private val mirrorIntentLock = Any()
+    private var mirrorEpoch = 0L
+    private val mirrorIntents = mutableMapOf<String, Pair<Long, Boolean>>()
+
+    private fun intentKey(song: Song): String? {
+        val json = toAggregateTrackJson(song) ?: return null
+        val provider = json["provider"]?.toString()?.trim('"') ?: return null
+        val id = json["id"]?.toString()?.trim('"') ?: return null
+        return "$provider:$id"
+    }
 
     fun start() {
         scope.launch(Dispatchers.IO) {
@@ -75,13 +85,22 @@ class AggregateFavoritesSyncCoordinator(
     fun mirrorFavoriteAsync(song: Song, selected: Boolean, origin: String = "direct") {
         if (!container.libraryRepository.hasCurrentMusicAccount) return
         if (song.musicSource.aggregateProviderKey == null) return
+        val key = intentKey(song)
+        if (key != null) {
+            synchronized(mirrorIntentLock) {
+                mirrorEpoch += 1L
+                mirrorIntents[key] = mirrorEpoch to selected
+            }
+        }
         scope.launch(Dispatchers.IO) {
-            try {
-                container.aggregateLibrary.setFavorite(song, selected, origin = origin)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                container.logger.warn("Aggregate", "Mirror favorite failed (${song.musicSource}): ${error.message}")
+            syncMutex.withLock {
+                try {
+                    container.aggregateLibrary.setFavorite(song, selected, origin = origin)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    container.logger.warn("Aggregate", "Mirror favorite failed (${song.musicSource}): ${error.message}")
+                }
             }
         }
     }
@@ -159,10 +178,19 @@ class AggregateFavoritesSyncCoordinator(
     ): Int {
         val key = markerKey(server, accountId, provider, platformIdentity)
         if (!force && store.data.first()[key] == true) return 0
+        val startEpoch = synchronized(mirrorIntentLock) { mirrorEpoch }
         return when (val loaded = appResult { loadSongs() }) {
             is AppResult.Success -> {
+                val filtered = synchronized(mirrorIntentLock) {
+                    loaded.value.filter { song ->
+                        val trackKey = intentKey(song) ?: return@filter false
+                        val latest = mirrorIntents[trackKey]
+                        // Skip tracks explicitly unliked after this backfill snapshot started.
+                        latest == null || latest.first <= startEpoch || latest.second
+                    }
+                }
                 val synced = appResult {
-                    container.aggregateLibrary.syncPlatformFavorites(provider, loaded.value, origin = origin)
+                    container.aggregateLibrary.syncPlatformFavorites(provider, filtered, origin = origin)
                 }
                 if (synced is AppResult.Success) {
                     store.edit { prefs -> prefs[key] = true }
