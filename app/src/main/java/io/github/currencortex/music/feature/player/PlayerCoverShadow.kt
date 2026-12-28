@@ -7,13 +7,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import io.github.currencortex.music.ui.component.squircleDp
 
 /** Shadows transform with the artwork, using a rounded outline for square covers. */
 internal fun Modifier.playerCoverShadow(square: Boolean = false, progress: () -> Float = { 1f }): Modifier {
     if (square) return graphicsLayer {
         shadowElevation = 16.dp.toPx() * progress().coerceIn(0f, 1f)
-        shape = squircleDp(5.dp)
+        // 与方形封面一致的百分比半径（5% 最小边长），保证阴影轮廓与裁剪封面贴合。
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(5)
         clip = false
     }
     val tint = Color.Black

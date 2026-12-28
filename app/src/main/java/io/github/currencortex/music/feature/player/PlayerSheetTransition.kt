@@ -135,7 +135,8 @@ internal val LocalPlayerArtworkTransition = staticCompositionLocalOf<PlayerArtwo
             rotationZ = if (square || pagerRole == PlayerPagerArtworkRole.QUEUE) 0f else rotation?.value ?: 0f
         }.then(if (pagerRole == PlayerPagerArtworkRole.QUEUE) Modifier else Modifier.playerCoverShadow(square = square)).clip(when {
             pagerRole == PlayerPagerArtworkRole.QUEUE -> squircleDp(8.dp)
-            square -> squircleDp(5.dp)
+            // 方形封面用百分比半径（5% 最小边长）与飞行交接端点一致，避免半径在交接时跳变。
+            square -> androidx.compose.foundation.shape.RoundedCornerShape(5)
             else -> CircleShape
         }), motion = coverMotion, pixels = pixels,
             cornerRadius = if (pagerRole == PlayerPagerArtworkRole.QUEUE) 8.dp else 0.dp)

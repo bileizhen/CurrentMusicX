@@ -2,6 +2,7 @@
 package io.github.currencortex.music.ui.component
 
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
@@ -11,12 +12,32 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.component.nativeui.GlassOpticalGeometry
+import io.github.currencortex.music.ui.component.nativeui.GlassOpticalShape
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import io.github.suqi8.coui.kmp.squircle.SquircleShape
 import io.github.suqi8.coui.kmp.squircle.addSquircleRect
+import kotlin.math.min
 
-/** 对称圆角的 squircle 形状，与 RoundedCornerShape(r) 一一对应。 */
-fun squircleDp(radius: Dp): Shape = SquircleShape(radius, SquircleDefaults.Weight)
+/**
+ * 对称圆角的 squircle 形状，与 RoundedCornerShape(r) 一一对应。
+ *
+ * 同时实现 [GlassOpticalShape]：返回 RoundedCornerShape 等价的真实半径，
+ * 避免玻璃光学几何把超椭圆轮廓误判为胶囊（28.dp 输入框在多行展开时尤甚）。
+ */
+fun squircleDp(radius: Dp): Shape = SquircleDpShape(radius)
+
+/** [SquircleShape] 的对称半径版本，携带真实半径供玻璃光学几何读取。 */
+private data class SquircleDpShape(private val radius: Dp) : Shape, GlassOpticalShape {
+    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
+        SquircleShape(radius, SquircleDefaults.Weight).createOutline(size, layoutDirection, density)
+
+    override fun opticalGeometry(size: Size, density: Density, direction: LayoutDirection): GlassOpticalGeometry {
+        val radiusPx = with(density) { radius.toPx() }
+        val corner = minOf(radiusPx, minOf(size.width, size.height) / 2f)
+        return GlassOpticalGeometry(Rect(0f, 0f, size.width, size.height), corner)
+    }
+}
 
 /** 仅顶角圆角（底部直角）的 squircle 形状：SquircleShape 无每角构造器，用路径封装。 */
 fun squircleTop(radius: Dp): Shape = SquircleCornersShape(radius, radius, 0.dp, 0.dp)
