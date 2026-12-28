@@ -2,7 +2,6 @@ package io.github.currencortex.music.feature.player
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
@@ -18,6 +17,7 @@ import androidx.compose.ui.unit.*
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import io.github.currencortex.music.ui.component.MusicCover
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicInk
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
@@ -106,7 +106,7 @@ internal class MiniQueueTransition {
                 scaleX = frame.bounds.width / frame.end.width; scaleY = scaleX
             }.graphicsLayer {
                 rotationZ = (((transfer.origin?.rotation ?: 0f) + 180f) % 360f - 180f) * (1 - frame.progress)
-                shape = RoundedCornerShape(with(density) { (radius / (frame.bounds.width / frame.end.width)).toDp() }); clip = true
+                shape = squircleDp(with(density) { (radius / (frame.bounds.width / frame.end.width)).toDp() }); clip = true
             }.drawWithContent {
                 drawContent()
                 val scale = frame.bounds.width / frame.end.width

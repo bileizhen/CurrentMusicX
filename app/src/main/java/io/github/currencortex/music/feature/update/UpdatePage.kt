@@ -1,4 +1,5 @@
 package io.github.currencortex.music.feature.update
+import io.github.currencortex.music.ui.component.squircleDp
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -10,7 +11,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,7 +80,7 @@ import io.github.currencortex.music.ui.component.liquid.rememberCombinedBackdrop
 
 private val pageWhite = Color(0xFFF7F4FF)
 private val pageMuted = Color(0xFFC6BDD9)
-private val glassShape = RoundedCornerShape(26.dp)
+private val glassShape = squircleDp(26.dp)
 
 @Composable
 internal fun UpdatePageHost(visible: Boolean, state: UpdateState, onDismiss: () -> Unit,
@@ -252,7 +252,7 @@ fun UpdatePageContent(state: UpdateState, transferState: UpdateTransferState = U
                         color = pageMuted, style = MusicTheme.typography.chipLabel,
                         modifier = Modifier.padding(top = 2.dp).testTag("update_version_type"))
                 }
-                val statusShape = RoundedCornerShape((36f - 10f * settled).dp)
+                val statusShape = squircleDp((36f - 10f * settled).dp)
                 val bottomSpace = (32f - 12f * settled).dp
                 val statusSurface = if (blurBackdrop != null) {
                     Modifier

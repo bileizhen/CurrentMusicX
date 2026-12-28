@@ -12,7 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -321,7 +321,7 @@ internal fun ProfileBannerCropDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(PROFILE_BANNER_ASPECT)
-                .clip(RoundedCornerShape(16.dp)),
+                .clip(squircleDp(16.dp)),
             contentAlignment = Alignment.Center,
         ) {
             if (image != null) {

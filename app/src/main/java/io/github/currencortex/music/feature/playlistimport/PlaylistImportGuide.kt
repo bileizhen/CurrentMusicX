@@ -3,7 +3,7 @@ package io.github.currencortex.music.feature.playlistimport
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,7 +22,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             number.toString().padStart(2, '0'),
             color = colors.primary,
             style = MusicTheme.typography.numericCounter,
-            modifier = Modifier.background(colors.primary.copy(alpha = .1f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.background(colors.primary.copy(alpha = .1f), squircleDp(8.dp)).padding(horizontal = 8.dp, vertical = 5.dp),
         )
         Text(label, style = MusicTheme.typography.sectionTitle, color = colors.labelPrimary)
     }

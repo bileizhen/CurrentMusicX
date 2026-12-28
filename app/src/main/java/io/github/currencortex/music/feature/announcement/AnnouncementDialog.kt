@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -106,7 +106,7 @@ fun AnnouncementDialog(items: List<Announcement>, suppressByDefault: Boolean = f
                     Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                         if (item.pinned) Text("置顶", style = MusicTheme.typography.chipLabel, color = COUITheme.colorScheme.primary,
                             modifier = Modifier.background(COUITheme.colorScheme.primary.copy(alpha = .1f),
-                                RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
+                                squircleDp(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp))
                         Text(item.title, style = MusicTheme.typography.dialogTitle)
                         val date = remember(item.createdAt) {
                             if (item.createdAt <= 0) "" else runCatching {

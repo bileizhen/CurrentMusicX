@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
@@ -23,6 +22,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.currencortex.music.ui.component.MusicCover
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.component.PlaylistContainerMotion
 import io.github.currencortex.music.ui.component.LocalPageContainerSource
 import io.github.currencortex.music.ui.component.playlistMotionElement
@@ -70,7 +70,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         )
     }, enabled = enabled) {
         if (poster) {
-            Box(Modifier.fillMaxWidth().aspectRatio(.75f).clip(RoundedCornerShape(20.dp))
+            Box(Modifier.fillMaxWidth().aspectRatio(.75f).clip(squircleDp(20.dp))
                 .background(androidx.compose.ui.graphics.Color(0xFF282B30))) {
                 if (sceneIcon) {
                     val hue = Math.floorMod(title.hashCode(), 360).toFloat()
@@ -92,7 +92,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-        } else Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(COUITheme.colorScheme.cardBackground)
+        } else Column(Modifier.fillMaxWidth().clip(squircleDp(20.dp)).background(COUITheme.colorScheme.cardBackground)
             .padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             MusicCover(cover, Modifier.fillMaxWidth().aspectRatio(1f).then(playlistMotionElement(motion, 0)), pixels = pixels, cornerRadius = 12.dp)
             Text(title, Modifier.height(titleHeight).then(playlistMotionElement(motion, 1)),

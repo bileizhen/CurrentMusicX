@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.currencortex.music.core.media.SleepTimer
 import io.github.currencortex.music.ui.component.MusicDialog
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Button
@@ -41,7 +41,7 @@ private const val DEFAULT_SLEEP_MINUTES = 30
         val colors = io.github.currencortex.music.ui.component.musicDialogColors()
         Column(Modifier.testTag("sleep_timer_sheet").heightIn(max = 460.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.fillMaxWidth().background(colors.labelPrimary.copy(alpha = .05f), RoundedCornerShape(20.dp))
+            Column(Modifier.fillMaxWidth().background(colors.labelPrimary.copy(alpha = .05f), squircleDp(20.dp))
                 .padding(horizontal = 16.dp, vertical = 14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -85,7 +85,7 @@ private const val DEFAULT_SLEEP_MINUTES = 30
                     .testTag("sleep_timer_custom").padding(vertical = 14.dp),
                     textAlign = TextAlign.Center, style = MusicTheme.typography.buttonSecondary, color = colors.primary)
             }
-            Row(Modifier.fillMaxWidth().background(colors.labelPrimary.copy(alpha = .05f), RoundedCornerShape(20.dp))
+            Row(Modifier.fillMaxWidth().background(colors.labelPrimary.copy(alpha = .05f), squircleDp(20.dp))
                 .clickable(role = Role.Switch) { timer.setExtendToSongEnd(!state.extendToSongEnd) }
                 .padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(end = 12.dp),
@@ -108,7 +108,7 @@ private const val DEFAULT_SLEEP_MINUTES = 30
     var hours by rememberSaveable { mutableStateOf(0) }
     var minutes by rememberSaveable { mutableStateOf(0) }
     MusicDialog("自定义关闭", onDismiss) {
-        Column(Modifier.fillMaxWidth().background(colors.labelPrimary.copy(alpha = .05f), RoundedCornerShape(20.dp))
+        Column(Modifier.fillMaxWidth().background(colors.labelPrimary.copy(alpha = .05f), squircleDp(20.dp))
             .padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 NumberPicker(hours, { hours = it }, Modifier.weight(1f).testTag("sleep_custom_hours"),

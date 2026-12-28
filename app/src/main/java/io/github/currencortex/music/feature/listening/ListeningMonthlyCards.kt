@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
+import io.github.suqi8.coui.kmp.squircle.squircleBorder
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +97,7 @@ import io.github.currencortex.music.R
         Box(Modifier.fillMaxWidth().height((207 * scale).dp)) {
             MonthlyBlockHeading(title, if (artist) "音乐人" else "单曲", Modifier.padding((20 * scale).dp))
             FootprintCover(item.cover, item.name, Modifier.align(Alignment.TopEnd).padding(top = (20 * scale).dp, end = (20 * scale).dp)
-                .size((130 * scale).dp).clip(if (artist) CircleShape else RoundedCornerShape((12 * scale).dp)).monthlyAction(item.action, onAction))
+                .size((130 * scale).dp).clip(if (artist) CircleShape else squircleDp((12 * scale).dp)).monthlyAction(item.action, onAction))
             MonthlyTop(Modifier.offset((20 * scale).dp, (126 * scale).dp).testTag(if(artist) "listening_artist_top" else "listening_song_top"), revealProgress=reveal.progress)
             item.playCount?.let { count -> MonthlyNumberText("${count}次收听", 51f, 30f,
                 modifier = Modifier.offset((20 * scale).dp, (156 * scale).dp).monthlyAction(item.action, onAction)) }
@@ -117,7 +119,7 @@ import io.github.currencortex.music.R
                     Row(Modifier.fillMaxWidth().padding(bottom = (8 * scale).dp).monthlyAction(row.action, onAction),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((16 * scale).dp)) {
                         FootprintCover(row.cover, row.name, Modifier.size((80 * scale).dp)
-                            .clip(if (artist) CircleShape else RoundedCornerShape((10 * scale).dp)))
+                            .clip(if (artist) CircleShape else squircleDp((10 * scale).dp)))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy((4 * scale).dp)) {
                             if (row.field.isNotBlank()) FootprintText(row.field, size = 12f, color = FootprintRed, maxLines = 2)
                             if (row.text.isNotBlank()) MonthlyNumberText(row.text, 30f, 16f)
@@ -142,7 +144,7 @@ import io.github.currencortex.music.R
                     verticalArrangement = Arrangement.spacedBy((16 * scale).dp)) {
                     pages[index].forEach { song ->
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((15.667f * scale).dp)) {
-                            FootprintCover(song.cover, song.name, Modifier.size((80 * scale).dp).clip(RoundedCornerShape((6.667f * scale).dp))
+                            FootprintCover(song.cover, song.name, Modifier.size((80 * scale).dp).clip(squircleDp((6.667f * scale).dp))
                                 .monthlyAction(song.action, onAction))
                             Column(Modifier.weight(1f)) {
                                 Row(Modifier.monthlyAction(song.friend.action, onAction), verticalAlignment = Alignment.CenterVertically,
@@ -176,9 +178,9 @@ import io.github.currencortex.music.R
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy((12 * scale).dp)) {
                     pair.forEach { keyword ->
                         val tint = KeywordColors[keyword.code] ?: Color(0xFFDAE4F3)
-                        Column(Modifier.weight(1f).height((164.333f * scale).dp).clip(RoundedCornerShape((15 * scale).dp))
+                        Column(Modifier.weight(1f).height((164.333f * scale).dp).clip(squircleDp((15 * scale).dp))
                             .background(Brush.linearGradient(if (FootprintDark) listOf(FootprintSurface, androidx.compose.ui.graphics.lerp(FootprintSurface, tint, .16f)) else listOf(Color(0xFFFEFEFE), tint)))
-                            .border((.4f * scale).dp, FootprintInk.copy(alpha = .06f), RoundedCornerShape((15 * scale).dp))
+                            .squircleBorder(width = (.4f * scale).dp, color = FootprintInk.copy(alpha = .06f), cornerRadius = (15 * scale).dp, weight = SquircleDefaults.Weight)
                             .padding(horizontal = (6 * scale).dp, vertical = (16.667f * scale).dp),
                             horizontalAlignment = Alignment.CenterHorizontally) {
                             FootprintText(keyword.title, size = 18.667f, weight = FontWeight.SemiBold, maxLines = 1)
@@ -206,7 +208,7 @@ import io.github.currencortex.music.R
     val scale = LocalFootprintScale.current
     val gold = Color(0xFFDCCAA8)
     val reveal = rememberListeningTopReveal(item, title, superVip)
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape((20 * scale).dp)).background(Color(0xFF2C2525)).testTag("listening_month_vip")) {
+    Box(Modifier.fillMaxWidth().clip(squircleDp((20 * scale).dp)).background(Color(0xFF2C2525)).testTag("listening_month_vip")) {
         AsyncImage(VipBackground, null, Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
         Column(Modifier.fillMaxWidth()) {
             Box(Modifier.fillMaxWidth().height((176.667f * scale).dp)) {
@@ -215,7 +217,7 @@ import io.github.currencortex.music.R
                     Modifier.offset((16.667f * scale).dp, (53.333f * scale).dp).size((148 * scale).dp, ((if (superVip) 42.667f else 34.667f) * scale).dp),
                     contentScale = ContentScale.FillBounds)
                 FootprintCover(item.cover, item.name, Modifier.align(Alignment.TopEnd).padding((20 * scale).dp)
-                    .size((130 * scale).dp).clip(RoundedCornerShape((12 * scale).dp)).monthlyAction(item.action, onAction))
+                    .size((130 * scale).dp).clip(squircleDp((12 * scale).dp)).monthlyAction(item.action, onAction))
                 MonthlyTop(Modifier.offset((20 * scale).dp, (150 * scale).dp).testTag("listening_vip_top"), gold = true, revealProgress=reveal.progress)
             }
             if (item.name.isNotBlank()) FootprintText(item.name,
@@ -265,7 +267,7 @@ import io.github.currencortex.music.R
         Box(Modifier.fillMaxWidth().height((150 * scale).dp)) {
             MonthlyBlockHeading(title, name, Modifier.padding((20 * scale).dp))
             FootprintCover(item.cover, item.name, Modifier.align(Alignment.TopEnd).padding(top = (20 * scale).dp, end = (20 * scale).dp)
-                .size((130 * scale).dp).clip(RoundedCornerShape((12 * scale).dp)).monthlyAction(item.action, onAction))
+                .size((130 * scale).dp).clip(squircleDp((12 * scale).dp)).monthlyAction(item.action, onAction))
             MonthlyTop(Modifier.offset((20 * scale).dp, (126 * scale).dp).testTag("listening_audio_top_${item.type}"), revealProgress=reveal.progress)
         }
         if (item.name.isNotBlank()) FootprintText(item.name,
@@ -324,7 +326,7 @@ import io.github.currencortex.music.R
                 } else null
                 if (width != null) {
                     Row(Modifier.fillMaxWidth().monthlyAction(genre.action, onAction), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width((width * scale).dp).height((30 * scale).dp).clip(RoundedCornerShape((15 * scale).dp))
+                        Box(Modifier.width((width * scale).dp).height((30 * scale).dp).clip(squircleDp((15 * scale).dp))
                             .background(Brush.horizontalGradient(listOf(FootprintRed, Color(0xFFFF6D6D))))) {
                             val labelSize = ((width - 24) / genre.name.length.coerceAtLeast(1)).coerceIn(10.333f, 16f)
                             FootprintText(genre.name, Modifier.align(Alignment.CenterStart).padding(horizontal = (12 * scale).dp), size = labelSize,
@@ -341,7 +343,7 @@ import io.github.currencortex.music.R
 
 @Composable private fun MonthlyVipInvite(days: Long, onAction: (ListeningMonthlyAction) -> Unit) {
     val scale = LocalFootprintScale.current
-    Box(Modifier.fillMaxWidth().height((144.333f * scale).dp).clip(RoundedCornerShape((20 * scale).dp))
+    Box(Modifier.fillMaxWidth().height((144.333f * scale).dp).clip(squircleDp((20 * scale).dp))
         .background(Color(0xFF29212C)).monthlyAction(ListeningMonthlyAction.Url(VipInviteUrl), onAction).testTag("listening_month_vip_invite")) {
         AsyncImage(VipInviteBackground, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
         Row(Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding((20 * scale).dp), verticalAlignment = Alignment.Bottom,

@@ -2,7 +2,6 @@ package io.github.currencortex.music.ui.component
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,7 +26,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         else -> COUITheme.colorScheme.labelSecondaryVariant
     }
     Box(modifier.width(with(LocalDensity.current) { 44.sp.toDp() })
-        .background(color.copy(alpha = .12f), RoundedCornerShape(8.dp)).padding(horizontal = 4.dp, vertical = 5.dp)
+        .background(color.copy(alpha = .12f), squircleDp(8.dp)).padding(horizontal = 4.dp, vertical = 5.dp)
         .semantics { contentDescription = description }, contentAlignment = Alignment.Center) {
         Text(status.label, style = MusicTheme.typography.navLabel, color = color, maxLines = 1, textAlign = TextAlign.Center)
     }

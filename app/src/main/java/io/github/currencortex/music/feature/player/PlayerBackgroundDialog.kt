@@ -6,7 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,6 +20,7 @@ import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.MusicDialogActions
 import io.github.currencortex.music.ui.component.MusicDialogButton
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -66,7 +66,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).verticalScroll(rememberScrollState())
             .testTag("player_background_settings"), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             PlayerBackdrop(queue.current?.cover.orEmpty(), Modifier.fillMaxWidth().height(140.dp)
-                .clip(RoundedCornerShape(18.dp)).testTag("player_background_preview"), file, blur,
+                .clip(squircleDp(18.dp)).testTag("player_background_preview"), file, blur,
                 dynamicBackground = config.playerDynamicBackground,
                 motionSpeed = { backgroundSpeed.value })
             Text(if (busy) "正在保存图片…" else if (file != null) "自定义背景 · 图片仅保存在本机"

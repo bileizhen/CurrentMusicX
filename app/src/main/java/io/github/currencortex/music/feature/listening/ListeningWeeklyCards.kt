@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -77,7 +77,7 @@ import coil3.compose.AsyncImage
                         .wrapContentWidth(Alignment.CenterHorizontally, unbounded = true), size = 12f, color = FootprintRed,
                         weight = FontWeight.SemiBold, maxLines = 1, lineHeight = 12f)
                     FootprintCover(item.cover, item.name, Modifier.size((76 * scale).dp)
-                        .clip(if (artist) CircleShape else RoundedCornerShape((10 * scale).dp)))
+                        .clip(if (artist) CircleShape else squircleDp((10 * scale).dp)))
                     Box(Modifier.padding(top = (12 * scale).dp).requiredWidth((88 * scale).dp), contentAlignment = Alignment.Center) {
                         FootprintText(item.name, size = 14f, weight = FontWeight.SemiBold, maxLines = 1, lineHeight = 16f)
                     }
@@ -92,7 +92,7 @@ import coil3.compose.AsyncImage
     val gold = Color(0xFFDCCAA8)
     // The artwork carries its own 20dp transparent corners and translucent highlights.
     // An opaque fallback underneath fills those corners and darkens the artwork.
-    Box(Modifier.fillMaxWidth().height((147 * scale).dp).clip(RoundedCornerShape((20 * scale).dp))
+    Box(Modifier.fillMaxWidth().height((147 * scale).dp).clip(squircleDp((20 * scale).dp))
         .testTag("listening_week_vip")) {
         AsyncImage(WeeklyMedia + if (superVip) "svip_privilege_week.16b0e4b3.png" else "vip_privilege_week.ae1582bc.png",
             if (superVip) "本周SVIP专享" else "本周黑胶VIP专享", Modifier.matchParentSize(), contentScale = ContentScale.FillBounds)
@@ -123,7 +123,7 @@ import coil3.compose.AsyncImage
                 } else null
                 Row(Modifier.fillMaxWidth().weeklyAction(item.action, onAction).testTag("listening_week_genre_$index"), verticalAlignment = Alignment.CenterVertically) {
                     if (width != null) {
-                        Box(Modifier.width((width * scale).dp).height((30 * scale).dp).clip(RoundedCornerShape((15 * scale).dp))
+                        Box(Modifier.width((width * scale).dp).height((30 * scale).dp).clip(squircleDp((15 * scale).dp))
                             .background(Brush.horizontalGradient(listOf(FootprintRed, Color(0xFFFF6D6D))))) {
                             FootprintText(item.name, Modifier.align(Alignment.CenterStart).padding(horizontal = (12 * scale).dp),
                                 size = ((width - 24) / item.name.length.coerceAtLeast(1)).coerceIn(10.333f, 16f), color = Color.White,
@@ -158,7 +158,7 @@ import coil3.compose.AsyncImage
                                 weight = FontWeight.SemiBold, maxLines = 1, lineHeight = if (number.length == 2) 15f else 13f)
                         }
                     }
-                    FootprintCover(item.cover, item.song, Modifier.size((76 * scale).dp).clip(RoundedCornerShape((10 * scale).dp)))
+                    FootprintCover(item.cover, item.song, Modifier.size((76 * scale).dp).clip(squircleDp((10 * scale).dp)))
                     Box(Modifier.padding(top = (12 * scale).dp).offset(x = (-6 * scale).dp).requiredWidth((88 * scale).dp), contentAlignment = Alignment.Center) {
                         FootprintText(item.song, size = 14f, weight = FontWeight.SemiBold, maxLines = 1, lineHeight = 16f)
                     }
@@ -184,7 +184,7 @@ import coil3.compose.AsyncImage
                     val fontSize = when (item.name.length) { in 0..3 -> 21f; 4 -> 20f; 5 -> 16f; 6 -> 13.333f; else -> 11f }
                     FootprintText(item.name, Modifier.padding(bottom = (10 * scale).dp), size = fontSize,
                         weight = FontWeight.Bold, maxLines = 1, lineHeight = fontSize)
-                    Box(Modifier.fillMaxWidth().height((height * scale).dp).clip(RoundedCornerShape((8 * scale).dp))
+                    Box(Modifier.fillMaxWidth().height((height * scale).dp).clip(squircleDp((8 * scale).dp))
                         .background(Brush.verticalGradient(listOf(FootprintRed, Color(0xFFFF8F8F)))))
                 }
             }
@@ -204,7 +204,7 @@ import coil3.compose.AsyncImage
                     }
                     song.playCount?.let { WeeklyNumberText("${it}次收听", 29.333f, 15.333f,
                         modifier = Modifier.padding(top = (2 * scale).dp, bottom = (14.667f * scale).dp).wrapContentWidth(Alignment.CenterHorizontally, unbounded = true)) }
-                    FootprintCover(song.cover, song.name, Modifier.size((76 * scale).dp).clip(RoundedCornerShape((10 * scale).dp)))
+                    FootprintCover(song.cover, song.name, Modifier.size((76 * scale).dp).clip(squircleDp((10 * scale).dp)))
                     FootprintText(song.name, Modifier.padding(top = (12 * scale).dp), size = 14f, weight = FontWeight.SemiBold, maxLines = 1, lineHeight = 14f)
                 }
             }
@@ -219,7 +219,7 @@ import coil3.compose.AsyncImage
             items.take(3).forEach { song ->
                 Column {
                     Row(Modifier.weeklyAction(song.action, onAction), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy((12 * scale).dp)) {
-                        FootprintCover(song.cover, song.name, Modifier.size((48 * scale).dp).clip(RoundedCornerShape((4 * scale).dp)))
+                        FootprintCover(song.cover, song.name, Modifier.size((48 * scale).dp).clip(squircleDp((4 * scale).dp)))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy((4 * scale).dp)) {
                             FootprintText(song.name, size = 16f, weight = FontWeight.SemiBold, maxLines = 1)
                             if (song.artist.isNotBlank()) FootprintText(song.artist, size = 12f, color = FootprintMuted, maxLines = 1)
@@ -241,7 +241,7 @@ import coil3.compose.AsyncImage
     val scale = LocalFootprintScale.current
     key(items) {
         val pager = rememberPagerState { items.size }
-        Column(Modifier.fillMaxWidth().weeklyShadow(scale).background(FootprintSurface, RoundedCornerShape((20 * scale).dp))
+        Column(Modifier.fillMaxWidth().weeklyShadow(scale).background(FootprintSurface, squircleDp((20 * scale).dp))
             .padding(bottom = (12 * scale).dp).testTag("listening_week_audio")) {
             HorizontalPager(pager, Modifier.fillMaxWidth().testTag("listening_week_audio_pager")) { index ->
                 val audio = items[index]
@@ -275,7 +275,7 @@ import coil3.compose.AsyncImage
 
 @Composable private fun WeeklyCard(title: String, tag: String, content: @Composable ColumnScope.() -> Unit) {
     val scale = LocalFootprintScale.current
-    Column(Modifier.fillMaxWidth().weeklyShadow(scale).background(FootprintSurface, RoundedCornerShape((20 * scale).dp)).testTag("listening_week_$tag")) {
+    Column(Modifier.fillMaxWidth().weeklyShadow(scale).background(FootprintSurface, squircleDp((20 * scale).dp)).testTag("listening_week_$tag")) {
         WeeklyTitle(title)
         Column(Modifier.fillMaxWidth().padding(top = (27 * scale).dp, bottom = (30 * scale).dp), content = content)
     }
@@ -304,7 +304,7 @@ import coil3.compose.AsyncImage
 
 private fun Modifier.weeklyAction(action: ListeningMonthlyAction?, onAction: (ListeningMonthlyAction) -> Unit): Modifier =
     if (action == null) this else clickable(role = Role.Button) { onAction(action) }
-private fun Modifier.weeklyShadow(scale: Float) = dropShadow(RoundedCornerShape((20 * scale).dp),
+private fun Modifier.weeklyShadow(scale: Float) = dropShadow(squircleDp((20 * scale).dp),
     Shadow(radius = (27.7706f * scale).dp, offset = DpOffset(0.dp, (4.13625f * scale).dp), color = Color.Black.copy(alpha = .06f)))
 private fun weeklyPercent(value: Double): String = java.math.BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
 private fun weeklyDuration(ms: Long): String {

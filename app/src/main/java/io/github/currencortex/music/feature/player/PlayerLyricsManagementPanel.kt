@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -30,6 +29,7 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.lyrics.data.LyricsSongSettings
 import io.github.currencortex.music.ui.component.MusicCover
 import io.github.currencortex.music.ui.component.MusicOverlayDialog
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
@@ -66,7 +66,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         Column(Modifier.fillMaxWidth().height(panelHeight)) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                if (matching) Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp))
+                if (matching) Box(Modifier.size(44.dp).clip(squircleDp(12.dp))
                     .clickable(onClick = back).semantics { contentDescription = "返回歌词管理"; role = Role.Button }
                     .testTag("lyrics_match_header_back"), contentAlignment = Alignment.Center) {
                     Icon(io.github.currencortex.music.ui.component.MusicIcons.Back, null, Modifier.size(20.dp), tint = colors.labelPrimary)
@@ -74,7 +74,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Text(if (matching) "匹配歌词" else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
                     "字幕管理" else "歌词管理", Modifier.weight(1f), style = MusicTheme.typography.dialogTitle,
                     color = colors.labelPrimary)
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).clickable(onClick = close)
+                Box(Modifier.size(44.dp).clip(squircleDp(12.dp)).clickable(onClick = close)
                     .semantics { contentDescription = "关闭歌词管理"; role = Role.Button }
                     .testTag("lyrics_management_close"), contentAlignment = Alignment.Center) {
                     Icon(io.github.currencortex.music.ui.component.MusicIcons.Close, null, Modifier.size(20.dp), tint = colors.labelSecondaryVariant)
@@ -121,7 +121,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }
             recoveryMessage?.let { Text(it, Modifier.testTag("lyrics_storage_recovery"), style = MusicTheme.typography.bodyCompact, color = colors.error) }
             loadError?.let { Text(it, Modifier.testTag("lyrics_management_load_error"), style = MusicTheme.typography.bodyCompact, color = colors.error) }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.labelPrimary.copy(alpha = .035f))) {
+            Column(Modifier.fillMaxWidth().clip(squircleDp(16.dp)).background(colors.labelPrimary.copy(alpha = .035f))) {
                 if (onBiliLanguage != null) {
                     val selected = options.biliSubtitle.orEmpty()
                     val active = options.activeOrigin == null
@@ -186,7 +186,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     style = MusicTheme.typography.wideHeaderMeta, color = hint)
             }
             if (onBiliLanguage == null) Row(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.InnerGapLoose)
-                .clip(RoundedCornerShape(14.dp)).background(colors.primary.copy(alpha = .09f))
+                .clip(squircleDp(14.dp)).background(colors.primary.copy(alpha = .09f))
                 .clickable(enabled = !blocked, role = Role.Button, onClick = onMatch).padding(14.dp)
                 .testTag("lyrics_match_open"), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
@@ -202,7 +202,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 LyricsActionButton("导出 FIA", onExportFia, Modifier.weight(1f).testTag("lyrics_export_fia"), enabled = !blocked && canExport)
                 LyricsActionButton("导出 LRC", onExportLrc, Modifier.weight(1f).testTag("lyrics_export_lrc"), enabled = !blocked && canExport)
             }
-            Text(if (fileHelp) "收起格式说明" else "支持的格式与导出说明", Modifier.clip(RoundedCornerShape(8.dp))
+            Text(if (fileHelp) "收起格式说明" else "支持的格式与导出说明", Modifier.clip(squircleDp(8.dp))
                 .clickable { fileHelp = !fileHelp }.padding(vertical = 8.dp), style = MusicTheme.typography.actionLink, color = hint)
             if (fileHelp) Text("支持 LRC、TTML、FIA、VTT、YRC、明文 QRC 和 KRC，最大 ${MusicTextFormat.valueWithUnit(2, "MB")}。FIA 保留翻译、和声与单曲偏移；LRC 导出原文和真实逐字时间。",
                 modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),

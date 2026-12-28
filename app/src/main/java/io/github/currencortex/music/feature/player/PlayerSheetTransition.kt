@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -22,6 +21,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.findRootCoordinates
 import io.github.currencortex.music.ui.component.MusicCover
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -134,8 +134,9 @@ internal val LocalPlayerArtworkTransition = staticCompositionLocalOf<PlayerArtwo
         }, artworkModifier = Modifier.graphicsLayer {
             rotationZ = if (square || pagerRole == PlayerPagerArtworkRole.QUEUE) 0f else rotation?.value ?: 0f
         }.then(if (pagerRole == PlayerPagerArtworkRole.QUEUE) Modifier else Modifier.playerCoverShadow(square = square)).clip(when {
-            pagerRole == PlayerPagerArtworkRole.QUEUE -> RoundedCornerShape(8.dp)
-            square -> RoundedCornerShape(5)
+            pagerRole == PlayerPagerArtworkRole.QUEUE -> squircleDp(8.dp)
+            // 方形封面用百分比半径（5% 最小边长）与飞行交接端点一致，避免半径在交接时跳变。
+            square -> androidx.compose.foundation.shape.RoundedCornerShape(5)
             else -> CircleShape
         }), motion = coverMotion, pixels = pixels,
             cornerRadius = if (pagerRole == PlayerPagerArtworkRole.QUEUE) 8.dp else 0.dp)
@@ -333,7 +334,7 @@ internal class PlayerArtworkFlightAngle(initialAngle: Float) {
         .playerCoverShadow(square = transfer.squareArtwork) { frame.progress }
         .graphicsLayer {
             val fraction = .5f * (1 - frame.progress) + (if (transfer.squareArtwork) .05f else .5f) * frame.progress
-            shape = RoundedCornerShape(with(density) { (size.minDimension * fraction).toDp() })
+            shape = squircleDp(with(density) { (size.minDimension * fraction).toDp() })
             clip = true
         }
         .drawWithContent {

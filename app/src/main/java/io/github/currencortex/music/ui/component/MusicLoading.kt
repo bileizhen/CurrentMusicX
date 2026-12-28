@@ -3,7 +3,6 @@ package io.github.currencortex.music.ui.component
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -46,7 +45,7 @@ private val LocalPlaceholderPulse = staticCompositionLocalOf<State<Float>?> { nu
 }
 
 @Composable fun MusicPlaceholder(modifier: Modifier, animated: Boolean = true,
-    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(12.dp)) {
+    shape: androidx.compose.ui.graphics.Shape = squircleDp(12.dp)) {
     val pulse = if (animated) LocalPlaceholderPulse.current ?: rememberPlaceholderPulse() else null
     Box(modifier.graphicsLayer { alpha = pulse?.value ?: 1f }
         .background(COUITheme.colorScheme.labelPrimary.copy(alpha = .08f), shape))
@@ -76,7 +75,7 @@ private val LocalPlaceholderPulse = staticCompositionLocalOf<State<Float>?> { nu
             widths.forEach { width ->
                 MusicPlaceholder(
                     Modifier.fillMaxWidth(width).height(with(density) { (style.fontSize * .65f).toDp() }),
-                    shape = RoundedCornerShape(4.dp),
+                    shape = squircleDp(4.dp),
                 )
             }
         }
@@ -115,7 +114,7 @@ private fun Modifier.loadingState(label: String) = clearAndSetSemantics {
             repeat(count) { index ->
                 Row(Modifier.fillMaxWidth().padding(vertical = if (searchActions) 10.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MusicPlaceholder(Modifier.size(52.dp), shape = RoundedCornerShape(if (searchActions) 10.dp else 22.dp))
+                    MusicPlaceholder(Modifier.size(52.dp), shape = squircleDp(if (searchActions) 10.dp else 22.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         LoadingTextLine(if (index % 2 == 0) .78f else .62f, typography.trackTitle)
                         LoadingTextLine(.5f, typography.trackSubtitle)
@@ -136,7 +135,7 @@ private fun Modifier.loadingState(label: String) = clearAndSetSemantics {
     MusicPlaceholderScope {
         SettingsGroup(modifier.loadingState("正在加载封面")) {
             Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                MusicPlaceholder(Modifier.fillMaxWidth().aspectRatio(1f), shape = RoundedCornerShape(12.dp))
+                MusicPlaceholder(Modifier.fillMaxWidth().aspectRatio(1f), shape = squircleDp(12.dp))
                 LoadingTextBlock(listOf(.88f, .55f), typography.cardTitle)
                 LoadingTextLine(.62f, typography.trackSubtitle)
             }
@@ -150,7 +149,7 @@ private fun Modifier.loadingState(label: String) = clearAndSetSemantics {
     val typography = MusicTheme.typography
     MusicPlaceholderScope {
         Column(modifier.loadingState("正在加载封面")) {
-            MusicPlaceholder(Modifier.fillMaxWidth().aspectRatio(1f), shape = RoundedCornerShape(cornerRadius))
+            MusicPlaceholder(Modifier.fillMaxWidth().aspectRatio(1f), shape = squircleDp(cornerRadius))
             Spacer(Modifier.height(titleGap))
             LoadingTextBlock(listOf(.85f, .5f), typography.cardTitle)
             Spacer(Modifier.height(4.dp))
@@ -205,7 +204,7 @@ private fun Modifier.loadingState(label: String) = clearAndSetSemantics {
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    repeat(2) { MusicPlaceholder(Modifier.weight(1f).height(54.dp), shape = RoundedCornerShape(16.dp)) }
+                    repeat(2) { MusicPlaceholder(Modifier.weight(1f).height(54.dp), shape = squircleDp(16.dp)) }
                 }
             }
         }

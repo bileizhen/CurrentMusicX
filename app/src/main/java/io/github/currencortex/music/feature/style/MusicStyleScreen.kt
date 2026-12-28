@@ -1,4 +1,5 @@
 package io.github.currencortex.music.feature.style
+import io.github.currencortex.music.ui.component.squircleDp
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,7 +11,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -62,7 +62,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 else -> colors.labelSecondaryVariant
             })
         Spacer(Modifier.height(5.dp))
-        Box(Modifier.width(14.dp).height(2.dp).background(if (active) colors.primary else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(1.dp)))
+        Box(Modifier.width(14.dp).height(2.dp).background(if (active) colors.primary else androidx.compose.ui.graphics.Color.Transparent, squircleDp(1.dp)))
     }
 }
 
@@ -72,11 +72,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) .97f else 1f, tween(180), label = "style card")
-    Box(modifier.height(112.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(24.dp))
+    Box(modifier.height(112.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(squircleDp(24.dp))
         .background(surface).clickable(source, indication = null, role = Role.Button, onClick = onClick)
         .testTag("style_category_${style.tagId}")) {
         StyleArtwork(cover.orEmpty(), Modifier.align(Alignment.CenterEnd).offset(x = 20.dp, y = 8.dp).size(94.dp)
-            .graphicsLayer { rotationZ = 12f }.shadow(6.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)), tint, 280, pending = cover == null)
+            .graphicsLayer { rotationZ = 12f }.shadow(6.dp, squircleDp(18.dp)).clip(squircleDp(18.dp)), tint, 280, pending = cover == null)
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(surface, surface.copy(alpha = .94f), surface.copy(alpha = 0f)))))
         Column(Modifier.align(Alignment.CenterStart).padding(start = 16.dp, end = 54.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
             Text(style.tagName, style = MusicTheme.typography.cardPosterTitle, color = COUITheme.colorScheme.labelPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -138,9 +138,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val tint = rememberStyleTint(state.heroCover)
     val surface = styleSurface(tint.value)
     val english = state.description?.enName ?: state.style?.enName.orEmpty()
-    Box(Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(28.dp)).background(surface).testTag("style_hero")) {
+    Box(Modifier.fillMaxWidth().height(180.dp).clip(squircleDp(28.dp)).background(surface).testTag("style_hero")) {
         StyleArtwork(state.heroCover, Modifier.align(Alignment.CenterEnd).offset(x = 12.dp, y = 8.dp).size(160.dp)
-            .graphicsLayer { rotationZ = -8f }.shadow(12.dp, RoundedCornerShape(24.dp)).clip(RoundedCornerShape(24.dp))
+            .graphicsLayer { rotationZ = -8f }.shadow(12.dp, squircleDp(24.dp)).clip(squircleDp(24.dp))
             .testTag("style_hero_cover"), tint, 560, pending = state.loading && state.heroCover.isBlank())
         Box(Modifier.matchParentSize().background(Brush.horizontalGradient(0f to surface, .4f to surface.copy(alpha = .94f),
             .72f to surface.copy(alpha = .15f), 1f to surface.copy(alpha = 0f))))

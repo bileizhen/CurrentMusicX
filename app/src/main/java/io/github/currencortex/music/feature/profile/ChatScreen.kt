@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -212,7 +211,7 @@ import java.util.Locale
             if (state.image.isNotEmpty()) SettingsGroup(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 SettingsPreference("待发送图片", leading = {
                     AsyncImage(vm.repository.imageUrl(vm.container.projectSession().server, state.image), "待发送图片",
-                        Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                        Modifier.size(48.dp).clip(squircleDp(12.dp)), contentScale = ContentScale.Crop)
                 }, trailing = {
                     GlassIconButton(vm::removeImage, "移除图片", enabled = !state.sending, surface = false) {
                         Icon(MusicIcons.Close, null, Modifier.size(18.dp))
@@ -333,11 +332,11 @@ import java.util.Locale
                     }
                 }
                 Column(Modifier.testTag("chat_bubble_${message.id}")
-                    .clip(RoundedCornerShape(if (mine) 18.dp else 6.dp, if (mine) 6.dp else 18.dp, 18.dp, 18.dp))
+                    .clip(squircleCorners(if (mine) 18.dp else 6.dp, if (mine) 6.dp else 18.dp, 18.dp, 18.dp))
                     .background(if (mine) color.primary.copy(alpha = if (color.labelPrimary.luminance() > .5f) .16f else .09f) else color.cardBackground).padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     message.quote?.let { q ->
-                        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        Column(Modifier.fillMaxWidth().clip(squircleDp(8.dp))
                             .background(color.labelPrimary.copy(alpha = .06f))
                             .clickable { onQuote(q.id) }
                             .padding(horizontal = 8.dp, vertical = 6.dp)
@@ -357,7 +356,7 @@ import java.util.Locale
                     validMusicAttachments(message.atts).forEach { card -> MusicAttachmentCard(card) { onCard(card) } }
                     vm.repository.imageUrl(vm.container.projectSession().server, message.image)?.let { url ->
                         AsyncImage(url, "聊天图片", Modifier.widthIn(max = 230.dp).fillMaxWidth().heightIn(min = 120.dp, max = 240.dp)
-                            .clip(RoundedCornerShape(10.dp)).clickable { onImage(url) }, contentScale = ContentScale.Fit)
+                            .clip(squircleDp(10.dp)).clickable { onImage(url) }, contentScale = ContentScale.Fit)
                     }
                 }
                 if (message.createdAt > 0) Text(remember(message.createdAt) {

@@ -1,4 +1,5 @@
 package io.github.currencortex.music.feature.tasks
+import io.github.currencortex.music.ui.component.squircleDp
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -15,7 +16,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -169,7 +169,7 @@ import java.time.format.DateTimeFormatter
                 if (options.logs.isNotEmpty()) item {
                     SettingsGroup(Modifier.fillMaxWidth().testTag("tasks_journal").animateContentSize(tween(200))) {
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+                            Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(squircleDp(10.dp))
                                 .clickable(role = Role.Button) { expandedLogs = !expandedLogs }
                                 .semantics { stateDescription = if (expandedLogs) "已展开" else "已收起" }.testTag("tasks_journal_toggle"),
                                 verticalAlignment = Alignment.CenterVertically) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastCoerceAtMost
+import io.github.currencortex.music.ui.component.SquircleDpShape
 import io.github.suqi8.coui.kmp.blur.BackdropEffectScope
 import io.github.suqi8.coui.kmp.blur.isRuntimeShaderSupported
 import io.github.suqi8.coui.kmp.blur.runtimeShaderEffect
@@ -68,6 +69,8 @@ fun BackdropEffectScope.lens(
 }
 
 private fun BackdropEffectScope.roundedRectCornerRadii(): FloatArray? {
+    // squircle 形状（超椭圆轮廓）直接给出等价圆角的真实半径，透镜着色器按圆角近似。
+    (shape as? SquircleDpShape)?.let { return it.cornerRadiiPx(size, this) }
     val cornerShape = shape as? CornerBasedShape ?: return null
     val sizePx = size
     val maxRadius = sizePx.minDimension / 2f

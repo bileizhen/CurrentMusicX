@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,7 +28,7 @@ import java.time.LocalDate
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
     LaunchedEffect(range.start) { pager.scrollToPage(0) }
-    Column(Modifier.background(FootprintSurface,RoundedCornerShape((20*s).dp)),horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.background(FootprintSurface,squircleDp((20*s).dp)),horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(pager, Modifier.fillMaxWidth().testTag("listening_summary_pager"),
             verticalAlignment = Alignment.Top, pageSpacing = (10*s).dp) { page ->
             if (page == 0) normal() else ListeningSleepCard(sleep, range, selectedDay, today, onDay)

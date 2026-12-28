@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.github.currencortex.music.ui.component.LocalMusicDialogBackdrop
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.component.MusicCover
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.musicDialogMaterial
@@ -253,7 +253,7 @@ import kotlin.math.abs
                 translationX = localAnchor.left + (coverX - localAnchor.left) * p
                 translationY = localAnchor.top + (targetY - localAnchor.top) * p
                 shadowElevation = 20.dp.toPx() * p.coerceIn(0f, 1f)
-                shape = RoundedCornerShape(16.dp)
+                shape = squircleDp(16.dp)
                 clip = true
             }.testTag("artwork_preview_cover"), pixels = 480, cornerRadius = 16.dp)
         // Keep placement/entrance outside the shared press transform. The whole glass pane,
@@ -305,7 +305,7 @@ import kotlin.math.abs
                     } finally { cancelPointer() }
                 }
             }
-            .musicDialogMaterial(backdrop, RoundedCornerShape(22.dp),
+            .musicDialogMaterial(backdrop, squircleDp(22.dp),
                 visibility = { ((progress() - .12f) / .88f).coerceIn(0f, 1f) })
             .verticalScroll(scroll).padding(6.dp)) {
             @Composable fun quickActions() {

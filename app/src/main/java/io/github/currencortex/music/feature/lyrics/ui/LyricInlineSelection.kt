@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import io.github.currencortex.music.feature.lyrics.model.MAX_SHARED_LYRIC_LINES
 import io.github.currencortex.music.ui.component.MusicDialogButton
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicInk
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
@@ -64,7 +64,7 @@ internal fun Modifier.lyricLineActions(canSeek: Boolean, seek: () -> Unit, openA
             items(rows, key = { it }) { index ->
                 val line = document.lines[index]
                 val checked = index in selected
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                Row(Modifier.fillMaxWidth().clip(squircleDp(14.dp))
                     .background(Color.White.copy(alpha = if (checked) .17f else .04f))
                     .toggleable(value = checked, role = Role.Checkbox, onValueChange = {
                         val next = toggleSharedLyric(selected, index)

@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.onSizeChanged
@@ -681,7 +681,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                         }
                     } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                         StyleArtwork(cover, Modifier.size(128.dp).then(playlistMotionElement(sharedMotion, 0, destination = true))
-                            .clip(RoundedCornerShape(16.dp)).testTag("playlist_cover"), tint,
+                            .clip(squircleDp(16.dp)).testTag("playlist_cover"), tint,
                             pixels = 420, pending = state.loading && cover.isBlank(), contentDescription = "歌单封面",
                             onArtworkReady = { sharedMotion?.artworkReady = it })
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -934,7 +934,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (isDualPane) {
                 val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
                 val colors = COUITheme.colorScheme
-                val cardShape = remember { RoundedCornerShape(24.dp) }
+                val cardShape = remember { squircleDp(24.dp) }
                 val cardBg = colors.cardBackground.copy(alpha = if (dark) .86f else .94f)
                 val cardBorder = colors.labelPrimary.copy(alpha = if (dark) .08f else .06f)
                 val leftWidth = (contentWidth * 0.29f).coerceIn(292.dp, 344.dp)
@@ -960,7 +960,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            val coverShape = remember { RoundedCornerShape(20.dp) }
+                            val coverShape = remember { squircleDp(20.dp) }
                             StyleArtwork(
                                 cover,
                                 Modifier.size(196.dp)
@@ -1375,7 +1375,7 @@ private fun formatTrackDuration(durationMs: Long): String {
                     color = if (selected) colors.primary else colors.labelPrimary)
                 if (song.hasMv) {
                     Box(
-                        Modifier.clip(RoundedCornerShape(4.dp))
+                        Modifier.clip(squircleDp(4.dp))
                             .background(colors.primary.copy(alpha = .14f))
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     ) {

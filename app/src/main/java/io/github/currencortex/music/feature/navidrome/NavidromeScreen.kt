@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -427,9 +426,9 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         color = COUITheme.colorScheme.labelSecondaryVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
 }
 @Composable private fun NavEntryRow(entry: NavidromeEntry, enabled: Boolean = true, open: () -> Unit) {
-    Row(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}").padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.elasticRootComponent().fillMaxWidth().clip(squircleDp(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}").padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (entry.cover.isNotBlank()) MusicCover(entry.cover, Modifier.size(52.dp), cornerRadius = 12.dp)
-        else Box(Modifier.size(52.dp).background(COUITheme.colorScheme.cardBackground, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        else Box(Modifier.size(52.dp).background(COUITheme.colorScheme.cardBackground, squircleDp(12.dp)), contentAlignment = Alignment.Center) {
             Text(entry.name.take(1), style = MusicTheme.typography.pageTitle, color = COUITheme.colorScheme.primary)
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
@@ -443,7 +442,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
 }
 @Composable private fun NavAlbumCard(entry: NavidromeEntry, enabled: Boolean = true, open: () -> Unit) {
-    Column(Modifier.elasticRootComponent().fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.elasticRootComponent().fillMaxWidth().clip(squircleDp(14.dp)).clickable(enabled = enabled, role = Role.Button, onClick = open).testTag("navidrome_entry_${entry.id}"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         MusicCover(entry.cover, Modifier.fillMaxWidth().aspectRatio(1f), pixels = 480, cornerRadius = 14.dp)
         Text(entry.name, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MusicTheme.typography.cardTitle)
         NavHint(entry.subtitle, Modifier.padding(bottom = 8.dp))
@@ -452,8 +451,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable private fun NavDetailHero(state: NavidromeUi) {
     val cover = state.page.cover.ifBlank { state.songs.firstOrNull()?.cover ?: state.entries.firstOrNull()?.cover.orEmpty() }
     val tint = rememberStyleTint(cover)
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(styleSurface(tint.value)).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
-        StyleArtwork(cover, Modifier.size(104.dp).clip(RoundedCornerShape(16.dp)), tint, contentDescription = "${state.page.title}封面")
+    Row(Modifier.fillMaxWidth().clip(squircleDp(24.dp)).background(styleSurface(tint.value)).padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
+        StyleArtwork(cover, Modifier.size(104.dp).clip(squircleDp(16.dp)), tint, contentDescription = "${state.page.title}封面")
         Column(Modifier.weight(1f).padding(start = 18.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
             Text(state.page.title, style = MusicTheme.typography.pageTitle, maxLines = 3, overflow = TextOverflow.Ellipsis)
             val summary = state.page.subtitle.ifBlank { state.songs.firstOrNull()?.artists.orEmpty() }

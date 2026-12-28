@@ -7,7 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,7 +29,7 @@ import io.github.suqi8.coui.kmp.blur.*
 import io.github.suqi8.coui.kmp.layout.DialogDefaults
 import io.github.suqi8.coui.kmp.theme.*
 
-internal val MusicDialogShape = RoundedCornerShape(32.dp)
+internal val MusicDialogShape = squircleDp(32.dp)
 internal val LocalMusicDialogBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 internal val LocalMusicDialogEdgeToEdge = staticCompositionLocalOf { false }
 

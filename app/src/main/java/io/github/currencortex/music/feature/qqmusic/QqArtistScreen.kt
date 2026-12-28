@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -571,7 +570,7 @@ private fun QqArtistSectionTitle(title: String, action: String? = null, onClick:
 private fun QqArtistAlbumRow(album: QqCatalogEntry, onClick: () -> Unit) {
     val source = io.github.currencortex.music.ui.component.rememberAlbumSource(album.cover, readableText(album.name))
     Row(
-        Modifier.fillMaxWidth().then(source.modifier).clip(RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().then(source.modifier).clip(squircleDp(16.dp))
             .clickable(enabled = album.id.isNotBlank(), role = Role.Button) { source.open(onClick) }
             .testTag("qq_artist_album_row_${album.id}")
             .padding(vertical = 6.dp),
@@ -603,7 +602,7 @@ private fun QqArtistAlbumRow(album: QqCatalogEntry, onClick: () -> Unit) {
 private fun QqArtistBiography(detail: QqArtistDetail, onOpen: () -> Unit) {
     QqArtistSectionTitle("歌手简介") { if (detail.brief.isNotBlank()) onOpen() }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
+        Modifier.fillMaxWidth().clip(squircleDp(20.dp))
             .background(COUITheme.colorScheme.cardBackground)
             .clickable(enabled = detail.brief.isNotBlank(), role = Role.Button, onClick = onOpen)
             .testTag("qq_artist_brief")

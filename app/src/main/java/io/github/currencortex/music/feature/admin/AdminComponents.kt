@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -62,7 +61,7 @@ internal data class AdminStat(val label: String, val value: String, val hint: St
         val stacked = LocalDensity.current.fontScale > 1.15f || maxWidth / columns < 140.dp
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             stats.chunked(columns).forEach { row -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.height(IntrinsicSize.Max)) {
-                row.forEach { stat -> Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+                row.forEach { stat -> Column(Modifier.weight(1f).fillMaxHeight().clip(squircleDp(12.dp))
                     .background(COUITheme.colorScheme.cardBackground).padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                     if (stacked) {
@@ -87,7 +86,7 @@ internal data class AdminStat(val label: String, val value: String, val hint: St
 @Composable internal fun AdminBadge(label: String, warning: Boolean = false) {
     val color = if (warning) COUITheme.colorScheme.error else COUITheme.colorScheme.primary
     val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
-    Text(label, Modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = .1f)).padding(horizontal = 7.dp, vertical = 3.dp),
+    Text(label, Modifier.clip(squircleDp(6.dp)).background(color.copy(alpha = .1f)).padding(horizontal = 7.dp, vertical = 3.dp),
         color = color, style = MusicTheme.typography.navLabel.copy(fontFeatureSettings = tabularFeatures))
 }
 @Composable internal fun AdminSectionHeading(title: String, subtitle: String, action: String? = null, enabled: Boolean = true, click: () -> Unit = {}) {
@@ -100,7 +99,7 @@ internal data class AdminStat(val label: String, val value: String, val hint: St
     }
 }
 @Composable internal fun AdminNotice(message: String, error: Boolean = false, retry: (() -> Unit)? = null, onDismiss: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(12.dp))
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(squircleDp(12.dp))
         .background((if (error) COUITheme.colorScheme.error else COUITheme.colorScheme.primary).copy(alpha = .09f))
         .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
         .semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {

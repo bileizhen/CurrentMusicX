@@ -11,7 +11,6 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import androidx.compose.runtime.*
@@ -30,6 +29,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import com.materialkolor.hct.Hct
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -116,7 +116,7 @@ internal object PaletteGrid {
 @Composable private fun ColorGrid(color: Color, onChanged: (Color) -> Unit) {
     val all = PaletteGrid.rows.flatten()
     val index = all.indexOfFirst { it.toArgb() == color.toArgb() }
-    Canvas(Modifier.fillMaxWidth().aspectRatio(6f / 5).clip(RoundedCornerShape(8.dp))
+    Canvas(Modifier.fillMaxWidth().aspectRatio(6f / 5).clip(squircleDp(8.dp))
         .testTag("appearance_color_grid").pickArea({ point, size -> onChanged(PaletteGrid.at(point, size)) })
         .semantics {
             contentDescription = "颜色网格"; stateDescription = hexDigits(color)

@@ -12,7 +12,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -104,7 +103,7 @@ import kotlin.math.sin
                 right = document.lines.getOrNull(gapTarget)?.isDuet == true && !display.centered,
                 speed = display.appleMusic.normalized().animationSpeed)
             if (browsing) BasicText("回到当前歌词", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
-                .testTag("lyrics_follow").background(Color.White.copy(alpha = .17f), RoundedCornerShape(24.dp))
+                .testTag("lyrics_follow").background(Color.White.copy(alpha = .17f), squircleDp(24.dp))
                 .clickable(role = Role.Button) { followRequest++ }.padding(horizontal = 20.dp, vertical = 13.dp),
                 style = MusicTheme.typography.actionLink.copy(color = MusicInk.MediaPrimary))
         }

@@ -1,6 +1,5 @@
 package io.github.currencortex.music.feature.player
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
@@ -13,7 +12,8 @@ import androidx.compose.ui.unit.dp
 internal fun Modifier.playerCoverShadow(square: Boolean = false, progress: () -> Float = { 1f }): Modifier {
     if (square) return graphicsLayer {
         shadowElevation = 16.dp.toPx() * progress().coerceIn(0f, 1f)
-        shape = RoundedCornerShape(5)
+        // 与方形封面一致的百分比半径（5% 最小边长），保证阴影轮廓与裁剪封面贴合。
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(5)
         clip = false
     }
     val tint = Color.Black

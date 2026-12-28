@@ -1,4 +1,5 @@
 package io.github.currencortex.music.feature.settings
+import io.github.currencortex.music.ui.component.squircleDp
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
@@ -11,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -137,10 +137,10 @@ import kotlinx.serialization.json.*
                 Text(description, modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth),
                     color = MusicInk.MediaSecondary, style = MusicTheme.typography.bodyCompact)
                 Spacer(Modifier.height(22.dp))
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(9.dp)).background(Color.White.copy(alpha = .10f))
+                Row(Modifier.fillMaxWidth().clip(squircleDp(9.dp)).background(Color.White.copy(alpha = .10f))
                     .clickable(enabled = song != null, role = Role.Button, onClick = onPlayback)
                     .padding(10.dp).testTag("mood_song_playback"), verticalAlignment = Alignment.CenterVertically) {
-                    if (song != null) EffectsArtwork(song.cover, Modifier.size(58.dp).clip(RoundedCornerShape(4.dp)), "当前歌曲封面")
+                    if (song != null) EffectsArtwork(song.cover, Modifier.size(58.dp).clip(squircleDp(4.dp)), "当前歌曲封面")
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                         Text(song?.name ?: "播放歌曲，感受情绪调音", color = MusicInk.MediaPrimary, style = MusicTheme.typography.trackTitleCompact,
@@ -262,7 +262,7 @@ import kotlinx.serialization.json.*
             val intensity = row["intensity"]?.jsonPrimitive?.content ?: "medium"
             if (name != null && name in names && intensity in setOf("weak", "medium", "strong")) {
                 EffectsArtwork(NativeEffectsAssets.local("mood_detail_effect_${name}_${intensity}.png"),
-                    Modifier.weight(1f).aspectRatio(151f / 115f).clip(RoundedCornerShape(10.dp)),
+                    Modifier.weight(1f).aspectRatio(151f / 115f).clip(squircleDp(10.dp)),
                     names[name] + when (intensity) { "weak" -> "微调中"; "strong" -> "突出中"; else -> "提升中" })
             }
         }

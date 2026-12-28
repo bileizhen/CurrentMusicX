@@ -521,7 +521,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             "猜你喜欢" else "私人漫游"
                         Text(MusicTextFormat.joinMetadata(roamingPrefix, roaming.choice.title),
                             Modifier.testTag("open_roaming_modes")
-                                .clip(RoundedCornerShape(16.dp))
+                                .clip(squircleDp(16.dp))
                                 .background(Color.White.copy(alpha = .08f))
                                 .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
                                 .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -926,7 +926,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                                 width = with(density) { settledBounds.width.toDp() },
                                 height = with(density) { settledBounds.height.toDp() },
                             )
-                            .clip(RoundedCornerShape(with(density) { cornerPx.toDp() })),
+                            .clip(squircleDp(with(density) { cornerPx.toDp() })),
                     )
                 }
             }
@@ -1411,7 +1411,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     onSelect: (Int) -> Unit,
 ) {
     val tabs = listOf("歌词", if (queueCount > 0) "队列 · $queueCount" else "队列", "详情")
-    val pillShape = remember { RoundedCornerShape(20.dp) }
+    val pillShape = remember { squircleDp(20.dp) }
     Row(
         Modifier.clip(pillShape)
             .background(Color.White.copy(alpha = .08f))
@@ -1434,7 +1434,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 label = "wide player tab text",
             )
             Box(
-                Modifier.clip(RoundedCornerShape(17.dp))
+                Modifier.clip(squircleDp(17.dp))
                     .background(chipBg)
                     .clickable(role = Role.Tab) { onSelect(index) }
                     .testTag("player_wide_tab_$index")
@@ -1468,7 +1468,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     LaunchedEffect(displayed.current?.id) {
         if (displayed.index >= 0) listState.animateScrollToItem((displayed.index - 2).coerceAtLeast(0))
     }
-    Column(modifier.clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = .06f))
+    Column(modifier.clip(squircleDp(22.dp)).background(Color.White.copy(alpha = .06f))
         .padding(horizontal = 14.dp, vertical = 12.dp).testTag("player_wide_inline_queue")) {
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -1478,7 +1478,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 color = MusicInk.MediaSecondary,
             )
             Box(
-                Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .10f))
+                Modifier.clip(squircleDp(14.dp)).background(Color.White.copy(alpha = .10f))
                     .clickable(enabled = editable, role = Role.Button, onClick = onOpenMode)
                     .padding(horizontal = 10.dp, vertical = 5.dp),
             ) {
@@ -1499,7 +1499,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 itemsIndexed(displayed.songs, key = { index, song -> "${song.id}-$index" }) { index, song ->
                     val current = index == displayed.index
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+                        Modifier.fillMaxWidth().clip(squircleDp(14.dp))
                             .background(if (current) Color.White.copy(alpha = .14f) else Color.Transparent)
                             .clickable(enabled = editable) {
                                 if (index != displayed.index) {

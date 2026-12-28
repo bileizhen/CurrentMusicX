@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
@@ -46,6 +45,9 @@ import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import io.github.currencortex.music.feature.lyrics.data.LyricsMatchAssessment
 import io.github.currencortex.music.feature.lyrics.model.LyricsTimingAlignment
 import io.github.currencortex.music.ui.component.MusicCover
+import io.github.currencortex.music.ui.component.squircleBottom
+import io.github.currencortex.music.ui.component.squircleDp
+import io.github.currencortex.music.ui.component.squircleTop
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
@@ -185,7 +187,7 @@ import java.util.Locale
     enabled: Boolean = true, primary: Boolean = false) {
     val colors = COUITheme.colorScheme
     val numeric = text.any(Char::isDigit)
-    Box(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+    Box(modifier.heightIn(min = 44.dp).clip(squircleDp(12.dp))
         .background(if (primary && enabled) colors.primary else colors.cardBackground)
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.Center) {
@@ -216,9 +218,9 @@ import java.util.Locale
         itemsIndexed(results, key = { index, candidate -> "${candidate.source}:${candidate.reference.ifEmpty { candidate.id }}:$index" }) { index, candidate ->
             val chosen = candidate == selected
             val metadataPercent = OnlineLyricsMatcher.metadataMatchPercent(song, candidate)
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+            Row(Modifier.fillMaxWidth().clip(squircleDp(12.dp))
                 .background(if (chosen) colors.primary.copy(alpha = .10f) else colors.cardBackground.copy(alpha = .35f))
-                .then(if (chosen) Modifier.border(1.dp, colors.primary.copy(alpha = .45f), RoundedCornerShape(12.dp)) else Modifier)
+                .then(if (chosen) Modifier.border(1.dp, colors.primary.copy(alpha = .45f), squircleDp(12.dp)) else Modifier)
                 .selectable(chosen, enabled = !busy, role = Role.RadioButton, onClick = { onCandidate(candidate) })
                 .testTag("lyrics_match_candidate_$index").padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -229,7 +231,7 @@ import java.util.Locale
                             color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("$metadataPercent%", Modifier.testTag("lyrics_match_metadata_$index")
                             .clearAndSetSemantics { text = AnnotatedString("信息匹配 $metadataPercent%") }
-                            .clip(RoundedCornerShape(6.dp)).background(colors.primary.copy(alpha = .12f))
+                            .clip(squircleDp(6.dp)).background(colors.primary.copy(alpha = .12f))
                             .padding(horizontal = 6.dp, vertical = 2.dp), style = MusicTheme.typography.numericBadge,
                             color = colors.primary)
                     }
@@ -280,7 +282,7 @@ import java.util.Locale
             if (preview != null) {
                 item {
                     val realWords = preview.document.withoutEstimatedTiming().hasWordTiming
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                    Column(Modifier.fillMaxWidth().clip(squircleDp(12.dp))
                         .background(colors.cardBackground.copy(alpha = .65f)).padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -317,10 +319,8 @@ import java.util.Locale
                     Text("这份歌词为空", style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
                 }
                 itemsIndexed(previewDocument!!.lines, key = { index, _ -> index }) { index, line ->
-                    val shape = RoundedCornerShape(topStart = if (index == 0) 12.dp else 0.dp,
-                        topEnd = if (index == 0) 12.dp else 0.dp,
-                        bottomStart = if (index == previewDocument.lines.lastIndex) 12.dp else 0.dp,
-                        bottomEnd = if (index == previewDocument.lines.lastIndex) 12.dp else 0.dp)
+                    val top = index == 0; val bottom = index == previewDocument.lines.lastIndex
+                    val shape = when { top && bottom -> squircleDp(12.dp); top -> squircleTop(12.dp); bottom -> squircleBottom(12.dp); else -> squircleDp(0.dp) }
                     Column(Modifier.fillMaxWidth().clip(shape).background(colors.cardBackground.copy(alpha = .65f))
                         .padding(horizontal = 16.dp, vertical = 12.dp).testTag("lyrics_match_preview_line_$index"),
                         verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {

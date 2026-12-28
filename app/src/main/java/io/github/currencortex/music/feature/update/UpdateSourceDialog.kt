@@ -1,11 +1,11 @@
 package io.github.currencortex.music.feature.update
+import io.github.currencortex.music.ui.component.squircleDp
 
 import androidx.compose.animation.animateBounds
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -105,7 +105,7 @@ internal val UpdateSource.menuLabel:String get()=when(this) {
     val label = health.status.fullLabel
     val dark = COUITheme.colorScheme.labelPrimary.luminance() > .5f
     val color = sourceStatusColor(health.status, dark)
-    Box(Modifier.widthIn(min = with(LocalDensity.current){46.sp.toDp()}).background(color.copy(alpha = .12f), RoundedCornerShape(8.dp))
+    Box(Modifier.widthIn(min = with(LocalDensity.current){46.sp.toDp()}).background(color.copy(alpha = .12f), squircleDp(8.dp))
         .padding(horizontal = 4.dp, vertical = 5.dp).testTag("update_source_badge_${source.name}")
         .semantics { contentDescription = "${source.menuLabel}：$label" },contentAlignment = Alignment.Center) {
         Text(label, color = color, style = MusicTheme.typography.navLabel, maxLines = 1, textAlign = TextAlign.Center)

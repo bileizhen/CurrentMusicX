@@ -5,7 +5,6 @@ import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -21,6 +20,7 @@ import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import io.github.currencortex.music.feature.lyrics.ui.rememberLyricsPosition
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.component.nativeui.SettingsGroup as Card
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
@@ -64,7 +64,7 @@ import androidx.compose.ui.graphics.Color
                 Text(if (fpsMode) "帧率" else if (playback.playing) "跟随播放" else "已暂停",
                     Modifier.alignByBaseline(), style = MusicTheme.typography.trackSubtitle, color = colors.labelSecondaryVariant)
             }
-            Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            Box(Modifier.fillMaxWidth().clip(squircleDp(18.dp))
                 .background(Brush.linearGradient(listOf(Color(0xFF303646), Color(0xFF161A25)))).padding(12.dp), contentAlignment = Alignment.Center) {
                 DesktopIslandEffectTransition(null, Modifier.padding(vertical = desktopIslandDrawingSpace)
                     .graphicsLayer { this.alpha = alpha }) {

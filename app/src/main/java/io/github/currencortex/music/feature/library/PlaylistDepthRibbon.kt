@@ -16,7 +16,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,7 +125,7 @@ internal val LocalRecordFlightTarget = staticCompositionLocalOf<() -> Rect?> { {
 }
 
 @Composable private fun RibbonButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, accent: Boolean = false) {
-    Box(modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(22.dp))
+    Box(modifier.heightIn(min = 44.dp).clip(squircleDp(22.dp))
         .background(if (accent) Color(0xFFB19EEF) else Color(0xFF242227))
         .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
         Text(label, style = MusicTheme.typography.actionLink, color = if (accent) Color(0xFF17121F) else Color(0xFFDDD9E4))

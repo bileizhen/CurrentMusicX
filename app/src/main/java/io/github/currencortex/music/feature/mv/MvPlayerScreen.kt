@@ -12,7 +12,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -43,6 +42,7 @@ import io.github.currencortex.music.core.media.PlayerState
 import io.github.currencortex.music.feature.player.PlayerTransportButton
 import io.github.currencortex.music.feature.player.PlayerSeekBar
 import io.github.currencortex.music.ui.component.MusicIcons
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicInk
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
@@ -158,7 +158,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             Text("音乐视频", style = MusicTheme.typography.bodyCompact, color = COUITheme.colorScheme.labelSecondaryVariant, modifier = Modifier.padding(end = 16.dp))
         }
         Box((if (immersive) Modifier.fillMaxWidth().weight(1f) else Modifier.padding(horizontal = 16.dp).widthIn(max = 840.dp)
-            .fillMaxWidth().aspectRatio(stageAspectRatio).clip(RoundedCornerShape(20.dp)))
+            .fillMaxWidth().aspectRatio(stageAspectRatio).clip(squircleDp(20.dp)))
             .background(Color(0xff08090b)).testTag("mv_stage")) {
             surface(Modifier.fillMaxSize())
             Box(Modifier.matchParentSize().pointerInput(Unit) {
@@ -226,7 +226,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable private fun MvTextAction(text: String, label: String, tag: String, onClick: () -> Unit, enabled: Boolean = true) {
     val numeric = text.any(Char::isDigit)
-    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(RoundedCornerShape(12.dp))
+    Box(Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).clip(squircleDp(12.dp))
         .background(Color.Black.copy(alpha = .22f))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 10.dp)
         .semantics { contentDescription = label }.testTag(tag), contentAlignment = Alignment.Center) {
