@@ -2463,9 +2463,10 @@ class QqDirectMusicClient(
     }
 
     private fun deletePlaylist(credential: DirectCredential, body: JsonObject): JsonObject {
-        val id = body.firstLong("tid")
+        val tid = body.firstLong("tid").takeIf { it > 0 } ?: throw ApiException(ErrorKind.NotFound)
+        val dirId = resolveOwnedPlaylistDirId(credential, tid)
         val data = cgi("music.musicasset.PlaylistBaseWrite", "DelPlaylist",
-            buildJsonObject { put("dirId", id) }, credential)
+            buildJsonObject { put("dirId", dirId) }, credential)
         return wrapped(buildJsonObject { put("verified", data.firstLong("code", "retCode") == 0L) })
     }
 
