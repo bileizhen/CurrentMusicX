@@ -23,19 +23,26 @@ import kotlin.math.min
  * 对称圆角的 squircle 形状，与 RoundedCornerShape(r) 一一对应。
  *
  * 同时实现 [GlassOpticalShape]：返回 RoundedCornerShape 等价的真实半径，
- * 避免玻璃光学几何把超椭圆轮廓误判为胶囊（28.dp 输入框在多行展开时尤甚）。
+ * 避免玻璃光学几何把超椭圆轮廓误判为胶囊（28.dp 输入框在多行展开时尤甚）；
+ * [cornerRadiiPx] 供透镜几何读取四个角的真实半径，避免透镜因形状不是
+ * CornerBasedShape 而整体失效（侧边导航栏、迷你播放条胶囊等）。
  */
 fun squircleDp(radius: Dp): Shape = SquircleDpShape(radius)
 
-/** [SquircleShape] 的对称半径版本，携带真实半径供玻璃光学几何读取。 */
-private data class SquircleDpShape(private val radius: Dp) : Shape, GlassOpticalShape {
+/** [SquircleShape] 的对称半径版本，携带真实半径供玻璃光学/透镜几何读取。 */
+data class SquircleDpShape(val radius: Dp) : Shape, GlassOpticalShape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline =
         SquircleShape(radius, SquircleDefaults.Weight).createOutline(size, layoutDirection, density)
 
     override fun opticalGeometry(size: Size, density: Density, direction: LayoutDirection): GlassOpticalGeometry {
-        val radiusPx = with(density) { radius.toPx() }
-        val corner = minOf(radiusPx, minOf(size.width, size.height) / 2f)
+        val corner = cornerRadiiPx(size, density)[0]
         return GlassOpticalGeometry(Rect(0f, 0f, size.width, size.height), corner)
+    }
+
+    /** 四角真实半径（px，顺序：左上、右上、右下、左下，与透镜着色器一致）。 */
+    fun cornerRadiiPx(size: Size, density: Density): FloatArray {
+        val corner = minOf(with(density) { radius.toPx() }, minOf(size.width, size.height) / 2f)
+        return floatArrayOf(corner, corner, corner, corner)
     }
 }
 
