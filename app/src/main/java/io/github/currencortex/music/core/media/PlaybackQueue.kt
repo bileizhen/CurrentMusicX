@@ -191,52 +191,24 @@ class PlaybackQueue {
         if (additions.isNotEmpty()) state.value = s.copy(songs = s.songs + additions)
     }
     /** Returns true when the queue changes. Play next keeps a single copy of the requested track. */
-    fun add(song: Song, next: Boolean = false): Boolean {
-        val s = state.value
-        // A song from outside the cached playlist may need the network, as in [playSong].
-        val completeCacheOnly = s.completeCacheOnly && s.songs.any { sameTrack(it, song) }
-        if (!next) {
-            state.value = resetHistory(s.copy(songs = s.songs + song, index = s.index.coerceAtLeast(0),
-                completeCacheOnly = completeCacheOnly))
-            return true
-        }
-
-        val songs = ArrayList<Song>(s.songs.size + 1)
-        var currentIndex = -1
-        var queued: Song? = null
-        for ((index, entry) in s.songs.withIndex()) {
-            when {
-                index == s.index -> {
-                    // Anchor to the playing occurrence even if the same song appears earlier.
-                    currentIndex = songs.size
-                    songs.add(entry)
-                }
-                sameTrack(entry, song) -> if (queued == null) queued = entry
-                else -> songs.add(entry)
-            }
-        }
-        if (s.current?.let { sameTrack(it, song) } != true) songs.add(currentIndex + 1, queued ?: song)
-        val index = currentIndex.coerceAtLeast(0)
-        if (index == s.index && songs == s.songs) return false
-        state.value = resetHistory(s.copy(songs = songs, index = index, completeCacheOnly = completeCacheOnly))
-        return true
-    }
+    fun add(song: Song, next: Boolean = false): Boolean = addAll(listOf(song), next)
     /**
      * Atomically inserts or appends [songs] in their exact given order.
      * When [next] is true, inserts `[s1, s2, ...]` immediately after the current track without
-     * reversing order, keeping a single copy of each requested track (consistent with [add]).
+     * reversing order, keeping a single copy of each requested track. Shuffle plays them next too.
      */
     fun addAll(songs: List<Song>, next: Boolean = false): Boolean {
         if (songs.isEmpty()) return false
         val s = state.value
+        // A song from outside the cached playlist may need the network, as in [playSong].
         val completeCacheOnly = s.completeCacheOnly && songs.all { incoming -> s.songs.any { sameTrack(it, incoming) } }
         if (!next) {
-            state.value = resetHistory(
-                s.copy(
-                    songs = s.songs + songs,
-                    index = s.index.coerceAtLeast(0),
-                    completeCacheOnly = completeCacheOnly,
-                ),
+            // Existing indices are unchanged, so tracks already queued to play next stay next.
+            plannedShuffle = null
+            state.value = s.copy(
+                songs = s.songs + songs,
+                index = s.index.coerceAtLeast(0),
+                completeCacheOnly = completeCacheOnly,
             )
             return true
         }
@@ -246,25 +218,33 @@ class PlaybackQueue {
             if (ordered.none { sameTrack(it, incoming) }) ordered.add(incoming)
         }
         val remaining = ArrayList<Song>(s.songs.size + ordered.size)
+        val keptIndex = IntArray(s.songs.size) { -1 }
+        val requestOf = IntArray(s.songs.size) { -1 }
         val preserved = HashMap<Int, Song>(ordered.size)
         var currentIndex = -1
         for ((index, entry) in s.songs.withIndex()) {
             if (index == s.index) {
                 currentIndex = remaining.size
+                keptIndex[index] = remaining.size
                 remaining.add(entry)
                 continue
             }
             val match = ordered.indexOfFirst { sameTrack(entry, it) }
             if (match >= 0) {
+                requestOf[index] = match
                 preserved.putIfAbsent(match, entry)
             } else {
+                keptIndex[index] = remaining.size
                 remaining.add(entry)
             }
         }
         val current = s.current
         val toInsert = ArrayList<Song>(ordered.size)
+        // Where the single remaining copy of each requested track ends up.
+        val requestIndex = IntArray(ordered.size) { currentIndex }
         ordered.forEachIndexed { idx, incoming ->
             if (current == null || !sameTrack(current, incoming)) {
+                requestIndex[idx] = currentIndex + 1 + toInsert.size
                 toInsert.add(preserved[idx] ?: incoming)
             }
         }
@@ -272,9 +252,32 @@ class PlaybackQueue {
             remaining.addAll(currentIndex + 1, toInsert)
         }
         val nextIndex = currentIndex.coerceAtLeast(0)
+        val updated = s.copy(songs = remaining, index = nextIndex, completeCacheOnly = completeCacheOnly)
+        if (s.mode == PlaybackMode.SHUFFLE) {
+            fun moved(index: Int) = keptIndex[index].let { if (it > currentIndex) it + toInsert.size else it }
+            val inserted = (currentIndex + 1..currentIndex + toInsert.size).filter { it != nextIndex }
+            val order = withUpcoming(s, updated, inserted,
+                playedIndex = { if (requestOf[it] >= 0) requestIndex[requestOf[it]] else moved(it) }, upcomingIndex = ::moved)
+            if (order == s) return false
+            plannedShuffle = null
+            state.value = order
+            return true
+        }
         if (nextIndex == s.index && remaining == s.songs && completeCacheOnly == s.completeCacheOnly) return false
-        state.value = resetHistory(s.copy(songs = remaining, index = nextIndex, completeCacheOnly = completeCacheOnly))
+        state.value = resetHistory(updated)
         return true
+    }
+    /**
+     * Shuffle follows its recorded order before drawing, so requested tracks go right after the current one.
+     * Tracks already played stay in the past order; only their upcoming repeats are dropped.
+     */
+    private fun withUpcoming(before: QueueSnapshot, after: QueueSnapshot, inserted: List<Int>,
+        playedIndex: (Int) -> Int, upcomingIndex: (Int) -> Int): QueueSnapshot {
+        val known = before.hasHistory()
+        val played = if (known) before.shuffleHistory.take(before.shuffleHistoryIndex).map(playedIndex) else emptyList()
+        val upcoming = if (known) before.shuffleHistory.drop(before.shuffleHistoryIndex + 1).map(upcomingIndex).filter { it >= 0 } else emptyList()
+        if (!known && inserted.isEmpty()) return after.copy(shuffleHistory = emptyList(), shuffleHistoryIndex = -1)
+        return after.copy(shuffleHistory = played + after.index + inserted + upcoming, shuffleHistoryIndex = played.size)
     }
     /** Move one occurrence without restarting playback or losing shuffle navigation history. */
     fun move(from: Int, to: Int, expectedSongs: List<Song>): Boolean {
