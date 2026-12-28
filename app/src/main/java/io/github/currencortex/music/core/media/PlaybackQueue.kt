@@ -219,6 +219,7 @@ class PlaybackQueue {
         }
         val remaining = ArrayList<Song>(s.songs.size + ordered.size)
         val keptIndex = IntArray(s.songs.size) { -1 }
+        val requestOf = IntArray(s.songs.size) { -1 }
         val preserved = HashMap<Int, Song>(ordered.size)
         var currentIndex = -1
         for ((index, entry) in s.songs.withIndex()) {
@@ -230,6 +231,7 @@ class PlaybackQueue {
             }
             val match = ordered.indexOfFirst { sameTrack(entry, it) }
             if (match >= 0) {
+                requestOf[index] = match
                 preserved.putIfAbsent(match, entry)
             } else {
                 keptIndex[index] = remaining.size
@@ -238,8 +240,11 @@ class PlaybackQueue {
         }
         val current = s.current
         val toInsert = ArrayList<Song>(ordered.size)
+        // Where the single remaining copy of each requested track ends up.
+        val requestIndex = IntArray(ordered.size) { currentIndex }
         ordered.forEachIndexed { idx, incoming ->
             if (current == null || !sameTrack(current, incoming)) {
+                requestIndex[idx] = currentIndex + 1 + toInsert.size
                 toInsert.add(preserved[idx] ?: incoming)
             }
         }
@@ -251,7 +256,8 @@ class PlaybackQueue {
         if (s.mode == PlaybackMode.SHUFFLE) {
             fun moved(index: Int) = keptIndex[index].let { if (it > currentIndex) it + toInsert.size else it }
             val inserted = (currentIndex + 1..currentIndex + toInsert.size).filter { it != nextIndex }
-            val order = withUpcoming(s, updated, inserted, ::moved)
+            val order = withUpcoming(s, updated, inserted,
+                playedIndex = { if (requestOf[it] >= 0) requestIndex[requestOf[it]] else moved(it) }, upcomingIndex = ::moved)
             if (order == s) return false
             plannedShuffle = null
             state.value = order
@@ -261,11 +267,15 @@ class PlaybackQueue {
         state.value = resetHistory(updated)
         return true
     }
-    /** Shuffle follows its recorded order before drawing, so requested tracks go right after the current one. */
-    private fun withUpcoming(before: QueueSnapshot, after: QueueSnapshot, inserted: List<Int>, moved: (Int) -> Int): QueueSnapshot {
+    /**
+     * Shuffle follows its recorded order before drawing, so requested tracks go right after the current one.
+     * Tracks already played stay in the past order; only their upcoming repeats are dropped.
+     */
+    private fun withUpcoming(before: QueueSnapshot, after: QueueSnapshot, inserted: List<Int>,
+        playedIndex: (Int) -> Int, upcomingIndex: (Int) -> Int): QueueSnapshot {
         val known = before.hasHistory()
-        val played = if (known) before.shuffleHistory.take(before.shuffleHistoryIndex).map(moved).filter { it >= 0 } else emptyList()
-        val upcoming = if (known) before.shuffleHistory.drop(before.shuffleHistoryIndex + 1).map(moved).filter { it >= 0 } else emptyList()
+        val played = if (known) before.shuffleHistory.take(before.shuffleHistoryIndex).map(playedIndex) else emptyList()
+        val upcoming = if (known) before.shuffleHistory.drop(before.shuffleHistoryIndex + 1).map(upcomingIndex).filter { it >= 0 } else emptyList()
         if (!known && inserted.isEmpty()) return after.copy(shuffleHistory = emptyList(), shuffleHistoryIndex = -1)
         return after.copy(shuffleHistory = played + after.index + inserted + upcoming, shuffleHistoryIndex = played.size)
     }

@@ -76,6 +76,39 @@ class ShufflePlayNextTest {
         assertEquals(songs[5], queue.state.value.current)
     }
 
+    /** Three songs played as C, B, A, so the current one is A and B is right below it. */
+    private fun playedBackwards(): PlaybackQueue {
+        val three = songs.take(3)
+        return PlaybackQueue().apply {
+            restore(QueueSnapshot(songs = three, index = 0, mode = PlaybackMode.SHUFFLE,
+                shuffleHistory = listOf(2, 1, 0), shuffleHistoryIndex = 2))
+        }
+    }
+
+    @Test
+    fun requestingAPlayedSongKeepsItInThePastOrder() {
+        val queue = playedBackwards()
+        assertTrue(queue.add(songs[1], next = true))
+        assertEquals(songs.take(3), queue.state.value.songs)
+        queue.previous()
+        assertEquals(songs[1], queue.state.value.current)
+        queue.previous()
+        assertEquals(songs[2], queue.state.value.current)
+        assertEquals(listOf(2L, 1L, 2L), List(3) { queue.advance(it) })
+    }
+
+    @Test
+    fun requestingAPlayedSongThatMovesKeepsItInThePastOrder() {
+        val queue = playedBackwards()
+        assertTrue(queue.addAll(listOf(a, songs[2]), next = true))
+        assertEquals(listOf(1L, a.id, 3L, 2L), queue.state.value.songs.map { it.id })
+        assertTrue(queue.previousSkipping({ false }))
+        assertEquals(songs[1], queue.state.value.current)
+        assertTrue(queue.previousSkipping({ false }))
+        assertEquals(songs[2], queue.state.value.current)
+        assertEquals(listOf(2L, 1L, a.id, 3L), List(4) { queue.advance(it) })
+    }
+
     @Test
     fun movingAnEarlierSongKeepsTheRecordedOrderValid() = repeat(50) { seed ->
         val queue = shuffled()
