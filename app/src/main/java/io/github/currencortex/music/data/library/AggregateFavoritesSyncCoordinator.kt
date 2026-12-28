@@ -83,7 +83,7 @@ class AggregateFavoritesSyncCoordinator(
     }
 
     fun mirrorFavoriteAsync(song: Song, selected: Boolean, origin: String = "direct") {
-        if (!container.libraryRepository.hasCurrentMusicAccount) return
+        val expectedSession = container.aggregateLibrary.captureProjectSession() ?: return
         if (song.musicSource.aggregateProviderKey == null) return
         val key = intentKey(song)
         if (key != null) {
@@ -94,8 +94,14 @@ class AggregateFavoritesSyncCoordinator(
         }
         scope.launch(Dispatchers.IO) {
             syncMutex.withLock {
+                if (container.aggregateLibrary.captureProjectSession() != expectedSession) return@withLock
                 try {
-                    container.aggregateLibrary.setFavorite(song, selected, origin = origin)
+                    container.aggregateLibrary.setFavorite(
+                        song,
+                        selected,
+                        origin = origin,
+                        expectedSession = expectedSession,
+                    )
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {

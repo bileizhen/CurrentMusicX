@@ -352,6 +352,12 @@ class AggregateLibraryRepository(
         revision.update { it + 1L }
     }
 
+    internal fun captureProjectSession(): RequestSession? {
+        if (!hasAccount()) return null
+        val current = session()
+        return if (current.token.isNullOrBlank()) null else RequestSession(current.server, current.token)
+    }
+
     private fun requireProjectSession(): RequestSession {
         val current = session()
         if (!hasAccount() || current.token.isNullOrBlank()) {
@@ -448,10 +454,11 @@ class AggregateLibraryRepository(
         song: Song,
         selected: Boolean,
         origin: String = "direct",
+        expectedSession: RequestSession? = null,
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!hasAccount()) return@withContext false
-        val expected = session()
+        val expected = expectedSession ?: captureProjectSession() ?: return@withContext false
         if (expected.token.isNullOrBlank()) return@withContext false
+        if (captureProjectSession() != expected) return@withContext false
         val trackJson = toAggregateTrackJson(song) ?: return@withContext false
         val body = buildJsonObject {
             put("track", trackJson)

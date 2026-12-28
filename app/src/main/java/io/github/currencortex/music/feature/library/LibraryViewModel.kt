@@ -377,25 +377,42 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                             }
                             MusicSource.QQ_MUSIC -> {
                                 if (expectedQq != container.qqMusic.audioIdentity) throw ApiException(ErrorKind.AudioSourceChanged)
-                                container.qqMusic.setLikedBatch(group, liked) { done, _ -> reportGroupDone(done) }
-                                group.forEach { container.aggregateSync.mirrorFavoriteAsync(it, liked, origin = "direct") }
+                                container.qqMusic.setLikedBatch(
+                                    group,
+                                    liked,
+                                    onProgress = { done, _ -> reportGroupDone(done) },
+                                    onSongWritten = { song -> container.aggregateSync.mirrorFavoriteAsync(song, liked, origin = "direct") },
+                                )
                                 touchedNonPrivate = true
                             }
                             MusicSource.KUGOU -> {
                                 if (expectedKugou != container.kugou.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
-                                container.kugou.setLikedBatch(group, liked) { done, _ -> reportGroupDone(done) }
-                                group.forEach { container.aggregateSync.mirrorFavoriteAsync(it, liked, origin = "direct") }
+                                container.kugou.setLikedBatch(
+                                    group,
+                                    liked,
+                                    onProgress = { done, _ -> reportGroupDone(done) },
+                                    onSongWritten = { song -> container.aggregateSync.mirrorFavoriteAsync(song, liked, origin = "direct") },
+                                )
                                 touchedNonPrivate = true
                             }
                             MusicSource.QISHUI -> {
                                 if (expectedQishui != container.qishui.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
-                                container.qishui.setLikedBatch(group, liked) { done, _ -> reportGroupDone(done) }
-                                group.forEach { container.aggregateSync.mirrorFavoriteAsync(it, liked, origin = "direct") }
+                                container.qishui.setLikedBatch(
+                                    group,
+                                    liked,
+                                    onProgress = { done, _ -> reportGroupDone(done) },
+                                    onSongWritten = { song -> container.aggregateSync.mirrorFavoriteAsync(song, liked, origin = "direct") },
+                                )
                                 touchedNonPrivate = true
                             }
                             MusicSource.BILIBILI -> {
-                                container.bilibili.setLikedBatch(group, liked, expectedBili) { done, _ -> reportGroupDone(done) }
-                                group.forEach { container.aggregateSync.mirrorFavoriteAsync(it, liked, origin = "direct") }
+                                container.bilibili.setLikedBatch(
+                                    group,
+                                    liked,
+                                    expectedBili,
+                                    onProgress = { done, _ -> reportGroupDone(done) },
+                                    onSongWritten = { song -> container.aggregateSync.mirrorFavoriteAsync(song, liked, origin = "direct") },
+                                )
                                 touchedNonPrivate = true
                             }
                             MusicSource.NAVIDROME -> {

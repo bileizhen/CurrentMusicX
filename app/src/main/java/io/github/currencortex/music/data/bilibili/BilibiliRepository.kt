@@ -463,6 +463,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         liked: Boolean,
         revision: Long,
         onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+        onSongWritten: ((Song) -> Unit)? = null,
     ): Int = withContext(Dispatchers.IO) {
         val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
         if (targets.isEmpty()) return@withContext 0
@@ -481,6 +482,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 val before = videoStates.value[song.id]?.takeIf { session.isSameAuthSession(it.revision) }
                     ?: BiliVideoState(revision)
                 publish(song, before.copy(revision = revision, liked = liked))
+                onSongWritten?.invoke(song)
                 onProgress?.invoke(index + 1, targets.size)
             }
             targets.size
