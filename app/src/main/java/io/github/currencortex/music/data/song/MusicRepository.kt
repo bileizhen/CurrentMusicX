@@ -64,6 +64,7 @@ class MusicRepository(private val api: ApiClient,
     suspend fun source(song: Song, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false, forDownload: Boolean = false): AudioSource {
         if (song.musicSource == MusicSource.QQ_MUSIC) {
+            if (song.directPlaybackOnly) return requireNotNull(qqMusic).source(song, quality)
             val access = audioAccess()
             val serverSource = access.serverSource
             return when {
@@ -75,6 +76,7 @@ class MusicRepository(private val api: ApiClient,
             }
         }
         if (song.musicSource == MusicSource.KUGOU) {
+            if (song.directPlaybackOnly) return requireNotNull(kugou).source(song, quality)
             val access = audioAccess()
             val serverSource = access.serverSource
             return when {
@@ -86,6 +88,7 @@ class MusicRepository(private val api: ApiClient,
             }
         }
         if (song.musicSource == MusicSource.QISHUI) {
+            if (song.directPlaybackOnly) return requireNotNull(qishui).source(song, quality, refresh)
             val access = audioAccess()
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
                 else requireNotNull(qishui).source(song, quality, refresh)
@@ -95,6 +98,8 @@ class MusicRepository(private val api: ApiClient,
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
         if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,
             nativeCloud = true, supportsVivid = supportsVivid, forDownload = forDownload)
+        if (song.directPlaybackOnly) return source(song.id, quality, session, refresh, supportsDolby,
+            supportsVivid = supportsVivid, fallbackSong = song, forDownload = forDownload)
         val access = audioAccess()
         return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
         else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid,

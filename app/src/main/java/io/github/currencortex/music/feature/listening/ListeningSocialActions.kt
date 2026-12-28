@@ -123,11 +123,12 @@ private class ListeningSocialActions(
         busy["song:${song.id}"] = true
         scope.launch {
             try {
+                val track = Song(song.id, song.name, song.artist, cover = song.cover)
                 gate.run("song:${song.id}") {
-                    container.neteaseSongActions.setLiked(song.id, !liked, requestSession,
-                        Song(song.id, song.name, song.artist, cover = song.cover),
+                    container.neteaseSongActions.setLiked(song.id, !liked, requestSession, track,
                         expectedUid = expected.credential.profile?.uid)
                 }.let { changed -> if (changed) {
+                    container.aggregateSync.mirrorFavoriteAsync(track, !liked, origin = "direct")
                     likeVersion++
                     likeOverrides[song.id] = !liked
                 } }

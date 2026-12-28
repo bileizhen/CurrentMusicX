@@ -348,16 +348,19 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                             if (kugou) {
                                 if (owner != likeOwner()) throw ApiException(ErrorKind.Unauthorized)
                                 container.kugou.setLiked(song, desired)
+                                container.aggregateSync.mirrorFavoriteAsync(song, desired, origin = "direct")
                                 return@appResult desired
                             }
                             if (qqMusic) {
                                 if (owner != likeOwner()) throw ApiException(ErrorKind.Unauthorized)
                                 container.qqMusic.setLiked(song, desired)
+                                container.aggregateSync.mirrorFavoriteAsync(song, desired, origin = "direct")
                                 return@appResult desired
                             }
                             if (qishui) {
                                 if (owner != likeOwner()) throw ApiException(ErrorKind.Unauthorized)
                                 container.qishui.setLiked(song, desired)
+                                container.aggregateSync.mirrorFavoriteAsync(song, desired, origin = "direct")
                                 return@appResult desired
                             }
                             if (write.session != (if (song.emby != null) container.emby.session() else container.musicSession()))
@@ -367,6 +370,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                                 val id = NeteaseSongActionsRepository.songId(song) ?: throw ApiException(ErrorKind.NotFound)
                                 val uid = netease.boundUid(write.session)
                                 netease.setLiked(id, desired, write.session, song, expectedUid = uid)
+                                container.aggregateSync.mirrorFavoriteAsync(song, desired, origin = "direct")
                                 desired
                             } else when (val saved = container.libraryRepository.setLiked(song, desired)) {
                                 is AppResult.Success -> container.libraryRepository.statuses.value[song.id]?.liked == true

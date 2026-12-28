@@ -146,6 +146,15 @@ import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
             LazyVerticalGrid(GridCells.Adaptive(148.dp), Modifier.fillMaxSize().testTag("playlist_index").springChain(chain), state = grid,
                 contentPadding = musicScrollPadding(PaddingValues(16.dp, topInset + 8.dp, 16.dp, 32.dp)),
                 horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                if (account.account != null) {
+                    val aggRow = fullSpanRow()
+                    item(key = "aggregate_favorites", span = { GridItemSpan(maxLineSpan) }) {
+                        Box(Modifier.springChainItem(chain, aggRow)) {
+                            MusicDestinationRow("流声聚合歌单", { navigate("lib/aggregate-favorites") },
+                                modifier = Modifier.testTag("open_aggregate_favorites"))
+                        }
+                    }
+                }
                 if (externalPlatform != "bilibili") {
                     val albumsRow = fullSpanRow()
                     item(key = "favorite_albums", span = { GridItemSpan(maxLineSpan) }) {
@@ -394,10 +403,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     var infoOpen by rememberSaveable(vm.route) { mutableStateOf(false) }
     // Reserve result scroll range without inserting an editor into the song list.
     val searchClearance = with(LocalDensity.current) { if (searching && query.isNotBlank()) heroHeightPx.toDp() else 0.dp }
-    val songs = remember(state.songs, query, order) {
-        val filtered = if (query.isBlank()) state.songs else {
+    val songs = remember(state.songs, state.selectedProvider, query, order) {
+        val byProvider = state.selectedProvider?.takeIf(String::isNotBlank)?.let { provider ->
+            state.songs.filter { it.musicSource.aggregateProviderKey == provider }
+        } ?: state.songs
+        val filtered = if (query.isBlank()) byProvider else {
             val needle = MusicSearchQuery(query)
-            state.songs.filter { needle.matches(*it.displayNames.toTypedArray(), it.artists, it.album) }
+            byProvider.filter { needle.matches(*it.displayNames.toTypedArray(), it.artists, it.album) }
         }
         if (order == 1 || order == 2) {
             val collator = java.text.Collator.getInstance(java.util.Locale.SIMPLIFIED_CHINESE).apply {
@@ -548,6 +560,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         state.playlist?.source == "qishui" -> "汽水音乐"
         state.playlist?.source == "ncm" -> "网易云音乐 · 同步歌单只读"
         state.playlist?.source == "netease" -> "网易云音乐"
+        state.isAggregatePlaylist -> "流声聚合歌单 · 全平台我喜欢"
         editable -> account.account?.nickname.orEmpty().ifBlank { "我的歌单" }
         vm.route == "lib/likes" -> "CurrentMusic · 我喜欢"
         vm.route == "lib/daily" -> "每日为你推荐"
@@ -570,6 +583,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         else -> "CurrentMusic 歌单"
     }
     val heroOrigin = when (state.playlist?.source) {
+        "aggregate" -> "流声聚合歌单"
         "ncm" -> "网易云音乐"
         "qqmusic", "qqmusic-liked" -> "QQ 音乐"
         "kugou" -> "酷狗音乐"
@@ -636,7 +650,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val poster = !isDualPane && localMusic == null && windowLayout.height >= 520.dp &&
         (cachedTracks != null || albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
             vm.route.startsWith("bili/season/") || vm.route.startsWith("qishui/scene/") || vm.route.endsWith("/daily") || vm.route.endsWith("/foryou") || "/playlist/" in vm.route ||
-            "/ncmplaylist/" in vm.route || "/user-playlist/" in vm.route || vm.route.endsWith("/likes"))
+            "/ncmplaylist/" in vm.route || "/user-playlist/" in vm.route || vm.route.endsWith("/likes") ||
+            vm.route == "lib/aggregate-favorites" || vm.route.startsWith("lib/aggregate/"))
     val posterSpace = (maxHeight * .30f).coerceIn(132.dp, 300.dp)
     PlaylistPageLayout(cover, list, heroHeightPx,
         if (localMusic != null) "local_music_screen" else "library_detail", toolbar = { progress ->
@@ -769,6 +784,17 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
             val itemBg = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion).background(surface)
             val itemSurfaceOnly = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion)
+            if (state.isAggregatePlaylist && state.providerCounts.isNotEmpty()) {
+                item(key = "aggregate_provider_filters") {
+                    AggregateProviderFilterBar(
+                        counts = state.providerCounts,
+                        selectedProvider = state.selectedProvider,
+                        onSelect = vm::selectProviderFilter,
+                        modifier = Modifier.fillMaxWidth().then(itemBg)
+                            .padding(horizontal = if (inWideCard) 8.dp else 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
             if (cachedTracks != null && cachedTracks.isNotEmpty() && playCompleteCache != null) {
                 val offline = songs.filter { it in cachedTracks }
                 if (offline.isNotEmpty()) item(key = "cache_offline") {
@@ -837,6 +863,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     else if (vm.route == "bili/recent") "暂无最近播放，播放哔哩哔哩音乐后再来看看"
                     else if (vm.route == "qishui/recent") "暂无最近播放，播放汽水音乐后再来看看"
                     else if (qishuiFavorites) "还没有收藏歌曲，点亮歌曲的爱心后会显示在这里"
+                    else if (state.isAggregatePlaylist && state.selectedProvider != null) "该平台下暂无收藏歌曲"
+                    else if (state.isAggregatePlaylist) "还没有全平台收藏歌曲，在任意平台点亮红心后会自动出现在这里"
                     else "这里还没有歌曲，可在搜索结果中加入歌单",
                     Modifier.fillMaxWidth().then(itemSurfaceOnly).padding(24.dp),
                     style = MusicTheme.typography.bodySecondary, color = COUITheme.colorScheme.labelSecondaryVariant)
@@ -878,7 +906,13 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                             },
                             trackNumber = if (inWideCard) index + 1 else null,
                             inWideCard = inWideCard,
-                            showAlbumColumn = showAlbumColumn) {
+                            showAlbumColumn = showAlbumColumn,
+                            badges = if (state.isAggregatePlaylist) {
+                                buildList {
+                                    add(song.musicSource.aggregateLabel)
+                                    if (song.directPlaybackOnly) add("平台直连")
+                                }
+                            } else emptyList()) {
                             LibrarySongActions(library, song, navigate)
                             val dismiss = LocalDismissSongMenu.current
                             if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI &&
@@ -1281,6 +1315,7 @@ private fun formatTrackDuration(durationMs: Long): String {
     inWideCard: Boolean = false,
     showAlbumColumn: Boolean = false,
     cacheStatus: String? = null,
+    badges: List<String> = emptyList(),
     extra: @Composable () -> Unit) {
     val host = LocalSongMenu.current
     val haptic = rememberCouiHaptic()
@@ -1382,6 +1417,24 @@ private fun formatTrackDuration(durationMs: Long): String {
                         Text("MV", style = MusicTheme.typography.badgeMicro, color = colors.primary)
                     }
                 }
+                badges.forEach { badge ->
+                    val isDirect = badge == "平台直连"
+                    Box(
+                        Modifier.clip(squircleDp(4.dp))
+                            .background(
+                                if (isDirect) colors.primary.copy(alpha = .16f)
+                                else colors.labelPrimary.copy(alpha = .08f)
+                            )
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            badge,
+                            style = MusicTheme.typography.badgeMicro,
+                            color = if (isDirect) colors.primary else colors.labelSecondaryVariant,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 if (liked) Image(painterResource(R.drawable.player_symbol_favorite_fill1), "已喜欢", Modifier.size(12.dp),
@@ -1456,5 +1509,73 @@ private fun formatTrackDuration(durationMs: Long): String {
     background: Color = Color.White.copy(alpha = .08f), enabled: Boolean = true) {
     GlassIconButton(onClick, label, modifier, enabled = enabled) {
         Icon(icon, null, Modifier.size(22.dp), tint = ink)
+    }
+}
+
+@Composable private fun AggregateProviderFilterBar(
+    counts: Map<String, Int>,
+    selectedProvider: String?,
+    onSelect: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = COUITheme.colorScheme
+    val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
+    val total = counts.values.sum()
+    val ordered = buildList {
+        io.github.currencortex.music.data.library.AGGREGATE_PROVIDER_ORDER.forEach { key ->
+            if ((counts[key] ?: 0) > 0) add(key)
+        }
+        counts.keys.forEach { key ->
+            if (key !in this && (counts[key] ?: 0) > 0) add(key)
+        }
+    }
+    LazyRow(
+        modifier = modifier.testTag("aggregate_provider_filter_bar"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "all") {
+            val active = selectedProvider == null
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (active) colors.primary
+                        else colors.labelPrimary.copy(alpha = if (dark) .10f else .06f)
+                    )
+                    .clickable(role = Role.Tab) { onSelect(null) }
+                    .testTag("aggregate_filter_all")
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    "全部 ${total}首",
+                    style = MusicTheme.typography.actionLink,
+                    color = if (active) Color.White else colors.labelPrimary,
+                    maxLines = 1,
+                )
+            }
+        }
+        items(ordered, key = { it }) { provider ->
+            val count = counts[provider] ?: 0
+            val active = selectedProvider == provider
+            val label = io.github.currencortex.music.data.library.aggregateProviderLabel(provider)
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (active) colors.primary
+                        else colors.labelPrimary.copy(alpha = if (dark) .10f else .06f)
+                    )
+                    .clickable(role = Role.Tab) { onSelect(provider) }
+                    .testTag("aggregate_filter_$provider")
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    "$label ${count}首",
+                    style = MusicTheme.typography.actionLink,
+                    color = if (active) Color.White else colors.labelPrimary,
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }

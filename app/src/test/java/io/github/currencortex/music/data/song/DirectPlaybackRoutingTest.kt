@@ -1,0 +1,96 @@
+package io.github.currencortex.music.data.song
+
+import io.github.currencortex.music.core.media.AudioQuality
+import io.github.currencortex.music.core.media.AudioRequest
+import io.github.currencortex.music.core.network.RequestSession
+import io.github.currencortex.music.data.settings.AudioProvider
+import io.github.currencortex.music.data.settings.AudioSourceAccess
+import io.github.currencortex.music.trackUsesDetachedServerSource
+import io.github.currencortex.music.validateQqAudioRequest
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DirectPlaybackRoutingTest {
+    @Test
+    fun directPlaybackOnlyNeverUsesDetachedServerSource() {
+        val serverSource = ServerAudioSource(
+            id = "currentmusic-engine",
+            name = "流声引擎",
+            platforms = listOf("netease", "qqmusic", "kugou", "ytmusic"),
+        )
+        val access = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = serverSource,
+            serverSourceOwner = ServerAudioSourceOwner("https://music.20110208.xyz/cm", 1L),
+        )
+        val normalQq = Song(1L, "QQ", musicSource = MusicSource.QQ_MUSIC, directPlaybackOnly = false)
+        val directQq = Song(1L, "QQ", musicSource = MusicSource.QQ_MUSIC, directPlaybackOnly = true)
+        val directNetease = Song(2L, "NCM", musicSource = MusicSource.NETEASE, directPlaybackOnly = true)
+        val directKugou = Song(3L, "KG", musicSource = MusicSource.KUGOU, directPlaybackOnly = true)
+        val directQishui = Song(4L, "QS", musicSource = MusicSource.QISHUI, directPlaybackOnly = true)
+
+        assertTrue(trackUsesDetachedServerSource(normalQq, access))
+        assertFalse(trackUsesDetachedServerSource(directQq, access))
+        assertFalse(trackUsesDetachedServerSource(directNetease, access))
+        assertFalse(trackUsesDetachedServerSource(directKugou, access))
+        assertFalse(trackUsesDetachedServerSource(directQishui, access))
+    }
+
+    @Test
+    fun validateQqAudioRequestAcceptsDirectRequestEvenUnderServerOrLxProvider() {
+        val qqSession = RequestSession("https://y.qq.com/", null, 7L)
+        val projectSession = RequestSession("https://music.20110208.xyz/cm", "token", 1L)
+        val serverSource = ServerAudioSource(
+            id = "currentmusic-engine",
+            name = "流声引擎",
+            platforms = listOf("netease", "qqmusic"),
+        )
+        val serverAccess = AudioSourceAccess(
+            provider = AudioProvider.SERVER,
+            serverSource = serverSource,
+            serverSourceOwner = ServerAudioSourceOwner("https://music.20110208.xyz/cm", 1L),
+        )
+        val lxAccess = AudioSourceAccess(provider = AudioProvider.LX, lxSourceId = "a".repeat(64))
+        val directSong = Song(
+            id = 10L,
+            name = "QQ Direct",
+            musicSource = MusicSource.QQ_MUSIC,
+            qqMusic = QqMusicTrackRef(mid = "001Mid"),
+            directPlaybackOnly = true,
+        )
+        val request = AudioRequest(
+            songId = directSong.id,
+            quality = AudioQuality.AUTO,
+            accountId = 1L,
+            session = qqSession,
+            providerIdentity = "qqmusic:direct-owner",
+            song = directSong,
+        )
+
+        assertTrue(
+            validateQqAudioRequest(
+                request = request,
+                projectSession = projectSession,
+                accountId = 1L,
+                access = serverAccess,
+                usesServerForQq = { true },
+                qqMusicSession = { qqSession },
+                qqAccountIdentity = { "qqmusic:direct-owner" },
+                resolveIdentity = { id, _ -> "qqmusic:${serverAccess.identity}" },
+            )
+        )
+        assertTrue(
+            validateQqAudioRequest(
+                request = request,
+                projectSession = projectSession,
+                accountId = 1L,
+                access = lxAccess,
+                usesServerForQq = { false },
+                qqMusicSession = { qqSession },
+                qqAccountIdentity = { "qqmusic:direct-owner" },
+                resolveIdentity = { id, _ -> "$id:${lxAccess.identity}" },
+            )
+        )
+    }
+}

@@ -161,10 +161,11 @@ private fun isPlaylistRoute(route: String) = route == "lib/local" || route == "l
     route in setOf("bili/daily", "bili/chart", "bili/new", "bili/recent", "bili/later") ||
     route.startsWith("qishui/playlist/") || route.startsWith("qishui/artist/") ||
     route.startsWith("qishui/scene/") || route.startsWith("qishui/search/artist/") ||
-    route in setOf("lib/likes", "lib/daily", "lib/foryou", "lib/recent", "lib/cloud",
+    route in setOf("lib/likes", "lib/aggregate-favorites", "lib/daily", "lib/foryou", "lib/recent", "lib/cloud",
         "qq/daily", "qq/foryou", "qq/likes", "qq/recent", "qq/recently-played",
         "kugou/daily", "kugou/new", "kugou/likes", "kugou/recent",
-        "qishui/explore", "qishui/foryou", "qishui/likes", "qishui/recent")
+        "qishui/explore", "qishui/foryou", "qishui/likes", "qishui/recent") ||
+    route.startsWith("lib/aggregate/")
 
 /** These detail screens do not implement the playlist shelf/ribbon overlays. */
 private fun supportsPlaylistOverlay(route: String) =
