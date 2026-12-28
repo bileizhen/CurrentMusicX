@@ -753,7 +753,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     suspend fun subscribe() {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
         if (!subscribable(playlist)) throw ApiException(ErrorKind.Forbidden)
-        if (playlist.source in setOf("qishui", "bilibili")) throw ApiException(ErrorKind.Forbidden)
+        if (playlist.source in setOf("qishui", "bilibili", "aggregate")) throw ApiException(ErrorKind.Forbidden)
         if (playlist.source == "kugou") container.kugou.subscribePlaylist(playlist)
         else if (playlist.source == "qqmusic") container.qqMusic.subscribePlaylist(playlist.remoteId, true)
         else container.neteaseLibrary.subscribe(playlist.id)
@@ -765,7 +765,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     }
     suspend fun rename(name: String) {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
-        if (playlist.source in setOf("qishui", "bilibili")) throw ApiException(ErrorKind.Forbidden)
+        if (playlist.source in setOf("qishui", "bilibili", "aggregate")) throw ApiException(ErrorKind.Forbidden)
         if (playlist.source == "kugou") {
             val listId = playlist.remoteId.toIntOrNull() ?: throw ApiException(ErrorKind.NotFound)
             container.kugou.renamePlaylist(listId, name)
@@ -776,7 +776,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     }
     suspend fun delete() {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
-        if (playlist.source in setOf("qishui", "bilibili")) throw ApiException(ErrorKind.Forbidden)
+        if (playlist.source in setOf("qishui", "bilibili", "aggregate")) throw ApiException(ErrorKind.Forbidden)
         if (playlist.source == "kugou") {
             if (playlist.nativeOwned) {
                 val listId = playlist.remoteId.toIntOrNull() ?: playlist.id.toInt()
@@ -862,6 +862,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
 
     suspend fun remove(song: Song) {
         val playlist = state.value.playlist ?: throw ApiException(ErrorKind.NotFound)
+        if (playlist.source == "aggregate") throw ApiException(ErrorKind.Forbidden)
         if (playlist.source == "bilibili") {
             if (!canRemoveSelectedSongs(playlist)) throw ApiException(ErrorKind.Forbidden)
             val mediaId = playlist.id.takeIf { it > 0L }
@@ -939,10 +940,16 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                     }
                     if (identity != nextIdentity) {
                         task?.cancel()
+                        aggregateBackfillJob = null
                         kugouUserPlaylistPage = 0
                         kugouPagedOffset = 0
                         state.value = firstFrame()
                         recentFeed.reset()
+                    } else if (aggregateFavorites) {
+                        // Defer revision-triggered reloads while an explicit multi-provider backfill is active.
+                        while (aggregateBackfillJob?.isActive == true) {
+                            aggregateBackfillJob?.join()
+                        }
                     }
                     identity = nextIdentity
                     reload()
@@ -984,6 +991,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     }
 
     private var qishuiLikesRefreshingFromServer = false
+    private var aggregateBackfillJob: Job? = null
 
     fun reload(more: Boolean = false, force: Boolean = false) {
         // An explicit refresh can replace a cache-only update, while repeated pulls share a network fetch.
@@ -1001,7 +1009,7 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         var completedKugouOffset: Int? = null
         var completedRemoteRecent: List<Song>? = null
         val expectedRecentOwner = recentOwner()
-        task = viewModelScope.launch {
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             when (val result = appResult {
                 when (kind) {
                     "aggregate-favorites" if aggregateFavorites -> {
@@ -1386,6 +1394,9 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                 }
             }
         }
+        task = job
+        aggregateBackfillJob = if (aggregateFavorites && force) job else null
+        job.start()
     }
     fun moreAlbums() {
         if (state.value.loading) return
