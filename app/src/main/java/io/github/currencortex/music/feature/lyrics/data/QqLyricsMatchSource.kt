@@ -3,9 +3,6 @@
 package io.github.currencortex.music.feature.lyrics.data
 
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
-import io.github.currencortex.music.feature.lyrics.model.LyricLine
-import io.github.currencortex.music.feature.lyrics.model.withoutTranslationPlaceholder
-import io.github.currencortex.music.feature.lyrics.parser.LyricsParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -16,20 +13,23 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.charset.CharacterCodingException
-import java.nio.charset.CodingErrorAction
-import java.util.Base64
+import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
-import kotlin.math.abs
 
 /** Cookie-free QQ matching. QRC supplies real word timing; public LRC remains the fallback. */
-class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String = "https://c.y.qq.com/",
-    private val log: (String) -> Unit = {}) {
+class QqLyricsMatchSource(
+    client: OkHttpClient = OkHttpClient(),
+    baseUrl: String = "https://c.y.qq.com/",
+    musicuUrl: String = "https://u.y.qq.com/cgi-bin/musicu.fcg",
+    private val log: (String) -> Unit = {},
+) {
     private val base = baseUrl.toHttpUrl()
+    private val musicu = musicuUrl.toHttpUrl()
     private val client = client.newBuilder().connectTimeout(3, TimeUnit.SECONDS).readTimeout(4, TimeUnit.SECONDS)
         .callTimeout(6, TimeUnit.SECONDS).cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE)
         .proxyAuthenticator(Authenticator.NONE).followRedirects(false).followSslRedirects(false)
@@ -52,6 +52,74 @@ class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String
     }
 
     private suspend fun searchCatalogue(keyword: String): List<LyricsCandidate> {
+        val lite = try {
+            searchLite(keyword)
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw e
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            log("QQ lite search failed, falling back to legacy search: ${e.message}")
+            null
+        }
+        if (lite != null) return lite
+        return searchLegacyCatalogue(keyword)
+    }
+
+    private suspend fun searchLite(keyword: String): List<LyricsCandidate> {
+        val comm = buildJsonObject {
+            put("ct", 11)
+            put("cv", "1003006")
+            put("v", "1003006")
+            put("tmeAppID", "qqmusiclight")
+            put("nettype", "NETWORK_WIFI")
+            put("udid", "0")
+            put("uid", "0")
+        }
+        val param = buildJsonObject {
+            put("search_id", ThreadLocalRandom.current().nextLong(10_000_000_000_000_000L, 99_999_999_999_999_999L).toString())
+            put("remoteplace", "search.android.keyboard")
+            put("query", keyword)
+            put("search_type", 7)
+            put("num_per_page", OnlineLyricsMatcher.MAX_RESULTS)
+            put("page_num", 1)
+            put("highlight", 0)
+            put("nqc_flag", 0)
+            put("page_id", 1)
+            put("grp", 1)
+        }
+        val data = postMusicu("music.search.SearchCgiService", "DoSearchForQQMusicLite", param, comm, "okhttp/3.14.9")
+        val body = data["body"] as? JsonObject ?: throw LyricsMatchException("QQ 音乐响应缺少 body")
+        val songs = (body["item_song"] as? JsonArray).orEmpty()
+        return songs.asSequence().mapNotNull { value ->
+            val row = value as? JsonObject ?: return@mapNotNull null
+            val mid = row.string("mid").ifBlank { row.string("songmid") }.takeIf { it.matches(SONG_MID) }
+                ?: return@mapNotNull null
+            val title = cleanLabel(row.string("name").ifBlank { row.string("title") }.ifBlank { row.string("songname") })
+            if (title.isBlank()) return@mapNotNull null
+            val artists = (row["singer"] as? JsonArray).orEmpty().mapNotNull { singer ->
+                (singer as? JsonObject)?.string("name")?.let(::cleanLabel)?.takeIf(String::isNotBlank)
+            }.joinToString(", ").take(1024)
+            val album = row["album"] as? JsonObject
+            val albumName = cleanLabel(album?.string("name").orEmpty().ifBlank { row.string("albumname") })
+            val albumMid = album?.string("mid").orEmpty().ifBlank { row.string("albummid") }
+                .takeIf { it.matches(SONG_MID) }.orEmpty()
+            val seconds = row.number("interval")?.takeIf { it in 0..604_800 } ?: 0
+            val id = (row.number("id") ?: row.number("songid"))?.takeIf { it > 0 }?.toString().orEmpty()
+            LyricsCandidate(
+                LyricsMatchSource.QQ_MUSIC,
+                mid,
+                title,
+                artists,
+                albumName,
+                seconds * 1000,
+                id.ifEmpty { mid },
+                cover = if (albumMid.isNotEmpty()) "https://y.gtimg.cn/music/photo_new/T002R300x300M000$albumMid.jpg" else "",
+            )
+        }.distinctBy { it.id }.take(OnlineLyricsMatcher.MAX_RESULTS).toList()
+    }
+
+    private suspend fun searchLegacyCatalogue(keyword: String): List<LyricsCandidate> {
         val root = request("soso/fcgi-bin/search_for_qq_cp", mapOf("w" to keyword, "format" to "json", "p" to "1",
             "n" to OnlineLyricsMatcher.MAX_RESULTS.toString(), "ct" to "24", "qqmusic_ver" to "1298"))
         // QQ's public catalogue returns code=0/subcode=10003 with an empty song list for
@@ -80,6 +148,21 @@ class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String
 
     suspend fun load(candidate: LyricsCandidate): LyricsDocument = bounded {
         require(candidate.source == LyricsMatchSource.QQ_MUSIC && candidate.id.matches(SONG_MID)) { "QQ 音乐歌曲编号无效" }
+        val playLyric = try {
+            withTimeoutOrNull(PLAY_LYRIC_TIMEOUT_MS) { loadPlayLyricInfo(candidate) }
+        } catch (e: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            log("QQ PlayLyricInfo ${candidate.id} unavailable: ${e.message}")
+            null
+        }
+        if (playLyric != null) {
+            log("QQ PlayLyricInfo ${candidate.id}: lines=${playLyric.lines.size} wordTags=${playLyric.lines.sumOf { it.words.size }} format=${playLyric.metadata.format}")
+            return@bounded withMetadata(playLyric, candidate, source = playLyric.metadata.source)
+        }
+
         val qrc = try {
             withTimeoutOrNull(QRC_TIMEOUT_MS) { loadQrc(candidate) }
         } catch (e: CancellationException) {
@@ -98,20 +181,55 @@ class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String
         val root = request("lyric/fcgi-bin/fcg_query_lyric_new.fcg", mapOf("songmid" to candidate.id,
             "format" to "json", "nobase64" to "1", "g_tk" to "5381"))
         checkBusiness(root, "歌词")
-        val main = decodeTrack(root.string("lyric"))
+        val main = QqLyricsDecoder.decodeTrack(root.string("lyric"))
         if (main.isBlank()) throw LyricsMatchException("QQ 音乐未提供这首歌的公开歌词")
-        if (!TIMESTAMP.containsMatchIn(main)) {
+        if (!QqLyricsDecoder.hasTimestamp(main)) {
             throw LyricsMatchException("QQ 音乐未提供可用的时间轴歌词，请切换其他来源")
         }
-        val translation = decodeTrack(root.string("trans"))
-        val romanization = decodeTrack(root.string("roma").ifBlank { root.string("romalrc") })
-        val parsed = LyricsParser.parse(buildJsonObject {
-            put("lrc", main); put("tlyric", translation); put("romalrc", romanization)
-        }).withoutEstimatedTiming()
+        val parsed = QqLyricsDecoder.parseDocument(
+            mainRaw = main,
+            transRaw = root.string("trans"),
+            romaRaw = root.string("roma").ifBlank { root.string("romalrc") },
+            isQrcHint = false,
+            source = "QQ Music",
+        ).withoutEstimatedTiming()
         if (parsed.lines.isEmpty()) throw LyricsMatchException("QQ 音乐没有可识别的歌词时间轴")
         LyricsFileCodec.validate(parsed)
         log("QQ LRC ${candidate.id}: lines=${parsed.lines.size} wordTags=${parsed.lines.sumOf { it.words.size }}")
         withMetadata(parsed, candidate, source = "QQ Music")
+    }
+
+    private suspend fun loadPlayLyricInfo(candidate: LyricsCandidate): LyricsDocument {
+        val param = buildJsonObject {
+            if (candidate.id.all(Char::isDigit)) {
+                put("songID", candidate.id.toLong())
+            } else {
+                put("songMID", candidate.id)
+                candidate.reference.toLongOrNull()?.takeIf { it > 0 }?.let { put("songID", it) }
+            }
+            put("crypt", 0)
+            put("qrc", 1)
+            put("trans", 1)
+            put("roma", 1)
+        }
+        val comm = buildJsonObject {
+            put("ct", 24)
+            put("cv", 0)
+        }
+        val data = postMusicu("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", param, comm, "Mozilla/5.0")
+        val rawLyric = data.string("lyric")
+        if (rawLyric.isBlank()) throw LyricsMatchException("QQ 音乐未提供歌词")
+        val qrcHint = data.number("qrc") == 1L || QqLyricsDecoder.isEncryptedQrcHex(rawLyric)
+        val document = QqLyricsDecoder.parseDocument(
+            mainRaw = rawLyric,
+            transRaw = data.string("trans"),
+            romaRaw = data.string("roma"),
+            isQrcHint = qrcHint,
+            source = if (qrcHint) "QQ Music QRC" else "QQ Music",
+        ).withoutEstimatedTiming()
+        if (document.lines.isEmpty()) throw LyricsMatchException("QQ 音乐没有可识别的歌词时间轴")
+        LyricsFileCodec.validate(document)
+        return document
     }
 
     private suspend fun loadQrc(candidate: LyricsCandidate): LyricsDocument {
@@ -119,64 +237,84 @@ class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String
             ?: throw LyricsMatchException("QQ 音乐缺少 QRC 歌曲编号")
         val xml = requestText("qqmusic/fcgi-bin/lyric_download.fcg", mapOf(
             "version" to "15", "miniversion" to "82", "lrctype" to "4", "musicid" to musicId.toString()))
-        val main = decodeQrc(xmlCdata(xml, "content"))
+        val main = xmlCdata(xml, "content")
         if (main.isBlank()) throw LyricsMatchException("QQ 音乐未提供 QRC 歌词")
-        val document = LyricsFileCodec.decode(main.toByteArray(Charsets.UTF_8), "lyrics.qrc").document
-        if (document.lines.isEmpty()) throw LyricsMatchException("QQ 音乐 QRC 没有可识别的时间轴")
-        val translation = decodeAuxiliary(xmlCdata(xml, "contentts"))
-        val romanization = decodeAuxiliary(xmlCdata(xml, "contentroma").ifBlank { xmlCdata(xml, "contentromalrc") })
-        val merged = document.copy(lines = document.lines.map { line ->
-            line.copy(
-                translation = line.translation.ifBlank {
-                    nearestLine(translation, line.startTimeMs)?.text.orEmpty().withoutTranslationPlaceholder()
-                },
-                romanization = line.romanization.ifBlank {
-                    nearestLine(romanization, line.startTimeMs)?.text.orEmpty()
-                })
-        })
+        val merged = QqLyricsDecoder.parseDocument(
+            mainRaw = main,
+            transRaw = xmlCdata(xml, "contentts"),
+            romaRaw = xmlCdata(xml, "contentroma").ifBlank { xmlCdata(xml, "contentromalrc") },
+            isQrcHint = true,
+            source = "QQ Music QRC",
+        )
+        if (merged.lines.isEmpty()) throw LyricsMatchException("QQ 音乐 QRC 没有可识别的时间轴")
         LyricsFileCodec.validate(merged)
         return merged
     }
 
-    private fun decodeAuxiliary(value: String): LyricsDocument? {
-        val raw = decodeQrc(value)
-        if (raw.isBlank()) return null
-        val trimmed = raw.trimStart()
-        val extension = if (trimmed.contains("LyricContent=") ||
-            Regex("^\\[\\d+,\\d+\\]", RegexOption.MULTILINE).containsMatchIn(trimmed)) "qrc" else "lrc"
-        return try {
-            LyricsFileCodec.decode(raw.toByteArray(Charsets.UTF_8), "auxiliary.$extension").document
-        } catch (_: Exception) {
-            null
+    private suspend fun postMusicu(
+        module: String,
+        method: String,
+        param: JsonObject,
+        comm: JsonObject,
+        userAgent: String,
+    ): JsonObject = suspendCancellableCoroutine { continuation ->
+        val payload = buildJsonObject {
+            put("comm", comm)
+            put("req", buildJsonObject {
+                put("module", module)
+                put("method", method)
+                put("param", param)
+            })
         }
-    }
-
-    /** Auxiliary tracks commonly differ from the main timeline by a few milliseconds. */
-    private fun nearestLine(document: LyricsDocument?, timeMs: Long): LyricLine? {
-        val lines = document?.lines ?: return null
-        if (lines.isEmpty()) return null
-        var low = 0
-        var high = lines.lastIndex
-        while (low <= high) {
-            val middle = (low + high) ushr 1
-            val delta = lines[middle].startTimeMs - timeMs
-            when {
-                delta < 0 -> low = middle + 1
-                delta > 0 -> high = middle - 1
-                else -> return lines[middle]
+        val req = Request.Builder()
+            .url(musicu)
+            .header("Accept", "application/json")
+            .header("User-Agent", userAgent)
+            .header("Referer", "https://y.qq.com/")
+            .header("Origin", "https://y.qq.com")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val call = client.newCall(req)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) {
+                    continuation.resumeWithException(LyricsMatchException("QQ 音乐网络请求失败", e))
+                }
             }
-        }
-        val before = lines.getOrNull(high)
-        val after = lines.getOrNull(low)
-        return listOfNotNull(before, after)
-            .filter { abs(it.startTimeMs - timeMs) <= AUXILIARY_TIME_TOLERANCE_MS }
-            .minByOrNull { abs(it.startTimeMs - timeMs) }
-    }
 
-    private fun decodeQrc(value: String): String {
-        val text = value.trim()
-        if (text.isEmpty()) return ""
-        return if (QRC_HEX.matches(text.replace(Regex("\\s+"), ""))) QqQrcDecoder.decrypt(text) else text
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val data = response.use {
+                        if (!it.isSuccessful) throw LyricsMatchException("QQ 音乐请求失败（HTTP ${it.code}）")
+                        val body = it.body ?: throw LyricsMatchException("QQ 音乐返回了空响应")
+                        if (body.contentLength() > MAX_RESPONSE_BYTES) throw LyricsMatchException("QQ 音乐响应过大")
+                        val source = body.source()
+                        source.request(MAX_RESPONSE_BYTES.toLong() + 1)
+                        if (source.buffer.size > MAX_RESPONSE_BYTES) throw LyricsMatchException("QQ 音乐响应过大")
+                        val root = try {
+                            Json.parseToJsonElement(source.readUtf8()) as? JsonObject
+                                ?: throw IOException("Expected an object")
+                        } catch (e: Exception) {
+                            throw LyricsMatchException("QQ 音乐响应格式无效", e)
+                        }
+                        val rootCode = root.number("code") ?: throw LyricsMatchException("QQ 音乐响应缺少状态码")
+                        if (rootCode != 0L) throw LyricsMatchException("QQ 音乐请求失败（$rootCode）")
+                        val node = root.obj("req")
+                        val nodeCode = node.number("code") ?: throw LyricsMatchException("QQ 音乐响应缺少状态码")
+                        if (nodeCode != 0L) throw LyricsMatchException("QQ 音乐请求失败（$nodeCode）")
+                        node.obj("data")
+                    }
+                    if (continuation.isActive) continuation.resume(data)
+                } catch (e: Exception) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(
+                            if (e is LyricsMatchException) e else LyricsMatchException("QQ 音乐响应读取失败", e)
+                        )
+                    }
+                }
+            }
+        })
     }
 
     private fun xmlCdata(xml: String, tag: String): String =
@@ -259,13 +397,10 @@ class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String
 
     companion object {
         private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+        private const val PLAY_LYRIC_TIMEOUT_MS = 3_000L
         private const val QRC_TIMEOUT_MS = 1_500L
-        private const val AUXILIARY_TIME_TOLERANCE_MS = 100L
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val SONG_MID = Regex("[A-Za-z0-9_-]{1,128}")
-        private val QRC_HEX = Regex("[0-9A-Fa-f]+")
-        private val TIMESTAMP = Regex("\\[\\d{1,4}:\\d{1,2}(?:\\.\\d{1,3})?]")
-        private val COLON_FRACTION_TIMESTAMP = Regex("\\[(\\d{1,4}:[0-5]?\\d):(\\d{1,3})]")
-        private val ENTITY = Regex("&(#(?:x[0-9a-fA-F]{1,6}|[0-9]{1,7})|amp|lt|gt|quot|apos|nbsp);")
         private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull.orEmpty()
         private fun JsonObject.number(key: String) = (get(key) as? JsonPrimitive)?.longOrNull
         private fun JsonObject.obj(key: String) = get(key) as? JsonObject ?: throw LyricsMatchException("QQ 音乐响应缺少 $key")
@@ -275,39 +410,6 @@ class QqLyricsMatchSource(client: OkHttpClient = OkHttpClient(), baseUrl: String
             val rejected = listOf(code, root.number("retcode") ?: 0, root.number("subcode") ?: 0).firstOrNull { it != 0L }
             if (rejected != null) throw LyricsMatchException("QQ 音乐${action}请求失败（$rejected），请切换来源或稍后重试")
         }
-        private fun cleanLabel(value: String) = entities(value).replace(Regex("<[^>]{1,80}>"), "").trim().take(512)
-        private fun entities(value: String): String = ENTITY.replace(value) { match ->
-            when (val name = match.groupValues[1]) {
-                "amp" -> "&"; "lt" -> "<"; "gt" -> ">"; "quot" -> "\""; "apos" -> "'"; "nbsp" -> " "
-                else -> {
-                    val code = if (name.startsWith("#x")) name.drop(2).toIntOrNull(16) else name.drop(1).toIntOrNull()
-                    code?.takeIf { it in 1..0x10ffff && it !in 0xd800..0xdfff }?.let { String(Character.toChars(it)) } ?: match.value
-                }
-            }
-        }
-        private fun decodeTrack(value: String): String {
-            if (value.isBlank()) return ""
-            val plain = normalizeTrack(value)
-            if (plain.toByteArray(Charsets.UTF_8).size > LyricsFileCodec.MAX_BYTES) throw LyricsMatchException("QQ 音乐歌词文件过大")
-            if (TIMESTAMP.containsMatchIn(plain)) return plain
-            val bytes = try { Base64.getDecoder().decode(plain.replace(Regex("\\s+"), "")) }
-            // nobase64=1 can return ordinary text without timestamps. Missing timing is
-            // not an encoding error; the caller requires timing only for the main track.
-            catch (_: IllegalArgumentException) { return plain }
-            if (bytes.size > LyricsFileCodec.MAX_BYTES) throw LyricsMatchException("QQ 音乐歌词文件过大")
-            val decoded = try { Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString() }
-            // Plain ASCII lyrics can also look like Base64. Only a decoded timed track
-            // is usable; otherwise the untimed text remains subject to the caller's check.
-            catch (_: CharacterCodingException) { return plain }
-            return normalizeTrack(decoded)
-        }
-
-        private fun normalizeTrack(value: String): String {
-            // QQ also emits [mm:ss:ff], including [00:00:00] for its instrumental notice.
-            // Preserve the fraction's precision and the source timing; this is plain LRC, not Base64/QRC.
-            val text = entities(value).replace("\r\n", "\n").replace('\r', '\n')
-            return COLON_FRACTION_TIMESTAMP.replace(text) { "[${it.groupValues[1]}.${it.groupValues[2]}]" }
-        }
+        private fun cleanLabel(value: String) = QqLyricsDecoder.entities(value).replace(Regex("<[^>]{1,80}>"), "").trim().take(512)
     }
 }

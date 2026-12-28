@@ -6,8 +6,8 @@ import io.github.currencortex.music.core.security.TokenStore
 import io.github.currencortex.music.data.library.Daily
 import io.github.currencortex.music.data.library.Playlist
 import io.github.currencortex.music.data.song.*
+import io.github.currencortex.music.feature.lyrics.data.QqLyricsDecoder
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
-import io.github.currencortex.music.feature.lyrics.parser.LyricsParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -635,7 +635,8 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             source = "qqmusic", requestedLevel = requestedLevel, bitrate = raw.number("br", "bitrate"), bits = raw.number("bits").toInt(), size = raw.number("size"),
             durationMs = raw.number("durationMs"), expectedDurationMs = song.durationMs)
     }
-    suspend fun lyrics(song: Song): LyricsDocument = LyricsParser.parse(call("lyric", mapOf("id" to mid(song))))
+    suspend fun lyrics(song: Song): LyricsDocument =
+        QqLyricsDecoder.parseDirectPayload(call("lyric", mapOf("id" to mid(song))))
 
     suspend fun daily(): Daily {
         selectOwner()

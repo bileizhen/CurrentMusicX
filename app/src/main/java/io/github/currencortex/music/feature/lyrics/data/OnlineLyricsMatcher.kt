@@ -124,9 +124,13 @@ class OnlineLyricsMatcher(
         suspend fun candidate(source: LyricsMatchSource): LyricsCandidate? {
             if (candidates.containsKey(source)) return candidates[source]
             val found = withTimeoutOrNull(3_500) {
-                // The active NetEase id is already an exact identity, like Folia's providerCandidate.
-                val known = if (source == LyricsMatchSource.NETEASE) automaticCandidates(song, source, query(song)) else search(source, query(song))
-                if (source == LyricsMatchSource.NETEASE && LyricsMatcher.candidates(song).any { it.source == MusicSource.NETEASE }) known.firstOrNull()
+                // Active NetEase / QQ Music IDs are already exact identities, like Folia's providerCandidate.
+                val direct = source == LyricsMatchSource.NETEASE || source == LyricsMatchSource.QQ_MUSIC
+                val known = if (direct) automaticCandidates(song, source, query(song)) else search(source, query(song))
+                val hasDirectIdentity = (source == LyricsMatchSource.NETEASE &&
+                    LyricsMatcher.candidates(song).any { it.source == MusicSource.NETEASE }) ||
+                    (source == LyricsMatchSource.QQ_MUSIC && directQqCandidate(song) != null)
+                if (hasDirectIdentity) known.firstOrNull()
                 else withContext(scoreDispatcher) {
                     rankCandidates(song, known.take(10)).firstOrNull { isReliableMatch(song, it) }
                 }
@@ -157,9 +161,9 @@ class OnlineLyricsMatcher(
     @Suppress("UNUSED_PARAMETER") // Preserve the preview API for callers with a document in hand.
     suspend fun assess(song: Song, candidate: LyricsCandidate, saved: SavedLyrics,
         reference: LyricsDocument? = null): LyricsMatchAssessment = withContext(scoreDispatcher) {
-        val known = candidate.source == LyricsMatchSource.NETEASE && LyricsMatcher.candidates(song).any {
+        val known = (candidate.source == LyricsMatchSource.NETEASE && LyricsMatcher.candidates(song).any {
             it.source == MusicSource.NETEASE && it.songId == candidate.id
-        }
+        }) || (candidate.source == LyricsMatchSource.QQ_MUSIC && directQqCandidate(song)?.id == candidate.id)
         val details = FoliaLyricsMatchPolicy.details(song, candidate)
         LyricsMatchAssessment(details.score, hasRealWordTiming(saved.document),
             metadataReliable = known || details.accepted,
@@ -197,7 +201,25 @@ class OnlineLyricsMatcher(
 
     private fun query(song: Song) = FoliaLyricsMatchPolicy.query(song)
 
+    private fun directQqCandidate(song: Song): LyricsCandidate? {
+        val mid = song.qqMusic?.mid?.takeIf { it.matches(PLATFORM_ID) }
+            ?: LyricsMatcher.candidates(song).firstOrNull { it.source == MusicSource.QQ_MUSIC }
+                ?.songId?.takeIf { it.matches(PLATFORM_ID) }
+            ?: return null
+        val reference = song.qqMusic?.songId?.takeIf { it > 0 }?.toString() ?: mid
+        return LyricsCandidate(
+            LyricsMatchSource.QQ_MUSIC,
+            mid,
+            song.name,
+            song.artists,
+            song.album,
+            song.durationMs,
+            reference,
+        )
+    }
+
     private suspend fun automaticCandidates(song: Song, source: LyricsMatchSource, query: String): List<LyricsCandidate> {
+        if (source == LyricsMatchSource.QQ_MUSIC) return directQqCandidate(song)?.let(::listOf) ?: search(source, query)
         if (source != LyricsMatchSource.NETEASE) return search(source, query)
         val id = LyricsMatcher.candidates(song).firstOrNull { it.source == MusicSource.NETEASE }
             ?.songId?.toLongOrNull()?.takeIf { it > 0 }

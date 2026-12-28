@@ -2118,7 +2118,52 @@ class QqDirectMusicClient(
     }
 
     private fun lyric(query: Map<String, String>): JsonObject {
-        val mid = query["id"].orEmpty()
+        val mid = query["id"].orEmpty().trim()
+        fun isHexCipher(text: String): Boolean {
+            val compact = text.filterNot(Char::isWhitespace)
+            return compact.length >= 16 && compact.length % 16 == 0 &&
+                compact.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        }
+        fun decodeBase64(text: String): String {
+            if (text.isBlank()) return ""
+            return runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
+        }
+        if (mid.isNotBlank()) {
+            try {
+                val param = buildJsonObject {
+                    if (mid.all(Char::isDigit)) put("songID", mid.toLong()) else put("songMID", mid)
+                    put("crypt", 0)
+                    put("qrc", 1)
+                    put("trans", 1)
+                    put("roma", 1)
+                }
+                val data = cgi(
+                    "music.musichallSong.PlayLyricInfo",
+                    "GetPlayLyricInfo",
+                    param,
+                    credential = null,
+                    commOverride = desktopMvComm(null),
+                )
+                val rawLyric = data.firstText("lyric")
+                if (rawLyric.isNotBlank()) {
+                    val isQrc = data.firstLong("qrc") == 1L || isHexCipher(rawLyric)
+                    val rawRoma = data.firstText("roma")
+                    return buildJsonObject {
+                        if (isQrc) {
+                            put("qrc", rawLyric)
+                            put("lrc", "")
+                        } else {
+                            put("lrc", decodeBase64(rawLyric))
+                        }
+                        put("tlyric", decodeBase64(data.firstText("trans")))
+                        put("romalrc", if (isHexCipher(rawRoma)) rawRoma else decodeBase64(rawRoma))
+                        put("source", "QQ 音乐直连")
+                    }
+                }
+            } catch (e: Exception) {
+                log("QQ direct PlayLyricInfo failed, falling back to legacy lyric: ${e.message}")
+            }
+        }
         val url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg".toHttpUrl().newBuilder()
             .addQueryParameter("songmid", mid)
             .addQueryParameter("g_tk", "5381")
@@ -2134,11 +2179,7 @@ class QqDirectMusicClient(
             .header("User-Agent", USER_AGENT)
             .get().build())
         val root = parseJson(response.body?.string().orEmpty())
-        fun decoded(key: String): String {
-            val text = root.firstText(key)
-            if (text.isBlank()) return ""
-            return runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
-        }
+        fun decoded(key: String): String = decodeBase64(root.firstText(key))
         return buildJsonObject {
             put("lrc", decoded("lyric"))
             put("tlyric", decoded("trans"))
