@@ -392,11 +392,17 @@ class NeteaseListenTogetherSession internal constructor(private val repo: Listen
         }
     }
 
-    private suspend fun replaceQueue(current: Active, ids: List<Long>, mode: String = current.queue.playMode) {
+    /** [playNext] names newly added songs that also follow the current one in the shared random order. */
+    private suspend fun replaceQueue(current: Active, ids: List<Long>, mode: String = current.queue.playMode,
+        playNext: List<Long> = emptyList()) {
         val anchor = current.loadedSongId.takeIf { it in ids } ?: ids.firstOrNull() ?: 0L
         val random = if (mode == "RANDOM") {
-            if (current.queue.playMode == mode) current.queue.randomSongIds.filter { it in ids }.let { kept -> kept + ids.filterNot { it in kept } }
-            else ids.shuffled()
+            if (current.queue.playMode == mode) {
+                val kept = current.queue.randomSongIds.filter { it in ids && it !in playNext }
+                val order = kept + ids.filterNot { it in kept || it in playNext }
+                val position = if (playNext.isEmpty()) 0 else order.indexOf(current.loadedSongId) + 1
+                order.take(position) + playNext + order.drop(position)
+            } else ids.shuffled()
         } else emptyList()
         val replacement = current.queue.copy(songIds = ids, randomSongIds = random, playMode = mode,
             anchorSongId = anchor, anchorPosition = ids.indexOf(anchor).coerceAtLeast(0),
@@ -432,7 +438,7 @@ class NeteaseListenTogetherSession internal constructor(private val repo: Listen
             val ids = existing.toMutableList()
             val position = if (next) (ids.indexOf(current.loadedSongId) + 1).coerceIn(0, ids.size) else ids.size
             ids.addAll(position, toAdd)
-            replaceQueue(current, ids)
+            replaceQueue(current, ids, playNext = if (next) toAdd else emptyList())
         }
     }
 
