@@ -39,6 +39,7 @@ class CopiedSongLinkTest {
             "https://music.20110208.xyz/app/#/song/0",
             "https://music.163.com/song?id=449818741&id=1",
             "https://y.qq.com/n/ryqq/albumDetail/001",
+            "https://y.qq.com/n/ryqq_v2/albumDetail/001",
             "https://music.douyin.com/qishui/share/playlist?track_id=123",
             "https://www.kugou.com/mixsong/-1.html",
             "https://www.kugou.com/song/#hash=ABC",
@@ -54,6 +55,7 @@ class CopiedSongLinkTest {
         val examples = listOf(
             "https://music.163.com/#/song?id=449818741" to MusicWebLink.Song(449818741),
             "https://y.qq.com/n/ryqq/songDetail/$mid" to MusicWebLink.QqSong(mid),
+            "https://y.qq.com/n/ryqq_v2/songDetail/$mid" to MusicWebLink.QqSong(mid),
             "https://i.y.qq.com/v8/playsong.html?songmid=$mid" to MusicWebLink.QqSong(mid),
             "https://music.douyin.com/qishui/share/track?track_id=$qishuiId" to MusicWebLink.QishuiSong(qishuiId),
             "https://www.kugou.com/mixsong/10935836.html" to MusicWebLink.KugouSong(10935836),
