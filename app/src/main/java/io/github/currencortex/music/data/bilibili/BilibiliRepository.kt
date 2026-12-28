@@ -1026,10 +1026,6 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         externalIds = SongExternalIds(bilibiliBvid = bvid),
     )
 
-    private fun stableId(value: String): Long = java.security.MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray()).take(8).fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
-        .and(Long.MAX_VALUE).coerceAtLeast(1L)
-
     private fun secureUrl(value: String) = when {
         value.startsWith("//") -> "https:$value"
         value.startsWith("http://") -> value.replaceFirst("http://", "https://")
@@ -1043,6 +1039,10 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
     }
 
     companion object {
+        internal fun stableId(value: String): Long = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray()).take(8).fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
+            .and(Long.MAX_VALUE).coerceAtLeast(1L)
+
         private const val PAGE_SIZE = 30
         internal const val BATCH_DEL_CHUNK_SIZE = 20
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36"

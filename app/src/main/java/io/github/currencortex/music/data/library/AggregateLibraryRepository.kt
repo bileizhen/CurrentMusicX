@@ -4,7 +4,9 @@ import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.core.network.RequestSession
+import io.github.currencortex.music.data.bilibili.BilibiliRepository
 import io.github.currencortex.music.data.qishui.QishuiParsing
+import io.github.currencortex.music.data.qqmusic.QqMusicParsing
 import io.github.currencortex.music.data.song.KugouTrackRef
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.QqMusicTrackRef
@@ -194,9 +196,7 @@ internal fun aggregateTrackToSong(dto: AggregateTrackDto): Song? {
         }
         "qqmusic" -> {
             val numericId = dto.qq_id.toLongOrNull() ?: meta.longVal("qq_id")
-            val localId = numericId.takeIf { it > 0L } ?: ident.hashCode().toLong().let {
-                if (it == 0L) 1L else kotlin.math.abs(it)
-            }
+            val localId = QqMusicParsing.localId(ident)
             Song(
                 id = localId,
                 name = dto.name.ifBlank { "QQ 音乐歌曲" },
@@ -242,7 +242,7 @@ internal fun aggregateTrackToSong(dto: AggregateTrackDto): Song? {
             val match = biliIdRegex.matchEntire(ident) ?: return null
             val bvid = match.groupValues[1]
             val cid = match.groupValues[2].ifBlank { meta.str("cid") }.ifBlank { null }
-            val localId = kotlin.math.abs(bvid.hashCode().toLong()).let { if (it == 0L) 1L else it }
+            val localId = BilibiliRepository.stableId(bvid)
             Song(
                 id = localId,
                 name = dto.name.ifBlank { bvid },

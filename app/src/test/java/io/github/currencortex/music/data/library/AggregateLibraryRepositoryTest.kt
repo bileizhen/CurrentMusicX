@@ -1,5 +1,7 @@
 package io.github.currencortex.music.data.library
 
+import io.github.currencortex.music.data.bilibili.BilibiliRepository
+import io.github.currencortex.music.data.qqmusic.QqMusicParsing
 import io.github.currencortex.music.data.song.KugouTrackRef
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.QishuiTrackRef
@@ -57,6 +59,7 @@ class AggregateLibraryRepositoryTest {
         )
         assertNotNull(qq)
         assertEquals(MusicSource.QQ_MUSIC, qq!!.musicSource)
+        assertEquals(QqMusicParsing.localId("001QQMidTest"), qq.id)
         assertEquals("001QQMidTest", qq.qqMusic?.mid)
         assertEquals(999L, qq.qqMusic?.songId)
         assertEquals("002Album", qq.qqMusic?.albumMid)
@@ -92,6 +95,7 @@ class AggregateLibraryRepositoryTest {
         )
         assertNotNull(bili)
         assertEquals(MusicSource.BILIBILI, bili!!.musicSource)
+        assertEquals(BilibiliRepository.stableId("BV1xx411c7mD"), bili.id)
         assertEquals("BV1xx411c7mD", bili.externalIds.bilibiliBvid)
         assertEquals("12345", bili.externalIds.bilibiliCid)
         assertTrue(bili.directPlaybackOnly)
