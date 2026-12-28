@@ -601,6 +601,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 val id = io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(song)
                     ?: throw ApiException(ErrorKind.NotFound)
                 neteaseSongActions.setLiked(id, true, expected, song, expectedUid = uid)
+                aggregateSync.mirrorFavoriteAsync(song, true, origin = "direct")
             })
     }
     private val appContext = context.applicationContext
@@ -791,8 +792,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         }
     }
-    val neteaseLibrary = io.github.currencortex.music.data.library.NeteaseLibraryRepository(apiClient, bindingRepository,
-        neteaseSongActions) { musicSession() }
+    val neteaseLibrary = io.github.currencortex.music.data.library.NeteaseLibraryRepository(
+        apiClient, bindingRepository, neteaseSongActions, { musicSession() },
+        onLikedChanged = { song, liked -> aggregateSync.mirrorFavoriteAsync(song, liked, origin = "direct") },
+    )
     val primaryLibrary = io.github.currencortex.music.data.library.PrimaryMusicLibrary(libraryRepository,
         neteaseLibrary, bindingRepository, musicSettings, appScope)
     val database = Room.databaseBuilder(context.applicationContext, MusicDatabase::class.java, "music$storageSuffix.db")

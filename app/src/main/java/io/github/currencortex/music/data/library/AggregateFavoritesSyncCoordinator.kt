@@ -126,11 +126,15 @@ class AggregateFavoritesSyncCoordinator(
                         val folders = container.bilibili.playlists(1, revision, created = true)
                         val first = folders.rows.firstOrNull() ?: return@syncOne emptyList()
                         val songs = mutableListOf<Song>()
+                        val seenIds = mutableSetOf<Long>()
                         var page = 1
-                        while (page <= 10) {
+                        while (true) {
                             val result = container.bilibili.library("bili/folder/${first.id}", page, revision)
-                            songs += result.songs
-                            if (!result.hasMore || result.songs.isEmpty()) break
+                            if (result.songs.isEmpty()) break
+                            val fresh = result.songs.filter { seenIds.add(it.id) }
+                            if (fresh.isEmpty()) break
+                            songs += fresh
+                            if (!result.hasMore) break
                             page++
                         }
                         songs

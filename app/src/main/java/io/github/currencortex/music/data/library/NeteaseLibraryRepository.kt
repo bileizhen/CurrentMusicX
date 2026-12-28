@@ -14,7 +14,8 @@ data class CloudDrivePage(val songs: List<Song>, val total: Int, val more: Boole
 
 /** Upstream IDs stay separate from CurrentMusic's imported playlist IDs. */
 class NeteaseLibraryRepository(private val api: ApiClient, private val binding: BindingRepository,
-    private val actions: NeteaseSongActionsRepository, private val session: () -> RequestSession) {
+    private val actions: NeteaseSongActionsRepository, private val session: () -> RequestSession,
+    private val onLikedChanged: (Song, Boolean) -> Unit = { _, _ -> }) {
     val revision = MutableStateFlow(0L)
     private val reads = SessionReadCache(session, { revision.value + actions.revision.value })
     private val writeMutex = Mutex()
@@ -190,6 +191,7 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
             if (target.nativeLiked) tracks.forEach { (songId, song) ->
                 currentCoroutineContext().ensureActive()
                 actions.setLiked(songId, true, expected, song, expectedUid = uid)
+                onLikedChanged(song, true)
             }
             else tracks.keys.chunked(TRACK_BATCH_SIZE).forEach { chunk ->
                 currentCoroutineContext().ensureActive()
