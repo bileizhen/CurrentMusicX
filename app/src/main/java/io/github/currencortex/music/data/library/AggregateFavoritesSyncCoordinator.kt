@@ -53,7 +53,7 @@ class AggregateFavoritesSyncCoordinator(
             val qishuiFlow = container.qishui.state
                 .map { if (it.hasAccountSession) it.effectiveUserId else "" }
                 .distinctUntilChanged()
-            val biliFlow = container.biliSession.revision.distinctUntilChanged()
+            val biliFlow = container.biliSession.revision
 
             combine(
                 combine(accountFlow, serverFlow) { a, s -> a to s },
