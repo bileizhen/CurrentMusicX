@@ -406,13 +406,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                                 touchedNonPrivate = true
                             }
                             MusicSource.BILIBILI -> {
-                                container.bilibili.setLikedBatch(
-                                    group,
-                                    liked,
-                                    expectedBili,
-                                    onProgress = { done, _ -> reportGroupDone(done) },
-                                    onSongWritten = { song -> container.aggregateSync.mirrorFavoriteAsync(song, liked, origin = "direct") },
-                                )
+                                container.bilibili.setLikedBatch(group, liked, expectedBili) { done, _ -> reportGroupDone(done) }
                                 touchedNonPrivate = true
                             }
                             MusicSource.NAVIDROME -> {
@@ -472,9 +466,6 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
                 try {
                     val result = appResult { container.bilibili.toggleLike(song, revision, desiredLiked) }
                     if (container.biliSession.isSameAuthSession(revision)) {
-                        if (result is AppResult.Success) {
-                            container.aggregateSync.mirrorFavoriteAsync(song, result.value, origin = "direct")
-                        }
                         message.value = when (result) {
                             is AppResult.Success -> if (result.value) "已点赞" else "已取消点赞"
                             is AppResult.Failure -> result.message

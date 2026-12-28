@@ -726,7 +726,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         container = this,
         store = settingsStore,
         scope = appScope,
-    ).also { it.start() }
+    )
     val todayListening = TodayListeningStore(context.applicationContext, storageSuffix)
     val listeningReports = run {
         val listened = mutableMapOf<Pair<Long, RequestSession>, Long>()
@@ -1356,6 +1356,10 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }
             }
         }
+        bilibili.onDefaultFolderMembershipChanged = { song, inDefaultFolder ->
+            aggregateSync.mirrorFavoriteAsync(song, inDefaultFolder, origin = "direct")
+        }
+        aggregateSync.start()
     }
     val settings = SettingsRepository(settingsStore, appScope)
     val playerBackgrounds = io.github.currencortex.music.data.settings.PlayerBackgroundStore(context, settings, storageSuffix)

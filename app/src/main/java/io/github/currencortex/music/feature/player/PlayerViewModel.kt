@@ -293,9 +293,6 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
             _actions.update { it.copy(liking = true, error = null) }
             viewModelScope.launch {
                 val result = appResult { container.bilibili.toggleLike(song, revision) }
-                if (result is AppResult.Success && likeOwner() == expected) {
-                    container.aggregateSync.mirrorFavoriteAsync(song, result.value, origin = "direct")
-                }
                 if (likeOwner() == expected) {
                     _actions.update { state ->
                         val count = if (result is AppResult.Success)

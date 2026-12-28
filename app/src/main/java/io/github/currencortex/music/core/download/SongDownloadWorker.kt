@@ -91,7 +91,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
                     io.github.currencortex.music.data.settings.AudioProvider.LX
                 val expectedIdentity = if (song.directPlaybackOnly) container.qishui.audioIdentity
                     else container.qishuiAudioIdentity()
-                check((viaLx || account.loggedIn) && container.qishui.accepts(song) &&
+                check((viaLx || account.hasPlaybackSession) && container.qishui.accepts(song) &&
                     inputData.getString("provider") == expectedIdentity) {
                     "汽水音乐账号或音源已变化，请重新开始下载"
                 }
