@@ -280,9 +280,10 @@ class MusicService : MediaSessionService() {
     private fun updateDtsXSupport() = dtsXPlayback.supports(container.playerController.state.value.mode,
         container.audioOutput.state.value).also { dtsXAvailable.value = it }
     private fun audioRequest(song: Song, quality: AudioQuality, allowDolby: Boolean = dolbyAvailable.value,
-        allowVivid: Boolean = supportsVividPlayback(), allowDtsX: Boolean = dtsXAvailable.value) =
+        allowVivid: Boolean = supportsVividPlayback(), allowDtsX: Boolean = dtsXAvailable.value,
+        canDecodeDtsX: Boolean = dtsXPlayback.canDecode()) =
         container.audioRequest(song, quality, supportsDolby = allowDolby, supportsVivid = allowVivid,
-            supportsDtsX = allowDtsX)
+            supportsDtsX = allowDtsX, canDecodeDtsX = canDecodeDtsX)
     private fun playbackQuality(song: Song? = container.playbackQueue.state.value.current) =
         container.musicSettings.state.value.qualityFor(song?.musicSource, container.playbackNetworkStatus.value.kind)
 
@@ -427,7 +428,7 @@ class MusicService : MediaSessionService() {
                         offer.request.session.neteaseRevision != container.neteaseSessions.state.value.revision) {
                         audioRequest(offer.next, offer.request.quality,
                             allowDolby = offer.request.supportsDolby, allowVivid = offer.request.supportsVivid,
-                            allowDtsX = offer.request.supportsDtsX)
+                            allowDtsX = offer.request.supportsDtsX, canDecodeDtsX = offer.request.canDecodeDtsX)
                     } else offer.request
                     effective to container.audioSources.resolve(effective)
                 }
@@ -594,7 +595,10 @@ class MusicService : MediaSessionService() {
             var wasExternal = false
             container.playerController.state.collect { state ->
                 val external = state.mode != PlayerMode.LOCAL
-                if (external || wasExternal) refreshSession()
+                if (external || wasExternal) {
+                    updateDtsXSupport()
+                    refreshSession()
+                }
                 wasExternal = external
             }
         }
@@ -1097,7 +1101,8 @@ class MusicService : MediaSessionService() {
             container.sleepTimer.state.value.waitingForSongEnd || container.audioCache.clearing.value ||
             player.currentMediaItem?.mediaId != from.id.toString()) return null
         val next = container.playbackQueue.previewNext()?.takeUnless { it.video || container.autoSkip.skips(it) } ?: return null
-        return TransitionOffer(from, next, audioRequest(next, playbackQuality(next), allowDtsX = updateDtsXSupport()))
+        return TransitionOffer(from, next, audioRequest(next, playbackQuality(next),
+            allowDtsX = updateDtsXSupport(), canDecodeDtsX = dtsXPlayback.canDecode()))
     }
     private fun promoteTransition(song: Song, outgoing: ExoPlayer, incoming: ExoPlayer) {
         failedStagedSpatial = null
@@ -1496,7 +1501,8 @@ class MusicService : MediaSessionService() {
                     val candidate = audioRequest(song, quality,
                         allowDolby = quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
                         allowVivid = supportsVividPlayback(),
-                        allowDtsX = updateDtsXSupport())
+                        allowDtsX = updateDtsXSupport(),
+                        canDecodeDtsX = dtsXPlayback.canDecode())
                     val offline = runCatching { container.audioSources.resolveOfflineFallback(candidate) }.getOrNull()
                         ?.takeUnless { currentUri.startsWith("cache://audio/") && it.source.url == currentUri }
                     val resolved = offline ?: if (online) {
@@ -1630,7 +1636,8 @@ class MusicService : MediaSessionService() {
                     val request = audioRequest(song, AudioQuality.AUTO,
                         allowDolby = !retryWithoutDolby && !retryWithoutSpatial && updateDolbySupport(),
                         allowVivid = !retryWithoutVivid && !retryWithoutSpatial && supportsVividPlayback(),
-                        allowDtsX = !retryWithoutSpatial && updateDtsXSupport())
+                        allowDtsX = !retryWithoutSpatial && updateDtsXSupport(),
+                        canDecodeDtsX = !retryWithoutSpatial && dtsXPlayback.canDecode())
                     // Fixed spatial fallback must not select the failed rendition again.
                     val preferredQuality = if (retryWithoutSpatial) AudioQuality.JYMASTER else playbackQuality(song)
                     val resolved = container.audioSources.resolveCompleteCache(
@@ -1653,7 +1660,8 @@ class MusicService : MediaSessionService() {
                         val request = audioRequest(song, quality,
                             allowDolby = !retryWithoutDolby && quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
                             allowVivid = !retryWithoutVivid && supportsVividPlayback(),
-                            allowDtsX = !retryWithoutSpatial && updateDtsXSupport())
+                            allowDtsX = !retryWithoutSpatial && updateDtsXSupport(),
+                            canDecodeDtsX = !retryWithoutSpatial && dtsXPlayback.canDecode())
                             .let { candidate ->
                                 if (stagedFailure != null &&
                                     candidate.copy(supportsDolby = stagedFailure.offer.request.supportsDolby) == stagedFailure.offer.request) {

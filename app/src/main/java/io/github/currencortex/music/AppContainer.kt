@@ -464,6 +464,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
     internal val dtsXPlayback by lazy { DtsXPlaybackSupport(context.applicationContext) }
+    internal fun canDecodeDtsX(): Boolean = dtsXPlayback.canDecode()
     internal fun supportsDtsX(): Boolean =
         dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
 
@@ -473,35 +474,38 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         supportsDolby: Boolean = false,
         supportsVivid: Boolean = false,
         supportsDtsX: Boolean = false,
+        canDecodeDtsX: Boolean = supportsDtsX,
     ): AudioRequest {
         if (song.musicSource == MusicSource.NETEASE || song.neteaseCloud) {
             neteaseSessions.ensureLoaded()
         }
         return audioRequest(song, quality, supportsDolby = supportsDolby, supportsVivid = supportsVivid,
-            supportsDtsX = supportsDtsX)
+            supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
     }
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
-        supportsDolby: Boolean = false, supportsVivid: Boolean = false, supportsDtsX: Boolean = false): AudioRequest {
+        supportsDolby: Boolean = false, supportsVivid: Boolean = false, supportsDtsX: Boolean = false,
+        canDecodeDtsX: Boolean = supportsDtsX): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
             val access = audioSettings.access()
             if (usesServerAudioSourceForQq(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                     projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                    supportsDtsX = supportsDtsX)
+                    supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
             }
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                 qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                supportsDtsX = supportsDtsX)
+                supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             val access = audioSettings.access()
             if (usesServerAudioSourceForKugou(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                     projectSession(), kugouAudioIdentity(kugou.audioIdentity, access), song,
-                    supportsDtsX = supportsDtsX)
+                    supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
             }
-            return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(kugou.audioIdentity, access), song)
+            return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(kugou.audioIdentity, access), song,
+                canDecodeDtsX = canDecodeDtsX)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
             return AudioRequest(song.id, quality, 0L, qishui.session(), qishuiAudioIdentity(), song)
@@ -538,7 +542,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 supportsVivid = supportsVivid && quality == AudioQuality.AUTO)
         }
         return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L, audioSession(), access.identity, song,
-            supportsDolby = preferDolby, supportsDtsX = supportsDtsX)
+            supportsDolby = preferDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
     }
     val announcements = io.github.currencortex.music.data.announcement.AnnouncementRepository(apiClient)
     val announcementPreferences = io.github.currencortex.music.data.announcement.AnnouncementPreferences(settingsStore)

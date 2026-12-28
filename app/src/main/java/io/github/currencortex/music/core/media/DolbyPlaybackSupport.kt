@@ -78,6 +78,8 @@ internal class DtsXPlaybackSupport(private val context: Context) {
         }.getOrDefault(false)
     }
 
+    fun canDecode(): Boolean = hasDecoder
+
     fun supports(mode: PlayerMode, output: AudioOutputSettings): Boolean =
         canPreferDtsX(mode, output.mode, decoderAvailable = { hasDecoder })
 

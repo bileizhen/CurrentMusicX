@@ -17,9 +17,6 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val main = container.playerController
     private val owner = container.musicSession()
-    private val dtsXPlayback = DtsXPlaybackSupport(context.applicationContext)
-    private fun supportsDtsX(): Boolean =
-        dtsXPlayback.supports(main.state.value.mode, container.audioOutput.state.value)
     private var pauseRevision: Long? = null
     private var resumeMain = false
     private var blocked = false
@@ -85,7 +82,8 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
         coroutineScope {
             val quality = container.musicSettings.state.value
                 .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
-            val request = container.prepareAudioRequest(song, quality, supportsDtsX = supportsDtsX())
+            val request = container.prepareAudioRequest(song, quality,
+                supportsDtsX = container.supportsDtsX(), canDecodeDtsX = container.canDecodeDtsX())
             audioOwner = request
             val clip = async { container.musicRepository.previewClip(song) }
             val resolved = container.audioSources.resolve(request)
@@ -93,7 +91,8 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
                 clip.cancelAndJoin()
                 container.musicRepository.previewClip(song, resolved.source)
             } else clip.await()
-            check(request == container.audioRequest(song, request.quality, supportsDtsX = request.supportsDtsX))
+            check(request == container.audioRequest(song, request.quality,
+                supportsDtsX = request.supportsDtsX, canDecodeDtsX = request.canDecodeDtsX))
             val trackKey = io.github.currencortex.music.core.media.trackLoudnessKey(song, resolved.source)
             val cached = if (trackKey.isNotEmpty()) container.trackLoudnessStore.lookup(trackKey) else null
             val meta = io.github.currencortex.music.core.media.LoudnessMetadataMapper.fromSongAndSource(song, resolved.source)
@@ -121,7 +120,10 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
     }, stillAllowed = {
         active && !blocked && owner == container.musicSession() && main.state.value.mode == PlayerMode.LOCAL &&
             (pauseRevision == null || pauseRevision == main.commandRevision) && audioOwner?.let { request ->
-                request.song?.let { request == container.audioRequest(it, request.quality, supportsDtsX = request.supportsDtsX) } ?: true
+                request.song?.let {
+                    request == container.audioRequest(it, request.quality,
+                        supportsDtsX = request.supportsDtsX, canDecodeDtsX = request.canDecodeDtsX)
+                } ?: true
             } != false
     })
     val state get() = engine.state

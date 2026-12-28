@@ -12,13 +12,15 @@ import java.util.Locale
 data class AudioRequest(val songId: Long, val quality: AudioQuality, val accountId: Long, val session: RequestSession,
     val providerIdentity: String = "netease", val song: io.github.currencortex.music.data.song.Song? = null,
     val refresh: Boolean = false, val supportsDolby: Boolean = false, val supportsVivid: Boolean = false,
-    val supportsDtsX: Boolean = false) {
+    val supportsDtsX: Boolean = false, val canDecodeDtsX: Boolean = supportsDtsX) {
     val songPrefix get() = AudioCache.songKeyPrefix(session.server, accountId, songId, providerIdentity)
 
     private val dtsxAuto get() = quality == AudioQuality.AUTO &&
         (providerIdentity.startsWith("qqmusic:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
             providerIdentity.startsWith("kugou:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
             providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
+
+    internal val canPlayDtsX get() = canDecodeDtsX || supportsDtsX
 
     val key get() = AudioCache.key(session.server, accountId, songId, quality, providerIdentity, supportsDolby) +
         (if (supportsVivid) ":prefer-vivid" else "") +
@@ -35,7 +37,15 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
     internal fun accepts(source: AudioSource): Boolean =
         (!dolbyAuto || supportsDolby || source.level != AudioQuality.DOLBY.value) &&
             (!neteaseAuto || supportsVivid || source.level != AudioQuality.VIVID.value) &&
-            (!dtsxAuto || supportsDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
+            (!dtsxAuto || supportsDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value) &&
+            (canPlayDtsX || quality == AudioQuality.QQ_DTS_X ||
+                canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
+
+    internal fun acceptsOffline(source: AudioSource): Boolean =
+        (!dolbyAuto || supportsDolby || source.level != AudioQuality.DOLBY.value) &&
+            (!neteaseAuto || supportsVivid || source.level != AudioQuality.VIVID.value) &&
+            (canPlayDtsX || quality == AudioQuality.QQ_DTS_X ||
+                canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
 
     private fun dolbyCandidates(): List<AudioRequest> =
         if (dolbyAuto) listOf(this, copy(supportsDolby = !supportsDolby)) else listOf(this)
@@ -148,12 +158,12 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
         val best = allCached
             .filter { (_, source) ->
                 (!source.preview || qishuiRequest) &&
-                    request.accepts(source) &&
+                    request.acceptsOffline(source) &&
                     (request.supportsDolby || request.quality == AudioQuality.DOLBY ||
                         source.level != AudioQuality.DOLBY.value) &&
                     (request.supportsVivid || request.quality == AudioQuality.VIVID ||
                         source.level != AudioQuality.VIVID.value) &&
-                    (request.supportsDtsX || request.quality == AudioQuality.QQ_DTS_X ||
+                    (request.canPlayDtsX || request.quality == AudioQuality.QQ_DTS_X ||
                         canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
             }
             .maxWithOrNull(
@@ -175,10 +185,10 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                     key.startsWith(request.songPrefix) && ":preview:" !in key &&
                         !source.preview && source.url.startsWith("cache://audio/") &&
                         (!excludeSpatial || !isSpatialAudioLevel(source.level)) &&
-                        request.accepts(source) &&
+                        request.acceptsOffline(source) &&
                         (request.supportsDolby || source.level != AudioQuality.DOLBY.value) &&
                         (request.supportsVivid || source.level != AudioQuality.VIVID.value) &&
-                        (request.supportsDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
+                        (request.canPlayDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
                 }
                 .sortedWith(compareByDescending<Pair<String, AudioSource>> { !it.second.matched }
                     .thenByDescending { canonicalAudioQualityLevel(it.second.level) == preferredQuality.value }
