@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -74,6 +73,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.core.config.AboutCredit
+import io.github.currencortex.music.ui.component.squircleDp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -131,7 +131,7 @@ internal fun ContributorWall(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(canvasHeight)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(squircleDp(20.dp))
                 .wallEdgeFade()
                 .pointerInput(geometry, viewport) {
                     val maximumVelocity = 6000.dp.toPx().let { Velocity(it, it) }

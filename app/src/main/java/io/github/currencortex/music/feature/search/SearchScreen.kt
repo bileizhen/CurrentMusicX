@@ -509,7 +509,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 contentType = { _, _ -> "catalog_row" }) { _, row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { entry ->
-                        Box(Modifier.weight(1f).background(colors.cardBackground, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))) {
+                        Box(Modifier.weight(1f).background(colors.cardBackground, io.github.currencortex.music.ui.component.squircleDp(18.dp))) {
                             renderCatalogEntry(entry, Modifier.fillMaxWidth())
                         }
                     }
@@ -554,7 +554,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEachIndexed { colIndex, song ->
                         val flatIndex = rowIndex * songColumns + colIndex
-                        Box(Modifier.weight(1f).background(colors.cardBackground, androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                        Box(Modifier.weight(1f).background(colors.cardBackground, io.github.currencortex.music.ui.component.squircleDp(18.dp))
                             .padding(horizontal = 8.dp, vertical = 2.dp)) {
                             renderSongEntry(song, rowKeys[flatIndex], false, false, 0.dp, Modifier.fillMaxWidth())
                         }

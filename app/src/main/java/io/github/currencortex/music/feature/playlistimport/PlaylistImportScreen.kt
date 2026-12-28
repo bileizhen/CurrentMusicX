@@ -18,7 +18,6 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,7 +147,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                 Text("每行一首，使用“歌名 - 歌手”更容易识别。", style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant)
                                 BasicTextField(state.text, vm::text, enabled = editable,
                                     textStyle = MusicTheme.typography.bodyPrimary.copy(color = colors.labelPrimary), cursorBrush = SolidColor(colors.primary),
-                                    modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp).clip(RoundedCornerShape(20.dp))
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp).clip(squircleDp(20.dp))
                                         .background(colors.cardBackground).padding(18.dp).testTag("playlist_import_text"),
                                     decorationBox = { inner -> if (state.text.isEmpty()) Text("歌名 - 歌手\n歌名 - 歌手", style = MusicTheme.typography.bodyPrimary, color = colors.labelTertiary); inner() })
                                 Text("支持多首歌曲，网易云会自动匹配。", style = COUITheme.textStyles.description, color = colors.labelSecondaryVariant)
@@ -301,7 +300,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 @Composable private fun ImportLinkField(value: String, onValue: (String) -> Unit, label: String, enabled: Boolean,
     onPaste: () -> Unit, onRemove: (() -> Unit)?, modifier: Modifier, tag: String) {
     val colors = COUITheme.colorScheme
-    Column(modifier.clip(RoundedCornerShape(18.dp)).background(colors.cardBackground)
+    Column(modifier.clip(squircleDp(18.dp)).background(colors.cardBackground)
         .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {

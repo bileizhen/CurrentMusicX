@@ -5,7 +5,7 @@ import io.github.currencortex.music.ui.component.MusicDialogButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -32,10 +32,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 color = colors.labelPrimary,
             )
             if (state.running) Box(Modifier.fillMaxWidth().height(6.dp)
-                .background(colors.labelPrimary.copy(alpha = .08f), RoundedCornerShape(3.dp))) {
+                .background(colors.labelPrimary.copy(alpha = .08f), squircleDp(3.dp))) {
                 val progress = if (state.total > 0) state.processed.toFloat() / state.total else 0f
                 Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).fillMaxHeight()
-                    .background(colors.primary, RoundedCornerShape(3.dp)))
+                    .background(colors.primary, squircleDp(3.dp)))
             }
             Text(
                 MusicTextFormat.joinMetadata("成功 ${state.imported}", "跳过 ${state.skipped}", "失败 ${state.failed}"),

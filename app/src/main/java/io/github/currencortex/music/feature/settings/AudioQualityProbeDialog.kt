@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -37,6 +36,7 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedContr
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.HorizontalDivider
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -154,7 +154,7 @@ internal fun AudioQualityProbeDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(COUITheme.colorScheme.surface, RoundedCornerShape(14.dp))
+                            .background(COUITheme.colorScheme.surface, squircleDp(14.dp))
                             .padding(horizontal = 14.dp, vertical = 14.dp),
                     ) {
                         Text(
@@ -208,7 +208,7 @@ private fun PlatformProbeCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(COUITheme.colorScheme.surface, RoundedCornerShape(14.dp))
+            .background(COUITheme.colorScheme.surface, squircleDp(14.dp))
             .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag("quality_probe_platform_${platformResult.platform.key}"),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -315,7 +315,7 @@ private fun TierProbeRow(
         Box(
             modifier = Modifier
                 .widthIn(min = 48.dp)
-                .background(statusColor.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                .background(statusColor.copy(alpha = 0.12f), squircleDp(8.dp))
                 .padding(horizontal = 7.dp, vertical = 3.dp),
             contentAlignment = Alignment.Center,
         ) {

@@ -141,6 +141,7 @@ sealed interface MusicWebLink {
             val path = url.encodedPath.trimEnd('/')
             val mid = when {
                 path.startsWith("/n/ryqq/songDetail/") -> path.removePrefix("/n/ryqq/songDetail/")
+                path.startsWith("/n/ryqq_v2/songDetail/") -> path.removePrefix("/n/ryqq_v2/songDetail/")
                 path.startsWith("/n/yqq/song/") && path.endsWith(".html") ->
                     path.removePrefix("/n/yqq/song/").removeSuffix(".html")
                 path == "/v8/playsong.html" -> url.queryParameterValues("songmid").singleOrNull()

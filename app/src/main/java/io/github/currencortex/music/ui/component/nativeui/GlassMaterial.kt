@@ -28,10 +28,10 @@ val LocalGlassBlurEnabled = staticCompositionLocalOf { true }
 val LocalGlassBackdrop = staticCompositionLocalOf<Backdrop?> { null }
 val LiquidGlassOpticsKey = androidx.compose.ui.semantics.SemanticsPropertyKey<Boolean>("LiquidGlassOptics")
 
-internal interface GlassOpticalShape : Shape {
+interface GlassOpticalShape : Shape {
     fun opticalGeometry(size: Size, density: Density, direction: LayoutDirection): GlassOpticalGeometry
 }
-internal data class GlassOpticalGeometry(val pane: Rect, val radius: Float,
+data class GlassOpticalGeometry(val pane: Rect, val radius: Float,
     val droplet: Rect = Rect.Zero, val blend: Float = 0f,
     val extra: Rect = Rect.Zero, val extraBlend: Float = 0f)
 

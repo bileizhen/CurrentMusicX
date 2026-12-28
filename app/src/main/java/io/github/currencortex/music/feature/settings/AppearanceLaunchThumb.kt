@@ -4,7 +4,6 @@ import android.graphics.Paint
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -20,6 +19,7 @@ import io.github.currencortex.music.ui.theme.CanvasTextRole
 import io.github.currencortex.music.ui.theme.LocalAppearanceFontProfile
 import io.github.currencortex.music.ui.theme.LocalCustomTypeface
 import io.github.currencortex.music.ui.theme.applyMusicCanvasTypography
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
 /** Static launch scenes in the same 96:66 frame as the other appearance choices. */
@@ -35,7 +35,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     }
     if (style == LaunchStyle.SIGNATURE) {
         io.github.currencortex.music.ui.component.SignatureLaunchFrame("Music", { 1500f },
-            Modifier.width((30f * 96 / 66).dp).height(30.dp).clip(RoundedCornerShape(8.dp)))
+            Modifier.width((30f * 96 / 66).dp).height(30.dp).clip(squircleDp(8.dp)))
         return
     }
     val font = LocalCustomTypeface.current
@@ -50,7 +50,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             wenkaiPunctuation = isWenkai,
         ).apply { textAlign = Paint.Align.CENTER }
     }
-    Canvas(Modifier.width((30f * 96 / 66).dp).height(30.dp).clip(RoundedCornerShape(8.dp))) {
+    Canvas(Modifier.width((30f * 96 / 66).dp).height(30.dp).clip(squircleDp(8.dp))) {
         withTransform({ scale(size.width / 96f, size.height / 66f, pivot = Offset.Zero) }) {
             val frame = Size(96f, 66f)
             if (style == LaunchStyle.CLASSIC) {

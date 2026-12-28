@@ -1,4 +1,5 @@
 package io.github.currencortex.music.feature.settings
+import io.github.currencortex.music.ui.component.squircleDp
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
@@ -10,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -104,12 +104,12 @@ import kotlinx.coroutines.launch
                 }
                 item(key = "speaker-scenes") {
                     Row(Modifier.padding(horizontal = 28.dp, vertical = 24.dp).fillMaxWidth().height(64.dp)
-                        .clip(RoundedCornerShape(32.dp)).background(Color.White.copy(alpha = .13f)).padding(4.dp),
+                        .clip(squircleDp(32.dp)).background(Color.White.copy(alpha = .13f)).padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         OriginalSpeakerScene.entries.forEach { candidate ->
                             val candidateArt = speakerDetailArt(candidate)
                             val selected = candidate == scene
-                            Column(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp))
+                            Column(Modifier.weight(1f).fillMaxHeight().clip(squircleDp(28.dp))
                                 .background(if (selected) Color.White.copy(alpha = .20f) else Color.Transparent)
                                 .clickable(role = Role.Tab) {
                                     if (candidate != scene) {
@@ -162,7 +162,7 @@ import kotlinx.coroutines.launch
                 if (currentChoice && !currentReady) Text(state.message, Modifier.padding(bottom = 10.dp)
                     .testTag("sound_speaker_detail_status"), color = MusicInk.MediaSecondary,
                     style = MusicTheme.typography.wideHeaderMeta, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                Box(Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(24.dp))
+                Box(Modifier.fillMaxWidth().height(48.dp).clip(squircleDp(24.dp))
                     .background(if (currentChoice) Color.White.copy(alpha = .13f) else Color(0xFFE7CC97))
                     .clickable(role = Role.Button) {
                         if (previewing) onPreviewStop()

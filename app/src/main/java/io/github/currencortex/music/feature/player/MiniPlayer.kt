@@ -9,7 +9,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -200,7 +199,7 @@ private fun PlayerState.miniTransport() =
                     onClick = onOpen, onLongClick = onLocateCurrentSong,
                     onLongClickLabel = if (onLocateCurrentSong != null) "定位当前歌曲" else null))
             }
-            Column(Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = if (expandedControls) 12.dp else 8.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+            Column(Modifier.weight(1f).heightIn(min = 48.dp).padding(horizontal = if (expandedControls) 12.dp else 8.dp).clip(squircleDp(8.dp))
                 .onGloballyPositioned { reportOpenArea(1, it) }
                 .testTag("mini_song_gesture")
                 .pointerInput(enabled, threshold) {
@@ -325,7 +324,7 @@ private fun PlayerState.miniTransport() =
     val surface = LocalMusicDockSurface.current
     val dark = io.github.currencortex.music.ui.theme.isInDarkTheme()
     val railWidth = if (dense) 52.dp else 60.dp
-    val shape = remember(railWidth) { RoundedCornerShape(railWidth / 2) }
+    val shape = remember(railWidth) { squircleDp(railWidth / 2) }
     val coverSize = when {
         dense -> 36.dp
         compact -> 40.dp

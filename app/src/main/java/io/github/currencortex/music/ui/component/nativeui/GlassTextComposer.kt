@@ -1,7 +1,6 @@
 package io.github.currencortex.music.ui.component.nativeui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -9,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -20,7 +20,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     leading: @Composable () -> Unit, trailing: @Composable () -> Unit) {
     val colors = COUITheme.colorScheme
     val inputStyle = MusicTheme.typography.bodyPrimary
-    Row(modifier.fillMaxWidth().glassSurface(LocalGlassBackdrop.current, RoundedCornerShape(28.dp))
+    Row(modifier.fillMaxWidth().glassSurface(LocalGlassBackdrop.current, squircleDp(28.dp))
         .padding(6.dp), verticalAlignment = Alignment.Bottom) {
         leading()
         BasicTextField(value, onValueChange, fieldModifier.weight(1f).heightIn(min = 44.dp)

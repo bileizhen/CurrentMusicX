@@ -13,7 +13,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +32,7 @@ import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.currencortex.music.ui.theme.rememberAppearanceColors
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import kotlin.math.roundToInt
@@ -355,7 +355,7 @@ import kotlinx.coroutines.*
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(148.dp)
-                            .clip(RoundedCornerShape(18.dp))
+                            .clip(squircleDp(18.dp))
                             .background(colors.background)
                             .testTag("root_background_preview"),
                     ) {
@@ -393,7 +393,7 @@ import kotlinx.coroutines.*
                                     Modifier
                                         .fillMaxWidth()
                                         .height(34.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(squircleDp(12.dp))
                                         .background(colors.cardBackground)
                                         .padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.CenterStart,
@@ -404,7 +404,7 @@ import kotlinx.coroutines.*
                                     Modifier
                                         .fillMaxWidth(.65f)
                                         .height(22.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(squircleDp(10.dp))
                                         .background(colors.cardBackground),
                                 )
                             }

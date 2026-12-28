@@ -14,7 +14,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -498,9 +497,9 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
                             translationY = reorder.translation(source)
                             scaleX = 1f - .025f * lift; scaleY = 1f + .025f * lift
                             shadowElevation = 12.dp.toPx() * lift
-                            shape = RoundedCornerShape(14.dp); clip = true
+                            shape = squircleDp(14.dp); clip = true
                         }
-                        .background(rowBackground, RoundedCornerShape(14.dp)).testTag("queue_row_$index"), verticalAlignment = Alignment.CenterVertically) {
+                        .background(rowBackground, squircleDp(14.dp)).testTag("queue_row_$index"), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f).combinedClickable(enabled = editable && !reorder.active, interactionSource = remember { MutableInteractionSource() },
                             indication = null, onLongClick = nativeActions?.let { { it.onSongMenu(song) } },
                             onClick = { if (source != queue.index) onSelect(source) })
@@ -600,7 +599,7 @@ private fun Song.queueSummary() = MusicTextFormat.joinMetadata(artists, album)
     Box(modifier.heightIn(min = if (compact) 38.dp else 48.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
         .clickable(enabled = enabled, role = Role.Button, interactionSource = interactions, indication = null, onClick = onClick)
         .padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
-        Text(label, modifier = if (pill) Modifier.background(Color.White.copy(alpha = .1f), RoundedCornerShape(18.dp))
+        Text(label, modifier = if (pill) Modifier.background(Color.White.copy(alpha = .1f), squircleDp(18.dp))
             .padding(horizontal = 12.dp, vertical = 6.dp) else Modifier,
             color = if (enabled) MusicInk.MediaSecondary else MusicInk.MediaDisabled,
             style = if (pill) MusicTheme.typography.chipLabel else MusicTheme.typography.actionLink)

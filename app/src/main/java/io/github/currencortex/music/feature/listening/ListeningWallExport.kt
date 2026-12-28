@@ -17,7 +17,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -243,7 +243,7 @@ private val ExportEaseInOut = CubicBezierEasing(.42f, 0f, .58f, 1f)
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         val width = maxWidth
         val height = maxHeight
-        Box(Modifier.size(width, height).clip(RoundedCornerShape(12.dp)).background(if (template.dark) Color(0xFF232323) else Color(0xFFE4E4E4))
+        Box(Modifier.size(width, height).clip(squircleDp(12.dp)).background(if (template.dark) Color(0xFF232323) else Color(0xFFE4E4E4))
             .pointerInput(template, indices, editable, path) {
                 if (editable && path != null) detectTapGestures(onLongPress = { onSave() }, onTap = { point ->
                     listeningExportHit(template, point.x / size.width * 1125, point.y / size.width * 1125)?.let(onCover)

@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +35,7 @@ import io.github.currencortex.music.ui.component.MusicDestinationRow
 import io.github.currencortex.music.ui.component.MusicIcons
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import io.github.currencortex.music.ui.component.musicSourceLabelRes
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
@@ -523,7 +523,7 @@ private fun DetailsSectionTitle(
             Text(
                 text = action,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(squircleDp(8.dp))
                     .clickable(role = Role.Button, onClick = onAction)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
                 style = MusicTheme.typography.chipLabel,
@@ -541,7 +541,7 @@ private fun DetailsTagPill(
     onClick: (() -> Unit)? = null,
 ) {
     val colors = COUITheme.colorScheme
-    val shape = RoundedCornerShape(8.dp)
+    val shape = squircleDp(8.dp)
     Box(
         modifier = modifier
             .clip(shape)
@@ -569,7 +569,7 @@ private fun DetailsMetricTile(
     val colors = COUITheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(squircleDp(14.dp))
             .background(colors.labelPrimary.copy(alpha = .045f))
             .padding(horizontal = 11.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight),
@@ -659,7 +659,7 @@ private fun DetailsCopyableInfoRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(squircleDp(8.dp))
             .clickable(role = Role.Button, onClick = onCopy)
             .semantics { contentDescription = "复制$label：$value" }
             .padding(vertical = 11.dp),

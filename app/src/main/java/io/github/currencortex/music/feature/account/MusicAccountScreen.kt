@@ -8,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -143,7 +142,7 @@ private fun AccountTabs(
                     MusicPlatform.BILIBILI -> R.string.music_account_bilibili
                 })
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(18.dp))
+                    Modifier.weight(1f).clip(squircleDp(18.dp))
                         .background(colors.primary.copy(alpha = if (current) .10f else 0f))
                         .testTag("music_account_tab_${platform.name}")
                         .semantics { stateDescription = label }

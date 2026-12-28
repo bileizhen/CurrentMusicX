@@ -9,7 +9,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import io.github.suqi8.coui.kmp.squircle.squircleSurface
 import androidx.compose.runtime.*
@@ -23,6 +22,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.data.settings.AppearanceSettings
+import io.github.currencortex.music.ui.component.squircleDp
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import io.github.suqi8.coui.kmp.theme.Colors
@@ -45,7 +45,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             weight = SquircleDefaults.Weight,
         ).padding(vertical = 24.dp).testTag("theme_preview"),
         contentAlignment = Alignment.Center) {
-        Box(Modifier.width(168.dp).aspectRatio(9f / 17f).clip(RoundedCornerShape(28.dp))) {
+        Box(Modifier.width(168.dp).aspectRatio(9f / 17f).clip(squircleDp(28.dp))) {
             val paper by animateColorAsState(colors.background, tween(300), label = "preview paper")
             val card by animateColorAsState(colors.cardBackground, tween(300), label = "preview card")
             val primary by animateColorAsState(colors.primary, tween(300), label = "preview accent")
@@ -86,7 +86,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     selected: Int = 0,
     renderer: CurrentMusicPreviewRenderer = rememberCurrentMusicPreviewRenderer(),
 ) {
-    Canvas(modifier.width((30f * 96 / 66).dp).height(30.dp).clip(RoundedCornerShape(8.dp))) {
+    Canvas(modifier.width((30f * 96 / 66).dp).height(30.dp).clip(squircleDp(8.dp))) {
         fun paint(palette: Colors) = withTransform({
             scale(size.width / 96, size.width / 96, pivot = Offset.Zero)
             translate(0f, -142f)

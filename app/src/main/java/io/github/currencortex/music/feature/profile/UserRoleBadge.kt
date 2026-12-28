@@ -3,7 +3,7 @@ package io.github.currencortex.music.feature.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,7 +56,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 @Composable private fun UserIdentityBadge(label: String, tint: Color, backgroundAlpha: Float, modifier: Modifier) {
     val tabularFeatures = MusicTheme.typography.numericCounter.fontFeatureSettings
-    Text(label, modifier.background(tint.copy(alpha = backgroundAlpha), RoundedCornerShape(5.dp))
+    Text(label, modifier.background(tint.copy(alpha = backgroundAlpha), squircleDp(5.dp))
         .padding(horizontal = 6.dp, vertical = 2.dp), color = tint,
         style = MusicTheme.typography.navLabel.copy(fontFeatureSettings = tabularFeatures),
         maxLines = 1, overflow = TextOverflow.Ellipsis)

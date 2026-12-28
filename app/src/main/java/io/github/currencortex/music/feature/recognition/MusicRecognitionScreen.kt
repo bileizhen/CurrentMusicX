@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -257,11 +256,11 @@ import java.time.format.DateTimeFormatter
                     Text("让好音乐，有名有姓", style = MusicTheme.typography.pageTitle, color = colors.labelPrimary, textAlign = TextAlign.Center)
                     Text(if (source == RecognitionAudioSource.SYSTEM) "识别手机里正在播放的音乐" else "靠近音源，听一小段就好",
                         style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant, textAlign = TextAlign.Center)
-                    if (onSource != null) Row(Modifier.clip(RoundedCornerShape(20.dp)).background(colors.cardBackground).padding(4.dp),
+                    if (onSource != null) Row(Modifier.clip(squircleDp(20.dp)).background(colors.cardBackground).padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         (if (Build.VERSION.SDK_INT >= 29) RecognitionAudioSource.entries else listOf(RecognitionAudioSource.MICROPHONE)).forEach { option ->
                             Text(if (option == RecognitionAudioSource.SYSTEM) "系统音频" else "麦克风",
-                                Modifier.clip(RoundedCornerShape(16.dp)).background(if (source == option) colors.primary.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent)
+                                Modifier.clip(squircleDp(16.dp)).background(if (source == option) colors.primary.copy(alpha = .12f) else androidx.compose.ui.graphics.Color.Transparent)
                                     .clickable(enabled = !state.busy, role = Role.Button) { onSource(option) }
                                     .padding(horizontal = 16.dp, vertical = 8.dp).testTag("recognition_source_${option.name}"),
                                 color = if (source == option) colors.primary else colors.labelSecondaryVariant,
@@ -312,7 +311,7 @@ import java.time.format.DateTimeFormatter
             item {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (onDesktop != null) Text(if (desktopStarting) "正在开启桌面识曲…" else "桌面灵动岛识曲  ↗",
-                    Modifier.clip(RoundedCornerShape(20.dp)).background(colors.primary.copy(alpha = .08f))
+                    Modifier.clip(squircleDp(20.dp)).background(colors.primary.copy(alpha = .08f))
                         .clickable(enabled = !state.busy && !desktopStarting, role = Role.Button, onClick = onDesktop)
                         .padding(horizontal = 18.dp, vertical = 12.dp).testTag("recognition_desktop"),
                     color = colors.primary.copy(alpha = if (state.busy) .45f else 1f), style = MusicTheme.typography.buttonSecondary)
@@ -356,7 +355,7 @@ import java.time.format.DateTimeFormatter
 
 @Composable private fun RecognitionSongCard(song: Song, subtitle: String, tag: String, tabularSubtitle: Boolean = false, onPlay: () -> Unit) {
     val colors = COUITheme.colorScheme
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(colors.cardBackground)
+    Row(Modifier.fillMaxWidth().clip(squircleDp(22.dp)).background(colors.cardBackground)
         .clickable(role = Role.Button, onClick = onPlay).testTag(tag).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         MusicCover(song.cover, Modifier.size(62.dp), cornerRadius = 14.dp)

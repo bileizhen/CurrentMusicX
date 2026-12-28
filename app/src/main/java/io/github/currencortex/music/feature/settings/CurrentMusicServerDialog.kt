@@ -3,7 +3,6 @@ package io.github.currencortex.music.feature.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +21,7 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.basic.TextField
 import io.github.suqi8.coui.kmp.preference.RadioButtonPreference
@@ -97,7 +97,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         ServerStatus.UNAVAILABLE -> if (dark) Color(0xFFF28F99) else Color(0xFFCD5058)
         else -> COUITheme.colorScheme.labelSecondaryVariant
     }
-    Column(Modifier.width(72.dp).background(color.copy(alpha = .12f), RoundedCornerShape(10.dp))
+    Column(Modifier.width(72.dp).background(color.copy(alpha = .12f), squircleDp(10.dp))
         .padding(horizontal = 4.dp, vertical = 5.dp).testTag("server_source_badge_${source.name}")
         .semantics { contentDescription = "${source.label}：$label，${health?.latencyMs?.let { "${it}毫秒" }.orEmpty()}" },
         horizontalAlignment = Alignment.CenterHorizontally,

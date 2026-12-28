@@ -4,7 +4,9 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
+import io.github.suqi8.coui.kmp.squircle.squircleBorder
+import io.github.suqi8.coui.kmp.squircle.SquircleDefaults
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -85,10 +87,10 @@ private fun tick(minutes: Double): String = if (minutes >= 60 && minutes % 60 ==
 @Composable private fun ChartPopup(date: LocalDate, ms: Long, today:LocalDate, breakdown: ListeningDayBreakdown?, modifier: Modifier=Modifier, sleepMode: Boolean = false, isTop: Boolean = false) {
     val ink=FootprintInk
     val s=LocalFootprintScale.current
-    Column(modifier.dropShadow(RoundedCornerShape((10*s).dp),Shadow(radius=(8*s).dp,
+    Column(modifier.dropShadow(squircleDp((10*s).dp),Shadow(radius=(8*s).dp,
             offset=DpOffset(0.dp,(2*s).dp),color=Color.Black.copy(alpha=.08f)))
-        .background(FootprintSurface,RoundedCornerShape((10*s).dp))
-        .border((.5f*s).dp,FootprintInk.copy(alpha=.1f),RoundedCornerShape((10*s).dp))
+        .background(FootprintSurface,squircleDp((10*s).dp))
+        .squircleBorder(width=(.5f*s).dp,color=FootprintInk.copy(alpha=.1f),cornerRadius=(10*s).dp,weight=SquircleDefaults.Weight)
         .padding(start=(9*s).dp,end=(9*s).dp,top=((if(date==today)5f else 7f)*s).dp,bottom=(5*s).dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(((if(date==today)1.5f else 3.333f)*s).dp)) {
             if(date==today) Canvas(Modifier.size((9.833f*s).dp)) {

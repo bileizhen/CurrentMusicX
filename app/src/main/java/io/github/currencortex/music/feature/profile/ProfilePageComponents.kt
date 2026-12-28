@@ -3,7 +3,8 @@ package io.github.currencortex.music.feature.profile
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -342,7 +343,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 if (index > 0) Box(
                     Modifier.width(0.5.dp).height(26.dp).background(colors.divider.copy(alpha = 0.55f)),
                 )
-                Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).semantics(mergeDescendants = true) {}
+                Column(Modifier.weight(1f).clip(squircleDp(12.dp)).semantics(mergeDescendants = true) {}
                     .then(if (action != null) Modifier.clickable(role = Role.Button, onClick = action)
                         .testTag("profile_platform_likes") else Modifier)
                     .padding(vertical = 4.dp),
@@ -352,7 +353,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 }
             }
         }
-        val tileShape = RoundedCornerShape(14.dp)
+        val tileShape = squircleDp(14.dp)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -379,7 +380,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 private fun RowScope.ProfileStatTile(
     label: String,
     value: String,
-    shape: RoundedCornerShape,
+    shape: Shape,
     onClick: (() -> Unit)? = null,
     tag: String? = null,
 ) {

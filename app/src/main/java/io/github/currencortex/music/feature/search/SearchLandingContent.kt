@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -25,6 +24,7 @@ import io.github.currencortex.music.ui.component.*
 import io.github.currencortex.music.ui.component.nativeui.*
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
@@ -54,14 +54,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             else FlowRow(Modifier.fillMaxWidth().padding(top = MusicTypographySpacing.SectionGapBelow), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 (if (expanded) history else history.take(initialHistoryCount)).forEach { h ->
-                    Box(Modifier.widthIn(max = 180.dp).clip(RoundedCornerShape(18.dp))
+                    Box(Modifier.widthIn(max = 180.dp).clip(squircleDp(18.dp))
                         .background(colors.cardBackground).combinedClickable(role = Role.Button,
                             onClick = { onSearch(h.keyword) }, onLongClick = { onDeleteHistory(h.keyword) }, onLongClickLabel = "删除这条搜索记录")
                         .padding(horizontal = 13.dp, vertical = 8.dp)) {
                         Text(h.keyword, style = MusicTheme.typography.chipLabel, color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (history.size > initialHistoryCount) Box(Modifier.size(36.dp).clip(RoundedCornerShape(18.dp)).background(colors.cardBackground)
+                if (history.size > initialHistoryCount) Box(Modifier.size(36.dp).clip(squircleDp(18.dp)).background(colors.cardBackground)
                     .clickable(role = Role.Button) { expanded = !expanded }.testTag("search_history_expand"), contentAlignment = Alignment.Center) {
                     SearchChevron(if (expanded) "收起搜索历史" else "展开搜索历史", Modifier.size(18.dp).graphicsLayer { rotationZ = if (expanded) -90f else 90f })
                 }

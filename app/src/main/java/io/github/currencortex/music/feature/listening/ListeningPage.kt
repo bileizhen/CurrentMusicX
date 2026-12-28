@@ -9,7 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import io.github.currencortex.music.ui.component.SpringLazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -106,7 +106,7 @@ private val MiSansSmall = FontFamily(Font(R.font.listening_misans_semibold, Font
 }
 
 @Composable internal fun FootprintCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().background(FootprintSurface, RoundedCornerShape((20 * LocalFootprintScale.current).dp)), content = content)
+    Column(modifier.fillMaxWidth().background(FootprintSurface, squircleDp((20 * LocalFootprintScale.current).dp)), content = content)
 }
 
 @Composable internal fun FootprintCover(cover: String, title: String, modifier: Modifier) {
@@ -234,8 +234,8 @@ private val MiSansSmall = FontFamily(Font(R.font.listening_misans_semibold, Font
                                                 FootprintText("首歌曲",Modifier.padding(bottom=(3*s).dp),size=16f)
                                             } else FootprintText("暂无歌曲明细",size=16f,color=FootprintMuted)
                                             if (shownDay?.tracks?.isNotEmpty() == true) Row(Modifier.fillMaxWidth().clickable(enabled=source==ListeningSource.NETEASE) { onOpenCloudSongs(true) },horizontalArrangement=Arrangement.spacedBy((5*s).dp)) {
-                                                shownDay.tracks.take(5).forEach { FootprintCover(it.cover,it.title,Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape((5*s).dp))) }
-                                                Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape((5*s).dp)).background(FootprintInset).clickable { if(source==ListeningSource.NETEASE) onOpenCloudSongs(true) else songs=true },contentAlignment=Alignment.Center) { FootprintText("•••",color=FootprintMuted,size=15f) }
+                                                shownDay.tracks.take(5).forEach { FootprintCover(it.cover,it.title,Modifier.weight(1f).aspectRatio(1f).clip(squircleDp((5*s).dp))) }
+                                                Box(Modifier.weight(1f).aspectRatio(1f).clip(squircleDp((5*s).dp)).background(FootprintInset).clickable { if(source==ListeningSource.NETEASE) onOpenCloudSongs(true) else songs=true },contentAlignment=Alignment.Center) { FootprintText("•••",color=FootprintMuted,size=15f) }
                                             }
                                         }
                                         }

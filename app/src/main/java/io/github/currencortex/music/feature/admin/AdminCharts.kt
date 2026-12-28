@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -21,6 +20,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import io.github.currencortex.music.ui.component.MusicTextAction
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
@@ -47,7 +47,7 @@ import kotlin.math.*
         Text("● $label", style = MusicTheme.typography.navLabel, color = primary)
         if (secondary.isNotEmpty()) Text("● 活跃用户", style = MusicTheme.typography.navLabel, color = secondaryColor)
     }
-    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(RoundedCornerShape(10.dp))
+    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(squircleDp(10.dp))
         .background(primary.copy(alpha = if (index != null) .08f else 0f)).padding(horizontal = 10.dp, vertical = 7.dp)) {
         if (index == null) Text("点按或横向拖动图表查看数据", style = MusicTheme.typography.trackSubtitle, color = ink)
         else Column(verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
@@ -165,7 +165,7 @@ private fun compactAxis(value: Long) = when {
     val max = (rows.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
     rows.forEach { (name, value) ->
         AdminMetric(name, if (bytes) adminBytes(value) else adminCount(value))
-        Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(COUITheme.colorScheme.primary.copy(alpha = .08f))) {
+        Box(Modifier.fillMaxWidth().height(4.dp).clip(squircleDp(2.dp)).background(COUITheme.colorScheme.primary.copy(alpha = .08f))) {
             Box(Modifier.fillMaxWidth((value.toFloat() / max).coerceIn(0f, 1f)).fillMaxHeight().background(COUITheme.colorScheme.primary))
         }
     }

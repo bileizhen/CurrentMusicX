@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,7 +91,7 @@ fun DeveloperFrameRateOverlay(modifier: Modifier = Modifier) {
                 .pointerInput(Unit) {
                     detectDragGestures { change, drag -> change.consume(); offset = clamp(offset + drag) }
                 }
-                .background(COUITheme.colorScheme.cardPressed.copy(alpha = .5f), RoundedCornerShape(12.dp))
+                .background(COUITheme.colorScheme.cardPressed.copy(alpha = .5f), squircleDp(12.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),

@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -188,7 +187,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                             SettingsDivider(50.dp)
                                             SettingsPreference("附带当前歌曲", current.name, Modifier.testTag("post_attach_current"),
                                                 enabled = !state.busy, onClick = { vm.attach(current) },
-                                                leading = { MusicCover(current.pic, Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))) })
+                                                leading = { MusicCover(current.pic, Modifier.size(32.dp).clip(squircleDp(8.dp))) })
                                         }
                                     }
                                 }

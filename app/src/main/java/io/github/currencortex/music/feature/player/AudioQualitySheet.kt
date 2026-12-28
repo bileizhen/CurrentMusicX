@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +37,7 @@ import io.github.currencortex.music.data.settings.AudioProviderState
 import io.github.currencortex.music.data.song.*
 import io.github.currencortex.music.ui.component.MusicTextAction
 import io.github.currencortex.music.ui.component.qualityFileSummary
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.canonicalAudioQualityLevel
 import io.github.currencortex.music.ui.component.MusicBottomSheet
@@ -501,7 +501,7 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
     isQishui: Boolean = false, isBilibili: Boolean = false) {
     val colors = COUITheme.colorScheme
     val active = selected == quality
-    val shape = RoundedCornerShape(if (compact) 18.dp else 22.dp)
+    val shape = squircleDp(if (compact) 18.dp else 22.dp)
     val badge = when (quality) {
         AudioQuality.SKY, AudioQuality.QQ_SURROUND -> "SURROUND"
         AudioQuality.DOLBY -> "DOLBY"
@@ -537,7 +537,7 @@ internal fun kugouAudioQualities(access: AudioProviderState, sources: List<LxSou
     val colors = COUITheme.colorScheme
     val active = quality == selected
     Row(Modifier.fillMaxWidth().qualityClick(quality, active, enabled) { onSelect(quality) }
-        .background(if (active) colors.primary.copy(alpha = .08f) else Color.Transparent, RoundedCornerShape(18.dp))
+        .background(if (active) colors.primary.copy(alpha = .08f) else Color.Transparent, squircleDp(18.dp))
         .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(40.dp).background(colors.primary.copy(alpha = .08f), CircleShape),

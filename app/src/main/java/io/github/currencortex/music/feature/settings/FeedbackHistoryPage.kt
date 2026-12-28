@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +35,7 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsHint
 import io.github.currencortex.music.ui.component.nativeui.SettingsNativePage
 import io.github.currencortex.music.ui.component.nativeui.SettingsPreference
 import io.github.currencortex.music.ui.component.nativeui.SettingsSegmentedControl
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.suqi8.coui.kmp.basic.Icon
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
@@ -156,7 +156,7 @@ private fun FeedbackCard(
                 FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(progress?.status.label()),
-                        Modifier.background(tint.copy(alpha = .12f), RoundedCornerShape(8.dp))
+                        Modifier.background(tint.copy(alpha = .12f), squircleDp(8.dp))
                             .padding(horizontal = 8.dp, vertical = 3.dp),
                         style = styles.bodyXS, fontWeight = FontWeight.Medium, color = tint)
                     Text(stringResource(if (record.suggestion) R.string.feedback_feature else R.string.feedback_report),
@@ -175,7 +175,7 @@ private fun FeedbackCard(
                 Text(it, style = styles.bodyS, color = colors.labelSecondary)
             }
             if (progress != null && (progress.reply != null || progress.pullRequest != null || progress.version != null)) {
-                Column(Modifier.fillMaxWidth().background(colors.container8, RoundedCornerShape(14.dp)).padding(12.dp),
+                Column(Modifier.fillMaxWidth().background(colors.container8, squircleDp(14.dp)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (progress.pullRequest != null || progress.version != null) FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp),

@@ -7,7 +7,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -37,7 +36,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         failed = bitmap == null
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(22.dp)).testTag("roaming_puzzle")) {
+        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f).clip(squircleDp(22.dp)).testTag("roaming_puzzle")) {
             val image = bitmap?.asImageBitmap()
             if (image == null) {
                 MusicCover(cover, Modifier.fillMaxSize(), 900, 22.dp)

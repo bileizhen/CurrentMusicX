@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -193,7 +192,7 @@ import kotlinx.coroutines.launch
                             translationY = (1f - scale) * coverSize.toPx() * .42f
                             scaleX = scale; scaleY = scale
                             rotationZ = tanh(relative * .55f) * 12f
-                        }, shape = RoundedCornerShape(18.dp))
+                        }, shape = squircleDp(18.dp))
                     }
                 }
             }
@@ -317,7 +316,7 @@ import kotlinx.coroutines.launch
                             translationX = coverSize.toPx() * .52f * recordReveal.value
                             rotationZ = rotation?.value ?: 0f
                         }.testTag("home_daily_record"))
-                    val artwork = Modifier.fillMaxSize().clip(RoundedCornerShape(12.dp))
+                    val artwork = Modifier.fillMaxSize().clip(squircleDp(12.dp))
                         .testTag("home_daily_cover_${songs[index].id}").semantics { contentDescription = songs[index].name }
                         .clickable(enabled = index != selected || canPlay, role = Role.Button,
                             onClickLabel = if (index == selected) playLabel else "浏览${songs[index].name}") {

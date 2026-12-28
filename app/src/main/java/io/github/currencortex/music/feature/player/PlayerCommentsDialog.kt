@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
@@ -33,6 +32,7 @@ import io.github.currencortex.music.ui.component.MusicDialog
 import io.github.currencortex.music.ui.component.DecoratedAvatar
 import io.github.currencortex.music.ui.component.MusicOverlayDialog
 import io.github.currencortex.music.ui.component.MusicPlaceholder
+import io.github.currencortex.music.ui.component.squircleDp
 import io.github.currencortex.music.ui.theme.MusicTextFormat
 import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.currencortex.music.ui.theme.MusicTypographySpacing
@@ -84,7 +84,7 @@ import kotlinx.coroutines.flow.drop
                 state.total?.let { Text(" $it", Modifier.weight(1f), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant) }
                     ?: Spacer(Modifier.weight(1f))
                 CommentAction(if (state.loading) "刷新中…" else "刷新", "refresh_comments", !state.loading && !composer.sending && state.busy.isEmpty(), onClick = reload)
-                Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = close)
+                Box(Modifier.size(44.dp).clip(squircleDp(14.dp)).clickable(onClick = close)
                     .semantics { contentDescription = "关闭评论"; role = Role.Button }.testTag("close_comments"), contentAlignment = Alignment.Center) {
                     Icon(io.github.currencortex.music.ui.component.MusicIcons.Close, null, Modifier.size(20.dp), tint = colors.labelSecondaryVariant)
                 }
@@ -179,7 +179,7 @@ import kotlinx.coroutines.flow.drop
             state.actionError?.let { Text(it, style = MusicTheme.typography.bodyCompact, color = colors.error,
                 modifier = Modifier.testTag("comment_action_error")) }
             if (!readOnly) composer.replyTo?.let { comment ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(start = 12.dp),
+                Row(Modifier.fillMaxWidth().clip(squircleDp(12.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(start = 12.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
                         Text("回复 ${comment.user.nickname.ifBlank { fallbackUser }}", style = MusicTheme.typography.chipLabel, color = colors.primary)
@@ -221,17 +221,17 @@ import kotlinx.coroutines.flow.drop
 
 @Composable private fun CommentTab(title: String, selected: Boolean, tag: String, onClick: () -> Unit) {
     val colors = io.github.currencortex.music.ui.component.musicDialogColors()
-    Column(Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onClick).semantics { this.selected = selected; role = Role.Tab }
+    Column(Modifier.clip(squircleDp(4.dp)).clickable(onClick = onClick).semantics { this.selected = selected; role = Role.Tab }
         .testTag(tag).padding(horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, Modifier.padding(top = 4.dp, bottom = 10.dp),
             style = if (selected) MusicTheme.typography.buttonPrimary else MusicTheme.typography.bodyPrimary,
             color = if (selected) colors.labelPrimary else colors.labelSecondaryVariant)
-        Box(Modifier.width(18.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(if (selected) colors.primary else androidx.compose.ui.graphics.Color.Transparent))
+        Box(Modifier.width(18.dp).height(3.dp).clip(squircleDp(2.dp)).background(if (selected) colors.primary else androidx.compose.ui.graphics.Color.Transparent))
     }
 }
 
 @Composable private fun CommentAction(title: String, tag: String, enabled: Boolean = true, tabular: Boolean = false, onClick: () -> Unit) {
-    Text(title, Modifier.clip(RoundedCornerShape(10.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+    Text(title, Modifier.clip(squircleDp(10.dp)).clickable(enabled = enabled, role = Role.Button, onClick = onClick)
         .testTag(tag).padding(horizontal = 10.dp, vertical = 12.dp),
         style = if (tabular) MusicTheme.typography.actionLink.copy(fontFeatureSettings = "tnum, lnum, kern") else MusicTheme.typography.actionLink,
         color = COUITheme.colorScheme.primary.copy(alpha = if (enabled) 1f else .45f))
@@ -271,7 +271,7 @@ import kotlinx.coroutines.flow.drop
             comment.beReplied.firstOrNull()?.let { quote ->
                 Text("${quote.user?.nickname?.ifBlank { fallbackUser } ?: fallbackUser}：${quote.content ?: "原评论已删除"}",
                     Modifier.fillMaxWidth().widthIn(max = MusicTypographySpacing.ProseMaxWidth)
-                        .clip(RoundedCornerShape(10.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(10.dp),
+                        .clip(squircleDp(10.dp)).background(colors.labelPrimary.copy(alpha = .04f)).padding(10.dp),
                     style = MusicTheme.typography.bodyCompact, maxLines = 3, overflow = TextOverflow.Ellipsis, color = colors.labelSecondaryVariant)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

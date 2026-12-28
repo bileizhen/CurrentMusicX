@@ -13,7 +13,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -273,7 +273,7 @@ internal fun ProfileBannerVideoDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(PROFILE_BANNER_ASPECT)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(squircleDp(16.dp))
                 .background(Color(0xFF141519)),
             contentAlignment = Alignment.Center,
         ) {
@@ -436,7 +436,7 @@ private fun BannerVideoTrimBar(
     Canvas(
         modifier = modifier
             .height(56.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(squircleDp(12.dp))
             .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .semantics { contentDescription = "视频横幅时间轴裁切条" }
             .pointerInput(durationMs, maxDurationMs, enabled) {

@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -86,7 +85,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     MvDetailInfo(mv, downloadLabel, onPlay, onDownload, onArtist, Modifier.fillMaxWidth())
                 }
             } else if (state.loading) {
-                MusicPlaceholder(Modifier.widthIn(max = 640.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp)))
+                MusicPlaceholder(Modifier.widthIn(max = 640.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(squircleDp(24.dp)))
                 Text("正在加载 MV…", Modifier.padding(24.dp), style = MusicTheme.typography.bodySecondary, color = colors.labelSecondaryVariant)
             } else Column(Modifier.fillMaxWidth().padding(vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -100,7 +99,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 }
 
 @Composable private fun MvDetailCover(mv: MvDto, onPlay: () -> Unit, modifier: Modifier) {
-    Box(modifier.aspectRatio(16f / 9f).clip(RoundedCornerShape(24.dp))
+    Box(modifier.aspectRatio(16f / 9f).clip(squircleDp(24.dp))
         .background(COUITheme.colorScheme.labelPrimary.copy(alpha = .08f))
         .clickable(role = Role.Button, onClick = onPlay).testTag("mv_detail_cover")) {
         // Keep the original video thumbnail ratio; album artwork requests use square crops.
@@ -129,7 +128,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     Column(modifier, verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapLoose)) {
         Text(mv.name.ifBlank { "音乐视频" }, style = MusicTheme.typography.heroDisplay, color = colors.labelPrimary)
         val canOpenArtist = if (mv.qqMusic) mv.artistMid.isNotBlank() else mv.artistId > 0
-        if (mv.artistName.isNotBlank()) Row(Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
+        if (mv.artistName.isNotBlank()) Row(Modifier.heightIn(min = 44.dp).clip(squircleDp(8.dp))
             .clickable(enabled = canOpenArtist, role = Role.Button, onClick = onArtist).testTag("mv_detail_artist"),
             verticalAlignment = Alignment.CenterVertically) {
             Text(mv.artistName, Modifier.weight(1f, fill = false), style = MusicTheme.typography.playerArtist, color = colors.labelSecondaryVariant)

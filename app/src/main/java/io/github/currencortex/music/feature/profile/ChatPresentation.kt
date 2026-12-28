@@ -3,7 +3,6 @@ package io.github.currencortex.music.feature.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +49,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
                     verticalAlignment = Alignment.Top) {
                     if (!mine) { MusicPlaceholder(Modifier.size(36.dp), shape = CircleShape); Spacer(Modifier.width(10.dp)) }
-                    Column(Modifier.fillMaxWidth(.72f).background(COUITheme.colorScheme.cardBackground, RoundedCornerShape(20.dp))
+                    Column(Modifier.fillMaxWidth(.72f).background(COUITheme.colorScheme.cardBackground, squircleDp(20.dp))
                         .padding(12.dp)) { LoadingTextLine(.85f); LoadingTextLine(.56f) }
                     if (mine) { Spacer(Modifier.width(10.dp)); MusicPlaceholder(Modifier.size(36.dp), shape = CircleShape) }
                 }

@@ -2,7 +2,6 @@ package io.github.currencortex.music.feature.profile
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import io.github.currencortex.music.ui.component.nativeui.GlassIconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -27,11 +26,11 @@ internal fun postAttachmentLabel(type: String) = when (type) {
 @Composable internal fun PostAttachmentTile(card: PostAttachment, modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null, enabled: Boolean = true, trailing: @Composable RowScope.() -> Unit = {}) {
     val colors = COUITheme.colorScheme
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.labelPrimary.copy(alpha = .04f))
+    Row(modifier.fillMaxWidth().clip(squircleDp(14.dp)).background(colors.labelPrimary.copy(alpha = .04f))
         .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
         .heightIn(min = 68.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        MusicCover(card.pic, Modifier.size(44.dp).clip(RoundedCornerShape(9.dp)))
+        MusicCover(card.pic, Modifier.size(44.dp).clip(squircleDp(9.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapTight)) {
             Text(card.name, style = MusicTheme.typography.trackTitleCompact, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(MusicTextFormat.joinMetadata(postAttachmentLabel(card.type), card.sub),

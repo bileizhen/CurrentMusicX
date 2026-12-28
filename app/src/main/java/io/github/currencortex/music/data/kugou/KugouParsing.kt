@@ -20,6 +20,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -35,6 +36,7 @@ import java.util.TimeZone
  */
 internal object KugouParsing {
     private val HASH = Regex("[0-9A-F]{32}")
+    private val EXPIRE_DATE_PATTERNS = listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd")
     private fun isNonZeroHash(value: String): Boolean = HASH.matches(value) && value.any { it != '0' }
 
     fun songs(values: JsonArray?): List<Song> = values.orEmpty().mapNotNull { (it as? JsonObject)?.let(::song) }
@@ -731,7 +733,7 @@ internal object KugouParsing {
         text.toLongOrNull()?.let { num ->
             if (num > 0L) return if (num > 10_000_000_000L) num else num * 1000L
         }
-        for (pattern in listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd")) {
+        for (pattern in EXPIRE_DATE_PATTERNS) {
             val parsed = runCatching {
                 SimpleDateFormat(pattern, Locale.US).apply {
                     timeZone = TimeZone.getTimeZone("Asia/Shanghai")
@@ -740,6 +742,48 @@ internal object KugouParsing {
             if (parsed != null) return parsed
         }
         return 0L
+    }
+
+    /**
+     * Parses a KuGou membership end time in Asia/Shanghai (or epoch seconds/millis).
+     * A bare date (`yyyy-MM-dd`) lasts through the end of that day (next day `00:00:00`).
+     * Returns `null` when blank, unset (`<= 0` or `0000...`), or an unrecognized format.
+     */
+    fun parseExpireMillis(raw: String): Long? {
+        val text = raw.trim()
+        if (text.isBlank()) return null
+        text.toLongOrNull()?.let { num ->
+            if (num <= 0L) return null
+            return if (num < 10_000_000_000L) num * 1000L else num
+        }
+        if (text.startsWith("0000")) return null
+        for (pattern in EXPIRE_DATE_PATTERNS) {
+            val parsed = parseStrictDateMillis(text, pattern) ?: continue
+            return if (pattern == "yyyy-MM-dd") parsed + 86_400_000L else parsed
+        }
+        return null
+    }
+
+    private fun parseStrictDateMillis(text: String, pattern: String): Long? {
+        val position = ParsePosition(0)
+        val parsed = runCatching {
+            SimpleDateFormat(pattern, Locale.ROOT).apply {
+                timeZone = TimeZone.getTimeZone("Asia/Shanghai")
+                isLenient = false
+            }.parse(text, position)
+        }.getOrNull() ?: return null
+        return if (position.index == text.length && position.errorIndex < 0) parsed.time else null
+    }
+
+    /** Whether the end time [raw] is later than [nowMs]. A bare date lasts through its day; an unknown format counts as ahead. */
+    fun isAhead(raw: String, nowMs: Long): Boolean {
+        val text = raw.trim()
+        val numeric = text.toLongOrNull()
+        if (text.isBlank() || (numeric != null && numeric <= 0L) || (numeric == null && text.startsWith("0000"))) {
+            return false
+        }
+        val end = parseExpireMillis(text)
+        return end == null || end > nowMs
     }
 
     private fun parseCommentTime(raw: String): Long {

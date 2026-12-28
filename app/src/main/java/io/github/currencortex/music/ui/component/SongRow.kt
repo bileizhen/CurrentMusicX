@@ -14,7 +14,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,7 +61,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
         ImageRequest.Builder(context).data(requestUrl).size(pixels).build()
     }
     Box(modifier.squircleClip(cornerRadius)) {
-        if (loading) MusicPlaceholder(Modifier.matchParentSize(), shape = RoundedCornerShape(cornerRadius))
+        if (loading) MusicPlaceholder(Modifier.matchParentSize(), shape = squircleDp(cornerRadius))
         if (failed) Box(Modifier.matchParentSize().background(COUITheme.colorScheme.labelPrimary.copy(alpha = .06f)),
             contentAlignment = androidx.compose.ui.Alignment.Center) {
             Text("♪", style = COUITheme.textStyles.headlineM, color = COUITheme.colorScheme.labelTertiary)

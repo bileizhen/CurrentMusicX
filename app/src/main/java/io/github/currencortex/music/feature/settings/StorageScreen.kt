@@ -1,11 +1,11 @@
 package io.github.currencortex.music.feature.settings
+import io.github.currencortex.music.ui.component.squircleDp
 
 
 import android.os.StatFs
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -261,7 +261,7 @@ internal val storageBarColors = listOf(
 
 /** A single track that splits proportionally; zero-sized parts simply do not occupy a segment. */
 @Composable internal fun StorageBar(segments: List<Long>, colors: List<Color>, height: Dp = 10.dp) {
-    Box(Modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(height / 2))
+    Box(Modifier.fillMaxWidth().height(height).clip(squircleDp(height / 2))
         .background(COUITheme.colorScheme.labelPrimary.copy(alpha = .08f))) {
         Row(Modifier.fillMaxSize()) {
             segments.forEachIndexed { index, value ->

@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -344,7 +343,7 @@ private data class BannerPreview(val url: String, val isVideo: Boolean)
                         modifier = Modifier.widthIn(max = MusicTypographySpacing.ProseMaxWidth).padding(top = 2.dp).then(
                             if (privateOwnProfile) Modifier
                                 .testTag("edit_profile")
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(squircleDp(8.dp))
                                 .clickable(enabled = !busy && state.profile != null, role = Role.Button) { vm.dialog.value = "edit" }
                                 .semantics { contentDescription = "编辑简介" }
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
@@ -710,7 +709,7 @@ private fun groupedCardItemShape(index: Int, count: Int): Shape {
     val radius = CardDefaults.CornerRadius
     val top = if (index == 0) radius else 0.dp
     val bottom = if (index == count - 1) radius else 0.dp
-    return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
+    return squircleCorners(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
 }
 
 /** The account row keeps the nickname as title; the username joins the subtitle only when distinct. */

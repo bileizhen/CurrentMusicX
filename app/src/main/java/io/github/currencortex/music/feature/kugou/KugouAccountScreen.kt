@@ -5,7 +5,7 @@ import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
@@ -256,7 +256,7 @@ internal fun KugouAccountScreen(container: AppContainer, page: AccountPage, cool
                                 if (multiAccounts.isNotEmpty()) {
                                     Column(
                                         Modifier.fillMaxWidth()
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .clip(squircleDp(14.dp))
                                             .background(COUITheme.colorScheme.primary.copy(alpha = .05f))
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -265,7 +265,7 @@ internal fun KugouAccountScreen(container: AppContainer, page: AccountPage, cool
                                         multiAccounts.forEach { option ->
                                             Row(
                                                 Modifier.fillMaxWidth()
-                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clip(squircleDp(10.dp))
                                                     .clickable(enabled = !busy) { submitSmsLogin(option.userId) }
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,

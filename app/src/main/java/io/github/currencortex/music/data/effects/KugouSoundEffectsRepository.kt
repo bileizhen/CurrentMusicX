@@ -7,6 +7,7 @@ import io.github.currencortex.music.core.media.KugouOriginalPreset
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.data.kugou.KugouMusicRepository
+import io.github.currencortex.music.data.kugou.KugouParsing
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -116,7 +117,7 @@ internal class KugouSoundEffectsRepository(
                 unverified = e.kind != ErrorKind.Unauthorized,
             )
         }
-        val expiresAtMs = parseExpireMs(vip.expireTime)
+        val expiresAtMs = KugouParsing.parseExpireMillis(vip.expireTime)
         val expired = expiresAtMs != null && expiresAtMs <= nowMs()
         if (expired) {
             return KugouEffectEntitlement(
@@ -610,25 +611,6 @@ internal class KugouSoundEffectsRepository(
             } else {
                 parsed.newBuilder().scheme("https").build().toString()
             }
-        }
-
-        fun parseExpireMs(raw: String): Long? {
-            val text = raw.trim()
-            if (text.isEmpty()) return null
-            text.toLongOrNull()?.let { n ->
-                if (n <= 0L) return null
-                return if (n < 10_000_000_000L) n * 1000L else n
-            }
-            for (pattern in listOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd")) {
-                val parsed = runCatching {
-                    java.text.SimpleDateFormat(pattern, java.util.Locale.ROOT).apply {
-                        timeZone = java.util.TimeZone.getTimeZone("Asia/Shanghai")
-                        isLenient = false
-                    }.parse(text)?.time
-                }.getOrNull()
-                if (parsed != null) return if (pattern == "yyyy-MM-dd") parsed + 86_399_000L else parsed
-            }
-            return null
         }
 
         fun md5Hex(text: String): String =

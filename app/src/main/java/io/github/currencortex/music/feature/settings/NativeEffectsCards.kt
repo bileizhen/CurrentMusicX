@@ -1,4 +1,5 @@
 package io.github.currencortex.music.feature.settings
+import io.github.currencortex.music.ui.component.squircleDp
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -6,7 +7,6 @@ import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -86,13 +86,13 @@ import java.util.Locale
             Box(Modifier.fillMaxWidth().aspectRatio(1.37f).graphicsLayer {
                 val distance = abs((pager.currentPage - index) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                 scaleY = 1f - distance * .12f
-            }.clip(RoundedCornerShape(12.dp)).background(if (dark) Color(0xFF302B58) else Color(0xFFE0DDF8))
+            }.clip(squircleDp(12.dp)).background(if (dark) Color(0xFF302B58) else Color(0xFFE0DDF8))
                 .clickable(enabled = focused, role = Role.Button) { onDetails(target) }
                 .then(if (focused) Modifier.testTag("sound_master_${label}_detail") else Modifier)
                 .semantics { contentDescription = title }) {
                 EffectsVideo(video, poster, active && focused, Modifier.matchParentSize())
                 if (isUsing) Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(12.dp)
-                    .clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = .13f)).padding(horizontal = 8.dp, vertical = 5.dp),
+                    .clip(squircleDp(6.dp)).background(Color.White.copy(alpha = .13f)).padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if (kind == 2) "$title · ${speakerScene.label}" else title, Modifier.weight(1f),
                         style = MusicTheme.typography.wideHeaderMeta,
@@ -103,7 +103,7 @@ import java.util.Locale
                 if (kind == 1 && isUsing && !songCover.isNullOrBlank()) Box(Modifier.align(Alignment.Center).offset(y = (-7).dp).size(85.dp)) {
                     EffectsArtwork(NativeEffectsAssets.local("ai_model_black_pan_url.png"),
                         Modifier.size(84.dp).align(Alignment.CenterEnd).offset(x = 16.dp), scale = ContentScale.Fit)
-                    EffectsArtwork(songCover, Modifier.size(80.dp).clip(RoundedCornerShape(3.dp)))
+                    EffectsArtwork(songCover, Modifier.size(80.dp).clip(squircleDp(3.dp)))
                 }
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .padding(horizontal = if (isUsing) 14.dp else 8.dp)
@@ -158,7 +158,7 @@ private val MASTER_CARD_EMOTIONS = setOf("ecstatic", "passionate", "energetic", 
         ?: NativeEffectsAssets.local("banner-100-$side-poster.png")
     val animation = if (active) tile?.animation(dark)?.takeIf { it.isNotBlank() && !it.contains(".mp4") }
         ?: NativeEffectsAssets.local("banner-100-$side-animation.webp") else null
-    Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(1f / .309f).clip(RoundedCornerShape(12.dp))
+    Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().aspectRatio(1f / .309f).clip(squircleDp(12.dp))
         .background(Color(0xFF3789F7))) {
         EffectsArtwork(animation ?: poster, Modifier.matchParentSize(), animated = active)
         Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
@@ -180,7 +180,7 @@ private val MASTER_CARD_EMOTIONS = setOf("ecstatic", "passionate", "energetic", 
 
 @Composable internal fun NativeEffectsAction(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     enabled: Boolean = true, background: Color = Color.White) {
-    Box(modifier.heightIn(min = 32.dp).clip(RoundedCornerShape(32.dp))
+    Box(modifier.heightIn(min = 32.dp).clip(squircleDp(32.dp))
         .background(background.copy(alpha = if (enabled) 1f else .5f))
         .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center) {
@@ -193,7 +193,7 @@ private val MASTER_CARD_EMOTIONS = setOf("ecstatic", "passionate", "energetic", 
     enabled: Boolean, onDetails: () -> Unit, onApply: () -> Unit) {
     val colors = COUITheme.colorScheme
     Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().heightIn(min = 84.dp)
-        .clip(RoundedCornerShape(6.dp)).background(colors.cardBackground)
+        .clip(squircleDp(6.dp)).background(colors.cardBackground)
         .padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Column(Modifier.weight(1f).testTag("sound_more_${tile.id}").clickable(role = Role.Button, onClick = onDetails),
@@ -217,7 +217,7 @@ private val MASTER_CARD_EMOTIONS = setOf("ecstatic", "passionate", "energetic", 
                 )
             }
         }
-        Box(Modifier.widthIn(min = 60.dp).heightIn(min = 32.dp).clip(RoundedCornerShape(24.dp))
+        Box(Modifier.widthIn(min = 60.dp).heightIn(min = 32.dp).clip(squircleDp(24.dp))
             .background((if (chosen) colors.labelSecondaryVariant else colors.primary).copy(alpha = .08f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onApply).padding(horizontal = 14.dp, vertical = 6.dp),
             contentAlignment = Alignment.Center) {

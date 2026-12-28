@@ -12,7 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -147,7 +146,7 @@ internal data class DuoSideAction(
 ) {
     val surface = LocalMusicDockSurface.current
     val dark = isInDarkTheme()
-    val shape = remember(railWidth) { RoundedCornerShape(railWidth / 2) }
+    val shape = remember(railWidth) { squircleDp(railWidth / 2) }
     val primary = COUITheme.colorScheme.primary
     val itemSize = if (compact) 40.dp else 48.dp
     ElasticPress(modifier.width(railWidth).testTag("duo_side_utility_capsule")) {
@@ -211,7 +210,7 @@ internal data class DuoSideAction(
     selectedIcons: List<ImageVector> = icons) {
     val surface = LocalMusicDockSurface.current
     val dark = isInDarkTheme()
-    val shape = remember(railWidth) { RoundedCornerShape(railWidth / 2) }
+    val shape = remember(railWidth) { squircleDp(railWidth / 2) }
     val primary = COUITheme.colorScheme.primary
     val scroll = rememberScrollState()
     val density = LocalDensity.current

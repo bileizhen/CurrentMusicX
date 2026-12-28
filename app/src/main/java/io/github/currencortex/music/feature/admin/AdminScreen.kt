@@ -6,7 +6,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -99,7 +98,7 @@ internal sealed interface AdminConfirmation {
                     LazyRow(state = tabs, modifier = Modifier.fillMaxWidth().semantics { selectableGroup() }.testTag("admin_tabs")) {
                         items(AdminTab.entries) { tab ->
                             val selected = pager.targetPage == tab.ordinal
-                            Column(Modifier.width(tabWidth).height(48.dp).clip(RoundedCornerShape(12.dp))
+                            Column(Modifier.width(tabWidth).height(48.dp).clip(squircleDp(12.dp))
                                 .selectable(selected, enabled = !state.busy, role = Role.Tab) {
                                     focus.clearFocus(); keyboard?.hide(); scope.launch { pager.animateScrollToPage(tab.ordinal) }
                                 }.testTag("admin_tab_${tab.name.lowercase()}"), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -107,7 +106,7 @@ internal sealed interface AdminConfirmation {
                                     Text(tab.label, style = if (selected) MusicTheme.typography.actionLink else MusicTheme.typography.bodyCompact,
                                         color = if (selected) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant)
                                 }
-                                Box(Modifier.width(22.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                                Box(Modifier.width(22.dp).height(3.dp).clip(squircleDp(2.dp))
                                     .background(if (selected) COUITheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent))
                             }
                         }
