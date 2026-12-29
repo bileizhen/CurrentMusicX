@@ -587,6 +587,43 @@ class QqLyricsTranslationTest {
         )
         assertEquals(listOf("一", ""), deduplicatedMainShiftedAuxDoc.lines.map { it.translation })
         assertEquals(listOf("yi", ""), deduplicatedMainShiftedAuxDoc.lines.map { it.romanization })
+
+        // Distinct QRC cues (not deduplicated) must retain centisecond-rounded duplicate auxiliary rows.
+        val qrcRoundedDuplicatesDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml(
+                "[1001,500]A(1001,500)\n" +
+                    "[1008,500]B(1008,500)"
+            ),
+            transRaw = "[00:01.00]你好\n[00:01.00]你好",
+            romaRaw = "[00:01.00]ni hao\n[00:01.00]ni hao",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("你好", "你好"), qrcRoundedDuplicatesDoc.lines.map { it.translation })
+        assertEquals(listOf("ni hao", "ni hao"), qrcRoundedDuplicatesDoc.lines.map { it.romanization })
+
+        val qrcExactPlusRoundedDuplicatesDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml(
+                "[1000,500]A(1000,500)\n" +
+                    "[1008,500]B(1008,500)"
+            ),
+            transRaw = "[00:01.00]你好\n[00:01.00]你好",
+            romaRaw = "[00:01.00]ni hao\n[00:01.00]ni hao",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("你好", "你好"), qrcExactPlusRoundedDuplicatesDoc.lines.map { it.translation })
+        assertEquals(listOf("ni hao", "ni hao"), qrcExactPlusRoundedDuplicatesDoc.lines.map { it.romanization })
+
+        // Background [bg:...] auxiliary cues must not be promoted into primary-line alignment.
+        val backgroundAuxExcludedDoc = QqLyricsDecoder.parseDirectPayload(
+            buildJsonObject {
+                put("lrc", "[00:01.000]First\n[00:01.200]Second")
+                put("tlyric", "[00:01.000]一\n[bg:[00:01.100]回声]")
+                put("romalrc", "[00:01.000]yi\n[bg:[00:01.100]hui sheng]")
+                put("source", "QQ 音乐直连")
+            }
+        )
+        assertEquals(listOf("一", ""), backgroundAuxExcludedDoc.lines.map { it.translation })
+        assertEquals(listOf("yi", ""), backgroundAuxExcludedDoc.lines.map { it.romanization })
     }
 
     @Test fun decoderHandlesXmlEntitiesLrcWithQrcHintAndPureMusicPayloads() {

@@ -178,9 +178,8 @@ internal object QqLyricsDecoder {
         for (rawLine in source.lineSequence()) {
             var text = rawLine.removePrefix("\uFEFF").trim()
             if (text.isEmpty()) continue
-            if (text.startsWith("[bg:", ignoreCase = true) && text.endsWith(']')) {
-                text = text.substring(4, text.length - 1).trim()
-            }
+            // Keep background vocal cues out of primary-line alignment, matching LrcParser.
+            if (text.startsWith("[bg:", ignoreCase = true) && text.endsWith(']')) continue
             val starts = mutableListOf<Long>()
             var cursor = 0
             var validRow = true
@@ -250,13 +249,26 @@ internal object QqLyricsDecoder {
         }
 
         val toleranceMs = if (isQrc) QRC_AUX_TOLERANCE_MS else LRC_AUX_TOLERANCE_MS
+        val deduplicatedMainDropCounts = if (isQrc) emptyMap() else findDeduplicatedLrcDropCounts(main)
         val transLines = decodeAuxiliary(transRaw)?.lines.orEmpty()
             .filterNot { isCopyrightNotice(it.text) }
         val romaLines = decodeAuxiliary(romaRaw)?.lines.orEmpty()
             .filterNot { isCopyrightNotice(it.text) }
 
-        val transMatches = alignAuxiliary(document.lines, transLines, toleranceMs, ::cleanTranslation)
-        val romaMatches = alignAuxiliary(document.lines, romaLines, toleranceMs, ::cleanRomanization)
+        val transMatches = alignAuxiliary(
+            document.lines,
+            transLines,
+            toleranceMs,
+            deduplicatedMainDropCounts,
+            ::cleanTranslation,
+        )
+        val romaMatches = alignAuxiliary(
+            document.lines,
+            romaLines,
+            toleranceMs,
+            deduplicatedMainDropCounts,
+            ::cleanRomanization,
+        )
         val mergedLines = document.lines.mapIndexed { index, line ->
             val trans = line.translation.ifBlank {
                 transMatches[index].takeIf { it >= 0 }
@@ -307,12 +319,27 @@ internal object QqLyricsDecoder {
         else -> ""
     }
 
+    private fun findDeduplicatedLrcDropCounts(source: String): Map<Long, Int> {
+        val rawRows = parseAuxiliaryLrc(source)
+        if (rawRows.size < 2) return emptyMap()
+        val seen = HashSet<Pair<Long, String>>(rawRows.size)
+        var drops: MutableMap<Long, Int>? = null
+        for (row in rawRows) {
+            if (!seen.add(row.startTimeMs to row.text)) {
+                val map = drops ?: HashMap<Long, Int>().also { drops = it }
+                map[row.startTimeMs] = (map[row.startTimeMs] ?: 0) + 1
+            }
+        }
+        return drops ?: emptyMap()
+    }
+
     /**
      * Aligns auxiliary lines to main lines chronologically without crossings:
      * 1. Locks exact timestamp matches (`delta == 0`) first in order (1-to-1), including main
      *    lines that already carry inline annotations so their auxiliary anchors are reserved.
      * 2. Reserves shared uniform exact-timestamp anchors across simultaneous main lines before
-     *    tolerance matching so extra credit/duet lines at that timestamp cannot steal adjacent rows.
+     *    tolerance matching, and suppresses surplus duplicate auxiliary rows only at timestamps
+     *    where `LyricsParser.lrc` actually deduplicated identical main rows.
      * 3. Aligns each remaining gap between consecutive exact anchors using non-crossing
      *    monotonic DP (maximizing matches, then minimizing total timestamp delta within [toleranceMs]).
      */
@@ -320,6 +347,7 @@ internal object QqLyricsDecoder {
         mainLines: List<LyricLine>,
         auxLines: List<LyricLine>,
         toleranceMs: Long,
+        deduplicatedMainDropCounts: Map<Long, Int>,
         normalizeAux: (String) -> String,
     ): IntArray {
         val matched = IntArray(mainLines.size) { -1 }
@@ -347,13 +375,12 @@ internal object QqLyricsDecoder {
             }
         }
 
-        // Pass 2: reserve exact-timestamp multiplicity mismatches in both directions before
-        // running tolerance DP:
+        // Pass 2: reserve exact-timestamp multiplicity mismatches before running tolerance DP:
         // - If more main lines than auxiliary rows share an exact timestamp with uniform auxiliary
         //   text, share that exact anchor across the remaining simultaneous main lines.
-        // - If more auxiliary rows than main lines share an exact-matched timestamp, reserve any
-        //   surplus duplicate auxiliary rows (same normalized text as an exact-matched row at that
-        //   timestamp) so they cannot leak onto an adjacent main line during tolerance matching.
+        // - If LyricsParser.lrc deduplicated identical main rows at this exact timestamp, reserve
+        //   up to that dropped count of surplus duplicate auxiliary rows so they cannot leak onto
+        //   an adjacent main line while keeping distinct QRC rounded-time duplicates intact.
         val exactUniformAux = HashMap<Long, Int>()
         var auxStart = 0
         while (auxStart < auxLines.size) {
@@ -373,10 +400,14 @@ internal object QqLyricsDecoder {
             }
             if (uniform) exactUniformAux[time] = auxStart
             val matchedAtTime = matchedTextsAtTime
-            if (matchedAtTime != null) {
+            val dropBudget = deduplicatedMainDropCounts[time] ?: 0
+            if (matchedAtTime != null && dropBudget > 0) {
+                var remainingDrops = dropBudget
                 for (j in auxStart until auxEnd) {
+                    if (remainingDrops <= 0) break
                     if (!auxReserved[j] && normalizeAux(auxLines[j].text) in matchedAtTime) {
                         auxReserved[j] = true
+                        remainingDrops--
                     }
                 }
             }
@@ -404,6 +435,7 @@ internal object QqLyricsDecoder {
                     auxUntil = nextAux,
                     toleranceMs = toleranceMs,
                     auxReserved = auxReserved,
+                    deduplicatedMainDropCounts = deduplicatedMainDropCounts,
                     normalizeAux = normalizeAux,
                     matched = matched,
                 )
@@ -424,6 +456,7 @@ internal object QqLyricsDecoder {
         auxUntil: Int,
         toleranceMs: Long,
         auxReserved: BooleanArray,
+        deduplicatedMainDropCounts: Map<Long, Int>,
         normalizeAux: (String) -> String,
         matched: IntArray,
     ) {
@@ -434,47 +467,40 @@ internal object QqLyricsDecoder {
         }
         if (gapMain.isEmpty()) return
 
-        // Cap identical duplicate auxiliary rows at the same non-exact timestamp to the highest
-        // simultaneous main-line multiplicity within tolerance so deduplicated LRC main rows do
-        // not let surplus duplicate auxiliary rows spill onto a later timestamp.
+        // Suppress non-exact duplicate auxiliary rows only when LyricsParser.lrc actually dropped
+        // duplicate main rows within tolerance; distinct QRC cues keep rounded-time duplicates.
         val gapAux = mutableListOf<Int>()
-        val mainTimeCounts = HashMap<Long, Int>()
-        for (i in gapMain) {
-            val t = mainLines[i].startTimeMs
-            mainTimeCounts[t] = (mainTimeCounts[t] ?: 0) + 1
-        }
-        var mainWindowStart = 0
         var auxRunStart = auxFrom
         while (auxRunStart < auxUntil) {
             val time = auxLines[auxRunStart].startTimeMs
             var auxRunEnd = auxRunStart + 1
             while (auxRunEnd < auxUntil && auxLines[auxRunEnd].startTimeMs == time) auxRunEnd++
-            while (mainWindowStart < gapMain.size &&
-                mainLines[gapMain[mainWindowStart]].startTimeMs < time - toleranceMs
-            ) {
-                mainWindowStart++
+            val available = mutableListOf<Int>()
+            for (j in auxRunStart until auxRunEnd) {
+                if (!auxReserved[j]) available += j
             }
-            var maxSimultaneousMain = 0
-            var scan = mainWindowStart
-            while (scan < gapMain.size) {
-                val mTime = mainLines[gapMain[scan]].startTimeMs
-                if (mTime > time + toleranceMs) break
-                val count = mainTimeCounts[mTime] ?: 1
-                if (count > maxSimultaneousMain) maxSimultaneousMain = count
-                scan++
-            }
-            if (maxSimultaneousMain > 0) {
-                val seenTextCounts = if (auxRunEnd - auxRunStart > 1) HashMap<String, Int>() else null
-                for (j in auxRunStart until auxRunEnd) {
-                    if (auxReserved[j]) continue
-                    if (seenTextCounts != null) {
-                        val key = normalizeAux(auxLines[j].text)
-                        val used = seenTextCounts[key] ?: 0
-                        if (used >= maxSimultaneousMain) continue
-                        seenTextCounts[key] = used + 1
-                    }
-                    gapAux += j
+            if (available.size > 1 && deduplicatedMainDropCounts.isNotEmpty()) {
+                var nearbyDrops = 0
+                for ((dropTime, drops) in deduplicatedMainDropCounts) {
+                    if (abs(dropTime - time) <= toleranceMs) nearbyDrops += drops
                 }
+                if (nearbyDrops > 0) {
+                    val grouped = LinkedHashMap<String, MutableList<Int>>()
+                    for (j in available) {
+                        grouped.getOrPut(normalizeAux(auxLines[j].text)) { mutableListOf() }.add(j)
+                    }
+                    val kept = mutableListOf<Int>()
+                    for (indices in grouped.values) {
+                        val keepCount = (indices.size - nearbyDrops).coerceAtLeast(1)
+                        for (k in 0 until keepCount) kept += indices[k]
+                    }
+                    kept.sort()
+                    gapAux += kept
+                } else {
+                    gapAux += available
+                }
+            } else {
+                gapAux += available
             }
             auxRunStart = auxRunEnd
         }
