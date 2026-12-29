@@ -83,7 +83,6 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         container.kugou.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.KUGOU },
         container.qishui.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.QISHUI },
         container.biliSession.revision.value.takeIf { queue.value.current?.musicSource == MusicSource.BILIBILI })
-    private var actionEpoch = 0L
     private var commentsJob: Job? = null
     private var commentSendJob: Job? = null
     private var commentsEpoch = 0L
@@ -112,7 +111,6 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 container.qishui.state, container.qishui.likedState, container.biliSession.revision) { values ->
                     values.first() as Long? to values.drop(1)
                 }.collectLatest { (id, _) ->
-                actionEpoch++
                 val source = queue.value.current?.musicSource
                 val session = when (source) {
                     MusicSource.QISHUI -> container.qishui.session()
@@ -271,13 +269,15 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 .collectLatest { (context, playerMode) ->
                     val (mode, playlistId, id) = context
                     if (mode != PlaybackMode.HEART || playlistId <= 0 || id == null || playerMode != PlayerMode.LOCAL) return@collectLatest
-                    val epoch = actionEpoch
+                    // Liking the current song refreshes its actions, but the songs requested here still fit.
+                    // A new song, mode or player cancels this block, so only the account is left to check.
+                    val expected = container.musicSession()
                     heartMutex.withLock {
                         _heartLoading.value = true
                         try {
                             when (val result = appResult { netease.heartList(id, playlistId) }) {
-                                is AppResult.Success -> if (epoch == actionEpoch && state.value.mode == PlayerMode.LOCAL) player.queue.appendHeart(result.value.songs, playlistId)
-                                is AppResult.Failure -> if (epoch == actionEpoch) _actions.update { it.copy(error = "心动推荐：${result.kind.message}") }
+                                is AppResult.Success -> if (expected == container.musicSession() && state.value.mode == PlayerMode.LOCAL) player.queue.appendHeart(result.value.songs, playlistId)
+                                is AppResult.Failure -> if (expected == container.musicSession()) _actions.update { it.copy(error = "心动推荐：${result.kind.message}") }
                             }
                         } finally { _heartLoading.value = false }
                     }
