@@ -670,6 +670,9 @@ class QishuiMusicRepository(
                 }
                 mobilePreviewFallback = cachedMobile
             } else {
+                if (cachedMobile?.preview == true) {
+                    mobilePreviewFallback = cachedMobile
+                }
                 val fetchedMobile = try {
                     val result = mobileRepository.fetchTrackMedia(
                         cookie = activeMobile.cookie,
@@ -688,6 +691,7 @@ class QishuiMusicRepository(
                                 revision = nextRev,
                             )
                         }
+                        mobilePreviewFallback = null
                         mobileExpiredNotice = QishuiMobileSession.EXPIRED_MESSAGE
                         null
                     } else {
@@ -717,6 +721,7 @@ class QishuiMusicRepository(
                                     revision = nextRev,
                                 )
                             }
+                        mobilePreviewFallback = null
                         mobileExpiredNotice = error.message ?: QishuiMobileSession.EXPIRED_MESSAGE
                     } else {
                         log("[QishuiMobile] Track lookup failed (${error.kind}); falling back to car channel")
@@ -736,6 +741,10 @@ class QishuiMusicRepository(
                         return fetchedMobile
                     }
                     mobilePreviewFallback = fetchedMobile
+                } else if (mobilePreviewFallback != null && account.credentials == null) {
+                    requireRevision(expectedRevision)
+                    log("[QishuiMobile] Refresh lookup unavailable; reusing cached preview level=${mobilePreviewFallback.level}")
+                    return mobilePreviewFallback
                 }
             }
         } else if (account.hasStoredMobileCredentials) {
@@ -750,6 +759,7 @@ class QishuiMusicRepository(
             mobileExpiredNotice = QishuiMobileSession.EXPIRED_MESSAGE
         }
         if (mobileExpiredNotice != null && account.credentials == null) {
+            requireRevision(expectedRevision)
             throw ApiException(ErrorKind.Unauthorized, userMessage = mobileExpiredNotice)
         }
         var failure: IOException? = null

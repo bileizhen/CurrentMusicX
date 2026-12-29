@@ -79,11 +79,13 @@ class QishuiMobileTrackPlaybackTest {
         losslessUrl: String = "https://v26-luna.douyinvod.com/cu_lossless.mp4",
         spatialUrl: String = "https://v26-luna.douyinvod.com/cu_spatial.m4a",
         highestUrl: String = "https://v26-luna.douyinvod.com/cu_highest.m4a",
+        highestBackupUrl: String = "",
         previewOnlyTiers: Boolean = false,
         expireAtSec: Long = 1_900_000_000L,
     ): String {
+        val highestBackupPart = if (highestBackupUrl.isNotBlank()) ""","backup_url":"$highestBackupUrl"""" else ""
         val videoList = if (previewOnlyTiers) {
-            """[{"main_url":"$highestUrl","video_meta":{"quality":"higher","bitrate":132503,"codec_type":"aac","audio_sample_rate":44100,"size":497667},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}}]"""
+            """[{"main_url":"$highestUrl"$highestBackupPart,"video_meta":{"quality":"higher","bitrate":132503,"codec_type":"aac","audio_sample_rate":44100,"size":497667},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}}]"""
         } else {
             """[
               {"main_url":"$highestUrl","video_meta":{"quality":"highest","bitrate":260271,"codec_type":"aac","audio_sample_rate":44100,"size":6337047},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}},
@@ -562,6 +564,166 @@ class QishuiMobileTrackPlaybackTest {
             assertEquals("qishui", resolved2.source)
             assertEquals("https://audio.douyinvod.com/car_ok_2.m4a", resolved2.url)
             assertTrue("Non-auth check-update failure must not invalidate mobile session", repository.state.value.mobileLoggedIn)
+        }
+    }
+
+    @Test
+    fun mobileOnlyRefreshPreservesCachedPreviewWhenCheckUpdateFailsTemporarily() = runBlocking {
+        val keyHex = "00112233445566778899aabbccddeeff"
+        val keyBytes = ByteArray(16) { idx ->
+            keyHex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+        }
+        val spadeA = encodeTestSpadeKey(keyHex)
+        val trackId = "7000000000000000509"
+        val callCount = AtomicInteger(0)
+        val server = LocalHttpTestServer { request ->
+            if (request.path != "/luna/check-update") return@LocalHttpTestServer LocalHttpResponse(code = 404, body = "")
+            when (callCount.incrementAndGet()) {
+                1 -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = trackId,
+                        spadeA = spadeA,
+                        trackVid = "v_full_509",
+                        modelVid = "v_prev_509",
+                        previewVid = "v_prev_509",
+                        modelDurationSec = 30.0,
+                        previewStartMs = 42_000L,
+                        previewDurationMs = 30_000L,
+                        checkContextJson = """{"user_id":987654321,"req_time":1798566090,"vip":"free"}""",
+                        highestUrl = "https://v26-luna.douyinvod.com/prev_main.m4a",
+                        highestBackupUrl = "https://v26-luna.douyinvod.com/prev_backup.m4a",
+                        previewOnlyTiers = true,
+                    ),
+                )
+                2 -> LocalHttpResponse(
+                    code = 500,
+                    body = """{"status_code":500,"status_info":{"status_msg":"temporary failure"}}""",
+                )
+                else -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = trackId,
+                        spadeA = spadeA,
+                        trackVid = "v_full_509",
+                        modelVid = "v_full_509",
+                        previewVid = "v_prev_509",
+                        checkContextJson = """{"user_id":987654321,"req_time":1798566100,"vip":"svip"}""",
+                        hiresUrl = "https://v26-luna.douyinvod.com/upgraded_hires.m4a",
+                        hiresBackupUrl = "https://v26-luna.douyinvod.com/upgraded_hires_backup.m4a",
+                    ),
+                )
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=free_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"NONE","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$trackId","name":"Preview Refresh Track","duration_ms":216947}}}"""),
+            )
+
+            // 1. Initial lookup caches a valid mobile preview.
+            val initial = repository.source(song, AudioQuality.HIRES)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE_PREVIEW, initial.source)
+            assertTrue(initial.preview)
+            assertEquals("https://v26-luna.douyinvod.com/prev_main.m4a", initial.url)
+
+            // 2. Refresh attempts /luna/check-update; on temporary 500 failure, falls back to the still-valid cached preview.
+            val fallback = repository.source(song, AudioQuality.HIRES, refresh = true)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE_PREVIEW, fallback.source)
+            assertTrue(fallback.preview)
+            assertEquals(42_000L, fallback.clipStartMs)
+            assertEquals("https://v26-luna.douyinvod.com/prev_backup.m4a", fallback.url)
+            assertArrayEquals(keyBytes, repository.cencKeyFor(fallback.url))
+            assertTrue("Temporary refresh failure must not invalidate mobile session", repository.state.value.mobileLoggedIn)
+
+            // 3. Subsequent refresh succeeds once full VIP playback becomes available.
+            val upgraded = repository.source(song, AudioQuality.HIRES, refresh = true)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE, upgraded.source)
+            assertFalse(upgraded.preview)
+            assertEquals("https://v26-luna.douyinvod.com/upgraded_hires_backup.m4a", upgraded.url)
+            assertEquals(3, callCount.get())
+        }
+    }
+
+    @Test
+    fun mobileOnlyRefreshDoesNotReuseCachedPreviewWhenSessionSilentlyExpires() = runBlocking {
+        val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+        val trackId = "7000000000000000510"
+        val callCount = AtomicInteger(0)
+        val server = LocalHttpTestServer { request ->
+            if (request.path != "/luna/check-update") return@LocalHttpTestServer LocalHttpResponse(code = 404, body = "")
+            when (callCount.incrementAndGet()) {
+                1 -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = trackId,
+                        spadeA = spadeA,
+                        trackVid = "v_full_510",
+                        modelVid = "v_prev_510",
+                        previewVid = "v_prev_510",
+                        modelDurationSec = 30.0,
+                        previewDurationMs = 30_000L,
+                        checkContextJson = """{"user_id":987654321,"req_time":1798566090,"vip":"free"}""",
+                        previewOnlyTiers = true,
+                    ),
+                )
+                else -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = trackId,
+                        spadeA = spadeA,
+                        trackVid = "v_full_510",
+                        modelVid = "v_prev_510",
+                        previewVid = "v_prev_510",
+                        modelDurationSec = 30.0,
+                        previewDurationMs = 30_000L,
+                        checkContextJson = """{"version":"1798155102","req_time":1798566190}""",
+                        previewOnlyTiers = true,
+                    ),
+                )
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=expiring_cookie","mobileUserId":"987654321","mobileExpiresAt":0,"mobileMembership":"NONE","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$trackId","name":"Expiring Preview Track","duration_ms":216947}}}"""),
+            )
+
+            val initial = repository.source(song, AudioQuality.HIRES)
+            assertTrue(initial.preview)
+
+            try {
+                repository.source(song, AudioQuality.HIRES, refresh = true)
+                fail("Expected Unauthorized when refresh discovers expired mobile session")
+            } catch (error: ApiException) {
+                assertEquals(ErrorKind.Unauthorized, error.kind)
+                assertEquals(QishuiMobileSession.EXPIRED_MESSAGE, error.message)
+            }
+            assertFalse(repository.state.value.mobileLoggedIn)
         }
     }
 }
