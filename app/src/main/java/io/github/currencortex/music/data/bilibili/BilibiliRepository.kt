@@ -242,10 +242,6 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
     private val aidCache = object : LinkedHashMap<String, Long>(256, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean = size > 512
     }
-    private val defaultCids = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    internal fun knownDefaultCid(bvid: String?): String? =
-        bvid?.takeIf { it.matches(BVID) }?.let { defaultCids[it] }
 
     private fun rememberAid(bvid: String, aid: Long?) {
         if (aid != null && aid > 0L && bvid.matches(BVID)) {
@@ -863,7 +859,6 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val info = BiliPlayback.videoInfo(bvid, session.cookieHeader()) ?: throw ApiException(ErrorKind.NotFound)
         requireRevision(revision)
         lyricsCache.rememberDefault(bvid, info.cid)
-        if ((info.cid.toLongOrNull() ?: 0L) > 0L) defaultCids[bvid] = info.cid
         song.copy(name = info.title.ifBlank { song.name },
             artistIds = if (info.ownerMid > 0) listOf(info.ownerMid) else song.artistIds,
             artists = info.owner.ifBlank { "哔哩哔哩" },

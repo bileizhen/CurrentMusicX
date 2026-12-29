@@ -143,6 +143,39 @@ class AggregateLibraryRepositoryTest {
     }
 
     @Test
+    fun normalizeAggregateFavoriteSongStripsBilibiliCidOnly() {
+        val biliPart = Song(
+            id = BilibiliRepository.stableId("BV1xx411c7mD"),
+            name = "Bili Part",
+            artists = "UP",
+            musicSource = MusicSource.BILIBILI,
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "12345"),
+        )
+        val normalized = normalizeAggregateFavoriteSong(biliPart)
+        assertEquals(biliPart.id, normalized.id)
+        assertEquals("BV1xx411c7mD", normalized.externalIds.bilibiliBvid)
+        assertNull(normalized.externalIds.bilibiliCid)
+        assertEquals("12345", biliPart.externalIds.bilibiliCid)
+
+        val normalizedJson = toAggregateTrackJson(normalized)!!
+        assertEquals("bilibili", normalizedJson["provider"]!!.jsonPrimitive.content)
+        assertEquals("BV1xx411c7mD", normalizedJson["id"]!!.jsonPrimitive.content)
+        assertEquals("BV1xx411c7mD", normalizedJson["meta"]!!.jsonObject["bvid"]!!.jsonPrimitive.content)
+        assertNull(normalizedJson["meta"]!!.jsonObject["cid"])
+
+        val partJson = toAggregateTrackJson(biliPart)!!
+        assertEquals("BV1xx411c7mD:12345", partJson["id"]!!.jsonPrimitive.content)
+
+        val qq = Song(
+            999L, "QQ", "Artist",
+            musicSource = MusicSource.QQ_MUSIC,
+            externalIds = SongExternalIds(qqMusicId = "001Mid"),
+            qqMusic = QqMusicTrackRef(mid = "001Mid", songId = 999L),
+        )
+        assertEquals(qq, normalizeAggregateFavoriteSong(qq))
+    }
+
+    @Test
     fun aggregateProviderLabelsMatchSpec() {
         assertEquals("网易云音乐", MusicSource.NETEASE.aggregateLabel)
         assertEquals("酷狗概念版", MusicSource.KUGOU.aggregateLabel)

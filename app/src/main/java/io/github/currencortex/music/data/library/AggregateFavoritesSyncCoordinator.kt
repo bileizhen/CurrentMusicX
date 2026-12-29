@@ -36,7 +36,7 @@ class AggregateFavoritesSyncCoordinator(
     private val mirrorIntents = mutableMapOf<String, Pair<Long, Boolean>>()
 
     private fun intentKey(song: Song): String? {
-        val json = toAggregateTrackJson(song) ?: return null
+        val json = toAggregateTrackJson(normalizeAggregateFavoriteSong(song)) ?: return null
         val provider = json["provider"]?.toString()?.trim('"') ?: return null
         val id = json["id"]?.toString()?.trim('"') ?: return null
         return "$provider:$id"
@@ -84,8 +84,9 @@ class AggregateFavoritesSyncCoordinator(
 
     fun mirrorFavoriteAsync(song: Song, selected: Boolean, origin: String = "direct") {
         val expectedSession = container.aggregateLibrary.captureProjectSession() ?: return
-        if (song.musicSource.aggregateProviderKey == null) return
-        val key = intentKey(song)
+        val normalized = normalizeAggregateFavoriteSong(song)
+        if (normalized.musicSource.aggregateProviderKey == null) return
+        val key = intentKey(normalized)
         val enqueuedEpoch = if (key != null) {
             synchronized(mirrorIntentLock) {
                 mirrorEpoch += 1L
@@ -106,7 +107,7 @@ class AggregateFavoritesSyncCoordinator(
                 }
                 try {
                     container.aggregateLibrary.setFavorite(
-                        song,
+                        normalized,
                         selected,
                         origin = origin,
                         expectedSession = expectedSession,
@@ -114,7 +115,7 @@ class AggregateFavoritesSyncCoordinator(
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    container.logger.warn("Aggregate", "Mirror favorite failed (${song.musicSource}): ${error.message}")
+                    container.logger.warn("Aggregate", "Mirror favorite failed (${normalized.musicSource}): ${error.message}")
                 }
             }
         }

@@ -259,6 +259,13 @@ internal fun aggregateTrackToSong(dto: AggregateTrackDto): Song? {
     }
 }
 
+internal fun normalizeAggregateFavoriteSong(song: Song): Song =
+    if (song.musicSource == MusicSource.BILIBILI && song.externalIds.bilibiliCid != null) {
+        song.copy(externalIds = song.externalIds.copy(bilibiliCid = null))
+    } else {
+        song
+    }
+
 internal fun toAggregateTrackJson(song: Song): JsonObject? {
     val provider = song.musicSource.aggregateProviderKey ?: return null
     val id = when (song.musicSource) {

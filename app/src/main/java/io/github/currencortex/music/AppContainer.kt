@@ -1127,16 +1127,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             if (request.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
                 request.copy(session = listOf(revision)) else request
         }.distinctUntilChanged { old, new ->
-            // Only skip polling when metadata enrichment fills in the video's known default cid.
+            // Metadata updates on the same Bilibili video/part must not restart subtitle polling,
+            // while switching cid changes SongLyricsStore.identity and must reload lyrics/overrides.
             val a = old.song
             val b = new.song
             val sameBili = a?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI &&
                 b?.musicSource == a.musicSource && a.id == b.id && old.session == new.session
             val oldCid = a?.externalIds?.bilibiliCid?.takeIf(String::isNotBlank)
             val newCid = b?.externalIds?.bilibiliCid?.takeIf(String::isNotBlank)
-            val enrichedDefault = sameBili && oldCid == null && newCid != null &&
-                newCid == bilibili.knownDefaultCid(a?.externalIds?.bilibiliBvid)
-            old == new || (sameBili && (oldCid == newCid || enrichedDefault))
+            old == new || (sameBili && oldCid == newCid)
         }, songLyrics.state), lyricsRepository::load, playerScope, songLyrics.state,
         playerController.state.map { state ->
             state.song?.takeIf {
@@ -1376,7 +1375,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             }
         }
         bilibili.onDefaultFolderMembershipChanged = { song, inDefaultFolder ->
-            aggregateSync.mirrorFavoriteAsync(song, inDefaultFolder, origin = "direct")
+            aggregateSync.mirrorFavoriteAsync(
+                io.github.currencortex.music.data.library.normalizeAggregateFavoriteSong(song),
+                inDefaultFolder,
+                origin = "direct",
+            )
         }
         aggregateSync.start()
     }
