@@ -25,6 +25,10 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "com.android.test"
         update-types: ["version-update:semver-major"]
+      # androidx.core 1.19+ AAR metadata requires AGP 9.1.0+, while this project builds with AGP 8.13.2.
+      # Allow 1.18.x patches and security updates; drop this ignore once the project migrates to AGP 9.1.0+.
+      - dependency-name: "androidx.core:core-ktx"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       # Match specific AndroidX updates before generic patch updates.
       androidx-version-updates:
