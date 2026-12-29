@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.*
 import io.github.currencortex.music.core.media.PlayerMode
 import io.github.currencortex.music.core.media.PlaybackMode
 import io.github.currencortex.music.core.media.PlaybackNetworkKind
+import io.github.currencortex.music.core.media.QueueSnapshot
 import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.song.*
 import kotlinx.coroutines.sync.Mutex
@@ -83,7 +84,33 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         container.kugou.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.KUGOU },
         container.qishui.audioIdentity.takeIf { queue.value.current?.musicSource == MusicSource.QISHUI },
         container.biliSession.revision.value.takeIf { queue.value.current?.musicSource == MusicSource.BILIBILI })
-    private var actionEpoch = 0L
+    private fun heartAccountIdentity(): HeartAccountIdentity {
+        val local = container.nativeNetease?.sessions?.state?.value
+        val localLoggedIn = local?.loggedIn == true
+        val localStale = local != null && local.loggedIn && local.stale
+        val baseSession = container.musicSession()
+        val session = RequestSession(baseSession.server, baseSession.token, local?.revision)
+        val cloudBinding = if (localLoggedIn) null else container.bindingRepository.state.value?.let {
+            HeartCloudBinding(it.profile?.uid, it.bound, it.stale)
+        }
+        val bindingRevision = if (localLoggedIn) 0L else container.bindingRepository.sessionRevision.value
+        return HeartAccountIdentity(
+            session = session,
+            localNeteaseLoggedIn = localLoggedIn,
+            localNeteaseStale = localStale,
+            cloudBinding = cloudBinding,
+            bindingRevision = bindingRevision,
+        )
+    }
+    private fun heartAccountIdentityFlow(): Flow<HeartAccountIdentity> = combine(
+        container.accountRepository.sessionRevision,
+        settings.map { it.server }.distinctUntilChanged(),
+        container.neteaseSessions.state.map { Triple(it.revision, it.loggedIn, it.stale) }.distinctUntilChanged(),
+        container.bindingRepository.state.map { state ->
+            state?.let { HeartCloudBinding(it.profile?.uid, it.bound, it.stale) }
+        }.distinctUntilChanged(),
+        container.bindingRepository.sessionRevision,
+    ) { _, _, _, _, _ -> heartAccountIdentity() }.distinctUntilChanged()
     private var commentsJob: Job? = null
     private var commentSendJob: Job? = null
     private var commentsEpoch = 0L
@@ -112,7 +139,6 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 container.qishui.state, container.qishui.likedState, container.biliSession.revision) { values ->
                     values.first() as Long? to values.drop(1)
                 }.collectLatest { (id, _) ->
-                actionEpoch++
                 val source = queue.value.current?.musicSource
                 val session = when (source) {
                     MusicSource.QISHUI -> container.qishui.session()
@@ -264,25 +290,18 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                 }
             }
         }
-        viewModelScope.launch {
-            combine(queue.map { Triple(it.mode, it.heartPlaylistId, if (it.songs.lastIndex - it.index <= 2) NeteaseSongActionsRepository.songId(it.current) else null) }.distinctUntilChanged(),
-                state.map { it.mode }.distinctUntilChanged(), container.accountRepository.sessionRevision,
-                settings.map { it.server }.distinctUntilChanged()) { context, playerMode, _, _ -> context to playerMode }
-                .collectLatest { (context, playerMode) ->
-                    val (mode, playlistId, id) = context
-                    if (mode != PlaybackMode.HEART || playlistId <= 0 || id == null || playerMode != PlayerMode.LOCAL) return@collectLatest
-                    val epoch = actionEpoch
-                    heartMutex.withLock {
-                        _heartLoading.value = true
-                        try {
-                            when (val result = appResult { netease.heartList(id, playlistId) }) {
-                                is AppResult.Success -> if (epoch == actionEpoch && state.value.mode == PlayerMode.LOCAL) player.queue.appendHeart(result.value.songs, playlistId)
-                                is AppResult.Failure -> if (epoch == actionEpoch) _actions.update { it.copy(error = "心动推荐：${result.kind.message}") }
-                            }
-                        } finally { _heartLoading.value = false }
-                    }
-                }
-        }
+        viewModelScope.launchHeartRefillObserver(
+            queue = queue,
+            playerModeFlow = state.map { it.mode }.distinctUntilChanged(),
+            currentPlayerMode = { state.value.mode },
+            accountIdentityFlow = heartAccountIdentityFlow(),
+            currentAccountIdentity = ::heartAccountIdentity,
+            mutex = heartMutex,
+            onLoadingChange = { _heartLoading.value = it },
+            fetchHeartList = { id, playlistId -> netease.heartList(id, playlistId) },
+            appendHeart = { songs, playlistId -> player.queue.appendHeart(songs, playlistId) },
+            onError = { message -> _actions.update { it.copy(error = message) } },
+        )
     }
     fun togglePrimaryLike() {
         val song = queue.value.current?.takeUnless { it.video || it.musicSource == MusicSource.LOCAL } ?: return
@@ -865,7 +884,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         }
         if (queue.value.mode == PlaybackMode.HEART) return
         val id = NeteaseSongActionsRepository.songId(queue.value.current) ?: return
-        val expected = container.musicSession()
+        val expected = heartAccountIdentity()
         val previousMode = queue.value.mode
         val revision = ++heartStartRevision
         heartStartJob?.cancel()
@@ -873,16 +892,21 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         _actions.update { it.copy(error = null) }
         heartStartJob = viewModelScope.launch {
             heartMutex.withLock {
+                if (!expected.acceptsFailure(heartAccountIdentity())) {
+                    if (revision == heartStartRevision && queue.value.mode == PlaybackMode.HEART) player.setMode(previousMode)
+                    return@withLock
+                }
                 _heartLoading.value = true
                 try {
                     when (val result = appResult { netease.heartList(id) }) {
                         is AppResult.Success -> if (revision == heartStartRevision && state.value.mode == PlayerMode.LOCAL && queue.value.mode == PlaybackMode.HEART) {
-                            if (expected == container.musicSession()) player.startHeartMode(result.value.songs, result.value.playlistId)
+                            val uid = result.value.uid.takeIf { it > 0 }
+                            if (expected.acceptsResult(heartAccountIdentity(), uid)) player.startHeartMode(result.value.songs, result.value.playlistId)
                             else player.setMode(previousMode)
                         }
                         is AppResult.Failure -> if (revision == heartStartRevision && queue.value.mode == PlaybackMode.HEART) {
                             player.setMode(previousMode)
-                            _actions.update { it.copy(error = result.kind.message) }
+                            if (expected.acceptsFailure(heartAccountIdentity())) _actions.update { it.copy(error = result.kind.message) }
                         }
                     }
                 } finally { _heartLoading.value = false }
@@ -911,4 +935,109 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
     fun lyricsDisplay(transform: (io.github.currencortex.music.data.settings.LyricsDisplayOptions) -> io.github.currencortex.music.data.settings.LyricsDisplayOptions) =
         viewModelScope.launch { container.musicSettings.editLyricsDisplay(transform) }
     fun playerKeepScreenOn(value: Boolean) = viewModelScope.launch { container.musicSettings.setPlayerKeepScreenOn(value) }
+}
+
+internal data class HeartCloudBinding(
+    val uid: Long?,
+    val bound: Boolean,
+    val stale: Boolean,
+) {
+    val usable: Boolean get() = bound && !stale && (uid ?: 0L) > 0L
+}
+
+internal data class HeartAccountIdentity(
+    val session: RequestSession,
+    val localNeteaseLoggedIn: Boolean,
+    val localNeteaseStale: Boolean,
+    val cloudBinding: HeartCloudBinding?,
+    val bindingRevision: Long,
+) {
+    fun canAutoRefill(): Boolean = if (localNeteaseLoggedIn) !localNeteaseStale
+    else !session.token.isNullOrBlank() && (cloudBinding == null || cloudBinding.usable)
+
+    fun acceptsResult(current: HeartAccountIdentity, resolvedUid: Long? = null): Boolean {
+        if (session != current.session) return false
+        if (localNeteaseLoggedIn != current.localNeteaseLoggedIn || localNeteaseStale != current.localNeteaseStale) return false
+        // An expired login that did not change is still the same account: the request fails with the
+        // sign-in message, which must reach the user. canAutoRefill() keeps automatic refills off.
+        if (localNeteaseLoggedIn) return true
+        if (bindingRevision != current.bindingRevision) return false
+        if (cloudBinding == current.cloudBinding) return true
+        val hydrated = current.cloudBinding
+        return cloudBinding == null && hydrated != null && hydrated.usable &&
+            (resolvedUid == null || hydrated.uid == resolvedUid)
+    }
+
+    /**
+     * Whether a failed request still belongs to this account. The binding status may finish its first
+     * load meanwhile and turn out unbound or expired; nobody unbound anything, so the sign-in message
+     * must still reach the user.
+     */
+    fun acceptsFailure(current: HeartAccountIdentity): Boolean = acceptsResult(current) ||
+        (cloudBinding == null && session == current.session && !localNeteaseLoggedIn &&
+            !current.localNeteaseLoggedIn && bindingRevision == current.bindingRevision)
+}
+
+internal fun CoroutineScope.launchHeartRefillObserver(
+    queue: StateFlow<QueueSnapshot>,
+    playerModeFlow: Flow<PlayerMode>,
+    currentPlayerMode: () -> PlayerMode,
+    accountIdentityFlow: Flow<HeartAccountIdentity>,
+    currentAccountIdentity: () -> HeartAccountIdentity,
+    mutex: Mutex,
+    onLoadingChange: (Boolean) -> Unit,
+    fetchHeartList: suspend (songId: Long, playlistId: Long) -> NeteaseHeartList,
+    appendHeart: (List<Song>, Long) -> Unit,
+    onError: (String) -> Unit,
+): Job = launch {
+    combine(
+        queue.map {
+            Triple(
+                it.mode,
+                it.heartPlaylistId,
+                if (it.songs.lastIndex - it.index <= 2) NeteaseSongActionsRepository.songId(it.current) else null,
+            )
+        }.distinctUntilChanged(),
+        playerModeFlow.distinctUntilChanged(),
+        accountIdentityFlow.distinctUntilChanged(),
+    ) { context, mode, account -> Triple(context, mode, account) }
+        .collectLatest { (context, observedPlayerMode, emittedAccount) ->
+            val (mode, playlistId, id) = context
+            if (mode != PlaybackMode.HEART || playlistId <= 0 || id == null || observedPlayerMode != PlayerMode.LOCAL) {
+                return@collectLatest
+            }
+            // Liking the current song refreshes its actions, but the songs requested here still fit.
+            // Track both the music session and cloud NetEase binding identity so unbinding or rebinding
+            // cancels/discards in-flight recommendations without dropping them on like refreshes.
+            val expected = currentAccountIdentity()
+            if (!emittedAccount.acceptsResult(expected) || !expected.canAutoRefill()) return@collectLatest
+            mutex.withLock {
+                if (!expected.acceptsResult(currentAccountIdentity())) return@withLock
+                onLoadingChange(true)
+                try {
+                    when (val result = appResult { fetchHeartList(id, playlistId) }) {
+                        is AppResult.Success -> {
+                            val uid = result.value.uid.takeIf { it > 0 }
+                            if (expected.acceptsResult(currentAccountIdentity(), uid) &&
+                                currentPlayerMode() == PlayerMode.LOCAL
+                            ) {
+                                appendHeart(result.value.songs, playlistId)
+                            }
+                        }
+                        is AppResult.Failure -> {
+                            val currentQueue = queue.value
+                            if (expected.acceptsResult(currentAccountIdentity()) &&
+                                currentPlayerMode() == PlayerMode.LOCAL &&
+                                currentQueue.mode == PlaybackMode.HEART &&
+                                currentQueue.heartPlaylistId == playlistId
+                            ) {
+                                onError("心动推荐：${result.kind.message}")
+                            }
+                        }
+                    }
+                } finally {
+                    onLoadingChange(false)
+                }
+            }
+        }
 }

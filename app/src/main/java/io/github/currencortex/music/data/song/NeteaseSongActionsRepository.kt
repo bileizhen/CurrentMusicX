@@ -21,7 +21,7 @@ import java.io.IOException
     val threadRootId: String? = null)
 @Serializable data class NeteaseCommentsPage(val total: Long? = null, val more: Boolean = false,
     val hotComments: List<NeteaseComment> = emptyList(), val comments: List<NeteaseComment> = emptyList())
-data class NeteaseHeartList(val playlistId: Long, val songs: List<Song>)
+data class NeteaseHeartList(val playlistId: Long, val songs: List<Song>, val uid: Long = 0)
 @Serializable private data class NeteaseLikes(val ids: List<Long>? = null)
 
 /** Account actions use the music API transport, independently of the selected audio provider. */
@@ -224,7 +224,7 @@ class NeteaseSongActionsRepository(private val api: ApiClient, private val now: 
             nativeSong(info)
         }.distinctBy { it.id }.filter { it.id != seedId }
         if (songs.isEmpty()) throw ApiException(ErrorKind.NeteaseHeartNoRecommendations)
-        NeteaseHeartList(pid, songs)
+        NeteaseHeartList(pid, songs, uid)
     }
     private data class Count(val value: Long?)
     fun clearSession() { reads.clear(); confirmedLikes.clear(); likedState.value = emptySet(); revision.update { it + 1 } }
