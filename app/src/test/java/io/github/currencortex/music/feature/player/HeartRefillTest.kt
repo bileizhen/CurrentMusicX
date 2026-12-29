@@ -458,7 +458,11 @@ class HeartRefillTest {
         assertTrue(localActive.canAutoRefill())
         assertTrue(localActive.acceptsResult(localActive, resolvedUid = 1001L))
         assertFalse(localActive.acceptsResult(localLoggedOut, resolvedUid = 1001L))
-        assertFalse(localActive.copy(localNeteaseStale = true).canAutoRefill())
+        val localStale = localActive.copy(localNeteaseStale = true)
+        assertFalse(localStale.canAutoRefill())
+        // A login that was already expired keeps its own failure message; one that expires midway is dropped.
+        assertTrue(localStale.acceptsResult(localStale))
+        assertFalse(localActive.acceptsResult(localStale))
     }
 
     @Test

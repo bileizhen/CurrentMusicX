@@ -958,7 +958,9 @@ internal data class HeartAccountIdentity(
     fun acceptsResult(current: HeartAccountIdentity, resolvedUid: Long? = null): Boolean {
         if (session != current.session) return false
         if (localNeteaseLoggedIn != current.localNeteaseLoggedIn || localNeteaseStale != current.localNeteaseStale) return false
-        if (localNeteaseLoggedIn) return !current.localNeteaseStale
+        // An expired login that did not change is still the same account: the request fails with the
+        // sign-in message, which must reach the user. canAutoRefill() keeps automatic refills off.
+        if (localNeteaseLoggedIn) return true
         if (bindingRevision != current.bindingRevision) return false
         if (cloudBinding == current.cloudBinding) return true
         val hydrated = current.cloudBinding
