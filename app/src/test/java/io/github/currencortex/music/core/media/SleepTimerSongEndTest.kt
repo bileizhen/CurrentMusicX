@@ -5,6 +5,7 @@ import io.github.currencortex.music.data.song.Song
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -41,6 +42,7 @@ class SleepTimerSongEndTest {
         runCurrent()
         assertEquals(1, pauses)
         assertFalse(timer.state.value.enabled)
+        assertEquals("已播完当前歌曲，已暂停播放", timer.state.value.notice)
     }
 
     @Test
@@ -87,5 +89,51 @@ class SleepTimerSongEndTest {
     fun withoutExtendingItPausesAtOnce() = runTest {
         expired(extend = false)
         assertEquals(1, pauses)
+    }
+
+    @Test
+    fun disablingExtendWhileBufferingPausesImmediately() = runTest {
+        val timer = expired()
+        playback.value = nearEnd.copy(playing = false, playRequested = true, loading = true)
+        advanceTimeBy(120_000L)
+        runCurrent()
+        assertEquals(0, pauses)
+        assertTrue(timer.state.value.waitingForSongEnd)
+
+        timer.setExtendToSongEnd(false)
+        runCurrent()
+        assertEquals(1, pauses)
+        assertFalse(timer.state.value.enabled)
+        assertFalse(timer.state.value.waitingForSongEnd)
+        assertEquals("定时关闭已生效，已暂停播放", timer.state.value.notice)
+    }
+
+    @Test
+    fun disablingExtendInRoomModePausesBeforeTimeout() = runTest {
+        playback.value = nearEnd.copy(mode = PlayerMode.ROOM)
+        val timer = expired()
+        playback.value = playback.value.copy(playing = false, playRequested = true, loading = true)
+        runCurrent()
+        assertEquals(0, pauses)
+
+        timer.setExtendToSongEnd(false)
+        runCurrent()
+        assertEquals(1, pauses)
+        assertFalse(timer.state.value.enabled)
+        assertEquals("定时关闭已生效，已暂停播放", timer.state.value.notice)
+    }
+
+    @Test
+    fun restartingWithoutExtendWhileWaitingDoesNotPauseImmediately() = runTest(UnconfinedTestDispatcher()) {
+        val timer = SleepTimer(playback, completed, backgroundScope, now = { testScheduler.currentTime }, pause = { pauses++ })
+        timer.startForTesting(0L, extendToSongEnd = true)
+        assertTrue(timer.state.value.waitingForSongEnd)
+        assertEquals(0, pauses)
+
+        timer.startForTesting(60_000L, extendToSongEnd = false)
+        assertEquals(0, pauses)
+        assertTrue(timer.state.value.enabled)
+        assertFalse(timer.state.value.waitingForSongEnd)
+        assertFalse(timer.state.value.extendToSongEnd)
     }
 }
