@@ -915,6 +915,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     val cornerPx = settledBounds.size.minDimension * if (squareCover) .05f else .5f
                     DynamicCoverVideo(
                         videoUrl = dynamicCoverUrl,
+                        compactLoop = true,
                         active = dynamicCoverActive,
                         visible = dynamicCoverActive && tossSettled,
                         instantHide = !dynamicCoverAtRest,
@@ -1197,6 +1198,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 if (dynamicCoverUrl != null) {
                     DynamicCoverVideo(
                         videoUrl = dynamicCoverUrl,
+                        compactLoop = true,
                         active = dynamicCoverActive,
                         visible = dynamicCoverActive,
                         instantHide = !dynamicCoverAtRest,
@@ -1360,6 +1362,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 if (dynamicCoverUrl != null) {
                     DynamicCoverVideo(
                         videoUrl = dynamicCoverUrl,
+                        compactLoop = true,
                         active = dynamicCoverActive,
                         visible = dynamicCoverActive,
                         instantHide = !dynamicCoverAtRest,
