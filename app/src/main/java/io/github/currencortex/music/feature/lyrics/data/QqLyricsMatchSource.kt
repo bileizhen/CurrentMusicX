@@ -190,7 +190,6 @@ class QqLyricsMatchSource(
             mainRaw = main,
             transRaw = root.string("trans"),
             romaRaw = root.string("roma").ifBlank { root.string("romalrc") },
-            isQrcHint = false,
             source = "QQ Music",
         ).withoutEstimatedTiming()
         if (parsed.lines.isEmpty()) throw LyricsMatchException("QQ 音乐没有可识别的歌词时间轴")
@@ -200,9 +199,10 @@ class QqLyricsMatchSource(
     }
 
     private suspend fun loadPlayLyricInfo(candidate: LyricsCandidate): LyricsDocument {
+        val numericId = candidate.id.takeIf { it.isNotEmpty() && it[0] != '0' }?.toLongOrNull()?.takeIf { it > 0 }
         val param = buildJsonObject {
-            if (candidate.id.all(Char::isDigit)) {
-                put("songID", candidate.id.toLong())
+            if (numericId != null) {
+                put("songID", numericId)
             } else {
                 put("songMID", candidate.id)
                 candidate.reference.toLongOrNull()?.takeIf { it > 0 }?.let { put("songID", it) }
@@ -219,17 +219,17 @@ class QqLyricsMatchSource(
         val data = postMusicu("music.musichallSong.PlayLyricInfo", "GetPlayLyricInfo", param, comm, "Mozilla/5.0")
         val rawLyric = data.string("lyric")
         if (rawLyric.isBlank()) throw LyricsMatchException("QQ 音乐未提供歌词")
-        val qrcHint = data.number("qrc") == 1L || QqLyricsDecoder.isEncryptedQrcHex(rawLyric)
         val document = QqLyricsDecoder.parseDocument(
             mainRaw = rawLyric,
             transRaw = data.string("trans"),
             romaRaw = data.string("roma"),
-            isQrcHint = qrcHint,
-            source = if (qrcHint) "QQ Music QRC" else "QQ Music",
+            source = "QQ Music",
         ).withoutEstimatedTiming()
         if (document.lines.isEmpty()) throw LyricsMatchException("QQ 音乐没有可识别的歌词时间轴")
-        LyricsFileCodec.validate(document)
-        return document
+        val resolvedSource = if (document.metadata.format == "QRC") "QQ Music QRC" else "QQ Music"
+        val resolved = document.copy(metadata = document.metadata.copy(source = resolvedSource))
+        LyricsFileCodec.validate(resolved)
+        return resolved
     }
 
     private suspend fun loadQrc(candidate: LyricsCandidate): LyricsDocument {
@@ -243,7 +243,6 @@ class QqLyricsMatchSource(
             mainRaw = main,
             transRaw = xmlCdata(xml, "contentts"),
             romaRaw = xmlCdata(xml, "contentroma").ifBlank { xmlCdata(xml, "contentromalrc") },
-            isQrcHint = true,
             source = "QQ Music QRC",
         )
         if (merged.lines.isEmpty()) throw LyricsMatchException("QQ 音乐 QRC 没有可识别的时间轴")
@@ -287,7 +286,7 @@ class QqLyricsMatchSource(
                 try {
                     val data = response.use {
                         if (!it.isSuccessful) throw LyricsMatchException("QQ 音乐请求失败（HTTP ${it.code}）")
-                        val body = it.body ?: throw LyricsMatchException("QQ 音乐返回了空响应")
+                        val body = it.body
                         if (body.contentLength() > MAX_RESPONSE_BYTES) throw LyricsMatchException("QQ 音乐响应过大")
                         val source = body.source()
                         source.request(MAX_RESPONSE_BYTES.toLong() + 1)

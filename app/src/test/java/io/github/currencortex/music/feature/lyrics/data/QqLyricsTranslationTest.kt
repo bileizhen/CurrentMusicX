@@ -7,6 +7,8 @@ import io.github.currencortex.music.data.qqmusic.QqMusicRepository
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.QqMusicTrackRef
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.testutil.LocalHttpResponse
+import io.github.currencortex.music.testutil.LocalHttpTestServer
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -14,14 +16,12 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.net.Proxy
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class QqLyricsTranslationTest {
@@ -31,46 +31,42 @@ class QqLyricsTranslationTest {
     private fun qrcXml(content: String): String =
         """<?xml version="1.0" encoding="utf-8"?><QrcInfos><LyricInfo LyricCount="1"><Lyric_1 LyricType="1" LyricContent="$content"/></LyricInfo></QrcInfos>"""
 
+    private fun directClient(): OkHttpClient = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build()
+
     @Test fun searchUsesLiteMusicuAndFallsBackToLegacySearch() = runBlocking {
-        val server = MockWebServer()
-        val failMusicu = java.util.concurrent.atomic.AtomicBoolean(false)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val path = request.requestUrl?.encodedPath.orEmpty()
-                return when {
-                    path.endsWith("/musicu.fcg") && failMusicu.get() ->
-                        MockResponse().setResponseCode(500).setBody("error")
-                    path.endsWith("/musicu.fcg") -> {
-                        val body = request.body.readUtf8()
-                        assertTrue(body.contains("DoSearchForQQMusicLite"))
-                        MockResponse().setHeader("Content-Type", "application/json").setBody(
-                            """
+        val failMusicu = AtomicBoolean(false)
+        LocalHttpTestServer { request ->
+            when {
+                request.path.endsWith("/musicu.fcg") && failMusicu.get() ->
+                    LocalHttpResponse(code = 500, body = "error", contentType = "text/plain; charset=utf-8")
+                request.path.endsWith("/musicu.fcg") -> {
+                    assertTrue(request.body.contains("DoSearchForQQMusicLite"))
+                    LocalHttpResponse(
+                        body = """
                             {"code":0,"req":{"code":0,"data":{"body":{"item_song":[
                               {"mid":"001AdB7w12o1XY","id":635041270,"name":"星降る海","interval":253,
                                "singer":[{"name":"Aqu3ra"},{"name":"早見沙織"}],
                                "album":{"mid":"000GFM7M3igU02","name":"超かぐや姫！"}}
                             ]}}}}
-                            """.trimIndent()
-                        )
-                    }
-                    path.endsWith("/soso/fcgi-bin/search_for_qq_cp") ->
-                        MockResponse().setHeader("Content-Type", "application/json").setBody(
-                            """
+                        """.trimIndent()
+                    )
+                }
+                request.path.endsWith("/soso/fcgi-bin/search_for_qq_cp") ->
+                    LocalHttpResponse(
+                        body = """
                             {"code":0,"retcode":0,"subcode":0,"data":{"song":{"list":[
                               {"songmid":"004UgE7o1Gvsui","songid":635041291,"songname":"Reply","interval":269,
                                "singer":[{"name":"livetune"}],"albumname":"超かぐや姫！","albummid":"000GFM7M3igU02"}
                             ]}}}
-                            """.trimIndent()
-                        )
-                    else -> MockResponse().setResponseCode(404)
-                }
+                        """.trimIndent()
+                    )
+                else -> LocalHttpResponse(code = 404, body = "")
             }
-        }
-        server.start()
-        try {
+        }.use { server ->
             val source = QqLyricsMatchSource(
-                baseUrl = server.url("/").toString(),
-                musicuUrl = server.url("/musicu.fcg").toString(),
+                client = directClient(),
+                baseUrl = server.url("/"),
+                musicuUrl = server.url("/musicu.fcg"),
             )
             val lite = source.search("星降る海 - Aqu3ra")
             assertEquals(1, lite.size)
@@ -83,8 +79,6 @@ class QqLyricsTranslationTest {
             val fallback = source.search("Reply - livetune")
             assertEquals(1, fallback.size)
             assertEquals("004UgE7o1Gvsui", fallback[0].id)
-        } finally {
-            server.shutdown()
         }
     }
 
@@ -102,39 +96,35 @@ class QqLyricsTranslationTest {
             "[00:07.250]我们相遇"
         val roma = "[1370,1500]ho(1370,500)shi(1870,500)fu(2370,500)\n" +
             "[7255,1000]bo(7255,500)ku(7755,500)"
-        val server = MockWebServer()
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                if (!request.requestUrl?.encodedPath.orEmpty().endsWith("/musicu.fcg")) {
-                    return MockResponse().setResponseCode(404)
-                }
-                val json = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
-                val param = json["req"]!!.jsonObject["param"]!!.jsonObject
-                assertEquals("001AdB7w12o1XY", param["songMID"]!!.jsonPrimitive.content)
-                assertEquals("1", param["qrc"]!!.jsonPrimitive.content)
-                assertEquals("1", param["trans"]!!.jsonPrimitive.content)
-                assertEquals("1", param["roma"]!!.jsonPrimitive.content)
-                return MockResponse().setHeader("Content-Type", "application/json").setBody(
-                    buildJsonObject {
-                        put("code", 0)
-                        put("req", buildJsonObject {
-                            put("code", 0)
-                            put("data", buildJsonObject {
-                                put("qrc", 1)
-                                put("lyric", qrc)
-                                put("trans", b64(trans))
-                                put("roma", b64(roma))
-                            })
-                        })
-                    }.toString()
-                )
+        LocalHttpTestServer { request ->
+            if (!request.path.endsWith("/musicu.fcg")) {
+                return@LocalHttpTestServer LocalHttpResponse(code = 404, body = "")
             }
-        }
-        server.start()
-        try {
+            val json = Json.parseToJsonElement(request.body).jsonObject
+            val param = json["req"]!!.jsonObject["param"]!!.jsonObject
+            assertEquals("001AdB7w12o1XY", param["songMID"]!!.jsonPrimitive.content)
+            assertEquals("1", param["qrc"]!!.jsonPrimitive.content)
+            assertEquals("1", param["trans"]!!.jsonPrimitive.content)
+            assertEquals("1", param["roma"]!!.jsonPrimitive.content)
+            LocalHttpResponse(
+                body = buildJsonObject {
+                    put("code", 0)
+                    put("req", buildJsonObject {
+                        put("code", 0)
+                        put("data", buildJsonObject {
+                            put("qrc", 1)
+                            put("lyric", qrc)
+                            put("trans", b64(trans))
+                            put("roma", b64(roma))
+                        })
+                    })
+                }.toString()
+            )
+        }.use { server ->
             val source = QqLyricsMatchSource(
-                baseUrl = server.url("/").toString(),
-                musicuUrl = server.url("/musicu.fcg").toString(),
+                client = directClient(),
+                baseUrl = server.url("/"),
+                musicuUrl = server.url("/musicu.fcg"),
             )
             val doc = source.load(
                 LyricsCandidate(LyricsMatchSource.QQ_MUSIC, "001AdB7w12o1XY", "星降る海", "Aqu3ra", "", 253_000L, "635041270")
@@ -144,47 +134,42 @@ class QqLyricsTranslationTest {
             assertEquals(listOf("", "", "群星坠落", "我们相遇"), doc.lines.map { it.translation })
             assertEquals(listOf("", "", "hoshifu", "boku"), doc.lines.map { it.romanization })
             assertTrue(doc.lines[2].words.isNotEmpty())
-        } finally {
-            server.shutdown()
         }
     }
 
     @Test fun playLyricInfoFailureFallsBackToLegacyQrcAndLrc() = runBlocking {
-        val server = MockWebServer()
         val mode = AtomicInteger(0)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val path = request.requestUrl?.encodedPath.orEmpty()
-                return when {
-                    path.endsWith("/musicu.fcg") -> MockResponse().setResponseCode(500)
-                    path.endsWith("/qqmusic/fcgi-bin/lyric_download.fcg") && mode.get() == 0 -> {
-                        val xml = """
-                            <result>
-                              <content><![CDATA[${qrcXml("[1000,500]君(1000,250)へ(1250,250)")}]]></content>
-                              <contentts><![CDATA[[00:00.00]TME享有本翻译作品的著作权
-                            [00:01.005]致你]]></contentts>
-                            </result>
-                        """.trimIndent()
-                        MockResponse().setHeader("Content-Type", "text/xml").setBody(xml)
-                    }
-                    path.endsWith("/qqmusic/fcgi-bin/lyric_download.fcg") -> MockResponse().setResponseCode(500)
-                    path.endsWith("/lyric/fcgi-bin/fcg_query_lyric_new.fcg") ->
-                        MockResponse().setHeader("Content-Type", "application/json").setBody(
-                            buildJsonObject {
-                                put("code", 0)
-                                put("lyric", b64("[00:01.000]Hello\n[00:03.000]World"))
-                                put("trans", b64("[00:00.00]TME享有本翻译作品的著作权\n[00:01.180]你好\n[00:03.220]世界"))
-                            }.toString()
-                        )
-                    else -> MockResponse().setResponseCode(404)
+        LocalHttpTestServer { request ->
+            when {
+                request.path.endsWith("/musicu.fcg") ->
+                    LocalHttpResponse(code = 500, body = "error", contentType = "text/plain; charset=utf-8")
+                request.path.endsWith("/qqmusic/fcgi-bin/lyric_download.fcg") && mode.get() == 0 -> {
+                    val xml = """
+                        <result>
+                          <content><![CDATA[${qrcXml("[1000,500]君(1000,250)へ(1250,250)")}]]></content>
+                          <contentts><![CDATA[[00:00.00]TME享有本翻译作品的著作权
+                        [00:01.005]致你]]></contentts>
+                        </result>
+                    """.trimIndent()
+                    LocalHttpResponse(body = xml, contentType = "text/xml; charset=utf-8")
                 }
+                request.path.endsWith("/qqmusic/fcgi-bin/lyric_download.fcg") ->
+                    LocalHttpResponse(code = 500, body = "error", contentType = "text/plain; charset=utf-8")
+                request.path.endsWith("/lyric/fcgi-bin/fcg_query_lyric_new.fcg") ->
+                    LocalHttpResponse(
+                        body = buildJsonObject {
+                            put("code", 0)
+                            put("lyric", b64("[00:01.000]Hello\n[00:03.000]World"))
+                            put("trans", b64("[00:00.00]TME享有本翻译作品的著作权\n[00:01.180]你好\n[00:03.220]世界"))
+                        }.toString()
+                    )
+                else -> LocalHttpResponse(code = 404, body = "")
             }
-        }
-        server.start()
-        try {
+        }.use { server ->
             val source = QqLyricsMatchSource(
-                baseUrl = server.url("/").toString(),
-                musicuUrl = server.url("/musicu.fcg").toString(),
+                client = directClient(),
+                baseUrl = server.url("/"),
+                musicuUrl = server.url("/musicu.fcg"),
             )
             val candidate = LyricsCandidate(LyricsMatchSource.QQ_MUSIC, "001AdB7w12o1XY", "Song", "Artist", "", 0, "635041270")
             val qrcDoc = source.load(candidate)
@@ -194,8 +179,6 @@ class QqLyricsTranslationTest {
             val lrcDoc = source.load(candidate)
             assertEquals("LRC", lrcDoc.metadata.format)
             assertEquals(listOf("你好", "世界"), lrcDoc.lines.map { it.translation })
-        } finally {
-            server.shutdown()
         }
     }
 
@@ -206,7 +189,6 @@ class QqLyricsTranslationTest {
             mainRaw = qrcXml("[1000,500]星(1000,250)空(1250,250)"),
             transRaw = "[00:01.005]星空之下",
             romaRaw = "",
-            isQrcHint = true,
             source = "QQ Music QRC",
         )
         val matcher = OnlineLyricsMatcher(
@@ -239,42 +221,41 @@ class QqLyricsTranslationTest {
     }
 
     @Test fun directClientAndRepositoryParseQrcLrcAndProxyPayloads() = runBlocking {
-        val server = MockWebServer()
         val mode = AtomicInteger(0)
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse {
-                val key = "music.musichallSong.PlayLyricInfo.GetPlayLyricInfo"
-                val data = if (mode.get() == 0) {
-                    buildJsonObject {
-                        put("qrc", 1)
-                        put("lyric", qrcXml("[1000,600]さ(1000,300)くら(1300,300)"))
-                        put("trans", b64("[00:00.00]腾讯音乐享有本翻译作品的著作权\n[00:01.006]樱花"))
-                        put("roma", b64("[1000,600]sa(1000,300)ku(1300,300)"))
-                    }
-                } else {
-                    buildJsonObject {
-                        put("qrc", 0)
-                        put("lyric", b64("[00:01.000]Hello\n[00:04.000]Sky"))
-                        put("trans", b64("[00:01.200]你好\n[00:04.250]天空"))
-                        put("roma", "")
-                    }
+        val seenParamKeys = mutableListOf<Pair<String?, String?>>()
+        LocalHttpTestServer { request ->
+            val key = "music.musichallSong.PlayLyricInfo.GetPlayLyricInfo"
+            val reqJson = Json.parseToJsonElement(request.body).jsonObject
+            val param = reqJson[key]!!.jsonObject["param"]!!.jsonObject
+            seenParamKeys += (param["songMID"]?.jsonPrimitive?.content to param["songID"]?.jsonPrimitive?.content)
+            val data = if (mode.get() == 0) {
+                buildJsonObject {
+                    put("qrc", 1)
+                    put("lyric", qrcXml("[1000,600]さ(1000,300)くら(1300,300)"))
+                    put("trans", b64("[00:00.00]腾讯音乐享有本翻译作品的著作权\n[00:01.006]樱花"))
+                    put("roma", b64("[1000,600]sa(1000,300)ku(1300,300)"))
                 }
-                return MockResponse().setHeader("Content-Type", "application/json").setBody(
-                    buildJsonObject {
-                        put("code", 0)
-                        put(key, buildJsonObject {
-                            put("code", 0)
-                            put("data", data)
-                        })
-                    }.toString()
-                )
+            } else {
+                buildJsonObject {
+                    put("qrc", 0)
+                    put("lyric", b64("[00:01.000]Hello\n[00:04.000]Sky"))
+                    put("trans", b64("[00:01.200]你好\n[00:04.250]天空"))
+                    put("roma", "")
+                }
             }
-        }
-        server.start()
-        try {
+            LocalHttpResponse(
+                body = buildJsonObject {
+                    put("code", 0)
+                    put(key, buildJsonObject {
+                        put("code", 0)
+                        put("data", data)
+                    })
+                }.toString()
+            )
+        }.use { server ->
             val direct = QqDirectMusicClient(
-                baseClient = OkHttpClient(),
-                cgiUrl = server.url("/cgi-bin/musicu.fcg").toString(),
+                baseClient = directClient(),
+                cgiUrl = server.url("/cgi-bin/musicu.fcg"),
             )
             val repo = QqMusicRepository(
                 api = ApiClient({ "https://example.invalid" }, { null }, {}),
@@ -294,9 +275,17 @@ class QqLyricsTranslationTest {
             assertEquals(2, qrcDoc.lines.single().words.size)
 
             mode.set(1)
-            val lrcDoc = repo.lyrics(song)
+            val numericLeadingZeroMidSong = Song(
+                id = 2L,
+                name = "Hello",
+                musicSource = MusicSource.QQ_MUSIC,
+                qqMusic = QqMusicTrackRef(mid = "00123456789012"),
+            )
+            val lrcDoc = repo.lyrics(numericLeadingZeroMidSong)
             assertEquals("LRC", lrcDoc.metadata.format)
             assertEquals(listOf("你好", "天空"), lrcDoc.lines.map { it.translation })
+            // Leading-zero all-digit MID must stay songMID rather than being coerced to songID.
+            assertEquals("00123456789012" to null, seenParamKeys.last())
 
             // Server-proxy normalized payload must still go through LyricsParser unchanged
             val proxyDoc = QqLyricsDecoder.parseDirectPayload(
@@ -306,8 +295,107 @@ class QqLyricsTranslationTest {
             )
             assertEquals("lddc:qm", proxyDoc.metadata.source)
             assertEquals(listOf("嗨"), proxyDoc.lines.map { it.translation })
-        } finally {
-            server.shutdown()
         }
+    }
+
+    @Test fun alignmentLocksExactAndCloserMatchesBeforeToleranceFallback() {
+        val exactDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]作词：A\n[00:01.200]Hello",
+            transRaw = "[00:01.200]你好",
+            romaRaw = "[00:01.200]he-llo",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("", "你好"), exactDoc.lines.map { it.translation })
+        assertEquals(listOf("", "he-llo"), exactDoc.lines.map { it.romanization })
+
+        val closerDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]作词：A\n[00:01.200]Hello",
+            transRaw = "[00:01.220]你好",
+            romaRaw = "[00:01.220]he-llo",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("", "你好"), closerDoc.lines.map { it.translation })
+        assertEquals(listOf("", "he-llo"), closerDoc.lines.map { it.romanization })
+
+        // QRC without "//" placeholders must also keep translations 1-to-1 on the exact lyric line.
+        val qrcNoPlaceholder = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml(
+                "[1331,15]词(1331,5)：(1336,5)A(1341,5)\n" +
+                    "[1348,15]曲(1348,5)：(1353,5)A(1358,5)\n" +
+                    "[1370,1500]星(1370,500)降(1870,500)る(2370,500)"
+            ),
+            transRaw = "[00:01.370]群星坠落",
+            romaRaw = "[00:01.370]hoshifuru",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("", "", "群星坠落"), qrcNoPlaceholder.lines.map { it.translation })
+        assertEquals(listOf("", "", "hoshifuru"), qrcNoPlaceholder.lines.map { it.romanization })
+    }
+
+    @Test fun alignmentPreservesOrderForEqualTimestampLinesAndInlineTranslations() {
+        val equalTimestampDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]First\n[00:01.000]Second",
+            transRaw = "[00:01.050]第一\n[00:01.050]第二",
+            romaRaw = "",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("第一", "第二"), equalTimestampDoc.lines.map { it.translation })
+
+        val singleAuxEqualTimestampDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]First\n[00:01.000]Second",
+            transRaw = "[00:01.050]第一",
+            romaRaw = "",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("第一", ""), singleAuxEqualTimestampDoc.lines.map { it.translation })
+
+        val singleMainEqualAuxBeforeDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]Only",
+            transRaw = "[00:00.950]第一\n[00:00.950]第二",
+            romaRaw = "[00:00.950]//",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("第一"), singleMainEqualAuxBeforeDoc.lines.map { it.translation })
+        assertEquals(listOf(""), singleMainEqualAuxBeforeDoc.lines.map { it.romanization })
+
+        val inlinePreservedDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]First[tr]内联译文[/tr]\n[00:01.100]Second",
+            transRaw = "[00:01.000]第二译文",
+            romaRaw = "",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("内联译文", "第二译文"), inlinePreservedDoc.lines.map { it.translation })
+    }
+
+    @Test fun decoderHandlesXmlEntitiesLrcWithQrcHintAndPureMusicPayloads() {
+        val xmlEntityDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml("""[1000,500]&quot;&gt;(1000,250)&amp;lt;(1250,250)"""),
+            transRaw = "[00:01.000]引号与转义",
+            romaRaw = "",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("\">&lt;"), xmlEntityDoc.lines.map { it.text })
+        assertEquals(listOf("引号与转义"), xmlEntityDoc.lines.map { it.translation })
+
+        // Even if upstream flags qrc=1, decoded LRC content must parse cleanly as LRC.
+        val lrcWithQrcHint = QqLyricsDecoder.parseDirectPayload(
+            Json.parseToJsonElement(
+                """{"qrc":"${b64("[00:01.000]Hello\n[00:02.000]World")}","tlyric":"${b64("[00:01.000]你好\n[00:02.000]世界")}","source":"QQ 音乐直连"}"""
+            ).jsonObject
+        )
+        assertEquals("LRC", lrcWithQrcHint.metadata.format)
+        assertEquals(listOf("你好", "世界"), lrcWithQrcHint.lines.map { it.translation })
+
+        val pureMusicDoc = QqLyricsDecoder.parseDirectPayload(
+            Json.parseToJsonElement(
+                """{"pureMusic":true,"lrc":"[00:00.00]纯音乐，请欣赏","source":"QQ 音乐直连"}"""
+            ).jsonObject
+        )
+        assertEquals(true, pureMusicDoc.metadata.instrumental)
+        assertEquals(listOf("true"), pureMusicDoc.metadata.values["pureMusic"])
+
+        // Encrypted QRC hex (valid Base64 alphabet) must not be corrupted by decodeBase64Strict.
+        val hexSample = "0123456789ABCDEF0123456789ABCDEF"
+        assertEquals(hexSample, QqLyricsDecoder.decodeBase64Strict(hexSample))
     }
 }

@@ -202,9 +202,9 @@ class OnlineLyricsMatcher(
     private fun query(song: Song) = FoliaLyricsMatchPolicy.query(song)
 
     private fun directQqCandidate(song: Song): LyricsCandidate? {
-        val mid = song.qqMusic?.mid?.takeIf { it.matches(PLATFORM_ID) }
+        val mid = song.qqMusic?.mid?.trim()?.takeIf { it.matches(PLATFORM_ID) && it != "0" }
             ?: LyricsMatcher.candidates(song).firstOrNull { it.source == MusicSource.QQ_MUSIC }
-                ?.songId?.takeIf { it.matches(PLATFORM_ID) }
+                ?.songId?.takeIf { it.matches(PLATFORM_ID) && it != "0" }
             ?: return null
         val reference = song.qqMusic?.songId?.takeIf { it > 0 }?.toString() ?: mid
         return LyricsCandidate(

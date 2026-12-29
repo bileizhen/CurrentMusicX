@@ -6,6 +6,7 @@ import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ApiJson
 import io.github.currencortex.music.core.network.ErrorKind
+import io.github.currencortex.music.feature.lyrics.data.QqLyricsDecoder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -2119,19 +2120,11 @@ class QqDirectMusicClient(
 
     private fun lyric(query: Map<String, String>): JsonObject {
         val mid = query["id"].orEmpty().trim()
-        fun isHexCipher(text: String): Boolean {
-            val compact = text.filterNot(Char::isWhitespace)
-            return compact.length >= 16 && compact.length % 16 == 0 &&
-                compact.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-        }
-        fun decodeBase64(text: String): String {
-            if (text.isBlank()) return ""
-            return runCatching { String(Base64.getDecoder().decode(text), Charsets.UTF_8) }.getOrDefault(text)
-        }
         if (mid.isNotBlank()) {
             try {
+                val numericId = mid.takeIf { it.isNotEmpty() && it[0] != '0' }?.toLongOrNull()?.takeIf { it > 0 }
                 val param = buildJsonObject {
-                    if (mid.all(Char::isDigit)) put("songID", mid.toLong()) else put("songMID", mid)
+                    if (numericId != null) put("songID", numericId) else put("songMID", mid)
                     put("crypt", 0)
                     put("qrc", 1)
                     put("trans", 1)
@@ -2146,17 +2139,18 @@ class QqDirectMusicClient(
                 )
                 val rawLyric = data.firstText("lyric")
                 if (rawLyric.isNotBlank()) {
-                    val isQrc = data.firstLong("qrc") == 1L || isHexCipher(rawLyric)
+                    val isQrc = data.firstLong("qrc") == 1L || QqLyricsDecoder.isEncryptedQrcHex(rawLyric)
+                    val rawTrans = data.firstText("trans")
                     val rawRoma = data.firstText("roma")
                     return buildJsonObject {
                         if (isQrc) {
                             put("qrc", rawLyric)
                             put("lrc", "")
                         } else {
-                            put("lrc", decodeBase64(rawLyric))
+                            put("lrc", QqLyricsDecoder.decodeBase64Strict(rawLyric))
                         }
-                        put("tlyric", decodeBase64(data.firstText("trans")))
-                        put("romalrc", if (isHexCipher(rawRoma)) rawRoma else decodeBase64(rawRoma))
+                        put("tlyric", QqLyricsDecoder.decodeBase64Strict(rawTrans))
+                        put("romalrc", QqLyricsDecoder.decodeBase64Strict(rawRoma))
                         put("source", "QQ 音乐直连")
                     }
                 }
@@ -2178,8 +2172,8 @@ class QqDirectMusicClient(
             .header("Referer", "https://y.qq.com/portal/player.html")
             .header("User-Agent", USER_AGENT)
             .get().build())
-        val root = parseJson(response.body?.string().orEmpty())
-        fun decoded(key: String): String = decodeBase64(root.firstText(key))
+        val root = parseJson(response.use { it.body.string() })
+        fun decoded(key: String): String = QqLyricsDecoder.decodeBase64Strict(root.firstText(key))
         return buildJsonObject {
             put("lrc", decoded("lyric"))
             put("tlyric", decoded("trans"))
