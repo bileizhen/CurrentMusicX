@@ -1599,6 +1599,8 @@ class MusicService : MediaSessionService() {
                 trackedSong?.musicSource == song.musicSource &&
                 trackedSong?.privateIdentity == song.privateIdentity &&
                 trackedSong?.neteaseCloud == song.neteaseCloud &&
+                trackedSong?.externalIds?.bilibiliCid == song.externalIds.bilibiliCid &&
+                trackedSong?.directPlaybackOnly == song.directPlaybackOnly &&
                 trackedSong?.video == song.video &&
                 previousItem?.mediaId == song.id.toString()
             val outgoingPreview = translatePreviewPosition && sameOutgoingTrack && previousItem.previewAudio
@@ -1607,6 +1609,8 @@ class MusicService : MediaSessionService() {
             failedStagedSpatial = null
             if (newPlayback || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
                 trackedSong?.neteaseCloud != song.neteaseCloud ||
+                trackedSong?.externalIds?.bilibiliCid != song.externalIds.bilibiliCid ||
+                trackedSong?.directPlaybackOnly != song.directPlaybackOnly ||
                 trackedSong?.video != song.video || trackedSession != currentSession(song)) {
                 flushListening(); trackedSong = song; trackedSession = currentSession(); recorded = false
             }

@@ -86,15 +86,24 @@ class AggregateFavoritesSyncCoordinator(
         val expectedSession = container.aggregateLibrary.captureProjectSession() ?: return
         if (song.musicSource.aggregateProviderKey == null) return
         val key = intentKey(song)
-        if (key != null) {
+        val enqueuedEpoch = if (key != null) {
             synchronized(mirrorIntentLock) {
                 mirrorEpoch += 1L
-                mirrorIntents[key] = mirrorEpoch to selected
+                val epoch = mirrorEpoch
+                mirrorIntents[key] = epoch to selected
+                epoch
             }
-        }
+        } else null
         scope.launch(Dispatchers.IO) {
             syncMutex.withLock {
                 if (container.aggregateLibrary.captureProjectSession() != expectedSession) return@withLock
+                if (key != null && enqueuedEpoch != null) {
+                    val superseded = synchronized(mirrorIntentLock) {
+                        val latest = mirrorIntents[key]
+                        latest != null && latest.first > enqueuedEpoch
+                    }
+                    if (superseded) return@withLock
+                }
                 try {
                     container.aggregateLibrary.setFavorite(
                         song,

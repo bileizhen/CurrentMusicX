@@ -5,6 +5,7 @@ import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.AudioRequest
 import io.github.currencortex.music.core.media.CachedPlay
 import io.github.currencortex.music.core.media.PlaybackQueue
+import io.github.currencortex.music.core.media.RecentPlaybackTracker
 import io.github.currencortex.music.core.media.recentCachedPlays
 import io.github.currencortex.music.core.network.RequestSession
 import io.github.currencortex.music.data.settings.AudioProvider
@@ -148,5 +149,32 @@ class DirectPlaybackRoutingTest {
         assertEquals(2, grouped.size)
         assertFalse(grouped.first { it.song.externalIds.bilibiliCid == "102" }.complete)
         assertTrue(grouped.first { it.song.externalIds.bilibiliCid == "101" }.complete)
+
+        val lxQs = Song(77L, "QS", musicSource = MusicSource.QISHUI, directPlaybackOnly = false)
+        val directQs = lxQs.copy(directPlaybackOnly = true)
+        val qsGrouped = recentCachedPlays(sequenceOf(
+            CachedPlay(lxQs, playedAt = 100L, complete = true),
+            CachedPlay(directQs, playedAt = 200L, complete = false),
+        ))
+        assertEquals(2, qsGrouped.size)
+        assertFalse(qsGrouped.first { it.song.directPlaybackOnly }.complete)
+        assertTrue(qsGrouped.first { !it.song.directPlaybackOnly }.complete)
+    }
+
+    @Test
+    fun recentPlaybackTrackerSeparatesBilibiliMultiPartCids() {
+        val recorded = mutableListOf<String?>()
+        val tracker = RecentPlaybackTracker { recorded += it.externalIds.bilibiliCid }
+        val session = RequestSession("https://api.bilibili.com/", null, 1L)
+        val p1 = Song(99L, "Bili P1", musicSource = MusicSource.BILIBILI,
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"))
+        val p2 = p1.copy(name = "Bili P2", externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "102"))
+
+        tracker.onTrackPrepared(p1, session, forceReset = false)
+        tracker.onPlaybackUpdate(p1, session, isPlaying = true)
+        tracker.onTrackPrepared(p2, session, forceReset = false)
+        tracker.onPlaybackUpdate(p2, session, isPlaying = true)
+
+        assertEquals(listOf("101", "102"), recorded)
     }
 }
