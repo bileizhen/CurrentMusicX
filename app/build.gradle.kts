@@ -222,7 +222,9 @@ dependencies {
     implementation("com.google.guava:guava:33.8.0-android")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.11.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
-    implementation("androidx.core:core-ktx:1.17.0")
+    // androidx.core 1.19+ AAR metadata requires AGP 9.1.0+, while this project builds with AGP 8.13.2.
+    // 1.18.0 is the latest release compatible with AGP 8.13.2 (minAndroidGradlePluginVersion=8.9.1).
+    implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-compose:1.12.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
@@ -233,7 +235,7 @@ dependencies {
     implementation("io.github.proify.lyricon:provider:0.1.85") {
         // The SDK is published against androidx.core 1.19.1, whose AAR metadata requires AGP 9.1.0;
         // this project builds with AGP 8.13.2. Without this request androidx.core resolves to the
-        // core-ktx 1.17.0 declared above, which already has every API Lyricon calls
+        // core-ktx 1.18.0 declared above, which already has every API Lyricon calls
         // (ContextCompat.registerReceiver, Drawable.toBitmap). Re-check that when bumping Lyricon,
         // and drop this exclude once the project is on AGP 9.1.0.
         exclude(group = "androidx.core", module = "core-ktx")
