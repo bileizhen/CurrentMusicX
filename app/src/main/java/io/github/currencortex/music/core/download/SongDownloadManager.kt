@@ -71,6 +71,16 @@ data class DownloadedSongRecord(
     }
 }
 
+internal fun songDownloadKey(song: Song, owner: String): String = buildString {
+    append("song-download-${song.musicSource.name}-${song.id}")
+    if (owner.isNotBlank()) append("-$owner")
+    if (song.directPlaybackOnly) append("-direct")
+}
+
+internal fun canDiscoverSongDownload(song: Song, owner: String): Boolean =
+    !song.directPlaybackOnly && owner.isEmpty() &&
+        (song.musicSource == MusicSource.NETEASE && !song.neteaseCloud || song.privateLibrary)
+
 class SongDownloadManager(context: Context, namespace: String = "") {
     private val context = context.applicationContext
     private val preferences = this.context.getSharedPreferences("song-downloads$namespace", Context.MODE_PRIVATE)
@@ -103,8 +113,6 @@ class SongDownloadManager(context: Context, namespace: String = "") {
                 MusicSource.KUGOU,
                 MusicSource.QISHUI)) return ""
         // Keep showing the account's current download when the selected LX plugin changes.
-        // Strip any LX suffix before the Qishui account normalization so direct playback and
-        // LX playback share one download row.
         val baseIdentity = provider.substringBefore(":lx:")
         val accountIdentity = if (song.musicSource == MusicSource.QISHUI &&
             baseIdentity.startsWith("qishui:")) baseIdentity.substringBeforeLast(':') else baseIdentity
@@ -117,9 +125,7 @@ class SongDownloadManager(context: Context, namespace: String = "") {
         return MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
     }
-    private fun key(song: Song, owner: String = "") =
-        "song-download-${song.musicSource.name}-${song.id}" + owner.takeIf(String::isNotBlank)?.let { "-$it" }.orEmpty()
-    fun observe(song: Song, owner: String = "") = combine(work.getWorkInfosForUniqueWorkFlow(key(song, owner)), hidden) { items, removed ->
+    fun observe(song: Song, owner: String = "") = combine(work.getWorkInfosForUniqueWorkFlow(songDownloadKey(song, owner)), hidden) { items, removed ->
         items.lastOrNull { it.id.toString() !in removed }
     }
     fun start(song: Song, quality: AudioQuality, accountId: Long, server: String, provider: String, neteaseUid: Long = -1,
@@ -132,13 +138,13 @@ class SongDownloadManager(context: Context, namespace: String = "") {
             .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
             .addTag("song-download").build()
         val owner = ownerKey(song, accountId, server, provider, navidromeRevision)
-        work.enqueueUniqueWork(key(song, owner), ExistingWorkPolicy.KEEP, request)
+        work.enqueueUniqueWork(songDownloadKey(song, owner), ExistingWorkPolicy.KEEP, request)
     }
-    fun cancel(song: Song, owner: String = "") { work.cancelUniqueWork(key(song, owner)) }
+    fun cancel(song: Song, owner: String = "") { work.cancelUniqueWork(songDownloadKey(song, owner)) }
 
     fun recordCompleted(song: Song, owner: String, record: DownloadedSongRecord) {
         synchronized(recordsLock) {
-            completedRecords[key(song, owner)] = record
+            completedRecords[songDownloadKey(song, owner)] = record
             persistRecordsLocked()
         }
     }
@@ -146,7 +152,7 @@ class SongDownloadManager(context: Context, namespace: String = "") {
     fun removeCompleted(song: Song, owner: String, workId: java.util.UUID? = null) {
         if (workId != null) hideCompleted(workId)
         synchronized(recordsLock) {
-            if (completedRecords.remove(key(song, owner)) != null) persistRecordsLocked()
+            if (completedRecords.remove(songDownloadKey(song, owner)) != null) persistRecordsLocked()
         }
     }
 
@@ -164,7 +170,7 @@ class SongDownloadManager(context: Context, namespace: String = "") {
      */
     fun findPlayable(song: Song, owner: String = ""): DownloadedSongRecord? {
         if (song.video || song.musicSource == MusicSource.LOCAL) return null
-        val lookupKey = key(song, owner)
+        val lookupKey = songDownloadKey(song, owner)
         val hiddenIds = hidden.value
 
         val indexed = synchronized(recordsLock) { completedRecords[lookupKey] }
@@ -203,7 +209,7 @@ class SongDownloadManager(context: Context, namespace: String = "") {
             return fromWork
         }
 
-        if (owner.isEmpty() && (song.musicSource == MusicSource.NETEASE && !song.neteaseCloud || song.privateLibrary)) {
+        if (canDiscoverSongDownload(song, owner)) {
             val discovered = findInDownloadFolder(song)
             if (discovered != null) {
                 recordCompleted(song, owner, discovered)

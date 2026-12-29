@@ -23,6 +23,9 @@ import kotlinx.coroutines.withContext
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
+internal fun aggregateFavoriteOrigin(provider: String, directNetease: Boolean): String =
+    if (provider == "netease" && !directNetease) "server" else "direct"
+
 /**
  * Automatically backfills each logged-in platform's "My Likes" into the user's built-in
  * 流声聚合歌单 (once per server + CurrentMusic account + platform identity, and on explicit refresh).
@@ -77,11 +80,13 @@ class AggregateFavoritesSyncCoordinator(
 
     fun captureMirror(): ((Song, Boolean) -> Unit)? {
         val expected = container.aggregateLibrary.captureProjectSession() ?: return null
-        return { song, selected -> enqueueMirror(expected, normalizeAggregateFavoriteSong(song), selected) }
+        val directNetease = container.neteaseLibrary.directAvailable
+        return { song, selected -> enqueueMirror(expected, normalizeAggregateFavoriteSong(song), selected, directNetease) }
     }
 
-    private fun enqueueMirror(expected: RequestSession, song: Song, selected: Boolean) {
+    private fun enqueueMirror(expected: RequestSession, song: Song, selected: Boolean, directNetease: Boolean) {
         val provider = song.musicSource.aggregateProviderKey ?: return
+        val origin = aggregateFavoriteOrigin(provider, directNetease)
         val key = MirrorKey(expected, provider, aggregateTrackId(song) ?: return)
         val intent = MirrorIntent(selected)
         pending[key] = intent
@@ -90,7 +95,7 @@ class AggregateFavoritesSyncCoordinator(
                 syncMutex.withLock {
                     if (pending[key] !== intent) return@withLock
                     val result = appResult {
-                        container.aggregateLibrary.setFavorite(song, selected, expectedSession = expected)
+                        container.aggregateLibrary.setFavorite(song, selected, origin, expectedSession = expected)
                     }
                     if (result is AppResult.Failure) {
                         container.logger.warn("Aggregate", "Mirror favorite failed ($provider): ${result.kind}")
@@ -154,7 +159,7 @@ class AggregateFavoritesSyncCoordinator(
             accountId == container.accountRepository.state.value.account?.id && identity == platformIdentity(provider)
         val key = markerKey(expected.server, accountId, provider, identity)
         if (!force && store.data.first()[key] == true) return 0
-        val origin = if (provider == "netease" && !container.neteaseLibrary.directAvailable) "server" else "direct"
+        val origin = aggregateFavoriteOrigin(provider, container.neteaseLibrary.directAvailable)
         val synced = appResult {
             val songs = loadSongs(provider, force)
             if (!current()) return@appResult 0

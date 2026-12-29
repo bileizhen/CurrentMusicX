@@ -115,6 +115,27 @@ class AggregateLibraryRepositoryTest {
     }
 
     @Test
+    fun serverBoundNeteaseLikesKeepTheirOriginOnMirrorAndBackfill() = runBlocking {
+        val requests = CopyOnWriteArrayList<LocalHttpRequest>()
+        LocalHttpTestServer { request ->
+            requests += request
+            LocalHttpResponse(body = "{}")
+        }.use { server ->
+            val owner = RequestSession(server.url(), "owner")
+            val library = repository(server, AtomicReference(owner))
+            val song = Song(42L, "Song", musicSource = MusicSource.NETEASE)
+            val origin = aggregateFavoriteOrigin("netease", directNetease = false)
+            assertTrue(library.setFavorite(song, true, origin, owner))
+            library.syncPlatformFavorites("netease", listOf(song), owner, origin)
+            assertEquals(listOf("server", "server"), requests.map {
+                Json.parseToJsonElement(it.body).jsonObject.getValue("origin").jsonPrimitive.content
+            })
+            assertEquals("direct", aggregateFavoriteOrigin("netease", directNetease = true))
+            assertEquals("direct", aggregateFavoriteOrigin("qqmusic", directNetease = false))
+        }
+    }
+
+    @Test
     fun backfillUsesVideoIdentityAndRefreshesMetadataEvenWithoutAdditions() = runBlocking {
         val requests = CopyOnWriteArrayList<LocalHttpRequest>()
         LocalHttpTestServer { request ->

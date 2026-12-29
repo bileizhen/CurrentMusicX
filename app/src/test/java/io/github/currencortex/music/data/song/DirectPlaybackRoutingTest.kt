@@ -1,6 +1,8 @@
 package io.github.currencortex.music.data.song
 
 import io.github.currencortex.music.bilibiliAudioIdentity
+import io.github.currencortex.music.core.download.canDiscoverSongDownload
+import io.github.currencortex.music.core.download.songDownloadKey
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.AudioRequest
 import io.github.currencortex.music.core.media.AutoSkipPolicy
@@ -23,6 +25,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DirectPlaybackRoutingTest {
+    @Test
+    fun directDownloadsCannotReuseLegacyWorkRecordsOrUnverifiedFiles() {
+        for (source in listOf(MusicSource.NETEASE, MusicSource.QQ_MUSIC, MusicSource.KUGOU, MusicSource.QISHUI)) {
+            val song = Song(42L, "Track", musicSource = source)
+            val direct = song.copy(directPlaybackOnly = true)
+            val owner = if (source == MusicSource.NETEASE) "" else "account"
+            val legacy = "song-download-${source.name}-42" + if (owner.isEmpty()) "" else "-$owner"
+            assertEquals(legacy, songDownloadKey(song, owner))
+            assertNotEquals(legacy, songDownloadKey(direct, owner))
+            assertEquals(songDownloadKey(direct, owner), songDownloadKey(direct.copy(name = "Updated"), owner))
+            assertNotEquals(songDownloadKey(direct, owner), songDownloadKey(direct, "another-account"))
+            assertFalse(canDiscoverSongDownload(direct, owner))
+            assertEquals(source == MusicSource.NETEASE, canDiscoverSongDownload(song, owner))
+        }
+    }
+
     @Test
     fun directPlaybackOnlyNeverUsesDetachedServerSource() {
         val serverSource = ServerAudioSource(

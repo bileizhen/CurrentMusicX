@@ -26,6 +26,7 @@ import android.provider.DocumentsContract
 import androidx.work.WorkInfo
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.core.download.songDownloadKey
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.player.AudioQualitySheet
@@ -74,8 +75,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
             }
         } else ""
     }
-    val info by remember(manager, song.id, song.musicSource, owner) { manager.observe(song, owner) }.collectAsStateWithLifecycle(null)
-    var selectedQuality by rememberSaveable(song.id, song.musicSource) { mutableStateOf<String?>(null) }
+    val info by key(songDownloadKey(song, owner)) {
+        remember(manager) { manager.observe(song, owner) }.collectAsStateWithLifecycle(null)
+    }
+    var selectedQuality by rememberSaveable(song.id, song.musicSource, song.directPlaybackOnly) { mutableStateOf<String?>(null) }
     val quality = selectedQuality?.let(AudioQuality::from) ?: settings.downloadQualityFor(song.musicSource)
     // Per-download overrides; the persistent defaults live under Settings → Playback → Download files.
     var saveLyricsFileOverride by rememberSaveable(song.id, song.musicSource) { mutableStateOf<Boolean?>(null) }
