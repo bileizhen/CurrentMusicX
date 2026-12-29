@@ -443,6 +443,19 @@ class HeartRefillTest {
         assertFalse(cloudColdNull.acceptsResult(cloudOtherUid, resolvedUid = 1001L))
         assertFalse(cloudColdNull.acceptsResult(cloudStale, resolvedUid = 1001L))
         assertFalse(cloudColdNull.acceptsResult(cloudUnbound, resolvedUid = 1001L))
+        // A failure still reaches the user when the first status load finds no usable binding, but not after
+        // an unbind, an account switch, or a binding that changed from a known one.
+        val cloudFirstLoadUnbound = cloudUnbound.copy(bindingRevision = 0L)
+        assertFalse(cloudColdNull.acceptsResult(cloudFirstLoadUnbound))
+        assertTrue(cloudColdNull.acceptsFailure(cloudFirstLoadUnbound))
+        assertTrue(cloudColdNull.acceptsFailure(cloudStale))
+        assertTrue(cloudFirstLoadUnbound.acceptsFailure(cloudFirstLoadUnbound))
+        assertFalse(cloudColdNull.acceptsFailure(cloudUnbound))
+        assertFalse(cloudColdNull.acceptsFailure(
+            cloudFirstLoadUnbound.copy(session = RequestSession(baseSession.server, "token-2", baseSession.neteaseRevision)),
+        ))
+        assertFalse(cloudBound.acceptsFailure(cloudFirstLoadUnbound))
+        assertFalse(cloudBound.acceptsFailure(cloudOtherUid))
         // Local NetEase login tracks neteaseRevision and ignores cloud binding fields.
         val localActive = HeartAccountIdentity(
             session = RequestSession(baseSession.server, baseSession.token, 3L),
@@ -463,6 +476,10 @@ class HeartRefillTest {
         // A login that was already expired keeps its own failure message; one that expires midway is dropped.
         assertTrue(localStale.acceptsResult(localStale))
         assertFalse(localActive.acceptsResult(localStale))
+        assertTrue(localStale.acceptsFailure(localStale))
+        assertFalse(localActive.acceptsFailure(localStale))
+        assertFalse(localActive.acceptsFailure(localLoggedOut))
+        assertFalse(cloudColdNull.acceptsFailure(localActive))
     }
 
     @Test

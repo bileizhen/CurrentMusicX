@@ -892,7 +892,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         _actions.update { it.copy(error = null) }
         heartStartJob = viewModelScope.launch {
             heartMutex.withLock {
-                if (!expected.acceptsResult(heartAccountIdentity())) {
+                if (!expected.acceptsFailure(heartAccountIdentity())) {
                     if (revision == heartStartRevision && queue.value.mode == PlaybackMode.HEART) player.setMode(previousMode)
                     return@withLock
                 }
@@ -906,7 +906,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                         }
                         is AppResult.Failure -> if (revision == heartStartRevision && queue.value.mode == PlaybackMode.HEART) {
                             player.setMode(previousMode)
-                            if (expected.acceptsResult(heartAccountIdentity())) _actions.update { it.copy(error = result.kind.message) }
+                            if (expected.acceptsFailure(heartAccountIdentity())) _actions.update { it.copy(error = result.kind.message) }
                         }
                     }
                 } finally { _heartLoading.value = false }
@@ -967,6 +967,15 @@ internal data class HeartAccountIdentity(
         return cloudBinding == null && hydrated != null && hydrated.usable &&
             (resolvedUid == null || hydrated.uid == resolvedUid)
     }
+
+    /**
+     * Whether a failed request still belongs to this account. The binding status may finish its first
+     * load meanwhile and turn out unbound or expired; nobody unbound anything, so the sign-in message
+     * must still reach the user.
+     */
+    fun acceptsFailure(current: HeartAccountIdentity): Boolean = acceptsResult(current) ||
+        (cloudBinding == null && session == current.session && !localNeteaseLoggedIn &&
+            !current.localNeteaseLoggedIn && bindingRevision == current.bindingRevision)
 }
 
 internal fun CoroutineScope.launchHeartRefillObserver(
