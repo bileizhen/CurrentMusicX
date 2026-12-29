@@ -523,7 +523,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             val accountId = biliSession.profile?.mid ?: 0L
             return AudioRequest(song.id, quality, accountId,
                 RequestSession("https://api.bilibili.com/", null, biliSession.revision.value),
-                "bilibili:$accountId:${biliSession.audioIdentity}", song,
+                bilibiliAudioIdentity(accountId, biliSession.audioIdentity, song), song,
                 supportsDolby = supportsDolby && quality == AudioQuality.AUTO)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.NAVIDROME)
@@ -1491,6 +1491,15 @@ internal fun validateQqAudioRequest(
     return true
 }
 
+internal fun bilibiliAudioIdentity(
+    accountId: Long,
+    audioIdentity: String,
+    song: io.github.currencortex.music.data.song.Song?,
+): String {
+    val cidPart = song?.externalIds?.bilibiliCid?.takeIf(String::isNotBlank)?.let { ":cid:$it" }.orEmpty()
+    return "bilibili:$accountId:$audioIdentity$cidPart"
+}
+
 internal fun validateBilibiliAudioRequest(
     request: io.github.currencortex.music.core.media.AudioRequest,
     biliSession: io.github.currencortex.music.core.alt.BiliSessionStore,
@@ -1500,7 +1509,7 @@ internal fun validateBilibiliAudioRequest(
     if (!biliSession.isSameAuthSession(expectedRevision) || request.accountId != accountId) {
         return false
     }
-    if (request.providerIdentity != "bilibili:$accountId:${biliSession.audioIdentity}") {
+    if (request.providerIdentity != bilibiliAudioIdentity(accountId, biliSession.audioIdentity, request.song)) {
         throw ApiException(ErrorKind.AudioSourceChanged)
     }
     return true

@@ -2116,4 +2116,5 @@ private const val SESSION_LYRIC_MAX_BYTES = 240
 private const val SLOW_FAILURE_MS = 8_000L
 
 private fun sameTrack(a: Song?, b: Song?): Boolean = a != null && b != null && a.id == b.id &&
-    a.musicSource == b.musicSource && a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud
+    a.musicSource == b.musicSource && a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud &&
+    a.externalIds.bilibiliCid == b.externalIds.bilibiliCid

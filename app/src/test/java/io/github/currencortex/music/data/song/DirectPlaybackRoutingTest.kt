@@ -1,13 +1,17 @@
 package io.github.currencortex.music.data.song
 
+import io.github.currencortex.music.bilibiliAudioIdentity
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.AudioRequest
+import io.github.currencortex.music.core.media.PlaybackQueue
 import io.github.currencortex.music.core.network.RequestSession
 import io.github.currencortex.music.data.settings.AudioProvider
 import io.github.currencortex.music.data.settings.AudioSourceAccess
 import io.github.currencortex.music.trackUsesDetachedServerSource
 import io.github.currencortex.music.validateQqAudioRequest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -92,5 +96,40 @@ class DirectPlaybackRoutingTest {
                 resolveIdentity = { id, _ -> "$id:${lxAccess.identity}" },
             )
         )
+    }
+
+    @Test
+    fun queueReusePreservesDirectPlaybackOnlyRestriction() {
+        val other = Song(1L, "Other", musicSource = MusicSource.NETEASE)
+        val normalQq = Song(2L, "QQ", musicSource = MusicSource.QQ_MUSIC, directPlaybackOnly = false)
+        val directQq = normalQq.copy(directPlaybackOnly = true)
+
+        val nextQueue = PlaybackQueue().apply {
+            replace(listOf(other, normalQq), index = 0)
+            addAll(listOf(directQq), next = true)
+        }
+        assertTrue(nextQueue.state.value.songs[1].directPlaybackOnly)
+
+        val playQueue = PlaybackQueue().apply {
+            replace(listOf(other, normalQq), index = 0)
+            playSong(directQq)
+        }
+        assertEquals(1, playQueue.state.value.index)
+        assertTrue(playQueue.state.value.songs[1].directPlaybackOnly)
+    }
+
+    @Test
+    fun bilibiliAudioIdentitySeparatesMultiPartCids() {
+        val p1 = Song(99L, "Bili P1", musicSource = MusicSource.BILIBILI,
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"))
+        val p2 = p1.copy(name = "Bili P2", externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "102"))
+        val plain = p1.copy(externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD"))
+
+        val id1 = bilibiliAudioIdentity(7L, "rev1", p1)
+        val id2 = bilibiliAudioIdentity(7L, "rev1", p2)
+        val idPlain = bilibiliAudioIdentity(7L, "rev1", plain)
+
+        assertNotEquals(id1, id2)
+        assertEquals("bilibili:7:rev1", idPlain)
     }
 }
