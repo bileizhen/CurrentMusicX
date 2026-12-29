@@ -128,5 +128,7 @@ fun main() {
     check(DesktopUpdateSource.GH_PROXY.downloadUrl(macCi) == "https://gh-proxy.com/${macCi.url}")
     check(runCatching { DesktopUpdateSource.GITHUB.downloadUrl(macCi.copy(url = "https://evil.example/${macCi.name}")) }.isFailure)
 
+    unreadableFolderImportCheck()
+
     println("PASS DesktopUpdatesCheck (all updater checks passed)")
 }
