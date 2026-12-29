@@ -255,8 +255,8 @@ internal object QqLyricsDecoder {
         val romaLines = decodeAuxiliary(romaRaw)?.lines.orEmpty()
             .filterNot { isCopyrightNotice(it.text) }
 
-        val transMatches = alignAuxiliary(document.lines, transLines, toleranceMs)
-        val romaMatches = alignAuxiliary(document.lines, romaLines, toleranceMs)
+        val transMatches = alignAuxiliary(document.lines, transLines, toleranceMs, ::cleanTranslation)
+        val romaMatches = alignAuxiliary(document.lines, romaLines, toleranceMs, ::cleanRomanization)
         val mergedLines = document.lines.mapIndexed { index, line ->
             val trans = line.translation.ifBlank {
                 transMatches[index].takeIf { it >= 0 }
@@ -311,15 +311,16 @@ internal object QqLyricsDecoder {
      * Aligns auxiliary lines to main lines chronologically without crossings:
      * 1. Locks exact timestamp matches (`delta == 0`) first in order (1-to-1), including main
      *    lines that already carry inline annotations so their auxiliary anchors are reserved.
-     * 2. Aligns each remaining gap between consecutive exact anchors using non-crossing
+     * 2. Reserves shared uniform exact-timestamp anchors across simultaneous main lines before
+     *    tolerance matching so extra credit/duet lines at that timestamp cannot steal adjacent rows.
+     * 3. Aligns each remaining gap between consecutive exact anchors using non-crossing
      *    monotonic DP (maximizing matches, then minimizing total timestamp delta within [toleranceMs]).
-     * 3. For simultaneous main lines that still lack a match at an exact timestamp where the
-     *    auxiliary track has only a single uniform text, shares that exact-timestamp auxiliary row.
      */
     private fun alignAuxiliary(
         mainLines: List<LyricLine>,
         auxLines: List<LyricLine>,
         toleranceMs: Long,
+        normalizeAux: (String) -> String,
     ): IntArray {
         val matched = IntArray(mainLines.size) { -1 }
         if (mainLines.isEmpty() || auxLines.isEmpty()) return matched
@@ -344,7 +345,32 @@ internal object QqLyricsDecoder {
             }
         }
 
-        // Pass 2: non-crossing monotonic tolerance alignment inside each gap between exact anchors.
+        // Pass 2: share uniform exact-timestamp auxiliary anchors across simultaneous main lines
+        // before running tolerance DP so those main rows are excluded from tolerance matching.
+        val exactUniformAux = HashMap<Long, Int>()
+        var auxStart = 0
+        while (auxStart < auxLines.size) {
+            val time = auxLines[auxStart].startTimeMs
+            var auxEnd = auxStart + 1
+            while (auxEnd < auxLines.size && auxLines[auxEnd].startTimeMs == time) auxEnd++
+            val firstText = normalizeAux(auxLines[auxStart].text)
+            var uniform = true
+            for (j in auxStart + 1 until auxEnd) {
+                if (normalizeAux(auxLines[j].text) != firstText) {
+                    uniform = false
+                    break
+                }
+            }
+            if (uniform) exactUniformAux[time] = auxStart
+            auxStart = auxEnd
+        }
+        for (i in mainLines.indices) {
+            if (matched[i] < 0) {
+                exactUniformAux[mainLines[i].startTimeMs]?.let { matched[i] = it }
+            }
+        }
+
+        // Pass 3: non-crossing monotonic tolerance alignment inside each gap between exact anchors.
         if (toleranceMs > 0L) {
             var prevMain = -1
             var prevAux = -1
@@ -363,30 +389,6 @@ internal object QqLyricsDecoder {
                 )
                 prevMain = nextMain
                 prevAux = nextAux
-            }
-        }
-
-        // Pass 3: share uniform exact-timestamp auxiliary text across simultaneous vocal lines.
-        val exactUniformAux = HashMap<Long, Int>()
-        var auxStart = 0
-        while (auxStart < auxLines.size) {
-            val time = auxLines[auxStart].startTimeMs
-            var auxEnd = auxStart + 1
-            while (auxEnd < auxLines.size && auxLines[auxEnd].startTimeMs == time) auxEnd++
-            val firstText = auxLines[auxStart].text.trim()
-            var uniform = true
-            for (j in auxStart + 1 until auxEnd) {
-                if (auxLines[j].text.trim() != firstText) {
-                    uniform = false
-                    break
-                }
-            }
-            if (uniform) exactUniformAux[time] = auxStart
-            auxStart = auxEnd
-        }
-        for (i in mainLines.indices) {
-            if (matched[i] < 0) {
-                exactUniformAux[mainLines[i].startTimeMs]?.let { matched[i] = it }
             }
         }
 

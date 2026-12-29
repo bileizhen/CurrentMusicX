@@ -553,6 +553,20 @@ class QqLyricsTranslationTest {
             source = "QQ Music QRC",
         )
         assertEquals(listOf("", "", "星空"), duplicateSlashAnchorsDoc.lines.map { it.translation })
+
+        // Shared single exact-timestamp anchor must reserve all simultaneous credit rows before tolerance DP.
+        val sharedSlashAnchorBeforeToleranceDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml(
+                "[1000,10]词(1000,5)A(1005,5)\n" +
+                    "[1000,10]曲(1000,5)B(1005,5)\n" +
+                    "[1050,500]星(1050,250)空(1300,250)"
+            ),
+            transRaw = "[00:01.000]//\n[00:01.010]星空",
+            romaRaw = "[00:01.000]//\n[00:01.010]hoshizora",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("", "", "星空"), sharedSlashAnchorBeforeToleranceDoc.lines.map { it.translation })
+        assertEquals(listOf("", "", "hoshizora"), sharedSlashAnchorBeforeToleranceDoc.lines.map { it.romanization })
     }
 
     @Test fun decoderHandlesXmlEntitiesLrcWithQrcHintAndPureMusicPayloads() {
