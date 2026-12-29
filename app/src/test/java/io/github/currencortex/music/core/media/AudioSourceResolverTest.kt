@@ -779,4 +779,145 @@ class AudioSourceResolverTest {
         assertFalse(trackUsesDetachedServerSource(videoSong, qqOnly))
         assertFalse(trackUsesDetachedServerSource(null, qqOnly))
     }
+
+    @Test
+    fun `dtsx auto preference checks decoder gates cache key and filters unsupported cache`() = runBlocking {
+        assertTrue(canPreferDtsX(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) { true })
+        assertFalse(canPreferDtsX(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) { false })
+        assertFalse(canPreferDtsX(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.BIT_PERFECT) { true })
+        assertFalse(canPreferDtsX(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.NETEASE_USB) { true })
+
+        val qqSong = song.copy(musicSource = MusicSource.QQ_MUSIC)
+        val provider = "qqmusic:server-source:currentmusic-engine"
+        val autoNoDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, provider, qqSong, supportsDtsX = false)
+        val autoWithDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, provider, qqSong, supportsDtsX = true)
+        assertNotEquals(autoNoDts.key, autoWithDts.key)
+        assertTrue(autoWithDts.key.endsWith(":prefer-dtsx"))
+
+        val dtsSource = AudioSource("https://cdn.example/dt03.mp4", "dtsx", 48000, 6, "mp4")
+        val masterSource = AudioSource("https://cdn.example/master.flac", "master", 192000, 2, "flac")
+        assertFalse(autoNoDts.accepts(dtsSource))
+        assertTrue(autoWithDts.accepts(dtsSource))
+
+        val cache = FakeAudioCacheStore()
+        cache.putComplete(autoWithDts.key, dtsSource)
+        cache.putComplete(autoNoDts.key, masterSource)
+        val resolver = AudioSourceResolver(
+            cache = cache,
+            currentSession = { session },
+            currentProvider = { provider },
+            load = { _, _, _ -> throw IOException("offline") },
+        )
+        val offline = resolver.resolveOfflineFallback(autoNoDts)
+        assertNotNull(offline)
+        assertEquals("master", offline!!.source.level)
+
+        // Non-server QQ direct/LX keeps legacy cache key and respects detected DTS:X capability for complete cache.
+        val directProvider = "qq:10001"
+        val directNoDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, directProvider, qqSong, supportsDtsX = false)
+        val directWithDts = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, directProvider, qqSong, supportsDtsX = true)
+        assertEquals(directNoDts.key, directWithDts.key)
+        assertFalse(directWithDts.key.endsWith(":prefer-dtsx"))
+
+        val directCache = FakeAudioCacheStore()
+        directCache.putComplete(directWithDts.key, AudioSource("https://cdn.example/direct_dtsx.mp4", "qq_dts_x", 48000, 6, "mp4"))
+        val directResolver = AudioSourceResolver(
+            cache = directCache,
+            currentSession = { session },
+            currentProvider = { directProvider },
+            load = { _, _, _ -> throw IOException("offline") },
+        )
+        val cachedDts = directResolver.resolveCompleteCache(directWithDts, AudioQuality.AUTO)
+        assertEquals("qq_dts_x", cachedDts.source.level)
+        try {
+            directResolver.resolveCompleteCache(directNoDts, AudioQuality.AUTO)
+            fail("Expected NotFound when device does not support DTS:X")
+        } catch (e: ApiException) {
+            assertEquals(ErrorKind.NotFound, e.kind)
+        }
+
+        // Fixed quality offline fallback preserves device DTS:X capability while keeping cache key untouched.
+        val fixedWithDts = AudioRequest(qqSong.id, AudioQuality.EXHIGH, 7L, session, directProvider, qqSong, supportsDtsX = true)
+        val fixedNoDts = AudioRequest(qqSong.id, AudioQuality.EXHIGH, 7L, session, directProvider, qqSong, supportsDtsX = false)
+        assertEquals(fixedNoDts.key, fixedWithDts.key)
+        assertEquals("qq_dts_x", directResolver.resolveOfflineFallback(fixedWithDts)!!.source.level)
+        assertNull(directResolver.resolveOfflineFallback(fixedNoDts))
+
+        // USB/non-AudioTrack output disables online AUTO preference but preserves decoder capability for offline/cache playback.
+        val usbServerAuto = AudioRequest(
+            qqSong.id, AudioQuality.AUTO, 7L, session, provider, qqSong,
+            supportsDtsX = false, canDecodeDtsX = true,
+        )
+        assertFalse(usbServerAuto.key.endsWith(":prefer-dtsx"))
+        assertFalse(usbServerAuto.accepts(dtsSource))
+        assertTrue(usbServerAuto.acceptsOffline(dtsSource))
+
+        val usbCachedDts = AudioSource("cache://audio/dt03.mp4", "dtsx", 48000, 6, "mp4")
+        val usbLegacyCache = FakeAudioCacheStore()
+        usbLegacyCache.putComplete(usbServerAuto.key, usbCachedDts)
+        var usbOnline = false
+        var usbLoadCalls = 0
+        val usbLegacyResolver = AudioSourceResolver(
+            cache = usbLegacyCache,
+            currentSession = { session },
+            currentProvider = { provider },
+            load = { _, _, _ ->
+                usbLoadCalls++
+                if (!usbOnline) throw IOException("offline")
+                masterSource
+            },
+        )
+        assertEquals("dtsx", usbLegacyResolver.resolveOfflineFallback(usbServerAuto)!!.source.level)
+        assertEquals("dtsx", usbLegacyResolver.resolveCompleteCache(usbServerAuto, AudioQuality.AUTO).source.level)
+        try {
+            usbLegacyResolver.resolveCompleteCache(usbServerAuto, AudioQuality.AUTO, excludeSpatial = true)
+            fail("Expected NotFound when spatial audio is excluded")
+        } catch (e: ApiException) {
+            assertEquals(ErrorKind.NotFound, e.kind)
+        }
+        assertEquals("dtsx", usbLegacyResolver.resolve(usbServerAuto).source.level)
+        usbOnline = true
+        assertEquals("master", usbLegacyResolver.resolve(usbServerAuto).source.level)
+        assertEquals(2, usbLoadCalls)
+
+        val usbPreferKeyCache = FakeAudioCacheStore()
+        usbPreferKeyCache.putComplete(autoWithDts.key, usbCachedDts)
+        val usbPreferResolver = AudioSourceResolver(
+            cache = usbPreferKeyCache,
+            currentSession = { session },
+            currentProvider = { provider },
+            load = { _, _, _ -> throw IOException("offline") },
+        )
+        assertEquals("dtsx", usbPreferResolver.resolveOfflineFallback(usbServerAuto)!!.source.level)
+        assertEquals("dtsx", usbPreferResolver.resolveCompleteCache(usbServerAuto, AudioQuality.AUTO).source.level)
+
+        val usbDirectAuto = AudioRequest(
+            qqSong.id, AudioQuality.AUTO, 7L, session, directProvider, qqSong,
+            supportsDtsX = false, canDecodeDtsX = true,
+        )
+        val usbDirectFixed = AudioRequest(
+            qqSong.id, AudioQuality.EXHIGH, 7L, session, directProvider, qqSong,
+            supportsDtsX = false, canDecodeDtsX = true,
+        )
+        assertEquals("qq_dts_x", directResolver.resolveCompleteCache(usbDirectAuto, AudioQuality.AUTO).source.level)
+        assertEquals("qq_dts_x", directResolver.resolveOfflineFallback(usbDirectFixed)!!.source.level)
+
+        // Device without a DTS:X decoder still rejects cached DTS:X on AUTO/fixed, but allows explicit QQ_DTS_X.
+        val noDecoderAuto = AudioRequest(
+            qqSong.id, AudioQuality.AUTO, 7L, session, provider, qqSong,
+            supportsDtsX = false, canDecodeDtsX = false,
+        )
+        assertNull(usbPreferResolver.resolveOfflineFallback(noDecoderAuto))
+        try {
+            usbPreferResolver.resolveCompleteCache(noDecoderAuto, AudioQuality.AUTO)
+            fail("Expected NotFound when device lacks DTS:X decoder")
+        } catch (e: ApiException) {
+            assertEquals(ErrorKind.NotFound, e.kind)
+        }
+        val explicitDtsNoPref = AudioRequest(
+            qqSong.id, AudioQuality.QQ_DTS_X, 7L, session, directProvider, qqSong,
+            supportsDtsX = false, canDecodeDtsX = false,
+        )
+        assertEquals("qq_dts_x", directResolver.resolveOfflineFallback(explicitDtsNoPref)!!.source.level)
+    }
 }
