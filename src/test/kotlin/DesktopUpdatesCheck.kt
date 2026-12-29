@@ -32,6 +32,8 @@ fun main() {
     check(ciBuild.ciBuild == 371 && ciBuild.commit == "1cf62c60cc25b0651d740b560088b465b2405fca")
     check(ciBuild.displayLabel() == "1.6.31 · CI #371 (1cf62c6)")
 
+    sharedLinkCheck()
+
     // 2. Parse unified 3-platform releases (CI + Stable)
     val macSha = "a".repeat(64)
     val winSha = "b".repeat(64)

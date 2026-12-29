@@ -96,7 +96,7 @@ fun TabletModel.exportLog(){
   if(!busy)scope.launch{
    busy=true
    try{
-    val input=MusicWebLink.findCopiedSong(raw)?:raw.trim()
+    val input=MusicWebLink.findSharedLink(raw)?:raw.trim()
     val parsed=MusicWebLink.parse(input)
     val link=if(parsed is MusicWebLink.ShortLink&&parsed.url.host=="163cn.tv")MusicWebLinkResolver().resolve(input) else parsed
     when(link){
