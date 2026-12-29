@@ -15,7 +15,6 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.Base64
-import java.util.PriorityQueue
 import kotlin.math.abs
 
 /**
@@ -26,9 +25,16 @@ import kotlin.math.abs
 internal object QqLyricsDecoder {
     private const val QRC_AUX_TOLERANCE_MS = 100L
     private const val LRC_AUX_TOLERANCE_MS = 350L
+    private const val MAX_TIME_MS = 7L * 24 * 60 * 60 * 1000
+    private const val MAX_LINES = 20_000
+    private const val MAX_LINE_TEXT = 100_000
+    private const val MAX_DP_CELLS = 262_144L
     private val QRC_HEX = Regex("[0-9A-Fa-f]+")
     private val TIMESTAMP = Regex("\\[\\d{1,4}:\\d{1,2}(?:\\.\\d{1,3})?]")
     private val COLON_FRACTION_TIMESTAMP = Regex("\\[(\\d{1,4}:[0-5]?\\d):(\\d{1,3})]")
+    private val LRC_LEADING_TIMESTAMP = Regex("\\[(\\d+):(\\d+)(?:[.:](\\d+))?]")
+    private val LRC_INLINE_TIMESTAMP = Regex("\\[\\d+:\\d+(?:[.:]\\d+)?]|<\\d+:\\d+(?:[.:]\\d+)?>")
+    private val OFFSET_TAG = Regex("\\[offset:([+-]?\\d+)]", RegexOption.IGNORE_CASE)
     private val ENTITY = Regex("&(#(?:x[0-9a-fA-F]{1,6}|[0-9]{1,7})|amp|lt|gt|quot|apos|nbsp);")
     private val QRC_ROW = Regex("^[ \\t]*\\[\\d+,\\d+]", RegexOption.MULTILINE)
     private val SLASH_PLACEHOLDER = Regex("^[/／]{2,}$")
@@ -153,13 +159,72 @@ internal object QqLyricsDecoder {
             if (isQrcAux) {
                 LyricsFileCodec.decode(raw.toByteArray(Charsets.UTF_8), "auxiliary.qrc").document
             } else {
-                val parsed = LyricsParser.lrc(raw).withoutEstimatedTiming()
-                LyricsFileCodec.validate(parsed)
-                parsed.takeIf { it.lines.isNotEmpty() }
+                // Parse auxiliary LRC without deduplicating identical timestamp/text rows so
+                // simultaneous vocal lines keep their 1-to-1 translation/romanization multiplicity.
+                val lines = parseAuxiliaryLrc(raw)
+                lines.takeIf { it.isNotEmpty() }?.let { LyricsDocument(it) }
             }
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun parseAuxiliaryLrc(source: String): List<LyricLine> {
+        if (source.length > LyricsFileCodec.MAX_BYTES) return emptyList()
+        val offset = OFFSET_TAG.find(source)?.groupValues?.get(1)?.toLongOrNull()
+            ?.coerceIn(-MAX_TIME_MS, MAX_TIME_MS) ?: 0L
+        val entries = mutableListOf<LyricLine>()
+        var expandedText = 0L
+        for (rawLine in source.lineSequence()) {
+            var text = rawLine.removePrefix("\uFEFF").trim()
+            if (text.isEmpty()) continue
+            if (text.startsWith("[bg:", ignoreCase = true) && text.endsWith(']')) {
+                text = text.substring(4, text.length - 1).trim()
+            }
+            val starts = mutableListOf<Long>()
+            var cursor = 0
+            var validRow = true
+            while (cursor < text.length) {
+                val match = LRC_LEADING_TIMESTAMP.matchAt(text, cursor) ?: break
+                val time = parseLrcTime(match)
+                if (time == null) {
+                    validRow = false
+                    break
+                }
+                starts += time
+                cursor = match.range.last + 1
+                var next = cursor
+                while (next < text.length && text[next].isWhitespace()) next++
+                if (next < text.length && text[next] == '[') cursor = next else break
+            }
+            if (!validRow || starts.isEmpty()) continue
+            val body = LRC_INLINE_TIMESTAMP.replace(text.substring(cursor), "").trim()
+            if (body.isEmpty()) continue
+            if (body.length > MAX_LINE_TEXT) return emptyList()
+            expandedText += body.length.toLong() * starts.size
+            if (expandedText > LyricsFileCodec.MAX_BYTES || entries.size + starts.size > MAX_LINES) {
+                return emptyList()
+            }
+            for (start in starts) {
+                val shifted = shiftTime(start, -offset)
+                entries += LyricLine(shifted, shifted, body)
+            }
+        }
+        return entries.sortedBy { it.startTimeMs }
+    }
+
+    private fun parseLrcTime(match: MatchResult): Long? {
+        val minutes = match.groupValues[1].toLongOrNull() ?: return null
+        val seconds = match.groupValues[2].toLongOrNull() ?: return null
+        val fraction = match.groupValues[3].take(3).padEnd(3, '0').toLongOrNull() ?: return null
+        if (minutes > MAX_TIME_MS / 60_000 || seconds > MAX_TIME_MS / 1_000) return null
+        return (minutes * 60_000 + seconds * 1_000 + fraction).takeIf { it in 0..MAX_TIME_MS }
+    }
+
+    private fun shiftTime(value: Long, delta: Long): Long = when {
+        delta > 0 && delta > MAX_TIME_MS - value -> MAX_TIME_MS
+        delta < 0 && delta < -value -> 0L
+        else -> value + delta
     }
 
     fun parseDocument(
@@ -243,10 +308,12 @@ internal object QqLyricsDecoder {
     }
 
     /**
-     * Aligns auxiliary lines to main lines 1-to-1:
-     * 1. Locks exact timestamp matches (`delta == 0`) first in order.
-     * 2. Matches remaining pairs by smallest timestamp distance within [toleranceMs]
-     *    using an O((M + A) log (M + A)) adjacent-pair heap over the merged timeline.
+     * Aligns auxiliary lines to main lines chronologically without crossings:
+     * 1. Locks exact timestamp matches (`delta == 0`) first in order (1-to-1).
+     * 2. Aligns each remaining gap between consecutive exact anchors using non-crossing
+     *    monotonic DP (maximizing matches, then minimizing total timestamp delta within [toleranceMs]).
+     * 3. For simultaneous main lines that still lack a match at an exact timestamp where the
+     *    auxiliary track has only a single uniform text, shares that exact-timestamp auxiliary row.
      */
     private fun alignAuxiliary(
         mainLines: List<LyricLine>,
@@ -257,10 +324,9 @@ internal object QqLyricsDecoder {
         val matched = IntArray(mainLines.size) { -1 }
         if (mainLines.isEmpty() || auxLines.isEmpty()) return matched
 
-        val auxUsedPass1 = BooleanArray(auxLines.size)
-        val phase2Matched = BooleanArray(mainLines.size)
+        val anchors = mutableListOf<Pair<Int, Int>>()
 
-        // Pass 1: exact timestamp matches first, 1-to-1 in order.
+        // Pass 1: exact timestamp matches first, 1-to-1 in chronological order.
         var mainIdx = 0
         var auxIdx = 0
         while (mainIdx < mainLines.size && auxIdx < auxLines.size) {
@@ -275,186 +341,194 @@ internal object QqLyricsDecoder {
                 mainTime > auxTime -> auxIdx++
                 else -> {
                     matched[mainIdx] = auxIdx
-                    auxUsedPass1[auxIdx] = true
+                    anchors += mainIdx to auxIdx
                     mainIdx++
                     auxIdx++
                 }
             }
         }
 
-        if (toleranceMs <= 0L) return matched
-
-        // Pass 2: globally closest 1-to-1 tolerance matches among remaining lines.
-        val remainingMain = IntArray(mainLines.size)
-        var mainCount = 0
-        for (i in mainLines.indices) {
-            if (matched[i] < 0 && isAvailable(mainLines[i])) {
-                remainingMain[mainCount++] = i
-            }
-        }
-        val remainingAux = IntArray(auxLines.size)
-        var auxCount = 0
-        for (j in auxLines.indices) {
-            if (!auxUsedPass1[j]) {
-                remainingAux[auxCount++] = j
-            }
-        }
-        if (mainCount == 0 || auxCount == 0) return matched
-
-        val total = mainCount + auxCount
-        val nodeIsMain = BooleanArray(total)
-        val nodeIndex = IntArray(total)
-        val nodeTime = LongArray(total)
-        var m = 0
-        var a = 0
-        var k = 0
-        while (m < mainCount && a < auxCount) {
-            val mTime = mainLines[remainingMain[m]].startTimeMs
-            val aTime = auxLines[remainingAux[a]].startTimeMs
-            if (mTime <= aTime) {
-                nodeIsMain[k] = true
-                nodeIndex[k] = remainingMain[m]
-                nodeTime[k] = mTime
-                m++
-            } else {
-                nodeIsMain[k] = false
-                nodeIndex[k] = remainingAux[a]
-                nodeTime[k] = aTime
-                a++
-            }
-            k++
-        }
-        while (m < mainCount) {
-            nodeIsMain[k] = true
-            nodeIndex[k] = remainingMain[m]
-            nodeTime[k] = mainLines[remainingMain[m]].startTimeMs
-            m++
-            k++
-        }
-        while (a < auxCount) {
-            nodeIsMain[k] = false
-            nodeIndex[k] = remainingAux[a]
-            nodeTime[k] = auxLines[remainingAux[a]].startTimeMs
-            a++
-            k++
-        }
-
-        val prev = IntArray(total) { it - 1 }
-        val next = IntArray(total) { if (it + 1 < total) it + 1 else -1 }
-        val alive = BooleanArray(total) { true }
-
-        data class Candidate(
-            val delta: Long,
-            val mainIdx: Int,
-            val auxIdx: Int,
-            val leftNode: Int,
-            val rightNode: Int,
-        ) : Comparable<Candidate> {
-            override fun compareTo(other: Candidate): Int {
-                val deltaCmp = delta.compareTo(other.delta)
-                if (deltaCmp != 0) return deltaCmp
-                val mainCmp = mainIdx.compareTo(other.mainIdx)
-                if (mainCmp != 0) return mainCmp
-                return auxIdx.compareTo(other.auxIdx)
+        // Pass 2: non-crossing monotonic tolerance alignment inside each gap between exact anchors.
+        if (toleranceMs > 0L) {
+            var prevMain = -1
+            var prevAux = -1
+            for (anchorIndex in 0..anchors.size) {
+                val nextMain = if (anchorIndex < anchors.size) anchors[anchorIndex].first else mainLines.size
+                val nextAux = if (anchorIndex < anchors.size) anchors[anchorIndex].second else auxLines.size
+                alignGapMonotonically(
+                    mainLines = mainLines,
+                    auxLines = auxLines,
+                    mainFrom = prevMain + 1,
+                    mainUntil = nextMain,
+                    auxFrom = prevAux + 1,
+                    auxUntil = nextAux,
+                    toleranceMs = toleranceMs,
+                    isAvailable = isAvailable,
+                    matched = matched,
+                )
+                prevMain = nextMain
+                prevAux = nextAux
             }
         }
 
-        val queue = PriorityQueue<Candidate>()
-        fun offerAdjacent(left: Int, right: Int) {
-            if (left < 0 || right < 0 || nodeIsMain[left] == nodeIsMain[right]) return
-            val delta = abs(nodeTime[left] - nodeTime[right])
-            if (delta > toleranceMs) return
-            val mIdx = if (nodeIsMain[left]) nodeIndex[left] else nodeIndex[right]
-            val aIdx = if (nodeIsMain[left]) nodeIndex[right] else nodeIndex[left]
-            queue.add(Candidate(delta, mIdx, aIdx, left, right))
-        }
-
-        for (i in 0 until total - 1) {
-            offerAdjacent(i, i + 1)
-        }
-
-        while (queue.isNotEmpty()) {
-            val best = queue.poll() ?: break
-            val left = best.leftNode
-            val right = best.rightNode
-            if (!alive[left] || !alive[right]) continue
-            matched[best.mainIdx] = best.auxIdx
-            phase2Matched[best.mainIdx] = true
-            alive[left] = false
-            alive[right] = false
-            val before = prev[left]
-            val after = next[right]
-            if (before >= 0) next[before] = after
-            if (after >= 0) prev[after] = before
-            offerAdjacent(before, after)
-        }
-
-        // Preserve monotonic order within equal-timestamp main groups for Pass-2 matches.
-        var start = 0
-        while (start < mainLines.size) {
-            val time = mainLines[start].startTimeMs
-            var end = start + 1
-            while (end < mainLines.size && mainLines[end].startTimeMs == time) end++
-            if (end - start > 1) {
-                val availSlots = mutableListOf<Int>()
-                val assignedAux = mutableListOf<Int>()
-                for (i in start until end) {
-                    if (isAvailable(mainLines[i]) && (matched[i] < 0 || phase2Matched[i])) {
-                        availSlots += i
-                        if (phase2Matched[i] && matched[i] >= 0) {
-                            assignedAux += matched[i]
-                        }
-                    }
-                }
-                if (assignedAux.isNotEmpty()) {
-                    assignedAux.sort()
-                    for (slot in availSlots) {
-                        matched[slot] = -1
-                        phase2Matched[slot] = false
-                    }
-                    for (idx in assignedAux.indices) {
-                        val slot = availSlots[idx]
-                        matched[slot] = assignedAux[idx]
-                        phase2Matched[slot] = true
-                    }
-                }
-            }
-            start = end
-        }
-
-        // Preserve monotonic order within equal-timestamp aux groups for Pass-2 matches.
-        val auxToMain = IntArray(auxLines.size) { -1 }
-        for (i in mainLines.indices) {
-            if (phase2Matched[i] && matched[i] >= 0) {
-                auxToMain[matched[i]] = i
-            }
-        }
+        // Pass 3: share uniform exact-timestamp auxiliary text across simultaneous vocal lines.
+        val exactUniformAux = HashMap<Long, Int>()
         var auxStart = 0
         while (auxStart < auxLines.size) {
             val time = auxLines[auxStart].startTimeMs
             var auxEnd = auxStart + 1
             while (auxEnd < auxLines.size && auxLines[auxEnd].startTimeMs == time) auxEnd++
-            if (auxEnd - auxStart > 1) {
-                val availAux = mutableListOf<Int>()
-                val pairedMains = mutableListOf<Int>()
-                for (j in auxStart until auxEnd) {
-                    if (!auxUsedPass1[j]) {
-                        availAux += j
-                        if (auxToMain[j] >= 0) {
-                            pairedMains += auxToMain[j]
-                        }
-                    }
-                }
-                if (pairedMains.isNotEmpty()) {
-                    pairedMains.sort()
-                    for (idx in pairedMains.indices) {
-                        matched[pairedMains[idx]] = availAux[idx]
-                    }
+            val firstText = auxLines[auxStart].text.trim()
+            var uniform = true
+            for (j in auxStart + 1 until auxEnd) {
+                if (auxLines[j].text.trim() != firstText) {
+                    uniform = false
+                    break
                 }
             }
+            if (uniform) exactUniformAux[time] = auxStart
             auxStart = auxEnd
+        }
+        for (i in mainLines.indices) {
+            if (matched[i] < 0 && isAvailable(mainLines[i])) {
+                exactUniformAux[mainLines[i].startTimeMs]?.let { matched[i] = it }
+            }
         }
 
         return matched
+    }
+
+    private fun alignGapMonotonically(
+        mainLines: List<LyricLine>,
+        auxLines: List<LyricLine>,
+        mainFrom: Int,
+        mainUntil: Int,
+        auxFrom: Int,
+        auxUntil: Int,
+        toleranceMs: Long,
+        isAvailable: (LyricLine) -> Boolean,
+        matched: IntArray,
+    ) {
+        if (mainFrom >= mainUntil || auxFrom >= auxUntil) return
+        val gapMain = mutableListOf<Int>()
+        for (i in mainFrom until mainUntil) {
+            if (matched[i] < 0 && isAvailable(mainLines[i])) gapMain += i
+        }
+        if (gapMain.isEmpty()) return
+
+        // Split the gap into independent clusters whenever consecutive timestamps differ by > toleranceMs.
+        val clusterMain = mutableListOf<Int>()
+        val clusterAux = mutableListOf<Int>()
+        var m = 0
+        var a = auxFrom
+        var lastTime = Long.MIN_VALUE
+        while (m < gapMain.size || a < auxUntil) {
+            val pickMain = when {
+                a >= auxUntil -> true
+                m >= gapMain.size -> false
+                else -> mainLines[gapMain[m]].startTimeMs <= auxLines[a].startTimeMs
+            }
+            val nextTime = if (pickMain) mainLines[gapMain[m]].startTimeMs else auxLines[a].startTimeMs
+            if ((clusterMain.isNotEmpty() || clusterAux.isNotEmpty()) && nextTime - lastTime > toleranceMs) {
+                solveClusterMonotonically(clusterMain, clusterAux, mainLines, auxLines, toleranceMs, matched)
+                clusterMain.clear()
+                clusterAux.clear()
+            }
+            if (pickMain) {
+                clusterMain += gapMain[m++]
+            } else {
+                clusterAux += a++
+            }
+            lastTime = nextTime
+        }
+        if (clusterMain.isNotEmpty() && clusterAux.isNotEmpty()) {
+            solveClusterMonotonically(clusterMain, clusterAux, mainLines, auxLines, toleranceMs, matched)
+        }
+    }
+
+    private fun solveClusterMonotonically(
+        clusterMain: List<Int>,
+        clusterAux: List<Int>,
+        mainLines: List<LyricLine>,
+        auxLines: List<LyricLine>,
+        toleranceMs: Long,
+        matched: IntArray,
+    ) {
+        val mSize = clusterMain.size
+        val aSize = clusterAux.size
+        if (mSize == 0 || aSize == 0) return
+
+        // Bounded-memory fallback for pathological clusters with hundreds of simultaneous lines.
+        if (mSize.toLong() * aSize.toLong() > MAX_DP_CELLS) {
+            var i = 0
+            var j = 0
+            while (i < mSize && j < aSize) {
+                val mTime = mainLines[clusterMain[i]].startTimeMs
+                val aTime = auxLines[clusterAux[j]].startTimeMs
+                when {
+                    abs(mTime - aTime) <= toleranceMs -> {
+                        matched[clusterMain[i]] = clusterAux[j]
+                        i++
+                        j++
+                    }
+                    mTime < aTime -> i++
+                    else -> j++
+                }
+            }
+            return
+        }
+
+        val cols = aSize + 1
+        val dpCount = IntArray((mSize + 1) * cols)
+        val dpCost = LongArray((mSize + 1) * cols)
+        val dpChoice = ByteArray((mSize + 1) * cols)
+
+        for (i in mSize - 1 downTo 0) {
+            val mTime = mainLines[clusterMain[i]].startTimeMs
+            val row = i * cols
+            val nextRow = (i + 1) * cols
+            for (j in aSize - 1 downTo 0) {
+                var bestCount = dpCount[nextRow + j]
+                var bestCost = dpCost[nextRow + j]
+                var bestChoice: Byte = 0 // skip main
+
+                val skipAuxCount = dpCount[row + j + 1]
+                val skipAuxCost = dpCost[row + j + 1]
+                if (skipAuxCount > bestCount || (skipAuxCount == bestCount && skipAuxCost < bestCost)) {
+                    bestCount = skipAuxCount
+                    bestCost = skipAuxCost
+                    bestChoice = 1 // skip aux
+                }
+
+                val delta = abs(mTime - auxLines[clusterAux[j]].startTimeMs)
+                if (delta <= toleranceMs) {
+                    val matchCount = 1 + dpCount[nextRow + j + 1]
+                    val matchCost = delta + dpCost[nextRow + j + 1]
+                    if (matchCount > bestCount || (matchCount == bestCount && matchCost <= bestCost)) {
+                        bestCount = matchCount
+                        bestCost = matchCost
+                        bestChoice = 2 // match (i, j)
+                    }
+                }
+
+                dpCount[row + j] = bestCount
+                dpCost[row + j] = bestCost
+                dpChoice[row + j] = bestChoice
+            }
+        }
+
+        var i = 0
+        var j = 0
+        while (i < mSize && j < aSize) {
+            when (dpChoice[i * cols + j].toInt()) {
+                2 -> {
+                    matched[clusterMain[i]] = clusterAux[j]
+                    i++
+                    j++
+                }
+                0 -> i++
+                else -> j++
+            }
+        }
     }
 }

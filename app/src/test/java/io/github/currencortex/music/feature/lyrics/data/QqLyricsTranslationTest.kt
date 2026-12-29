@@ -437,6 +437,57 @@ class QqLyricsTranslationTest {
         assertEquals(listOf("内联译文", "第二译文"), inlinePreservedDoc.lines.map { it.translation })
     }
 
+    @Test fun alignmentKeepsChronologicalOrderWithoutCrossingAndPreservesDuplicateAuxRows() {
+        // Closely spaced lines with a uniform +100ms auxiliary offset must never cross into ["二", "一"].
+        val shiftedOrderDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]First\n[00:01.150]Second",
+            transRaw = "[00:01.100]一\n[00:01.250]二",
+            romaRaw = "[00:01.100]yi\n[00:01.250]er",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("一", "二"), shiftedOrderDoc.lines.map { it.translation })
+        assertEquals(listOf("yi", "er"), shiftedOrderDoc.lines.map { it.romanization })
+
+        // Duplicate identical auxiliary LRC rows for simultaneous QRC vocal lines must not be collapsed.
+        val simultaneousDuplicateAuxDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml(
+                "[1000,500]A(1000,500)\n" +
+                    "[1000,500]B(1000,500)"
+            ),
+            transRaw = "[00:01.000]你好\n[00:01.000]你好",
+            romaRaw = "[00:01.000]ni hao\n[00:01.000]ni hao",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("你好", "你好"), simultaneousDuplicateAuxDoc.lines.map { it.translation })
+        assertEquals(listOf("ni hao", "ni hao"), simultaneousDuplicateAuxDoc.lines.map { it.romanization })
+
+        // Single shared exact-timestamp auxiliary row also populates simultaneous vocal lines.
+        val simultaneousSharedAuxDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml(
+                "[1000,500]Vocal1(1000,500)\n" +
+                    "[1000,500]Vocal2(1000,500)"
+            ),
+            transRaw = "[00:01.000]合唱",
+            romaRaw = "[00:01.000]he chang",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("合唱", "合唱"), simultaneousSharedAuxDoc.lines.map { it.translation })
+        assertEquals(listOf("he chang", "he chang"), simultaneousSharedAuxDoc.lines.map { it.romanization })
+
+        // Duplicate "//" anchors at the same timestamp keep both credit rows anchored without stealing the next line.
+        val duplicateSlashAnchorsDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = qrcXml(
+                "[1000,10]词(1000,5)A(1005,5)\n" +
+                    "[1000,10]曲(1000,5)B(1005,5)\n" +
+                    "[1050,500]星(1050,250)空(1300,250)"
+            ),
+            transRaw = "[00:01.000]//\n[00:01.000]//\n[00:01.050]星空",
+            romaRaw = "",
+            source = "QQ Music QRC",
+        )
+        assertEquals(listOf("", "", "星空"), duplicateSlashAnchorsDoc.lines.map { it.translation })
+    }
+
     @Test fun decoderHandlesXmlEntitiesLrcWithQrcHintAndPureMusicPayloads() {
         val xmlEntityDoc = QqLyricsDecoder.parseDocument(
             mainRaw = qrcXml("""[1000,500]&quot;&gt;(1000,250)&amp;lt;(1250,250)"""),
