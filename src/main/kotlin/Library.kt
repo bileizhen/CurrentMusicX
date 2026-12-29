@@ -195,7 +195,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
      val folders=FolderIndex()
      batch to batch.audio.map{file->readTrack(file,existing[file]?.song?.id?:seq++,folders)}
     }
-    if(loaded.isEmpty()){info(if(batch.failed>0)"ZIP 无法导入，请检查文件格式、大小或加密状态" else "未发现支持的音频");return@launch}
+    if(loaded.isEmpty()){info(if(batch.failed>0)"ZIP 无法导入，请检查文件格式、大小或加密状态" else if(batch.skipped>0)"未发现支持的音频，${batch.skipped} 个项目无法读取" else "未发现支持的音频");return@launch}
     val fresh=loaded.filter{it.file !in existing}
     for(t in loaded){
      val old=existing[t.file]?:continue
@@ -207,7 +207,7 @@ class Library(val scope:CoroutineScope,lookup:LyricLookup=Ncm){
     if(index<0)select(0,false) else if(current in loaded)loadLyrics()
     search="";tab=0;desk.go("本地音乐")
     val msg=if(fresh.isEmpty())"已刷新 ${loaded.size} 首歌曲" else "已添加 ${fresh.size} 首歌曲"
-    info(msg+if(batch.failed>0)"，${batch.failed} 个 ZIP 未导入" else "")
+    info(msg+(if(batch.failed>0)"，${batch.failed} 个 ZIP 未导入" else "")+(if(batch.skipped>0)"，${batch.skipped} 个项目无法读取" else ""))
     loaded.forEach{auto.request(it)}
    }catch(e:Exception){info("导入失败，请检查文件读取权限")}finally{busy=false;store()}
   }
