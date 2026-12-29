@@ -35,6 +35,7 @@ internal data class LocalHttpResponse(
     val code: Int = 200,
     val body: String = "{}",
     val contentType: String = "application/json; charset=utf-8",
+    val headers: List<Pair<String, String>> = emptyList(),
 )
 
 /**
@@ -42,6 +43,7 @@ internal data class LocalHttpResponse(
  * OkHttp 5 vs MockWebServer 4 classpath mismatches and JDK internal APIs.
  */
 internal class LocalHttpTestServer(
+    private val concurrent: Boolean = false,
     private val handler: (LocalHttpRequest) -> LocalHttpResponse,
 ) : Closeable {
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -64,27 +66,41 @@ internal class LocalHttpTestServer(
                 if (!running.get()) break
                 continue
             }
-            socket.use { conn ->
-                conn.soTimeout = 5_000
-                try {
-                    val input = conn.getInputStream()
-                    val request = readRequest(input) ?: return@use
-                    val response = handler(request)
-                    val bodyBytes = response.body.toByteArray(StandardCharsets.UTF_8)
-                    val statusText = if (response.code == 200) "OK" else "ERR"
-                    val headerText = buildString {
-                        append("HTTP/1.1 ").append(response.code).append(' ').append(statusText).append("\r\n")
-                        append("Content-Type: ").append(response.contentType).append("\r\n")
-                        append("Content-Length: ").append(bodyBytes.size).append("\r\n")
-                        append("Connection: close\r\n\r\n")
-                    }
-                    val out = conn.getOutputStream()
-                    out.write(headerText.toByteArray(StandardCharsets.US_ASCII))
-                    out.write(bodyBytes)
-                    out.flush()
-                } catch (_: Throwable) {
-                    // Best-effort test server; client observes failure if response wasn't written.
+            if (concurrent) {
+                Thread({ handleSocket(socket) }, "local-http-test-conn").apply {
+                    isDaemon = true
+                    start()
                 }
+            } else {
+                handleSocket(socket)
+            }
+        }
+    }
+
+    private fun handleSocket(socket: java.net.Socket) {
+        socket.use { conn ->
+            conn.soTimeout = 5_000
+            try {
+                val input = conn.getInputStream()
+                val request = readRequest(input) ?: return
+                val response = handler(request)
+                val bodyBytes = response.body.toByteArray(StandardCharsets.UTF_8)
+                val statusText = if (response.code == 200) "OK" else "ERR"
+                val headerText = buildString {
+                    append("HTTP/1.1 ").append(response.code).append(' ').append(statusText).append("\r\n")
+                    append("Content-Type: ").append(response.contentType).append("\r\n")
+                    append("Content-Length: ").append(bodyBytes.size).append("\r\n")
+                    response.headers.forEach { (name, value) ->
+                        append(name).append(": ").append(value).append("\r\n")
+                    }
+                    append("Connection: close\r\n\r\n")
+                }
+                val out = conn.getOutputStream()
+                out.write(headerText.toByteArray(StandardCharsets.US_ASCII))
+                out.write(bodyBytes)
+                out.flush()
+            } catch (_: Throwable) {
+                // Best-effort test server; client observes failure if response wasn't written.
             }
         }
     }

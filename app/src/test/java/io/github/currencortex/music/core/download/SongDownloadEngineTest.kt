@@ -1,10 +1,12 @@
 package io.github.currencortex.music.core.download
 
+import io.github.currencortex.music.data.qishui.QishuiAccountState
 import io.github.currencortex.music.data.settings.MusicSettings
 import io.github.currencortex.music.data.song.AudioSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SongDownloadEngineTest {
@@ -59,5 +61,46 @@ class SongDownloadEngineTest {
         val settings = MusicSettings()
         assertFalse(settings.downloadLyricsFile)
         assertFalse(settings.downloadCoverFile)
+    }
+
+    @Test
+    fun `qishui mobile-only playback session is allowed to download`() {
+        val identity = "qishui:1234567890123456789::0:m:987654321:42"
+        assertTrue(
+            canDownloadQishuiSong(
+                account = QishuiAccountState(loggedIn = false, mobileLoggedIn = true),
+                viaLx = false,
+                acceptsSong = true,
+                expectedProvider = identity,
+                currentProvider = identity,
+            ),
+        )
+        assertFalse(
+            canDownloadQishuiSong(
+                account = QishuiAccountState(loggedIn = false, mobileLoggedIn = false),
+                viaLx = false,
+                acceptsSong = true,
+                expectedProvider = identity,
+                currentProvider = identity,
+            ),
+        )
+        assertTrue(
+            canDownloadQishuiSong(
+                account = QishuiAccountState(loggedIn = false, mobileLoggedIn = false),
+                viaLx = true,
+                acceptsSong = true,
+                expectedProvider = "$identity:lx:demo",
+                currentProvider = "$identity:lx:demo",
+            ),
+        )
+        assertFalse(
+            canDownloadQishuiSong(
+                account = QishuiAccountState(loggedIn = false, mobileLoggedIn = true),
+                viaLx = false,
+                acceptsSong = true,
+                expectedProvider = identity,
+                currentProvider = "qishui:1234567890123456789::0",
+            ),
+        )
     }
 }

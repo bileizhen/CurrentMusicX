@@ -389,7 +389,8 @@ class QishuiMobileProtocolTest {
             )
             assertTrue(repository.state.value.mobileLoggedIn)
 
-            // 1. Mobile cache miss falls back to cached Car player_info without crashing
+            // 1. Mobile cache miss + failed online check-update falls back to cached Car player_info without crashing
+            server.enqueue(MockResponse().setResponseCode(500).setBody("""{"status_code":500,"status_info":{"status_msg":"busy"}}"""))
             val carRow = Json.parseToJsonElement("""
                 {"media_id":"7000000000000000099","track_entity":{"base_info":{"id":"7000000000000000099","name":"Car Fallback"},
                   "player_info":{"full":{"video_model_info":{"video_model":{"video_list":[{"main_url":"https://audio.douyinvod.com/car_lossless.m4a","video_meta":{"quality":"lossless","bitrate":800000}}]}}}}}}
@@ -398,6 +399,7 @@ class QishuiMobileProtocolTest {
             val fallbackSource = repository.source(QishuiParsing.requiredTrack(carRow), AudioQuality.HIRES)
             assertEquals("qishui", fallbackSource.source)
             assertEquals("https://audio.douyinvod.com/car_lossless.m4a", fallbackSource.url)
+            assertEquals("/luna/check-update", server.takeRequest().requestUrl!!.encodedPath)
 
             // 2. status_code=1000016 on verifyMobileSession invalidates mobile session with explicit error
             server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status_code":1000016,"status_info":{"status_msg":"session expired"}}"""))
