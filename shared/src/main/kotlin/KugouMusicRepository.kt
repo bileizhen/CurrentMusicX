@@ -1268,7 +1268,18 @@ class KugouMusicRepository(
 
         var merged = cached
         if (merged == null) {
-            val unionPlayDetail = runCatching {
+            // A failed lookup still lets the others answer, but only a finished set may be cached: a
+            // dropped request must not hide the video's tiers or title for the rest of the session.
+            var complete = true
+            suspend fun lookup(load: suspend () -> KugouMvDetail?): KugouMvDetail? = try {
+                load()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                complete = false
+                null
+            }
+            val unionPlayDetail = lookup {
                 val entry = buildJsonObject {
                     put("video_id", parsedVid)
                     if (hash.isNotBlank()) put("video_hash", hash)
@@ -1288,13 +1299,13 @@ class KugouMusicRepository(
                     check = false,
                 )
                 KugouParsing.mvDetail(root, fallbackHash = hash, fallbackId = parsedVid)
-            }.getOrNull()
+            }
 
             val effectiveVid = unionPlayDetail?.id?.takeIf { it > 0L } ?: parsedVid
             val kmrDetail = if (effectiveVid > 0L &&
                 (unionPlayDetail == null || unionPlayDetail.name.isBlank() || 1080 !in unionPlayDetail.qualityHashes)
             ) {
-                runCatching {
+                lookup {
                     val body = buildJsonObject {
                         put("fields", "base,extra,quality_infos,h264,h265")
                         put("data", buildJsonArray {
@@ -1308,11 +1319,11 @@ class KugouMusicRepository(
                         check = false,
                     )
                     KugouParsing.mvDetail(root, fallbackHash = hash, fallbackId = effectiveVid)
-                }.getOrNull()
+                }
             } else null
 
             val v2Detail = if (unionPlayDetail == null && kmrDetail == null) {
-                runCatching {
+                lookup {
                     val (_, creds) = snapshot()
                     val ts = client.nowSeconds()
                     val root = signedAt(
@@ -1330,11 +1341,11 @@ class KugouMusicRepository(
                         clientTimeSeconds = ts,
                     )
                     KugouParsing.mvDetail(root, fallbackHash = hash, fallbackId = parsedVid)
-                }.getOrNull()
+                }
             } else null
 
             merged = mergeMvDetails(unionPlayDetail ?: v2Detail, kmrDetail, hash, parsedVid)
-            if (merged != null) {
+            if (merged != null && complete) {
                 synchronized(this) {
                     if (mvDetailCache.size > 128) mvDetailCache.clear()
                     mvDetailCache[cacheKey] = merged
