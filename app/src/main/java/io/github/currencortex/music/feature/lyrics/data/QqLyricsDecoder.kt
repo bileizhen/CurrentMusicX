@@ -4,6 +4,7 @@ import io.github.currencortex.music.feature.lyrics.model.LyricLine
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import io.github.currencortex.music.feature.lyrics.model.LyricsMetadata
 import io.github.currencortex.music.feature.lyrics.model.withoutTranslationPlaceholder
+import io.github.currencortex.music.feature.lyrics.parser.LrcParser
 import io.github.currencortex.music.feature.lyrics.parser.LyricsParser
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -74,17 +75,25 @@ internal object QqLyricsDecoder {
         }
     }
 
+    private fun stripLeadingBom(value: String): String {
+        val firstNonWs = value.indexOfFirst { !it.isWhitespace() }
+        if (firstNonWs < 0 || value[firstNonWs] != '\uFEFF') return value
+        var end = firstNonWs
+        while (end < value.length && value[end] == '\uFEFF') end++
+        return value.removeRange(firstNonWs, end)
+    }
+
     fun normalizeTrack(value: String): String {
-        val text = value.replace("\r\n", "\n").replace('\r', '\n')
+        val text = stripLeadingBom(value).replace("\r\n", "\n").replace('\r', '\n')
         // Keep XML entities intact inside QRC XML so LyricFileCodec.parseQrc extracts
         // LyricContent="..." safely and unescapes XML entities exactly once.
         if (text.contains("LyricContent=")) return text
-        val unescaped = entities(text)
+        val unescaped = stripLeadingBom(entities(text))
         return COLON_FRACTION_TIMESTAMP.replace(unescaped) { "[${it.groupValues[1]}.${it.groupValues[2]}]" }
     }
 
     fun isEncryptedQrcHex(value: String): Boolean {
-        val compact = value.filterNot(Char::isWhitespace)
+        val compact = stripLeadingBom(value).filterNot(Char::isWhitespace)
         return compact.length >= 16 && compact.length % 16 == 0 &&
             compact.length <= LyricsFileCodec.MAX_BYTES * 2 && QRC_HEX.matches(compact)
     }
@@ -94,36 +103,40 @@ internal object QqLyricsDecoder {
      * plain timed lyrics, QRC XML, and encrypted QRC hex payloads untouched.
      */
     fun decodeBase64Strict(value: String): String {
-        if (value.isBlank()) return ""
-        if (isEncryptedQrcHex(value)) return value
-        if (TIMESTAMP.containsMatchIn(value) || value.contains("LyricContent=") || QRC_ROW.containsMatchIn(value)) {
-            return value
+        val clean = stripLeadingBom(value)
+        if (clean.isBlank()) return ""
+        if (isEncryptedQrcHex(clean)) return clean
+        if (TIMESTAMP.containsMatchIn(clean) || clean.contains("LyricContent=") || QRC_ROW.containsMatchIn(clean)) {
+            return clean
         }
-        val compact = value.filterNot(Char::isWhitespace)
+        val compact = clean.filterNot(Char::isWhitespace)
         val bytes = try {
             Base64.getDecoder().decode(compact)
         } catch (_: IllegalArgumentException) {
-            return value
+            return clean
         }
-        if (bytes.size > LyricsFileCodec.MAX_BYTES) return value
+        if (bytes.size > LyricsFileCodec.MAX_BYTES) return clean
         return try {
-            Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes))
-                .toString()
+            stripLeadingBom(
+                Charsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes))
+                    .toString()
+            )
         } catch (_: CharacterCodingException) {
-            value
+            clean
         }
     }
 
     fun decodeTrack(value: String): String {
-        if (value.isBlank()) return ""
-        if (isEncryptedQrcHex(value)) {
-            val decrypted = runCatching { QqQrcDecoder.decrypt(value) }.getOrNull()
+        val stripped = stripLeadingBom(value)
+        if (stripped.isBlank()) return ""
+        if (isEncryptedQrcHex(stripped)) {
+            val decrypted = runCatching { QqQrcDecoder.decrypt(stripped) }.getOrNull()
             if (decrypted != null) return normalizeTrack(decrypted)
         }
-        val plain = normalizeTrack(value)
+        val plain = normalizeTrack(stripped)
         if (plain.toByteArray(Charsets.UTF_8).size > LyricsFileCodec.MAX_BYTES) {
             throw LyricsMatchException("QQ 音乐歌词文件过大")
         }
@@ -176,7 +189,7 @@ internal object QqLyricsDecoder {
         val entries = mutableListOf<LyricLine>()
         var expandedText = 0L
         for (rawLine in source.lineSequence()) {
-            var text = rawLine.removePrefix("\uFEFF").trim()
+            val text = rawLine.removePrefix("\uFEFF").trim()
             if (text.isEmpty()) continue
             // Keep background vocal cues out of primary-line alignment, matching LrcParser.
             if (text.startsWith("[bg:", ignoreCase = true) && text.endsWith(']')) continue
@@ -235,21 +248,22 @@ internal object QqLyricsDecoder {
         val main = decodeTrack(mainRaw)
         if (main.isBlank()) return LyricsDocument(metadata = LyricsMetadata(source = source))
         val isQrc = main.contains("LyricContent=") || QRC_ROW.containsMatchIn(main)
-        val document = if (isQrc) {
-            try {
+        val (document, deduplicatedMainDropCounts) = if (isQrc) {
+            val qrcDoc = try {
                 LyricsFileCodec.decode(main.toByteArray(Charsets.UTF_8), "lyrics.qrc").document
             } catch (_: IllegalArgumentException) {
                 LyricsDocument(metadata = LyricsMetadata(source = source, format = "QRC"))
             }
+            qrcDoc to emptyMap()
         } else {
-            LyricsParser.lrc(main)
+            val parsed = LrcParser.parseDetailed(main)
+            parsed.document to parsed.deduplicatedDropCounts
         }
         if (document.lines.isEmpty()) {
             return document.copy(metadata = document.metadata.copy(source = source))
         }
 
         val toleranceMs = if (isQrc) QRC_AUX_TOLERANCE_MS else LRC_AUX_TOLERANCE_MS
-        val deduplicatedMainDropCounts = if (isQrc) emptyMap() else findDeduplicatedLrcDropCounts(main)
         val transLines = decodeAuxiliary(transRaw)?.lines.orEmpty()
             .filterNot { isCopyrightNotice(it.text) }
         val romaLines = decodeAuxiliary(romaRaw)?.lines.orEmpty()
@@ -317,20 +331,6 @@ internal object QqLyricsDecoder {
         is JsonPrimitive -> element.contentOrNull.orEmpty()
         is JsonObject -> (element["lyric"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         else -> ""
-    }
-
-    private fun findDeduplicatedLrcDropCounts(source: String): Map<Long, Int> {
-        val rawRows = parseAuxiliaryLrc(source)
-        if (rawRows.size < 2) return emptyMap()
-        val seen = HashSet<Pair<Long, String>>(rawRows.size)
-        var drops: MutableMap<Long, Int>? = null
-        for (row in rawRows) {
-            if (!seen.add(row.startTimeMs to row.text)) {
-                val map = drops ?: HashMap<Long, Int>().also { drops = it }
-                map[row.startTimeMs] = (map[row.startTimeMs] ?: 0) + 1
-            }
-        }
-        return drops ?: emptyMap()
     }
 
     /**
@@ -467,8 +467,25 @@ internal object QqLyricsDecoder {
         }
         if (gapMain.isEmpty()) return
 
-        // Suppress non-exact duplicate auxiliary rows only when LyricsParser.lrc actually dropped
-        // duplicate main rows within tolerance; distinct QRC cues keep rounded-time duplicates.
+        // Suppress non-exact duplicate auxiliary rows only when LrcParser actually dropped
+        // duplicate main rows for unmatched timestamps in this gap.
+        val gapDropCounts = if (deduplicatedMainDropCounts.isEmpty()) {
+            emptyMap()
+        } else {
+            val gapMainTimes = HashSet<Long>(gapMain.size)
+            for (i in gapMain) gapMainTimes.add(mainLines[i].startTimeMs)
+            deduplicatedMainDropCounts.filterKeys { it in gapMainTimes }
+        }
+        val gapMainCountAtTime = if (gapDropCounts.isEmpty()) {
+            emptyMap()
+        } else {
+            HashMap<Long, Int>(gapMain.size).also { counts ->
+                for (i in gapMain) {
+                    val t = mainLines[i].startTimeMs
+                    counts[t] = (counts[t] ?: 0) + 1
+                }
+            }
+        }
         val gapAux = mutableListOf<Int>()
         var auxRunStart = auxFrom
         while (auxRunStart < auxUntil) {
@@ -479,19 +496,35 @@ internal object QqLyricsDecoder {
             for (j in auxRunStart until auxRunEnd) {
                 if (!auxReserved[j]) available += j
             }
-            if (available.size > 1 && deduplicatedMainDropCounts.isNotEmpty()) {
+            if (available.size > 1 && gapDropCounts.isNotEmpty()) {
                 var nearbyDrops = 0
-                for ((dropTime, drops) in deduplicatedMainDropCounts) {
+                for ((dropTime, drops) in gapDropCounts) {
                     if (abs(dropTime - time) <= toleranceMs) nearbyDrops += drops
                 }
-                if (nearbyDrops > 0) {
+                var nearestMainTime = Long.MIN_VALUE
+                var nearestDelta = Long.MAX_VALUE
+                var nearestMainCount = 0
+                for ((mainTime, count) in gapMainCountAtTime) {
+                    val delta = abs(mainTime - time)
+                    if (delta < nearestDelta || (delta == nearestDelta && count > nearestMainCount)) {
+                        nearestDelta = delta
+                        nearestMainTime = mainTime
+                        nearestMainCount = count
+                    }
+                }
+                val nearestHasDrops = (gapDropCounts[nearestMainTime] ?: 0) > 0
+                val shouldSuppress = nearbyDrops > 0 && (nearestHasDrops || available.size > nearestMainCount)
+                if (shouldSuppress) {
                     val grouped = LinkedHashMap<String, MutableList<Int>>()
                     for (j in available) {
                         grouped.getOrPut(normalizeAux(auxLines[j].text)) { mutableListOf() }.add(j)
                     }
                     val kept = mutableListOf<Int>()
+                    var remainingDrops = nearbyDrops
                     for (indices in grouped.values) {
-                        val keepCount = (indices.size - nearbyDrops).coerceAtLeast(1)
+                        val surplus = (indices.size - 1).coerceAtMost(remainingDrops)
+                        remainingDrops -= surplus
+                        val keepCount = indices.size - surplus
                         for (k in 0 until keepCount) kept += indices[k]
                     }
                     kept.sort()

@@ -5,6 +5,11 @@ package io.github.currencortex.music.feature.lyrics.parser
 
 import io.github.currencortex.music.feature.lyrics.model.*
 
+internal data class ParsedLrcDocument(
+    val document: LyricsDocument,
+    val deduplicatedDropCounts: Map<Long, Int> = emptyMap(),
+)
+
 /** LRC syntax is read before timing or vocal roles are interpreted. No word duration is invented. */
 internal object LrcParser {
     private const val MAX_TIME = 7L * 24 * 60 * 60 * 1000
@@ -24,7 +29,9 @@ internal object LrcParser {
     private data class Draft(var line: LyricLine, val backgrounds: MutableList<Draft> = mutableListOf())
     private data class Row(val starts: List<Long>, val body: List<Token>, val agent: String?, val background: Boolean)
 
-    fun parse(source: String): LyricsDocument {
+    fun parse(source: String): LyricsDocument = parseDetailed(source).document
+
+    fun parseDetailed(source: String): ParsedLrcDocument {
         require(source.length <= MAX_TEXT) { "LRC content is too large" }
         val drafts = mutableListOf<Draft>()
         var previous = emptyList<Draft>()
@@ -75,7 +82,19 @@ internal object LrcParser {
             return line.copy(endTimeMs = maxOf(end, words.maxOfOrNull { it.endTimeMs } ?: 0), words = words,
                 backgroundVocals = draft.backgrounds.map { finish(it, end) })
         }
-        val lines = drafts.map { finish(it) }.filter { it.text.isNotBlank() }.distinct().sortedBy { it.startTimeMs }
+        val finished = drafts.map { finish(it) }.filter { it.text.isNotBlank() }
+        val seen = HashSet<LyricLine>(finished.size)
+        val uniqueLines = ArrayList<LyricLine>(finished.size)
+        var rawDropCounts: MutableMap<Long, Int>? = null
+        for (line in finished) {
+            if (seen.add(line)) {
+                uniqueLines += line
+            } else {
+                val map = rawDropCounts ?: HashMap<Long, Int>().also { rawDropCounts = it }
+                map[line.startTimeMs] = (map[line.startTimeMs] ?: 0) + 1
+            }
+        }
+        val lines = uniqueLines.sortedBy { it.startTimeMs }
         val agents = (lines + lines.flatMap { it.backgroundVocals }).mapNotNull { it.agent }.distinct()
             .map { LyricAgent(it, if (it == "v3") "group" else "person") }
         // Supplementary metadata refers to the original timestamp, before offset/clamping.
@@ -83,7 +102,17 @@ internal object LrcParser {
         val document = applyLrcExtensions(LyricsDocument(lines, LyricsMetadata(agents = agents, format = format)), source)
         val offset = offsetTag.find(source)?.groupValues?.get(1)?.toLongOrNull() ?: 0
         // LRC convention: a positive offset makes lyrics appear sooner, so it is subtracted from every time.
-        return if (offset == 0L) document else shift(document, -offset.coerceIn(-MAX_TIME, MAX_TIME))
+        if (offset == 0L) return ParsedLrcDocument(document, rawDropCounts ?: emptyMap())
+        val delta = -offset.coerceIn(-MAX_TIME, MAX_TIME)
+        val shiftedDrops = rawDropCounts?.let { drops ->
+            HashMap<Long, Int>(drops.size).also { shifted ->
+                for ((start, count) in drops) {
+                    val shiftedStart = shiftTime(start, delta)
+                    shifted[shiftedStart] = (shifted[shiftedStart] ?: 0) + count
+                }
+            }
+        } ?: emptyMap()
+        return ParsedLrcDocument(shift(document, delta), shiftedDrops)
     }
 
     private fun readRow(raw: String, previous: LyricLine?): Row? {
@@ -251,12 +280,14 @@ internal object LrcParser {
         return if (pendingFrom != null || hasNonWhitespace(line.text, cursor, line.text.length)) emptyList() else merged
     }
 
+    private fun shiftTime(value: Long, offset: Long): Long = when {
+        offset > 0 && offset > MAX_TIME - value -> MAX_TIME
+        offset < 0 && offset < -value -> 0
+        else -> value + offset
+    }
+
     private fun shift(document: LyricsDocument, offset: Long): LyricsDocument {
-        fun time(value: Long): Long = when {
-            offset > 0 && offset > MAX_TIME - value -> MAX_TIME
-            offset < 0 && offset < -value -> 0
-            else -> value + offset
-        }
+        fun time(value: Long): Long = shiftTime(value, offset)
         fun line(value: LyricLine): LyricLine {
             // Clipping a word at zero would invent a shorter duration. Keep the line text instead.
             val words = if (value.words.any { time(it.startTimeMs) == 0L && offset < -it.startTimeMs ||

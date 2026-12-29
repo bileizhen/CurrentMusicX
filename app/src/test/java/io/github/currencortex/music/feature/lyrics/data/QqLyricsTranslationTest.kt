@@ -624,6 +624,39 @@ class QqLyricsTranslationTest {
         )
         assertEquals(listOf("一", ""), backgroundAuxExcludedDoc.lines.map { it.translation })
         assertEquals(listOf("yi", ""), backgroundAuxExcludedDoc.lines.map { it.romanization })
+
+        // Enhanced-LRC rows sharing start time and text with different word/end times are kept by
+        // LrcParser.distinct(), so duplicate auxiliary rows must not be falsely dropped.
+        val enhancedLrcDistinctEndTimesDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]<00:01.000>A<00:01.200>\n[00:01.000]<00:01.000>A<00:01.300>",
+            transRaw = "[00:01.005]一\n[00:01.005]一",
+            romaRaw = "[00:01.005]yi\n[00:01.005]yi",
+            source = "QQ Music",
+        )
+        assertEquals(2, enhancedLrcDistinctEndTimesDoc.lines.size)
+        assertEquals(listOf("一", "一"), enhancedLrcDistinctEndTimesDoc.lines.map { it.translation })
+        assertEquals(listOf("yi", "yi"), enhancedLrcDistinctEndTimesDoc.lines.map { it.romanization })
+
+        // Deduplicated drops at an earlier timestamp must not suppress duplicate auxiliary rows for
+        // later distinct enhanced-LRC cues within the same tolerance window.
+        val mixedDedupAndEnhancedLrcDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]Intro\n[00:01.000]Intro\n[00:01.200]<00:01.200>A<00:01.400>\n[00:01.200]<00:01.200>A<00:01.500>",
+            transRaw = "[00:01.000]前奏\n[00:01.205]甲\n[00:01.205]甲",
+            romaRaw = "[00:01.005]qian zou\n[00:01.205]jia\n[00:01.205]jia",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("前奏", "甲", "甲"), mixedDedupAndEnhancedLrcDoc.lines.map { it.translation })
+        assertEquals(listOf("qian zou", "jia", "jia"), mixedDedupAndEnhancedLrcDoc.lines.map { it.romanization })
+
+        // Deduplicated drop timestamps must also track LRC [offset:...] shifts.
+        val offsetDedupLrcDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[offset:500]\n[00:01.500]First\n[00:01.500]First\n[00:01.600]Second",
+            transRaw = "[00:01.000]一\n[00:01.000]一",
+            romaRaw = "[00:01.005]yi\n[00:01.005]yi",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("一", ""), offsetDedupLrcDoc.lines.map { it.translation })
+        assertEquals(listOf("yi", ""), offsetDedupLrcDoc.lines.map { it.romanization })
     }
 
     @Test fun decoderHandlesXmlEntitiesLrcWithQrcHintAndPureMusicPayloads() {
@@ -656,5 +689,43 @@ class QqLyricsTranslationTest {
         // Encrypted QRC hex (valid Base64 alphabet) must not be corrupted by decodeBase64Strict.
         val hexSample = "0123456789ABCDEF0123456789ABCDEF"
         assertEquals(hexSample, QqLyricsDecoder.decodeBase64Strict(hexSample))
+
+        // UTF-8 BOM before a single raw QRC row (unencrypted or Base64-encoded) must still detect QRC.
+        val bomRawQrc = "\uFEFF[1000,500]A(1000,500)"
+        val bomRawQrcDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = bomRawQrc,
+            transRaw = "[00:01.000]甲",
+            romaRaw = "\uFEFF[1000,500]ro(1000,250)ma(1250,250)",
+            source = "QQ Music QRC",
+        )
+        assertEquals("QRC", bomRawQrcDoc.metadata.format)
+        assertEquals(listOf("A"), bomRawQrcDoc.lines.map { it.text })
+        assertEquals(listOf("甲"), bomRawQrcDoc.lines.map { it.translation })
+        assertEquals(listOf("roma"), bomRawQrcDoc.lines.map { it.romanization })
+        assertEquals(1, bomRawQrcDoc.lines.single().words.size)
+
+        val bomBase64DirectDoc = QqLyricsDecoder.parseDirectPayload(
+            buildJsonObject {
+                put("qrc", b64(bomRawQrc))
+                put("tlyric", b64("\uFEFF[00:01.000]甲"))
+                put("romalrc", b64("\uFEFF[1000,500]ro(1000,250)ma(1250,250)"))
+                put("source", "QQ 音乐直连")
+            }
+        )
+        assertEquals("QRC", bomBase64DirectDoc.metadata.format)
+        assertEquals(listOf("A"), bomBase64DirectDoc.lines.map { it.text })
+        assertEquals(listOf("甲"), bomBase64DirectDoc.lines.map { it.translation })
+        assertEquals(listOf("roma"), bomBase64DirectDoc.lines.map { it.romanization })
+
+        val bomDirectRawLrcFieldDoc = QqLyricsDecoder.parseDirectPayload(
+            buildJsonObject {
+                put("lrc", QqLyricsDecoder.decodeBase64Strict(b64(bomRawQrc)))
+                put("tlyric", "[00:01.000]甲")
+                put("source", "QQ 音乐直连")
+            }
+        )
+        assertEquals("QRC", bomDirectRawLrcFieldDoc.metadata.format)
+        assertEquals(listOf("A"), bomDirectRawLrcFieldDoc.lines.map { it.text })
+        assertEquals(listOf("甲"), bomDirectRawLrcFieldDoc.lines.map { it.translation })
     }
 }
