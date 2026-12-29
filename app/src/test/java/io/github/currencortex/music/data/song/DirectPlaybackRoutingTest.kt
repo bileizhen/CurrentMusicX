@@ -3,7 +3,9 @@ package io.github.currencortex.music.data.song
 import io.github.currencortex.music.bilibiliAudioIdentity
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.AudioRequest
+import io.github.currencortex.music.core.media.CachedPlay
 import io.github.currencortex.music.core.media.PlaybackQueue
+import io.github.currencortex.music.core.media.recentCachedPlays
 import io.github.currencortex.music.core.network.RequestSession
 import io.github.currencortex.music.data.settings.AudioProvider
 import io.github.currencortex.music.data.settings.AudioSourceAccess
@@ -131,5 +133,20 @@ class DirectPlaybackRoutingTest {
 
         assertNotEquals(id1, id2)
         assertEquals("bilibili:7:rev1", idPlain)
+    }
+
+    @Test
+    fun recentCachedPlaysSeparatesBilibiliMultiPartCids() {
+        val p1 = Song(99L, "Bili P1", musicSource = MusicSource.BILIBILI,
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"))
+        val p2 = p1.copy(name = "Bili P2", externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "102"))
+
+        val grouped = recentCachedPlays(sequenceOf(
+            CachedPlay(p1, playedAt = 100L, complete = true),
+            CachedPlay(p2, playedAt = 200L, complete = false),
+        ))
+        assertEquals(2, grouped.size)
+        assertFalse(grouped.first { it.song.externalIds.bilibiliCid == "102" }.complete)
+        assertTrue(grouped.first { it.song.externalIds.bilibiliCid == "101" }.complete)
     }
 }
