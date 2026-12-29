@@ -90,7 +90,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val top = WindowInsets.statusBars.getTop(density).toFloat()
     val activate by rememberUpdatedState<(Int) -> Unit>({ index ->
         if (canPlay && !replacingResults) displayedSongs.getOrNull(index)?.let { song ->
-            songs.indexOfFirst { it.id == song.id && it.musicSource == song.musicSource }.takeIf { it >= 0 }?.let(onPlay)
+            songs.indexOfFirst {
+                it.id == song.id && it.musicSource == song.musicSource &&
+                    it.externalIds.bilibiliCid == song.externalIds.bilibiliCid
+            }.takeIf { it >= 0 }?.let(onPlay)
         }
     })
     val currentSelection by rememberUpdatedState<(Int) -> Unit>({ index ->
@@ -107,7 +110,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val advancePreview by rememberUpdatedState<(Song) -> Unit>({ finished ->
         if (!replacingResults && previewMode in setOf(RecordShelfPreviewMode.NEXT, RecordShelfPreviewMode.RANDOM) && canPlay && pageActive &&
             owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-            selected?.id == finished.id && selected.musicSource == finished.musicSource) {
+            selected?.id == finished.id && selected.musicSource == finished.musicSource &&
+            selected.externalIds.bilibiliCid == finished.externalIds.bilibiliCid) {
             nextRecordPreviewIndex(displayedSongs, selection, previewMode == RecordShelfPreviewMode.RANDOM)?.let(renderer::pick)
         }
     })

@@ -1127,12 +1127,16 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             if (request.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI)
                 request.copy(session = listOf(revision)) else request
         }.distinctUntilChanged { old, new ->
-            // Enriching the currently playing video's metadata must not restart subtitle polling.
+            // Only skip polling when metadata enrichment fills in the video's known default cid.
             val a = old.song
             val b = new.song
-            old == new || (a?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI &&
-                b?.musicSource == a.musicSource && a.id == b.id && old.session == new.session &&
-                (a.externalIds.bilibiliCid.isNullOrBlank() || a.externalIds.bilibiliCid == b.externalIds.bilibiliCid))
+            val sameBili = a?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI &&
+                b?.musicSource == a.musicSource && a.id == b.id && old.session == new.session
+            val oldCid = a?.externalIds?.bilibiliCid?.takeIf(String::isNotBlank)
+            val newCid = b?.externalIds?.bilibiliCid?.takeIf(String::isNotBlank)
+            val enrichedDefault = sameBili && oldCid == null && newCid != null &&
+                newCid == bilibili.knownDefaultCid(a?.externalIds?.bilibiliBvid)
+            old == new || (sameBili && (oldCid == newCid || enrichedDefault))
         }, songLyrics.state), lyricsRepository::load, playerScope, songLyrics.state,
         playerController.state.map { state ->
             state.song?.takeIf {
