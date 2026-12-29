@@ -21,6 +21,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.Proxy
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -79,6 +81,74 @@ class QqLyricsTranslationTest {
             val fallback = source.search("Reply - livetune")
             assertEquals(1, fallback.size)
             assertEquals("004UgE7o1Gvsui", fallback[0].id)
+        }
+    }
+
+    @Test fun stalledLiteSearchTimesOutAndFallsBackWithinAutoMatchBudget() = runBlocking {
+        val releaseStall = CountDownLatch(1)
+        val musicuCalls = AtomicInteger(0)
+        val legacyCalls = AtomicInteger(0)
+        LocalHttpTestServer { request ->
+            if (request.path.endsWith("/musicu.fcg")) {
+                musicuCalls.incrementAndGet()
+                releaseStall.await(5, TimeUnit.SECONDS)
+            }
+            LocalHttpResponse(code = 504, body = "timeout", contentType = "text/plain; charset=utf-8")
+        }.use { stalledMusicu ->
+            LocalHttpTestServer { request ->
+                when {
+                    request.path.endsWith("/soso/fcgi-bin/search_for_qq_cp") -> {
+                        legacyCalls.incrementAndGet()
+                        LocalHttpResponse(
+                            body = """
+                                {"code":0,"retcode":0,"subcode":0,"data":{"song":{"list":[
+                                  {"songmid":"004UgE7o1Gvsui","songid":635041291,"songname":"Reply","interval":269,
+                                   "singer":[{"name":"livetune"}],"albumname":"超かぐや姫！","albummid":"000GFM7M3igU02"}
+                                ]}}}
+                            """.trimIndent()
+                        )
+                    }
+                    else -> LocalHttpResponse(code = 404, body = "")
+                }
+            }.use { legacyServer ->
+                try {
+                    val source = QqLyricsMatchSource(
+                        client = directClient(),
+                        baseUrl = legacyServer.url("/"),
+                        musicuUrl = stalledMusicu.url("/musicu.fcg"),
+                    )
+                    val qrcDoc = QqLyricsDecoder.parseDocument(
+                        mainRaw = qrcXml("[1000,500]星(1000,250)空(1250,250)"),
+                        transRaw = "[00:01.000]星空",
+                        romaRaw = "",
+                        source = "QQ Music QRC",
+                    )
+                    val matcher = OnlineLyricsMatcher(
+                        searchNetease = { emptyList() },
+                        loadNetease = { error("should not load netease") },
+                        additionalSources = mapOf(
+                            LyricsMatchSource.QQ_MUSIC to LyricsMatchAdapter(
+                                search = source::search,
+                                load = { qrcDoc },
+                            )
+                        ),
+                    )
+                    val song = Song(
+                        id = 999L,
+                        name = "Reply",
+                        artists = "livetune",
+                        durationMs = 269_000L,
+                        musicSource = MusicSource.LOCAL,
+                    )
+                    val matched = matcher.bestMatchDetailed(song, preferred = LyricsMatchSource.QQ_MUSIC)
+                    assertEquals(1, musicuCalls.get())
+                    assertEquals(1, legacyCalls.get())
+                    assertEquals("004UgE7o1Gvsui", matched?.candidate?.id)
+                    assertEquals(listOf("星空"), matched?.saved?.document?.lines?.map { it.translation })
+                } finally {
+                    releaseStall.countDown()
+                }
+            }
         }
     }
 

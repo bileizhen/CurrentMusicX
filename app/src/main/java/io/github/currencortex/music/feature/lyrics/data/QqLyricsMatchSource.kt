@@ -44,25 +44,40 @@ class QqLyricsMatchSource(
         // the right recording, especially for long editions and soundtrack catalogue names.
         val parts = text.split(Regex("\\s+-\\s+"))
         val keyword = parts.take(2).joinToString(" ")
-        val results = searchCatalogue(keyword)
+        var allowLite = true
+        val results = searchCatalogue(keyword, allowLite) { allowLite = false }
         // Multiple artists can over-constrain QQ's keyword search. Keep the original metadata
         // for the matcher's assessment, but offer title-only candidates when the catalogue is empty.
         val title = parts.first().trim()
-        if (results.isNotEmpty() || title.isEmpty() || title == keyword) results else searchCatalogue(title)
+        if (results.isNotEmpty() || title.isEmpty() || title == keyword) results
+        else searchCatalogue(title, allowLite) {}
     }
 
-    private suspend fun searchCatalogue(keyword: String): List<LyricsCandidate> {
-        val lite = try {
-            searchLite(keyword)
-        } catch (e: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            throw e
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            log("QQ lite search failed, falling back to legacy search: ${e.message}")
-            null
+    private suspend fun searchCatalogue(
+        keyword: String,
+        allowLite: Boolean,
+        onLiteUnavailable: () -> Unit,
+    ): List<LyricsCandidate> {
+        if (allowLite) {
+            var timedOut = false
+            val lite = try {
+                withTimeoutOrNull(LITE_SEARCH_TIMEOUT_MS) { searchLite(keyword) }.also {
+                    if (it == null) timedOut = true
+                }
+            } catch (e: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                log("QQ lite search failed, falling back to legacy search: ${e.message}")
+                null
+            }
+            if (lite != null) return lite
+            onLiteUnavailable()
+            if (timedOut) {
+                log("QQ lite search timed out after ${LITE_SEARCH_TIMEOUT_MS}ms, falling back to legacy search")
+            }
         }
-        if (lite != null) return lite
         return searchLegacyCatalogue(keyword)
     }
 
@@ -396,7 +411,8 @@ class QqLyricsMatchSource(
 
     companion object {
         private const val MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-        private const val PLAY_LYRIC_TIMEOUT_MS = 3_000L
+        private const val LITE_SEARCH_TIMEOUT_MS = 1_800L
+        private const val PLAY_LYRIC_TIMEOUT_MS = 2_500L
         private const val QRC_TIMEOUT_MS = 1_500L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val SONG_MID = Regex("[A-Za-z0-9_-]{1,128}")
