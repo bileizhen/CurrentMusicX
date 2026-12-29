@@ -129,11 +129,12 @@ private fun unzip(zip:File):File{
 data class Batch(val audio:List<File>,val failed:Int,val skipped:Int=0)
 // Files.walk aborts at the first folder it may not open, such as "System Volume Information"
 // on a dropped Windows drive. Only the dropped entry itself is worth failing the import for.
-private fun filesUnder(root:Path,unreadable:()->Unit):List<File>{
+internal fun filesUnder(root:Path,keep:(File)->Boolean,unreadable:()->Unit):List<File>{
  val found=mutableListOf<File>()
  Files.walkFileTree(root,emptySet(),12,object:SimpleFileVisitor<Path>(){
   override fun visitFile(file:Path,attrs:BasicFileAttributes):FileVisitResult{
-   found+=file.toFile()
+   val entry=file.toFile()
+   if(keep(entry))found+=entry
    return FileVisitResult.CONTINUE
   }
   override fun visitFileFailed(file:Path,exc:IOException)=skip(file,exc)
@@ -154,7 +155,7 @@ fun collectAudio(files:List<File>):Batch{
   val root=if(input.isFile&&input.extension.equals("zip",true)){
    try{unzip(input)}catch(e:Exception){failed++;continue}
   }else input
-  filesUnder(root.toPath()){skipped++}.filter{it.extension.lowercase() in formats&&it.validFile()}.sorted()
+  filesUnder(root.toPath(),{it.extension.lowercase() in formats&&it.validFile()}){skipped++}.sorted()
    .forEach{tracks.add(it.absoluteFile.normalize())}
  }
  return Batch(tracks.toList(),failed,skipped)
