@@ -194,9 +194,7 @@ internal class RecordShelfView(context: Context) : View(context) {
             return
         }
         if (songs == value) return
-        val sameRecords = songs.size == value.size && songs.indices.all {
-            songs[it].id == value[it].id && songs[it].musicSource == value[it].musicSource
-        }
+        val sameRecords = songs.size == value.size && songs.indices.all { sameSong(songs[it], value[it]) }
         if (sameRecords) {
             songs = value; onSongsChanged(value); invalidate()
             return
@@ -212,8 +210,7 @@ internal class RecordShelfView(context: Context) : View(context) {
         } else applySongs(value)
     }
 
-    private fun sameSong(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource &&
-        a.externalIds.bilibiliCid?.takeIf(String::isNotBlank) == b.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
+    private fun sameSong(first: Song, second: Song) = first.samePlaybackTrack(second)
 
     /** Snapshot the actual on-screen poses, so typing again never restarts from a stale rack. */
     private fun beginResultsMotion(value: List<Song>) {
@@ -268,7 +265,7 @@ internal class RecordShelfView(context: Context) : View(context) {
         visible.clear()
         introTime = if (enter && ValueAnimator.areAnimatorsEnabled()) 0f else 1.85f
         extraction = 0f
-        val retained = value.indexOfFirst { it.id == identity?.id && it.musicSource == identity.musicSource }
+        val retained = value.indexOfFirst { it.samePlaybackTrack(identity) }
         position = (if (retained >= 0) retained.toFloat() else position).coerceIn(0f, maxOf(0, songs.lastIndex).toFloat())
         target = position; velocity = 0f; selected = -1; requestedWindow = IntRange.EMPTY
         requests.values.toList().forEach(Job::cancel); requests.clear(); failed.clear()

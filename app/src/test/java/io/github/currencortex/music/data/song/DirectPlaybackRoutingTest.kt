@@ -9,9 +9,11 @@ import io.github.currencortex.music.core.media.PlaybackQueue
 import io.github.currencortex.music.core.media.RecentPlaybackTracker
 import io.github.currencortex.music.core.media.listeningHistorySong
 import io.github.currencortex.music.core.media.recentCachedPlays
+import io.github.currencortex.music.core.media.trackLoudnessKey
 import io.github.currencortex.music.core.network.RequestSession
 import io.github.currencortex.music.data.settings.AudioProvider
 import io.github.currencortex.music.data.settings.AudioSourceAccess
+import io.github.currencortex.music.feature.download.queueDownloadSongs
 import io.github.currencortex.music.trackUsesDetachedServerSource
 import io.github.currencortex.music.validateQqAudioRequest
 import org.junit.Assert.assertEquals
@@ -125,6 +127,24 @@ class DirectPlaybackRoutingTest {
     }
 
     @Test
+    fun deduplicationKeepsDirectOnlyCopiesInTheQueueAndBatchDownloads() {
+        val other = Song(1L, "Other", musicSource = MusicSource.NETEASE)
+        val normalQq = Song(2L, "QQ", musicSource = MusicSource.QQ_MUSIC, directPlaybackOnly = false)
+        val directQq = normalQq.copy(directPlaybackOnly = true)
+        val bilibili = Song(3L, "Video", musicSource = MusicSource.BILIBILI)
+        val queue = PlaybackQueue().apply {
+            replace(listOf(other, normalQq, directQq), index = 0)
+            addAll(listOf(normalQq), next = true)
+        }
+        assertEquals(listOf(other, directQq), queue.state.value.songs)
+        queue.replace(listOf(normalQq, other, directQq), index = 0)
+        queue.addAll(listOf(normalQq), next = true)
+        assertEquals(listOf(directQq, other), queue.state.value.songs)
+        assertEquals(listOf(directQq, other), queueDownloadSongs(listOf(normalQq, other, directQq, bilibili)))
+        assertEquals(listOf(directQq, other), queueDownloadSongs(listOf(directQq, other, normalQq)))
+    }
+
+    @Test
     fun bilibiliAudioIdentitySeparatesMultiPartCids() {
         val p1 = Song(99L, "Bili P1", musicSource = MusicSource.BILIBILI,
             externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"))
@@ -137,6 +157,11 @@ class DirectPlaybackRoutingTest {
 
         assertNotEquals(id1, id2)
         assertEquals("bilibili:7:rev1", idPlain)
+        assertFalse(p1.samePlaybackTrack(p2))
+        assertFalse(p1.samePlaybackTrack(plain))
+        assertTrue(p1.samePlaybackTrack(p1.copy(name = "Updated")))
+        assertNotEquals(trackLoudnessKey(p1), trackLoudnessKey(p2))
+        assertNotEquals(trackLoudnessKey(p1), trackLoudnessKey(plain))
     }
 
     @Test

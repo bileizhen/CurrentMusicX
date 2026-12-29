@@ -530,12 +530,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     val resumableSongs = if (state.isAggregatePlaylist) songs else state.songs
     val resume = if (canPlay && pausedWithProgress) remember(resumableSongs, currentSong) {
         currentSong?.takeIf { current ->
-            resumableSongs.any {
-                it.id == current.id && it.musicSource == current.musicSource &&
-                    (!it.directPlaybackOnly || current.directPlaybackOnly) &&
-                    it.externalIds.bilibiliCid?.takeIf(String::isNotBlank) ==
-                    current.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
-            }
+            resumableSongs.any { it.samePlaybackTrack(current) && (!it.directPlaybackOnly || current.directPlaybackOnly) }
         }
     } else null
     val albumPage = vm.route.startsWith("lib/album/") || vm.route.startsWith("kugou/album/")
@@ -883,10 +878,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
                     .then(itemBg)
                     .padding(horizontal = if (inWideCard) 6.dp else 16.dp)) {
                     CompositionLocalProvider(LocalGlassBackdrop provides trackBackdrop) {
-                        PlaylistTrack(song, selected = currentSong?.id == song.id && currentSong?.musicSource == song.musicSource &&
-                            currentSong?.neteaseCloud == song.neteaseCloud &&
-                            currentSong?.externalIds?.bilibiliCid?.takeIf(String::isNotBlank) ==
-                            song.externalIds.bilibiliCid?.takeIf(String::isNotBlank),
+                        PlaylistTrack(song, selected = song.samePlaybackTrack(currentSong),
                             liked = localMusic == null && when (song.musicSource) {
                                 io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> song.id in qqLikes
                                 io.github.currencortex.music.data.song.MusicSource.KUGOU -> song.id in kugouLikes

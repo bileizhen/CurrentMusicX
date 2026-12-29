@@ -1318,9 +1318,7 @@ class MusicService : MediaSessionService() {
         val song = queue.state.value.current
         val item = source.currentMediaItem
         val owner = trackedSong
-        val matchesQueue = song != null && item?.mediaId == song.id.toString() &&
-            owner?.id == song.id && owner.musicSource == song.musicSource &&
-            owner.privateIdentity == song.privateIdentity && owner.neteaseCloud == song.neteaseCloud && owner.video == song.video
+        val matchesQueue = song != null && item?.mediaId == song.id.toString() && song.samePlaybackTrack(owner)
         val state = container.playerController.state
         if (song?.video == true) {
             if (matchesQueue && !state.value.resolving) source.pause()
@@ -2119,6 +2117,4 @@ private const val SESSION_LYRIC_MAX_BYTES = 240
 /** Below the shortest transport timeout, so a stalled connection is never mistaken for a bad track. */
 private const val SLOW_FAILURE_MS = 8_000L
 
-private fun sameTrack(a: Song?, b: Song?): Boolean = a != null && b != null && a.id == b.id &&
-    a.musicSource == b.musicSource && a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud &&
-    a.externalIds.bilibiliCid == b.externalIds.bilibiliCid
+private fun sameTrack(first: Song?, second: Song?): Boolean = first?.samePlaybackTrack(second) == true

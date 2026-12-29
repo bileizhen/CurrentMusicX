@@ -20,15 +20,16 @@ import io.github.currencortex.music.ui.theme.MusicTypographySpacing
 import io.github.suqi8.coui.kmp.basic.Text
 import io.github.suqi8.coui.kmp.theme.COUITheme
 
+internal fun queueDownloadSongs(songs: List<Song>): List<Song> =
+    songs.filter(Song::canDownload).groupBy(::songTrackDedupeKey).values.map { copies ->
+        copies.firstOrNull(Song::directPlaybackOnly) ?: copies.first()
+    }
+
 /** Submit the captured shared list to the existing download manager only after confirmation. */
 @Composable internal fun QueueDownloadDialog(container: AppContainer, songs: List<Song>, show: Boolean, onDismiss: () -> Unit) {
     val directory by container.songDownloads.directory.collectAsStateWithLifecycle()
     val settings by container.musicSettings.state.collectAsStateWithLifecycle()
-    val downloadable = remember(songs) {
-        songs.filter { it.canDownload }.distinctBy {
-            listOf(it.id, it.musicSource, it.privateIdentity, it.qishui?.id)
-        }
-    }
+    val downloadable = remember(songs) { queueDownloadSongs(songs) }
     val skippedCount = remember(songs) { songs.count { !it.canDownload } }
     val qualityLabels = remember(downloadable, settings) {
         downloadable.map { song ->

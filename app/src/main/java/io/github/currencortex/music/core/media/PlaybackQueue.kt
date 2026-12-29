@@ -180,9 +180,7 @@ class PlaybackQueue {
         if (incoming.directPlaybackOnly && !existing.directPlaybackOnly) {
             existing.copy(directPlaybackOnly = true)
         } else existing
-    private fun sameTrack(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource && a.video == b.video &&
-        a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud &&
-        a.externalIds.bilibiliCid == b.externalIds.bilibiliCid
+    private fun sameTrack(first: Song, second: Song) = first.samePlaybackTrack(second)
     fun setMode(mode: PlaybackMode) {
         if (state.value.mode != mode) state.value = resetHistory(state.value.copy(mode = mode, heartPlaylistId = 0, radioSession = null))
     }
@@ -247,7 +245,7 @@ class PlaybackQueue {
             val match = ordered.indexOfFirst { sameTrack(entry, it) }
             if (match >= 0) {
                 requestOf[index] = match
-                preserved.putIfAbsent(match, entry)
+                preserved[match] = preserved[match]?.let { mergeTrackPolicy(it, entry) } ?: entry
             } else {
                 keptIndex[index] = remaining.size
                 remaining.add(entry)
@@ -258,11 +256,11 @@ class PlaybackQueue {
         // Where the single remaining copy of each requested track ends up.
         val requestIndex = IntArray(ordered.size) { currentIndex }
         ordered.forEachIndexed { idx, incoming ->
+            val chosen = preserved[idx]?.let { mergeTrackPolicy(it, incoming) } ?: incoming
             if (current != null && sameTrack(current, incoming)) {
-                remaining[currentIndex] = mergeTrackPolicy(remaining[currentIndex], incoming)
+                remaining[currentIndex] = mergeTrackPolicy(remaining[currentIndex], chosen)
             } else {
                 requestIndex[idx] = currentIndex + 1 + toInsert.size
-                val chosen = preserved[idx]?.let { mergeTrackPolicy(it, incoming) } ?: incoming
                 toInsert.add(chosen)
             }
         }

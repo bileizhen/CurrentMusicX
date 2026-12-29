@@ -18,6 +18,10 @@ import kotlinx.serialization.SerialName
     val canDownload get() = !video && musicSource != MusicSource.LOCAL && musicSource != MusicSource.BILIBILI
     val privateLibrary get() = musicSource == MusicSource.NAVIDROME || musicSource == MusicSource.EMBY
     val privateIdentity get() = emby?.identity ?: navidrome?.identity
+    internal fun samePlaybackTrack(other: Song?): Boolean = other != null &&
+        id == other.id && musicSource == other.musicSource && video == other.video &&
+        privateIdentity == other.privateIdentity && neteaseCloud == other.neteaseCloud &&
+        externalIds.bilibiliCid?.takeIf(String::isNotBlank) == other.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
     val hasMv get() = mv > 0 || !kugou?.mvHash.isNullOrBlank() || !qqMusic?.mvVid.isNullOrBlank()
     val originalQualityLabel get() = if (musicSource == MusicSource.EMBY) "Emby 原音质" else "Navidrome 原音质"
     /** Names a Chinese search result may carry besides its original title. */
