@@ -32,12 +32,16 @@ sealed interface MusicWebLink {
             RegexOption.IGNORE_CASE)
 
         /** Recognize known song routes or official short links embedded in shared text. */
-        internal fun findCopiedSong(text: CharSequence): String? {
-            if (text.length > 8192) return null
-            return sharedUrl.findAll(text)
-                .map { it.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}') }
-                .firstOrNull { url -> parse(url).let { it is SongTarget || it is ShortLink || it is KugouSongPage } }
-        }
+        internal fun findCopiedSong(text: CharSequence): String? =
+            sharedUrls(text).firstOrNull { url -> parse(url).let { it is SongTarget || it is ShortLink || it is KugouSongPage } }
+
+        /** For text the user pasted on purpose: songs first, then any other supported page such as a playlist or post. */
+        internal fun findSharedLink(text: CharSequence): String? =
+            findCopiedSong(text) ?: sharedUrls(text).firstOrNull { url -> parse(url).let { it != null && it !is Home } }
+
+        private fun sharedUrls(text: CharSequence): Sequence<String> =
+            if (text.length > 8192) emptySequence()
+            else sharedUrl.findAll(text).map { it.value.trimEnd('.', ',', ';', '!', '?', ')', ']', '}') }
 
         /** Only public content routes are accepted; URLs cannot change servers or account state. */
         fun parse(raw: String): MusicWebLink? {
