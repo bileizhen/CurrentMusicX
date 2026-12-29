@@ -57,9 +57,12 @@ class QqDirectMusicClient(
     private val defaultStreamOrigins: List<String> = DEFAULT_STREAM_ORIGINS,
     private val playbackTimeoutMillis: Long = 12_000,
     private val playbackCandidateTimeoutMillis: Long = 4_000,
+    private val legacyLyricUrl: String = LEGACY_LYRIC_URL,
+    private val lyricPrimaryTimeoutMillis: Long = 4_000,
 ) {
     private companion object {
         const val CGI = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+        const val LEGACY_LYRIC_URL = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg"
         const val APP_VERSION = 7658
         const val ANDROID_APP_VERSION = 14_090_008
         const val RECENTLY_PLAYED_LIMIT = 100
@@ -270,6 +273,19 @@ class QqDirectMusicClient(
         .build()
     private val cgiCookieJar = MemoryCookieJar()
     private val cgiHttp = http.newBuilder().cookieJar(cgiCookieJar).build()
+    /** Short-timeout cookie-free client for preferred PlayLyricInfo so stalls fall back promptly. */
+    private val lyricCgiHttp = run {
+        val timeoutMs = lyricPrimaryTimeoutMillis.coerceAtLeast(100L)
+        baseClient.newBuilder()
+            .connectTimeout(minOf(3_000L, timeoutMs), TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .callTimeout(timeoutMs, TimeUnit.MILLISECONDS)
+            .cookieJar(CookieJar.NO_COOKIES)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
+    }
     private data class AndroidDevice(
         val openUdid: String,
         val androidId: String,
@@ -2135,6 +2151,7 @@ class QqDirectMusicClient(
                     "GetPlayLyricInfo",
                     param,
                     credential = null,
+                    client = lyricCgiHttp,
                     commOverride = desktopMvComm(null),
                 )
                 val rawLyric = data.firstText("lyric")
@@ -2158,7 +2175,7 @@ class QqDirectMusicClient(
                 log("QQ direct PlayLyricInfo failed, falling back to legacy lyric: ${e.message}")
             }
         }
-        val url = "https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg".toHttpUrl().newBuilder()
+        val url = legacyLyricUrl.toHttpUrl().newBuilder()
             .addQueryParameter("songmid", mid)
             .addQueryParameter("g_tk", "5381")
             .addQueryParameter("loginUin", "0")

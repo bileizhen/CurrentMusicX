@@ -255,8 +255,8 @@ internal object QqLyricsDecoder {
         val romaLines = decodeAuxiliary(romaRaw)?.lines.orEmpty()
             .filterNot { isCopyrightNotice(it.text) }
 
-        val transMatches = alignAuxiliary(document.lines, transLines, toleranceMs) { it.translation.isBlank() }
-        val romaMatches = alignAuxiliary(document.lines, romaLines, toleranceMs) { it.romanization.isBlank() }
+        val transMatches = alignAuxiliary(document.lines, transLines, toleranceMs)
+        val romaMatches = alignAuxiliary(document.lines, romaLines, toleranceMs)
         val mergedLines = document.lines.mapIndexed { index, line ->
             val trans = line.translation.ifBlank {
                 transMatches[index].takeIf { it >= 0 }
@@ -309,7 +309,8 @@ internal object QqLyricsDecoder {
 
     /**
      * Aligns auxiliary lines to main lines chronologically without crossings:
-     * 1. Locks exact timestamp matches (`delta == 0`) first in order (1-to-1).
+     * 1. Locks exact timestamp matches (`delta == 0`) first in order (1-to-1), including main
+     *    lines that already carry inline annotations so their auxiliary anchors are reserved.
      * 2. Aligns each remaining gap between consecutive exact anchors using non-crossing
      *    monotonic DP (maximizing matches, then minimizing total timestamp delta within [toleranceMs]).
      * 3. For simultaneous main lines that still lack a match at an exact timestamp where the
@@ -319,7 +320,6 @@ internal object QqLyricsDecoder {
         mainLines: List<LyricLine>,
         auxLines: List<LyricLine>,
         toleranceMs: Long,
-        isAvailable: (LyricLine) -> Boolean,
     ): IntArray {
         val matched = IntArray(mainLines.size) { -1 }
         if (mainLines.isEmpty() || auxLines.isEmpty()) return matched
@@ -330,10 +330,6 @@ internal object QqLyricsDecoder {
         var mainIdx = 0
         var auxIdx = 0
         while (mainIdx < mainLines.size && auxIdx < auxLines.size) {
-            if (!isAvailable(mainLines[mainIdx])) {
-                mainIdx++
-                continue
-            }
             val mainTime = mainLines[mainIdx].startTimeMs
             val auxTime = auxLines[auxIdx].startTimeMs
             when {
@@ -363,7 +359,6 @@ internal object QqLyricsDecoder {
                     auxFrom = prevAux + 1,
                     auxUntil = nextAux,
                     toleranceMs = toleranceMs,
-                    isAvailable = isAvailable,
                     matched = matched,
                 )
                 prevMain = nextMain
@@ -390,7 +385,7 @@ internal object QqLyricsDecoder {
             auxStart = auxEnd
         }
         for (i in mainLines.indices) {
-            if (matched[i] < 0 && isAvailable(mainLines[i])) {
+            if (matched[i] < 0) {
                 exactUniformAux[mainLines[i].startTimeMs]?.let { matched[i] = it }
             }
         }
@@ -406,13 +401,12 @@ internal object QqLyricsDecoder {
         auxFrom: Int,
         auxUntil: Int,
         toleranceMs: Long,
-        isAvailable: (LyricLine) -> Boolean,
         matched: IntArray,
     ) {
         if (mainFrom >= mainUntil || auxFrom >= auxUntil) return
         val gapMain = mutableListOf<Int>()
         for (i in mainFrom until mainUntil) {
-            if (matched[i] < 0 && isAvailable(mainLines[i])) gapMain += i
+            if (matched[i] < 0) gapMain += i
         }
         if (gapMain.isEmpty()) return
 

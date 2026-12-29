@@ -428,13 +428,80 @@ class QqLyricsTranslationTest {
         assertEquals(listOf("第一"), singleMainEqualAuxBeforeDoc.lines.map { it.translation })
         assertEquals(listOf(""), singleMainEqualAuxBeforeDoc.lines.map { it.romanization })
 
-        val inlinePreservedDoc = QqLyricsDecoder.parseDocument(
+        val inlineAnchorReservedDoc = QqLyricsDecoder.parseDirectPayload(
+            buildJsonObject {
+                put("lrc", "[00:01.000]First[tr]一[/tr]\n[00:01.100]Second")
+                put("tlyric", "[00:01.000]一")
+                put("source", "QQ 音乐直连")
+            }
+        )
+        assertEquals(listOf("一", ""), inlineAnchorReservedDoc.lines.map { it.translation })
+
+        val inlinePlusSecondAuxDoc = QqLyricsDecoder.parseDocument(
             mainRaw = "[00:01.000]First[tr]内联译文[/tr]\n[00:01.100]Second",
-            transRaw = "[00:01.000]第二译文",
+            transRaw = "[00:01.000]外部译文\n[00:01.120]第二译文",
             romaRaw = "",
             source = "QQ Music",
         )
-        assertEquals(listOf("内联译文", "第二译文"), inlinePreservedDoc.lines.map { it.translation })
+        assertEquals(listOf("内联译文", "第二译文"), inlinePlusSecondAuxDoc.lines.map { it.translation })
+    }
+
+    @Test fun directClientBoundsStalledPlayLyricInfoAndFallsBackToLegacyPromptly() = runBlocking {
+        val releaseStall = CountDownLatch(1)
+        val playLyricCalls = AtomicInteger(0)
+        val legacyCalls = AtomicInteger(0)
+        LocalHttpTestServer {
+            playLyricCalls.incrementAndGet()
+            releaseStall.await(10, TimeUnit.SECONDS)
+            LocalHttpResponse(code = 504, body = "timeout", contentType = "text/plain; charset=utf-8")
+        }.use { stalledCgi ->
+            LocalHttpTestServer {
+                legacyCalls.incrementAndGet()
+                LocalHttpResponse(
+                    body = buildJsonObject {
+                        put("code", 0)
+                        put("lyric", b64("[00:01.000]Fallback Line"))
+                        put("trans", b64("[00:01.000]回退翻译"))
+                    }.toString()
+                )
+            }.use { legacyServer ->
+                try {
+                    // Simulate AppContainer's long-timeout base client (75s read / 90s call).
+                    val longTimeoutBase = OkHttpClient.Builder()
+                        .proxy(Proxy.NO_PROXY)
+                        .readTimeout(75, TimeUnit.SECONDS)
+                        .callTimeout(90, TimeUnit.SECONDS)
+                        .build()
+                    val direct = QqDirectMusicClient(
+                        baseClient = longTimeoutBase,
+                        cgiUrl = stalledCgi.url("/cgi-bin/musicu.fcg"),
+                        legacyLyricUrl = legacyServer.url("/lyric/fcgi-bin/fcg_query_lyric_new.fcg"),
+                        lyricPrimaryTimeoutMillis = 800L,
+                    )
+                    val repo = QqMusicRepository(
+                        api = ApiClient({ "https://example.invalid" }, { null }, {}),
+                        owner = { RequestSession("https://example.invalid", null) },
+                        direct = direct,
+                    )
+                    val song = Song(
+                        id = 7L,
+                        name = "Fallback",
+                        musicSource = MusicSource.QQ_MUSIC,
+                        qqMusic = QqMusicTrackRef(mid = "001AdB7w12o1XY"),
+                    )
+                    val startNs = System.nanoTime()
+                    val doc = repo.lyrics(song)
+                    val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNs)
+                    assertEquals(1, playLyricCalls.get())
+                    assertEquals(1, legacyCalls.get())
+                    assertTrue("Expected prompt fallback (< 3000ms), got ${elapsedMs}ms", elapsedMs < 3_000L)
+                    assertEquals(listOf("Fallback Line"), doc.lines.map { it.text })
+                    assertEquals(listOf("回退翻译"), doc.lines.map { it.translation })
+                } finally {
+                    releaseStall.countDown()
+                }
+            }
+        }
     }
 
     @Test fun alignmentKeepsChronologicalOrderWithoutCrossingAndPreservesDuplicateAuxRows() {
