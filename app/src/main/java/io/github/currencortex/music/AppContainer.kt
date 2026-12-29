@@ -463,36 +463,49 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     private fun qishuiAudioIdentity(accountIdentity: String, access: AudioSourceAccess): String =
         if (access.provider == AudioProvider.LX) "$accountIdentity:${access.identity}" else accountIdentity
 
+    internal val dtsXPlayback by lazy { DtsXPlaybackSupport(context.applicationContext) }
+    internal fun canDecodeDtsX(): Boolean = dtsXPlayback.canDecode()
+    internal fun supportsDtsX(): Boolean =
+        dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
+
     suspend fun prepareAudioRequest(
         song: io.github.currencortex.music.data.song.Song,
         quality: AudioQuality,
         supportsDolby: Boolean = false,
         supportsVivid: Boolean = false,
+        supportsDtsX: Boolean = false,
+        canDecodeDtsX: Boolean = supportsDtsX,
     ): AudioRequest {
         if (song.musicSource == MusicSource.NETEASE || song.neteaseCloud) {
             neteaseSessions.ensureLoaded()
         }
-        return audioRequest(song, quality, supportsDolby = supportsDolby, supportsVivid = supportsVivid)
+        return audioRequest(song, quality, supportsDolby = supportsDolby, supportsVivid = supportsVivid,
+            supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
     }
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
-        supportsDolby: Boolean = false, supportsVivid: Boolean = false): AudioRequest {
+        supportsDolby: Boolean = false, supportsVivid: Boolean = false, supportsDtsX: Boolean = false,
+        canDecodeDtsX: Boolean = supportsDtsX): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
             val access = audioSettings.access()
             if (usesServerAudioSourceForQq(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
-                    projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song)
+                    projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
+                    supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
             }
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
-                qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song)
+                qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
+                supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             val access = audioSettings.access()
             if (usesServerAudioSourceForKugou(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
-                    projectSession(), kugouAudioIdentity(kugou.audioIdentity, access), song)
+                    projectSession(), kugouAudioIdentity(kugou.audioIdentity, access), song,
+                    supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
             }
-            return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(kugou.audioIdentity, access), song)
+            return AudioRequest(song.id, quality, 0L, kugou.session(), kugouAudioIdentity(kugou.audioIdentity, access), song,
+                canDecodeDtsX = canDecodeDtsX)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
             return AudioRequest(song.id, quality, 0L, qishui.session(), qishuiAudioIdentity(), song)
@@ -529,7 +542,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 supportsVivid = supportsVivid && quality == AudioQuality.AUTO)
         }
         return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L, audioSession(), access.identity, song,
-            supportsDolby = preferDolby)
+            supportsDolby = preferDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
     }
     val announcements = io.github.currencortex.music.data.announcement.AnnouncementRepository(apiClient)
     val announcementPreferences = io.github.currencortex.music.data.announcement.AnnouncementPreferences(settingsStore)
@@ -672,9 +685,9 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         } },
         loadTrack = { request -> request.song?.let {
             musicRepository.source(it, request.quality, request.session, request.refresh, request.supportsDolby,
-                supportsVivid = request.supportsVivid)
+                supportsVivid = request.supportsVivid, supportsDtsX = request.supportsDtsX)
         } ?: musicRepository.source(request.songId, request.quality, request.session, request.refresh, request.supportsDolby,
-            supportsVivid = request.supportsVivid) },
+            supportsVivid = request.supportsVivid, supportsDtsX = request.supportsDtsX) },
         lookupDownload = { request ->
             request.song?.let { song ->
                 songDownloads.findPlayable(song, downloadOwnerKey(song))

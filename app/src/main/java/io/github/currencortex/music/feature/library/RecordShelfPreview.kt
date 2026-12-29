@@ -80,8 +80,10 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
             "${container.audioOutput.state.value.mode.label} 使用独占 USB 输出，请使用主播放器播放歌曲"
         }
         coroutineScope {
-            val request = container.prepareAudioRequest(song, container.musicSettings.state.value
-                .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind))
+            val quality = container.musicSettings.state.value
+                .qualityFor(song.musicSource, container.playbackNetworkStatus.value.kind)
+            val request = container.prepareAudioRequest(song, quality,
+                supportsDtsX = container.supportsDtsX(), canDecodeDtsX = container.canDecodeDtsX())
             audioOwner = request
             val clip = async { container.musicRepository.previewClip(song) }
             val resolved = container.audioSources.resolve(request)
@@ -89,7 +91,8 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
                 clip.cancelAndJoin()
                 container.musicRepository.previewClip(song, resolved.source)
             } else clip.await()
-            check(request == container.audioRequest(song, request.quality))
+            check(request == container.audioRequest(song, request.quality,
+                supportsDtsX = request.supportsDtsX, canDecodeDtsX = request.canDecodeDtsX))
             val trackKey = io.github.currencortex.music.core.media.trackLoudnessKey(song, resolved.source)
             val cached = if (trackKey.isNotEmpty()) container.trackLoudnessStore.lookup(trackKey) else null
             val meta = io.github.currencortex.music.core.media.LoudnessMetadataMapper.fromSongAndSource(song, resolved.source)
@@ -117,7 +120,10 @@ internal class RecordShelfPreview(context: Context, private val container: AppCo
     }, stillAllowed = {
         active && !blocked && owner == container.musicSession() && main.state.value.mode == PlayerMode.LOCAL &&
             (pauseRevision == null || pauseRevision == main.commandRevision) && audioOwner?.let { request ->
-                request.song?.let { request == container.audioRequest(it, request.quality) } ?: true
+                request.song?.let {
+                    request == container.audioRequest(it, request.quality,
+                        supportsDtsX = request.supportsDtsX, canDecodeDtsX = request.canDecodeDtsX)
+                } ?: true
             } != false
     })
     val state get() = engine.state
