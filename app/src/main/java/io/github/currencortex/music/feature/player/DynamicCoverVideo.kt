@@ -2,6 +2,7 @@ package io.github.currencortex.music.feature.player
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -64,20 +65,107 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
         setKeepContentOnPlayerReset(true)
     }
 
-    internal fun holdLoopFrame(): Boolean {
-        if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow) return false
-        val texture = videoSurfaceView as? TextureView ?: return false
+    private data class Sample(val time: Long, val image: Bitmap)
+    private val frames = ArrayList<Sample>()
+    private var elapsed = 0L
+    private var lastTick = 0L
+    private var displayed = -1
+    private var replaying = false
+    private var frameLimit = 0L
+    private var edge = 0
+    private val tick = Runnable { updateLoop() }
+
+    internal fun updateLoop() {
+        removeCallbacks(tick)
+        val source = player ?: return
+        if (!isAttachedToWindow || !source.playWhenReady || !ValueAnimator.areAnimatorsEnabled()) {
+            lastTick = 0L
+            return
+        }
+        if (replaying) {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (lastTick != 0L) elapsed += now - lastTick
+            lastTick = now
+            val start = frames.first().time
+            val target = start + reversePosition(elapsed, frames.last().time - start)
+            val result = frames.binarySearchBy(target) { it.time }
+            // Select the nearest timestamp so neither turn holds its endpoint twice.
+            val index = if (result >= 0) result else {
+                val right = -result - 1
+                if (target - frames[right - 1].time < frames[right].time - target) right - 1 else right
+            }
+            if (displayed != index) {
+                displayed = index
+                loopFrame.setImageBitmap(frames[index].image)
+                loopFrame.visibility = VISIBLE
+            }
+            postOnAnimation(tick)
+            return
+        }
+        if (!source.isPlaying) return
+        val time = source.currentPosition
+        if (frames.isEmpty()) {
+            if (time > 180L) return
+            edge = loopEdge(source.duration, Runtime.getRuntime().maxMemory())
+            if (edge < 128) return
+            frameLimit = source.duration / 42 + 2
+        }
+        if (frames.isEmpty() || time - frames.last().time >= 32L) {
+            if (frames.size >= frameLimit) return
+            val runtime = Runtime.getRuntime()
+            if (runtime.maxMemory() - runtime.totalMemory() + runtime.freeMemory() < (12L shl 20)) {
+                frames.clear()
+                return
+            }
+            val image = snapshot(edge) ?: return
+            frames.add(Sample(time, image))
+        }
+        val next = frames.first().time + frames.size * 42L
+        postDelayed(tick, (next - time).coerceIn(12L, 42L))
+    }
+
+    internal fun beginSampling() {
+        // The renderer callback can precede the TextureView's first buffer latch.
+        removeCallbacks(tick)
+        postOnAnimationDelayed(tick, 24L)
+    }
+
+    internal fun startReplay(): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled() || frames.size < 6 ||
+            (player?.duration ?: return false) - frames.last().time > 200L) return false
+        replaying = true
+        updateLoop()
+        return true
+    }
+
+    internal fun resetLoop() {
+        removeCallbacks(tick)
+        frames.clear()
+        replaying = false
+        elapsed = 0L
+        lastTick = 0L
+        displayed = -1
+        clearLoopFrame()
+    }
+
+    private fun snapshot(maxEdge: Int): Bitmap? {
+        val texture = videoSurfaceView as? TextureView ?: return null
         val largest = maxOf(texture.width, texture.height)
-        if (!texture.isAvailable || texture.width <= 0 || texture.height <= 0) return false
-        val scale = minOf(1f, LOOP_FRAME_MAX_EDGE.toFloat() / largest)
-        val frame = try {
+        if (!texture.isAvailable || texture.width <= 0 || texture.height <= 0) return null
+        val scale = minOf(1f, maxEdge.toFloat() / largest)
+        return try {
             texture.getBitmap(
                 (texture.width * scale).toInt().coerceAtLeast(1),
                 (texture.height * scale).toInt().coerceAtLeast(1),
             )
         } catch (_: IllegalStateException) {
             null
-        } ?: return false
+        }
+    }
+
+    internal fun holdLoopFrame(): Boolean {
+        if (!ValueAnimator.areAnimatorsEnabled() || !isAttachedToWindow) return false
+        val frame = snapshot(LOOP_FRAME_MAX_EDGE) ?: return false
         clearLoopFrame()
         loopFrame.setImageBitmap(frame)
         loopFrame.visibility = VISIBLE
@@ -118,6 +206,7 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
     playing: Boolean = true,
     frameAlpha: androidx.compose.runtime.MutableFloatState? = null,
     instantHide: Boolean = false,
+    compactLoop: Boolean = false,
     onPlaybackError: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -134,7 +223,7 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
     var player by remember { mutableStateOf<ExoPlayer?>(null) }
 
     LaunchedEffect(effectiveUrl) {
-        if (currentUrl != effectiveUrl) view?.clearLoopFrame()
+        if (currentUrl != effectiveUrl) view?.resetLoop()
         if (effectiveUrl == null) {
             rendered = false
             currentUrl = null
@@ -167,6 +256,13 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
                             override fun onRenderedFirstFrame() {
                                 rendered = true
                                 view?.revealLoopStart()
+                                if (compactLoop) view?.beginSampling()
+                            }
+
+                            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                                if (compactLoop && rendered) {
+                                    if (isPlaying) view?.beginSampling() else view?.updateLoop()
+                                }
                             }
 
                             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -174,12 +270,15 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
                             }
 
                             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                                if (!playWhenReady && compactLoop) view?.updateLoop()
                                 if (playWhenReady && playbackState == Player.STATE_ENDED) restartLoop()
                             }
 
                             // Capture the outgoing texture before the seek can flush the decoder.
                             private fun restartLoop() {
                                 val cover = view
+                                if (compactLoop && rendered && cover?.startReplay() == true) return
+                                if (compactLoop) cover?.resetLoop()
                                 if (!rendered || cover?.holdLoopFrame() != true) rendered = false
                                 seekTo(0)
                             }
@@ -188,7 +287,7 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
                                 val failing = currentUrl ?: return
                                 failedUrl = failing
                                 rendered = false
-                                view?.clearLoopFrame()
+                                view?.resetLoop()
                                 latestPlaybackError(failing)
                             }
                         })
@@ -196,6 +295,7 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
                     .also { player = it }
             }
             if (currentUrl != url) {
+                view?.resetLoop()
                 currentUrl = url
                 rendered = false
                 instance.setMediaItem(MediaItem.fromUri(url))
@@ -250,7 +350,7 @@ class DynamicCoverPlayerView @JvmOverloads constructor(
                 },
                 onRelease = { cover ->
                     cover.onLoopFrameTimeout = null
-                    cover.clearLoopFrame()
+                    cover.resetLoop()
                     cover.player = null
                     if (view === cover) view = null
                 },
