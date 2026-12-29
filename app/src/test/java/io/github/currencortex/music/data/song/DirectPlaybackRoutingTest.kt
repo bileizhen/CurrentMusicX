@@ -3,9 +3,11 @@ package io.github.currencortex.music.data.song
 import io.github.currencortex.music.bilibiliAudioIdentity
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.core.media.AudioRequest
+import io.github.currencortex.music.core.media.AutoSkipPolicy
 import io.github.currencortex.music.core.media.CachedPlay
 import io.github.currencortex.music.core.media.PlaybackQueue
 import io.github.currencortex.music.core.media.RecentPlaybackTracker
+import io.github.currencortex.music.core.media.listeningHistorySong
 import io.github.currencortex.music.core.media.recentCachedPlays
 import io.github.currencortex.music.core.network.RequestSession
 import io.github.currencortex.music.data.settings.AudioProvider
@@ -177,5 +179,38 @@ class DirectPlaybackRoutingTest {
         tracker.onPlaybackUpdate(p2, session, isPlaying = true)
 
         assertEquals(listOf("101", "102"), recorded)
+    }
+
+    @Test
+    fun autoSkipPolicyAndListeningHistorySeparateBilibiliMultiPartCids() {
+        val p1 = Song(
+            99L, "Bili P1", musicSource = MusicSource.BILIBILI,
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"),
+        )
+        val p2 = p1.copy(
+            name = "Bili P2",
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "102"),
+        )
+        val plain = p1.copy(
+            name = "Bili Plain",
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD"),
+        )
+
+        val policy = AutoSkipPolicy { true }
+        policy.markFailed(p1)
+        policy.learnShort(p1)
+        assertTrue(policy.alreadyFailed(p1))
+        assertTrue(policy.skips(p1))
+        assertFalse(policy.alreadyFailed(p2))
+        assertFalse(policy.skips(p2))
+        assertFalse(policy.alreadyFailed(plain))
+        assertFalse(policy.skips(plain))
+
+        val k1 = listeningHistorySong(p1).key
+        val k2 = listeningHistorySong(p2).key
+        val kPlain = listeningHistorySong(plain).key
+        assertNotEquals(k1, k2)
+        assertNotEquals(k1, kPlain)
+        assertNotEquals(k2, kPlain)
     }
 }
