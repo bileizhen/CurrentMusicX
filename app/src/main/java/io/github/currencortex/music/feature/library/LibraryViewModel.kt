@@ -1390,7 +1390,16 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
                         )
                         merged.copy(songs = songs, cover = songs.firstOrNull { it.cover.isNotBlank() }?.cover.orEmpty())
                     } else merged
-                    state.value = refreshed.copy(loading = false, loaded = true, refreshing = false, error = null, refreshError = null)
+                    state.update { current ->
+                        refreshed.copy(
+                            selectedProvider = current.selectedProvider,
+                            loading = false,
+                            loaded = true,
+                            refreshing = false,
+                            error = null,
+                            refreshError = null,
+                        )
+                    }
                 }
                 is AppResult.Failure -> {
                     ensureActive()

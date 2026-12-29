@@ -108,10 +108,11 @@ class DirectPlaybackRoutingTest {
         val directQq = normalQq.copy(directPlaybackOnly = true)
 
         val nextQueue = PlaybackQueue().apply {
-            replace(listOf(other, normalQq), index = 0)
+            replace(listOf(other, normalQq), index = 0, completeCacheOnly = true)
             addAll(listOf(directQq), next = true)
         }
         assertTrue(nextQueue.state.value.songs[1].directPlaybackOnly)
+        assertFalse(nextQueue.state.value.completeCacheOnly)
 
         val playQueue = PlaybackQueue().apply {
             replace(listOf(other, normalQq), index = 0)

@@ -209,8 +209,12 @@ class PlaybackQueue {
     fun addAll(songs: List<Song>, next: Boolean = false): Boolean {
         if (songs.isEmpty()) return false
         val s = state.value
-        // A song from outside the cached playlist may need the network, as in [playSong].
-        val completeCacheOnly = s.completeCacheOnly && songs.all { incoming -> s.songs.any { sameTrack(it, incoming) } }
+        // A song from outside the cached playlist, or upgraded to direct-only routing, may need the network.
+        val completeCacheOnly = s.completeCacheOnly && songs.all { incoming ->
+            s.songs.any { existing ->
+                sameTrack(existing, incoming) && (!incoming.directPlaybackOnly || existing.directPlaybackOnly)
+            }
+        }
         if (!next) {
             // Existing indices are unchanged, so tracks already queued to play next stay next.
             plannedShuffle = null
