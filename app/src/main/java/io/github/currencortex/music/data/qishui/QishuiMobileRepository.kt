@@ -27,11 +27,14 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.roundToLong
 
 /** Parsed stream candidate from mobile `player_info.video_model.video_list[]`. */
 data class QishuiMobileStreamCandidate(
@@ -70,6 +73,14 @@ data class QishuiMobileTrackMedia(
     val durationMs: Long = 0L,
     val recognizedUserId: String = "",
     val recognizedVip: String = "",
+    val preview: Boolean = false,
+    val previewClipStartMs: Long = 0L,
+)
+
+data class QishuiMobileTrackMediaResult(
+    val media: QishuiMobileTrackMedia?,
+    val serverRecognizedAccount: Boolean,
+    val updatedCookie: String,
 )
 
 data class QishuiMobileFeedResult(
@@ -342,7 +353,32 @@ class QishuiMobileRepository(
         val response = client.postJson("/luna/pc/feed/song-tab", body, cookie)
         val mergedCookie = QishuiMobileSession.mergeSetCookies(cookie, response.setCookies)
         val parsed = parseFeedResponse(response.root, clockMs())
-        cacheAll(parsed.mediaByTrackId, sessionRevision)
+        if (parsed.serverRecognizedAccount) {
+            cacheAll(parsed.mediaByTrackId, sessionRevision)
+        }
+        return parsed.copy(updatedCookie = mergedCookie)
+    }
+
+    /**
+     * Fetches fresh `player_info` for an arbitrary [trackId] via `POST /luna/check-update`.
+     *
+     * Omitting `check_context` instructs the server to return the current track entity with
+     * playback streams matching the authenticated Cookie session, enabling VIP/high-res playback
+     * for tracks discovered outside `/luna/pc/feed/song-tab` (search, playlists, likes, recent
+     * plays, artist pages, and shared links).
+     */
+    suspend fun fetchTrackMedia(
+        cookie: String,
+        sessionRevision: Long,
+        trackId: String,
+    ): QishuiMobileTrackMediaResult {
+        val body = buildCheckUpdateBody(listOf(trackId))
+        val response = client.postJson("/luna/check-update", body, cookie)
+        val mergedCookie = QishuiMobileSession.mergeSetCookies(cookie, response.setCookies)
+        val parsed = parseCheckUpdateResponse(response.root, trackId, clockMs())
+        if (parsed.serverRecognizedAccount && parsed.media != null) {
+            cacheAll(mapOf(parsed.media.trackId to parsed.media), sessionRevision)
+        }
         return parsed.copy(updatedCookie = mergedCookie)
     }
 
@@ -366,7 +402,9 @@ class QishuiMobileRepository(
         val response = client.postJson("/luna/feed/playlist-media", body, cookie)
         val mergedCookie = QishuiMobileSession.mergeSetCookies(cookie, response.setCookies)
         val parsed = parseFeedResponse(response.root, clockMs())
-        cacheAll(parsed.mediaByTrackId, sessionRevision)
+        if (parsed.serverRecognizedAccount) {
+            cacheAll(parsed.mediaByTrackId, sessionRevision)
+        }
         return parsed.copy(updatedCookie = mergedCookie)
     }
 
@@ -769,6 +807,25 @@ class QishuiMobileRepository(
         val trackId = song.qishui?.id.orEmpty()
         if (trackId.isBlank()) return null
         val media = cachedMedia(trackId, expectedRevision) ?: return null
+        return resolveAudioSource(
+            song = song,
+            media = media,
+            quality = quality,
+            cencKeys = cencKeys,
+            validateMediaUrl = validateMediaUrl,
+            preferBackup = preferBackup,
+        )
+    }
+
+    /** Resolves a playback [AudioSource] from parsed mobile [media] and registers its CENC key. */
+    fun resolveAudioSource(
+        song: Song,
+        media: QishuiMobileTrackMedia,
+        quality: AudioQuality,
+        cencKeys: QishuiCencKeyRegistry,
+        validateMediaUrl: (String) -> String?,
+        preferBackup: Boolean = false,
+    ): AudioSource? {
         val now = clockMs()
         val remainingMs = media.expireAtMs - now
         if (remainingMs <= 0L) return null
@@ -806,7 +863,8 @@ class QishuiMobileRepository(
         }
 
         selected.spadeKey?.let { cencKeys.register(selected.url, it) }
-        val playbackDurationMs = media.durationMs.takeIf { it > 0L } ?: song.durationMs
+        val playbackDurationMs = media.durationMs.takeIf { it > 0L }
+            ?: if (media.preview) 0L else song.durationMs
         return AudioSource(
             url = selected.url,
             level = selected.normalizedQuality,
@@ -814,14 +872,14 @@ class QishuiMobileRepository(
             channelCount = 0,
             format = selected.codec,
             validForSeconds = (remainingMs / 1000L).coerceAtLeast(1L),
-            source = SOURCE_MOBILE,
+            source = if (media.preview) SOURCE_MOBILE_PREVIEW else SOURCE_MOBILE,
             requestedLevel = quality.value,
             bitrate = selected.bitrate,
             size = selected.size,
             durationMs = playbackDurationMs,
             expectedDurationMs = playbackDurationMs,
-            preview = false,
-            clipStartMs = 0L,
+            preview = media.preview,
+            clipStartMs = media.previewClipStartMs.takeIf { media.preview } ?: 0L,
         )
     }
 
@@ -961,10 +1019,9 @@ class QishuiMobileRepository(
             songs += song
 
             val checkContext = parseCheckContext(track.text("check_context"))
-            if (checkContext.containsKey("user_id") || checkContext.containsKey("vip")) {
+            checkContextRecognized(checkContext)?.let { isRecognized ->
                 checkContextSeen++
-                val uid = checkContext.text("user_id")
-                if (uid.isNotBlank() && uid != "0") recognizedCount++
+                if (isRecognized) recognizedCount++
             }
             val trackMedia = parseTrackMedia(track, nowMs, checkContext)
             if (trackMedia != null) {
@@ -980,6 +1037,52 @@ class QishuiMobileRepository(
         )
     }
 
+    /** Parses `media_result[]` returned by `POST /luna/check-update`. */
+    internal fun parseCheckUpdateResponse(
+        root: JsonObject,
+        requestedTrackId: String,
+        nowMs: Long,
+    ): QishuiMobileTrackMediaResult {
+        val rows = root["media_result"] as? JsonArray
+            ?: throw ApiException(ErrorKind.Parse, userMessage = "汽水手机版曲目校验响应缺少结果列表")
+        var checkContextSeen = 0
+        var recognizedCount = 0
+        var matchedMedia: QishuiMobileTrackMedia? = null
+
+        for (rawRow in rows) {
+            val row = obj(rawRow)
+            val rowType = row.text("type")
+            if (rowType.isNotBlank() && rowType != "track") continue
+            val track = extractMobileTrack(row) ?: continue
+            val trackId = track.text("id").ifBlank { row.text("id") }
+            val checkContext = parseCheckContext(track.text("check_context"))
+            checkContextRecognized(checkContext)?.let { isRecognized ->
+                checkContextSeen++
+                if (isRecognized) recognizedCount++
+            }
+            if (trackId == requestedTrackId) {
+                matchedMedia = parseTrackMedia(track, nowMs, checkContext)
+            }
+        }
+        val recognized = checkContextSeen == 0 || recognizedCount > 0
+        return QishuiMobileTrackMediaResult(
+            media = matchedMedia,
+            serverRecognizedAccount = recognized,
+            updatedCookie = "",
+        )
+    }
+
+    private fun checkContextRecognized(checkContext: JsonObject): Boolean? {
+        if (checkContext.isEmpty()) return null
+        val hasIdentityOrMeta = checkContext.containsKey("user_id") ||
+            checkContext.containsKey("vip") ||
+            checkContext.containsKey("req_time") ||
+            checkContext.containsKey("version")
+        if (!hasIdentityOrMeta) return null
+        val uid = checkContext.text("user_id")
+        return uid.isNotBlank() && uid != "0"
+    }
+
     internal fun parseTrackMedia(
         track: JsonObject,
         nowMs: Long,
@@ -991,7 +1094,7 @@ class QishuiMobileRepository(
         if (playerInfo.isEmpty()) return null
         val videoModel = parseVideoModel(playerInfo["video_model"]) ?: return null
         val videoList = videoModel["video_list"] as? JsonArray ?: return null
-        val expireAtMs = canonicalExpiryMs(playerInfo.long("expire_at"), nowMs)
+        val expireAtMs = canonicalExpiryMs(playerInfo.long("expire_at") ?: videoModel.long("url_expire"), nowMs)
         val candidates = mutableListOf<QishuiMobileStreamCandidate>()
 
         for (rawEntry in videoList) {
@@ -1026,13 +1129,43 @@ class QishuiMobileRepository(
             )
         }
         if (candidates.isEmpty()) return null
+        val trackVid = track.text("vid")
+        val previewObj = obj(track["preview"])
+        val auditionObj = obj(track["audition_info"])
+        val previewVid = previewObj.text("vid").ifBlank { auditionObj.text("vid") }
+        val modelVid = videoModel.text("video_id")
+        val trackDurationMs = (track.long("duration") ?: track.long("duration_ms") ?: 0L).coerceAtLeast(0L)
+        val previewStartMs = (previewObj.long("start") ?: auditionObj.long("start_time_ms") ?: 0L).coerceAtLeast(0L)
+        val previewDurationMs = (previewObj.long("duration") ?: auditionObj.long("duration_ms") ?: 0L).coerceAtLeast(0L)
+        val modelDurationMs = (videoModel["video_duration"] as? JsonPrimitive)?.contentOrNull
+            ?.toDoubleOrNull()
+            ?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { (it * 1000.0).roundToLong() }
+            ?: 0L
+        val isPreview = when {
+            modelVid.isNotBlank() && previewVid.isNotBlank() ->
+                modelVid == previewVid && (trackVid.isBlank() || trackVid != previewVid)
+            previewDurationMs > 0L && trackDurationMs > 0L && modelDurationMs > 0L ->
+                modelDurationMs + PREVIEW_DURATION_TOLERANCE_MS < trackDurationMs &&
+                    abs(modelDurationMs - previewDurationMs) <= PREVIEW_DURATION_TOLERANCE_MS
+            else -> false
+        }
+        val effectiveDurationMs = if (isPreview) {
+            previewDurationMs.takeIf { it > 0L }
+                ?: modelDurationMs.takeIf { it > 0L }
+                ?: trackDurationMs
+        } else {
+            trackDurationMs.takeIf { it > 0L } ?: modelDurationMs
+        }
         return QishuiMobileTrackMedia(
             trackId = trackId,
             candidates = candidates,
             expireAtMs = expireAtMs,
-            durationMs = (track.long("duration") ?: track.long("duration_ms") ?: 0L).coerceAtLeast(0L),
+            durationMs = effectiveDurationMs,
             recognizedUserId = checkContext.text("user_id"),
             recognizedVip = checkContext.text("vip"),
+            preview = isPreview,
+            previewClipStartMs = previewStartMs.takeIf { isPreview } ?: 0L,
         )
     }
 
@@ -1052,6 +1185,7 @@ class QishuiMobileRepository(
 
     companion object {
         const val SOURCE_MOBILE = "qishui-mobile"
+        const val SOURCE_MOBILE_PREVIEW = "qishui-mobile-preview"
         private const val MAX_CACHED_TRACKS = 256
         private const val MAX_FEED_COUNT = 30
         private const val LIBRARY_PAGE_SIZE = 100
@@ -1060,6 +1194,8 @@ class QishuiMobileRepository(
         private const val PLAYLIST_CURSOR_TTL_MS = 5 * 60 * 1000L
         private const val DEFAULT_GRANT_TTL_MS = 300_000L
         private const val DEFAULT_QR_TTL_MS = 5 * 60_000L
+        private const val PREVIEW_DURATION_TOLERANCE_MS = 5_000L
+        private const val CHECK_UPDATE_SCENE_PLAY = 1
 
         /**
          * Builds the official Qishui App scan URL for a Passport QR `token`.
@@ -1084,6 +1220,28 @@ class QishuiMobileRepository(
                 else -> nowMs + raw * 1000L
             }
             return candidate.coerceIn(nowMs + 30_000L, nowMs + 10 * 60_000L)
+        }
+
+        internal fun buildCheckUpdateBody(trackIds: List<String>): JsonObject = buildJsonObject {
+            putJsonArray("media_list") {
+                trackIds.forEach { trackId ->
+                    add(
+                        buildJsonObject {
+                            put("id", trackId)
+                            put("type", "track")
+                            putJsonObject("track_param") {
+                                putJsonObject("limited_free_param") {
+                                    put("is_login_support", true)
+                                    put("is_logout_support", true)
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+            put("scene", CHECK_UPDATE_SCENE_PLAY)
+            put("scene_name", "track_reco")
+            put("queue_type", "daily_mix")
         }
 
         internal fun buildFeedSongTabBody(
