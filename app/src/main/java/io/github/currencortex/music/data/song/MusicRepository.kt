@@ -71,7 +71,7 @@ class MusicRepository(private val api: ApiClient,
                 access.provider == AudioProvider.LX -> lxSource(song, quality, access)
                 access.provider == AudioProvider.SERVER && serverSource != null &&
                     (serverSource.supportsQqmusic() || serverSource.supportsYtmusic()) ->
-                    serverQqSource(song, quality, session, access, refresh, forDownload, supportsDtsX)
+                    serverQqSource(song, quality, session, access, refresh, forDownload, supportsDtsX, supportsDolby)
                 else -> requireNotNull(qqMusic).source(song, quality)
             }
         }
@@ -112,7 +112,8 @@ class MusicRepository(private val api: ApiClient,
         return dto
     }
     private suspend fun serverQqSource(song: Song, quality: AudioQuality, session: RequestSession?,
-        access: AudioSourceAccess, refresh: Boolean, forDownload: Boolean, supportsDtsX: Boolean = false): AudioSource {
+        access: AudioSourceAccess, refresh: Boolean, forDownload: Boolean, supportsDtsX: Boolean = false,
+        supportsDolby: Boolean = false): AudioSource {
         val source = requireNotNull(access.serverSource)
         val owner = session ?: throw ApiException(ErrorKind.Unauthorized)
         if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
@@ -122,9 +123,9 @@ class MusicRepository(private val api: ApiClient,
             val level = serverQqPlaybackLevel(quality)
             try {
                 if (qqMid != null) {
-                    validateServerAudioDto(serverAudioSources.resolveQqmusic(source, qqMid, level, owner, refresh, supportsDtsX))
+                    validateServerAudioDto(serverAudioSources.resolveQqmusic(source, qqMid, level, owner, refresh, supportsDtsX, supportsDolby))
                 } else if (song.name.isNotBlank()) {
-                    validateServerAudioDto(serverAudioSources.resolveQqmusicMatch(source, song.name, song.artists, song.durationMs, level, owner, supportsDtsX))
+                    validateServerAudioDto(serverAudioSources.resolveQqmusicMatch(source, song.name, song.artists, song.durationMs, level, owner, supportsDtsX, supportsDolby, refresh = refresh))
                 } else {
                     throw ApiException(ErrorKind.NotFound)
                 }
@@ -269,7 +270,8 @@ class MusicRepository(private val api: ApiClient,
             song != null && song.name.isNotBlank() &&
             error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
     private suspend fun tryServerQqFallback(source: ServerAudioSource, song: Song, quality: AudioQuality,
-        owner: RequestSession, access: AudioSourceAccess, supportsDtsX: Boolean = false): SongUrlDto? {
+        owner: RequestSession, access: AudioSourceAccess, supportsDtsX: Boolean = false,
+        supportsDolby: Boolean = false, refresh: Boolean = false): SongUrlDto? {
         return try {
             val dto = validateServerAudioDto(
                 serverAudioSources.resolveQqmusicMatch(
@@ -280,6 +282,8 @@ class MusicRepository(private val api: ApiClient,
                     level = serverQqPlaybackLevel(quality),
                     session = owner,
                     supportsDtsX = supportsDtsX,
+                    supportsDolby = supportsDolby,
+                    refresh = refresh,
                 )
             )
             if (audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
@@ -572,7 +576,7 @@ class MusicRepository(private val api: ApiClient,
                     primary
                 } catch (error: ApiException) {
                     val qqHit = if (shouldFallbackToServerQq(error, source, fallbackSong)) {
-                        tryServerQqFallback(source, requireNotNull(fallbackSong), quality, owner, access, supportsDtsX)
+                        tryServerQqFallback(source, requireNotNull(fallbackSong), quality, owner, access, supportsDtsX, supportsDolby, refresh)
                     } else null
                     if (qqHit != null) {
                         qqHit
@@ -594,6 +598,8 @@ class MusicRepository(private val api: ApiClient,
                             level = serverQqPlaybackLevel(quality),
                             session = owner,
                             supportsDtsX = supportsDtsX,
+                            supportsDolby = supportsDolby,
+                            refresh = refresh,
                         )
                     )
                 } catch (error: ApiException) {

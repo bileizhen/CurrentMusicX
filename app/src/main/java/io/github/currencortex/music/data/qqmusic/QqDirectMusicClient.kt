@@ -3876,7 +3876,7 @@ class QqDirectMusicClient(
     }
 
     private fun payloadBitrate(prefix: String): Long = when (prefix) {
-        "AI00", "Q000", "Q001", "Q003", "Q005", "D004", "D008", "DT03", "TL01", "RS01" -> 0
+        "AI00", "Q000", "Q001", "Q003", "Q005", "D001", "D002", "D003", "D004", "D008", "RA01", "RA02", "RA03", "RA04", "DT03", "TL01", "RS01" -> 0
         "F000" -> 1_411_200
         "O600", "C600" -> 192_000
         "O801" -> 640_000

@@ -15,8 +15,15 @@ internal enum class QqMusicStreamQuality(
     SURROUND_51("qq_surround", "Q001", "flac"),
     SURROUND_714("qq_surround", "Q003", "ogg"),
     SURROUND_916("qq_surround", "Q005", "ogg"),
+    DOLBY_EAC3_768("dolby", "D003", "mp4", 768_000),
+    DOLBY_EAC3_640("dolby", "D002", "mp4", 640_000),
+    DOLBY_EAC3_448("dolby", "D001", "mp4", 448_000),
     DOLBY("dolby", "D008", "mp4"),
     DOLBY_COMPAT("dolby", "D004", "mp4"),
+    RA_360_4("qq_360ra", "RA04", "mp4"),
+    RA_360_3("qq_360ra", "RA03", "mp4"),
+    RA_360_2("qq_360ra", "RA02", "mp4"),
+    RA_360_1("qq_360ra", "RA01", "mp4"),
     DTS_X("qq_dts_x", "DT03", "mp4"),
     NAC("qq_nac", "TL01", "nac"),
     HI_RES("hires", "RS01", "flac"),
@@ -43,8 +50,8 @@ internal enum class QqMusicStreamQuality(
 
         fun fallbackLevels(level: String): List<String> =
             when (level) {
-                "qq_master" -> listOf("qq_master", "hires") + REGULAR_FALLBACK
-                "hires", "qq_studio", "qq_surround", "dolby", "qq_dts_x", "qq_nac" ->
+                "qq_master" -> listOf("qq_master", "qq_surround", "qq_studio", "hires") + REGULAR_FALLBACK
+                "hires", "qq_studio", "qq_surround", "dolby", "qq_360ra", "qq_dts_x", "qq_nac" ->
                     listOf(level) + REGULAR_FALLBACK
                 "lossless" -> REGULAR_FALLBACK
                 "higher", "exhigh" -> listOf(level, "standard")
@@ -52,12 +59,13 @@ internal enum class QqMusicStreamQuality(
             }
 
         fun candidates(level: String, supportsDolby: Boolean, supportsDtsX: Boolean): List<QqMusicStreamQuality> {
-            val tiers = if (level == "auto") listOf("qq_master", "qq_studio", "hires") + REGULAR_FALLBACK
+            val tiers = if (level == "auto") listOf("dolby", "qq_dts_x", "qq_master", "qq_surround", "qq_studio", "hires") + REGULAR_FALLBACK
                 else fallbackLevels(level)
             return tiers.flatMap { tier ->
                 when (tier) {
                     "higher", "exhigh" -> HQ_CANDIDATES
-                    "dolby" -> if (supportsDolby) listOf(DOLBY, DOLBY_COMPAT) else emptyList()
+                    "dolby" -> if (supportsDolby) listOf(DOLBY_EAC3_768, DOLBY_EAC3_640, DOLBY_EAC3_448, DOLBY, DOLBY_COMPAT) else emptyList()
+                    "qq_360ra" -> listOf(RA_360_4, RA_360_3, RA_360_2, RA_360_1)
                     "qq_dts_x" -> if (supportsDtsX) listOf(DTS_X) else emptyList()
                     "lossless" -> listOf(LOSSLESS, OGG_640)
                     else -> entries.filter { it.level == tier }

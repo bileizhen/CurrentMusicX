@@ -490,12 +490,12 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
             if (usesServerAudioSourceForQq(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                     projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                    supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
+                    supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
             }
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                 qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
+                supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             val access = audioSettings.access()

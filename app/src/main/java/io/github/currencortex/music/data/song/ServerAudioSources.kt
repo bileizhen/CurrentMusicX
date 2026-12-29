@@ -80,14 +80,17 @@ internal fun serverQqTrackId(song: Song): String? {
 
 internal fun serverQqPlaybackLevel(quality: AudioQuality): String = when (quality) {
     AudioQuality.AUTO -> "auto"
+    AudioQuality.DOLBY -> "dolby"
+    AudioQuality.QQ_360RA -> "360ra"
     AudioQuality.QQ_DTS_X -> "dtsx"
     AudioQuality.QQ_MASTER, AudioQuality.JYMASTER -> "master"
+    AudioQuality.QQ_SURROUND, AudioQuality.SKY, AudioQuality.VIVID -> "atmos"
     AudioQuality.QQ_STUDIO, AudioQuality.JYEFFECT -> "atmos2"
-    AudioQuality.QQ_SURROUND, AudioQuality.SKY, AudioQuality.VIVID, AudioQuality.DOLBY -> "atmos"
     AudioQuality.HIRES -> "hires"
     AudioQuality.LOSSLESS -> "lossless"
     AudioQuality.EXHIGH -> "exhigh"
     AudioQuality.HIGHER -> "ogg192"
+    AudioQuality.QQ_NAC -> "nac"
     AudioQuality.STANDARD -> "standard"
     else -> "auto"
 }
@@ -150,7 +153,8 @@ class ServerAudioSources(private val api: ApiClient) {
     }
 
     suspend fun resolveQqmusic(source: ServerAudioSource, songMid: String, level: String, session: RequestSession,
-        refresh: Boolean = false, supportsDtsX: Boolean = false): SongUrlDto {
+        refresh: Boolean = false, supportsDtsX: Boolean = false, supportsDolby: Boolean = false,
+        supports360ra: Boolean = false): SongUrlDto {
         require(source.supported() && source.supportsQqmusic())
         val cleanId = songMid.trim()
         require(qqSongMidPattern.matches(cleanId))
@@ -159,6 +163,8 @@ class ServerAudioSources(private val api: ApiClient) {
             put("id", cleanId)
             put("level", level)
             if (refresh) put("refresh", "1")
+            if (level == "auto" && supportsDolby) put("supportsDolby", "1")
+            if (level == "auto" && supports360ra) put("supports360ra", "1")
             if (level == "auto" && supportsDtsX) put("supportsDtsX", "1")
         }
         val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,
@@ -167,7 +173,8 @@ class ServerAudioSources(private val api: ApiClient) {
     }
 
     suspend fun resolveQqmusicMatch(source: ServerAudioSource, title: String, artist: String, durationMs: Long,
-        level: String, session: RequestSession, supportsDtsX: Boolean = false): SongUrlDto {
+        level: String, session: RequestSession, supportsDtsX: Boolean = false, supportsDolby: Boolean = false,
+        supports360ra: Boolean = false, refresh: Boolean = false): SongUrlDto {
         require(source.supported() && source.supportsQqmusic())
         val cleanTitle = title.trim().take(200)
         require(cleanTitle.isNotEmpty())
@@ -177,6 +184,9 @@ class ServerAudioSources(private val api: ApiClient) {
             artist.trim().take(200).takeIf(String::isNotEmpty)?.let { put("artist", it) }
             if (durationMs > 0L) put("durationMs", durationMs.toString())
             put("level", level)
+            if (refresh) put("refresh", "1")
+            if (level == "auto" && supportsDolby) put("supportsDolby", "1")
+            if (level == "auto" && supports360ra) put("supports360ra", "1")
             if (level == "auto" && supportsDtsX) put("supportsDtsX", "1")
         }
         val value = api.request("GET", "audio-sources/${source.id}/resolve", query, authenticated = true,

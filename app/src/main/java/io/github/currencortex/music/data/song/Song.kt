@@ -118,12 +118,14 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
             else -> "匹配音源"
         }
     } else when (level) {
+        "360ra", "qq_360ra" -> "360 Reality Audio"
         "dtsx" -> "DTS:X"
-        "master" -> "臻品母带"
+        "master" -> "臻品母带 4.0"
+        "atmos" -> "臻品全景声 4.0"
         "atmos2" -> "臻品音质 2.0"
-        "atmos" -> "臻品全景声"
         "ogg320" -> "OGG 320k"
         "ogg192" -> "OGG 192k"
+        "nac", "qq_nac" -> "NAC 品质"
         "m4a" -> "M4A 96k"
         "high" -> "高品质"
         "flac24bit" -> "24bit"
@@ -139,8 +141,8 @@ data class SearchPage(val songs: List<Song>, val total: Int, val hasMore: Boolea
         // Some audio providers omit numeric specifications for these high-spec levels.
         ((sampleRate <= 0 || channelCount <= 0) && level in setOf(
             "hires", "jymaster", "sky", "jyeffect", "flac24bit",
-            "dtsx", "master", "atmos2", "atmos",
-            "qq_master", "qq_surround", "qq_studio", "qq_nac", "qq_dts_x",
+            "dtsx", "360ra", "master", "atmos", "atmos2",
+            "qq_360ra", "qq_master", "qq_surround", "qq_studio", "qq_nac", "qq_dts_x",
             "kugou_viper_master", "kugou_viper_clear", "kugou_viper_atmos",
         ))
 }

@@ -49,13 +49,14 @@ class QqFixedQualityFallbackTest {
         assertEquals(hq, prefixes("exhigh"))
         assertEquals(lossless, prefixes("lossless"))
         assertEquals(listOf("RS01") + lossless, prefixes("hires"))
-        assertEquals(listOf("AI00", "RS01") + lossless, prefixes("qq_master"))
+        assertEquals(listOf("AI00", "Q001", "Q003", "Q005", "Q000", "RS01") + lossless, prefixes("qq_master"))
         assertEquals(listOf("Q000") + lossless, prefixes("qq_studio"))
-        assertEquals(listOf("D008", "D004") + lossless, prefixes("dolby"))
+        assertEquals(listOf("D003", "D002", "D001", "D008", "D004") + lossless, prefixes("dolby"))
+        assertEquals(listOf("RA04", "RA03", "RA02", "RA01") + lossless, prefixes("qq_360ra"))
         assertEquals(listOf("Q001", "Q003", "Q005") + lossless, prefixes("qq_surround"))
         assertEquals(listOf("DT03") + lossless, prefixes("qq_dts_x"))
         assertEquals(listOf("TL01") + lossless, prefixes("qq_nac"))
-        assertEquals(listOf("AI00", "Q000", "RS01") + lossless, prefixes("auto"))
+        assertEquals(listOf("D003", "D002", "D001", "D008", "D004", "DT03", "AI00", "Q001", "Q003", "Q005", "Q000", "RS01") + lossless, prefixes("auto"))
         for (level in listOf("dolby", "qq_dts_x")) {
             assertEquals(lossless, QqMusicStreamQuality.candidates(
                 level, supportsDolby = false, supportsDtsX = false,

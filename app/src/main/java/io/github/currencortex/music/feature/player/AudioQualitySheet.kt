@@ -300,9 +300,17 @@ internal fun qishuiLxAudioQualities(access: AudioProviderState, sources: List<Lx
 }
 
 private val qqQualityOrder = listOf(
-    AudioQuality.DOLBY, AudioQuality.LOSSLESS, AudioQuality.EXHIGH, AudioQuality.STANDARD,
-    AudioQuality.QQ_NAC, AudioQuality.QQ_MASTER, AudioQuality.QQ_SURROUND, AudioQuality.QQ_STUDIO,
-    AudioQuality.HIRES, AudioQuality.QQ_DTS_X,
+    AudioQuality.DOLBY,
+    AudioQuality.QQ_360RA,
+    AudioQuality.QQ_DTS_X,
+    AudioQuality.QQ_MASTER,
+    AudioQuality.QQ_SURROUND,
+    AudioQuality.QQ_STUDIO,
+    AudioQuality.HIRES,
+    AudioQuality.LOSSLESS,
+    AudioQuality.EXHIGH,
+    AudioQuality.QQ_NAC,
+    AudioQuality.STANDARD,
 )
 private val qqNativeQualities = qqQualityOrder.toCollection(linkedSetOf())
 

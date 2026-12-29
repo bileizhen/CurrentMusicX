@@ -588,19 +588,21 @@ class ServerAudioSourcesTest {
         assertEquals("支持QQ 音乐曲库", qqOnly.platformSummary())
 
         assertEquals("auto", serverQqPlaybackLevel(AudioQuality.AUTO))
+        assertEquals("dolby", serverQqPlaybackLevel(AudioQuality.DOLBY))
+        assertEquals("360ra", serverQqPlaybackLevel(AudioQuality.QQ_360RA))
         assertEquals("dtsx", serverQqPlaybackLevel(AudioQuality.QQ_DTS_X))
         assertEquals("master", serverQqPlaybackLevel(AudioQuality.QQ_MASTER))
         assertEquals("master", serverQqPlaybackLevel(AudioQuality.JYMASTER))
-        assertEquals("atmos2", serverQqPlaybackLevel(AudioQuality.QQ_STUDIO))
-        assertEquals("atmos2", serverQqPlaybackLevel(AudioQuality.JYEFFECT))
         assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.QQ_SURROUND))
         assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.SKY))
         assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.VIVID))
-        assertEquals("atmos", serverQqPlaybackLevel(AudioQuality.DOLBY))
+        assertEquals("atmos2", serverQqPlaybackLevel(AudioQuality.QQ_STUDIO))
+        assertEquals("atmos2", serverQqPlaybackLevel(AudioQuality.JYEFFECT))
         assertEquals("hires", serverQqPlaybackLevel(AudioQuality.HIRES))
         assertEquals("lossless", serverQqPlaybackLevel(AudioQuality.LOSSLESS))
         assertEquals("exhigh", serverQqPlaybackLevel(AudioQuality.EXHIGH))
         assertEquals("ogg192", serverQqPlaybackLevel(AudioQuality.HIGHER))
+        assertEquals("nac", serverQqPlaybackLevel(AudioQuality.QQ_NAC))
         assertEquals("standard", serverQqPlaybackLevel(AudioQuality.STANDARD))
 
         val qqSong = Song(
@@ -620,13 +622,16 @@ class ServerAudioSourcesTest {
         )
         assertEquals("004UgE7o1Gvsui", serverQqTrackId(extSong))
 
+        assertEquals("360 Reality Audio", AudioSource("https://music.example.test/ra", "360ra", 0, 0).qualityLabel)
+        assertTrue(AudioSource("https://music.example.test/ra", "360ra", 0, 0).highSpec)
         assertEquals("DTS:X", AudioSource("https://music.example.test/dx", "dtsx", 0, 0).qualityLabel)
         assertTrue(AudioSource("https://music.example.test/dx", "dtsx", 0, 0).highSpec)
-        assertEquals("臻品母带", AudioSource("https://music.example.test/m", "master", 0, 0).qualityLabel)
+        assertEquals("臻品母带 4.0", AudioSource("https://music.example.test/m", "master", 0, 0).qualityLabel)
+        assertEquals("臻品全景声 4.0", AudioSource("https://music.example.test/a", "atmos", 0, 0).qualityLabel)
         assertEquals("臻品音质 2.0", AudioSource("https://music.example.test/a2", "atmos2", 0, 0).qualityLabel)
-        assertEquals("臻品全景声", AudioSource("https://music.example.test/a", "atmos", 0, 0).qualityLabel)
         assertEquals("OGG 320k", AudioSource("https://music.example.test/o3", "ogg320", 0, 0).qualityLabel)
         assertEquals("OGG 192k", AudioSource("https://music.example.test/o1", "ogg192", 0, 0).qualityLabel)
+        assertEquals("NAC 品质", AudioSource("https://music.example.test/n", "nac", 0, 0).qualityLabel)
         assertEquals("M4A 96k", AudioSource("https://music.example.test/m4a", "m4a", 0, 0).qualityLabel)
         assertEquals(
             "QQ 音乐匹配",

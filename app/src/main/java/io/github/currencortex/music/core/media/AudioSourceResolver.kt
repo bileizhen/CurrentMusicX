@@ -336,31 +336,37 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
 }
 
 internal fun canonicalAudioQualityLevel(level: String): String = when (val normalized = level.lowercase(Locale.ROOT)) {
+    "360ra" -> AudioQuality.QQ_360RA.value
     "dtsx" -> AudioQuality.QQ_DTS_X.value
     "master" -> AudioQuality.QQ_MASTER.value
     "atmos2" -> AudioQuality.QQ_STUDIO.value
     "atmos" -> AudioQuality.QQ_SURROUND.value
     "ogg320" -> AudioQuality.EXHIGH.value
     "ogg192" -> AudioQuality.HIGHER.value
+    "nac" -> AudioQuality.QQ_NAC.value
     "m4a" -> AudioQuality.STANDARD.value
     else -> normalized
 }
 
 internal fun audioQualityRank(level: String): Int = when (canonicalAudioQualityLevel(level)) {
     "standard" -> 10
+    "qq_nac" -> 15
     "higher" -> 20
     "exhigh" -> 30
     "lossless" -> 40
     "hires", "flac24bit" -> 50
     "jyeffect", "qq_studio", "kugou_viper_clear" -> 55
-    "sky", "vivid", "dolby", "qq_surround", "qq_dts_x", "kugou_viper_atmos" -> 60
-    "jymaster", "qq_master", "qq_nac", "kugou_viper_master" -> 70
+    "sky", "vivid", "qq_surround", "kugou_viper_atmos" -> 60
+    "jymaster", "qq_master", "kugou_viper_master" -> 70
+    "qq_dts_x" -> 75
+    "qq_360ra" -> 80
+    "dolby" -> 85
     else -> 0
 }
 
 internal fun isSpatialAudioLevel(level: String): Boolean =
     canonicalAudioQualityLevel(level) in setOf(
-        "sky", "vivid", "dolby", "qq_surround", "qq_dts_x", "kugou_viper_atmos",
+        "sky", "vivid", "dolby", "qq_360ra", "qq_surround", "qq_dts_x", "kugou_viper_atmos",
     )
 
 internal fun isOriginalLibraryLevel(level: String): Boolean =

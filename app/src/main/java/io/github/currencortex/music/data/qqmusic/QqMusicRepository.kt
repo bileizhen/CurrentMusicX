@@ -602,7 +602,7 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             AudioQuality.LOSSLESS -> "lossless"
             AudioQuality.HIRES -> "hires"
             AudioQuality.QQ_MASTER, AudioQuality.QQ_STUDIO, AudioQuality.QQ_SURROUND,
-            AudioQuality.QQ_DTS_X, AudioQuality.QQ_NAC, AudioQuality.DOLBY -> quality.value
+            AudioQuality.QQ_360RA, AudioQuality.QQ_DTS_X, AudioQuality.QQ_NAC, AudioQuality.DOLBY -> quality.value
             else -> "auto"
         }
         val expectedAudio = audioSnapshot()
