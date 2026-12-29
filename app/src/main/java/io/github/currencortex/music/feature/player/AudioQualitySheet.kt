@@ -64,11 +64,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val dismiss by rememberUpdatedState(onDismiss)
     var songQualities by remember(song?.id, song?.musicSource) { mutableStateOf<Set<AudioQuality>?>(null) }
     val isNetease = !isQq && !isKugou && !isQishui && !isBilibili && song?.musicSource == MusicSource.NETEASE
+    val directOnly = song?.directPlaybackOnly == true
     val neteaseSession = if (container != null && isNetease) {
         container.neteaseSessions.state.collectAsStateWithLifecycle().value
     } else null
     val neteaseDirectProvider = if (container != null && isNetease) {
-        container.audioSettings.state.collectAsStateWithLifecycle().value.provider == AudioProvider.NETEASE
+        directOnly || container.audioSettings.state.collectAsStateWithLifecycle().value.provider == AudioProvider.NETEASE
     } else false
     val qishuiAccount = if (container != null && isQishui) {
         container.qishui.state.collectAsStateWithLifecycle().value
@@ -82,12 +83,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val biliCapabilities = remember(container, isBilibili, song, biliRevision, audioInfo) {
         if (isBilibili && song != null) container?.bilibili?.cachedAudioCapabilities(song) else null
     }
-    val qishuiLxQualities = if (container != null && isQishui) {
+    val qishuiLxQualities = if (container != null && isQishui && !directOnly) {
         val access by container.audioSettings.state.collectAsStateWithLifecycle()
         val sources by container.lxSources.state.collectAsStateWithLifecycle()
         if (access.provider == AudioProvider.LX) qishuiLxAudioQualities(access, sources) else null
     } else null
-    val nativeQualitiesEnabled = qqNativeQualitiesEnabled(container)
+    val nativeQualitiesEnabled = directOnly || qqNativeQualitiesEnabled(container)
     LaunchedEffect(isQq, isKugou, song?.id, song?.musicSource, container, nativeQualitiesEnabled) {
         songQualities = when {
             isQq && song != null && container != null && nativeQualitiesEnabled ->
@@ -98,8 +99,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         }
     }
     val effectiveAvailable = available ?: when {
-        isQq -> songQualities ?: available ?: qqAudioQualities(container)
-        isKugou -> songQualities ?: available ?: kugouAudioQualities(container)
+        isQq -> songQualities ?: available ?: if (directOnly) qqNativeQualities else qqAudioQualities(container)
+        isKugou -> songQualities ?: available ?: if (directOnly) kugouNativeQualities else kugouAudioQualities(container)
         isQishui -> qishuiLxQualities ?: if (qishuiLoggedIn) qishuiAudioQualities else setOf(AudioQuality.STANDARD)
         isBilibili -> biliAudioQualities
         else -> null
