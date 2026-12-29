@@ -17,6 +17,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.decodeFromString
 import java.io.File
 
+internal fun canDownloadQishuiSong(
+    account: io.github.currencortex.music.data.qishui.QishuiAccountState,
+    viaLx: Boolean,
+    acceptsSong: Boolean,
+    expectedProvider: String?,
+    currentProvider: String,
+): Boolean = (viaLx || account.hasPlaybackSession) && acceptsSong && expectedProvider == currentProvider
+
 open class SongDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val song = try { ApiJson.decodeFromString<Song>(inputData.getString("song") ?: return Result.failure()) }
@@ -89,8 +97,13 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
                 val account = container.qishui.state.value
                 val viaLx = container.audioSettings.access().provider ==
                     io.github.currencortex.music.data.settings.AudioProvider.LX
-                check((viaLx || account.loggedIn) && container.qishui.accepts(song) &&
-                    inputData.getString("provider") == container.qishuiAudioIdentity()) {
+                check(canDownloadQishuiSong(
+                    account = account,
+                    viaLx = viaLx,
+                    acceptsSong = container.qishui.accepts(song),
+                    expectedProvider = inputData.getString("provider"),
+                    currentProvider = container.qishuiAudioIdentity(),
+                )) {
                     "汽水音乐账号或音源已变化，请重新开始下载"
                 }
                 return

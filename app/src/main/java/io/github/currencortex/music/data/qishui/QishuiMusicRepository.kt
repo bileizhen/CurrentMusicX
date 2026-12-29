@@ -647,12 +647,14 @@ class QishuiMusicRepository(
         var expectedRevision = account.revision
         val id = mediaId(song)
         var mobileExpiredNotice: String? = null
+        var mobilePreviewFallback: AudioSource? = null
+        var mobileFailure: IOException? = null
         val activeMobile = account.mobileCredentials
         if (activeMobile != null) {
-            // Keep serving non-expired high-res mobile tiers even when `refresh == true` (e.g.
+            // Keep serving non-expired full mobile tiers even when `refresh == true` (e.g.
             // PlayerController.qualityChanged() switching between Hi-Res / Spatial / Lossless,
             // or AudioQualityProbe), preferring backup_url on explicit refresh when available.
-            val mobileSource = mobileRepository.resolveCachedAudioSource(
+            val cachedMobile = mobileRepository.resolveCachedAudioSource(
                 song = song,
                 quality = quality,
                 expectedRevision = expectedRevision,
@@ -660,10 +662,90 @@ class QishuiMusicRepository(
                 validateMediaUrl = ::validateMediaUrl,
                 preferBackup = refresh,
             )
-            if (mobileSource != null) {
+            if (cachedMobile != null && (!cachedMobile.preview || !refresh)) {
                 requireRevision(expectedRevision)
-                log("[QishuiMobile] Source hit level=${mobileSource.level} bitrate=${mobileSource.bitrate} format=${mobileSource.format}")
-                return mobileSource
+                log("[QishuiMobile] Source hit level=${cachedMobile.level} bitrate=${cachedMobile.bitrate} format=${cachedMobile.format} preview=${cachedMobile.preview}")
+                if (!cachedMobile.preview || account.credentials == null) {
+                    return cachedMobile
+                }
+                mobilePreviewFallback = cachedMobile
+            } else {
+                if (cachedMobile?.preview == true) {
+                    mobilePreviewFallback = cachedMobile
+                }
+                val fetchedMobile = try {
+                    val result = mobileRepository.fetchTrackMedia(
+                        cookie = activeMobile.cookie,
+                        sessionRevision = expectedRevision,
+                        trackId = id,
+                    )
+                    persistRotatedMobileCookie(result.updatedCookie, expectedRevision)
+                    requireRevision(expectedRevision)
+                    if (!result.serverRecognizedAccount) {
+                        log("[QishuiMobile] Track lookup omitted user_id; marking mobile session expired")
+                        invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)?.let { nextRev ->
+                            expectedRevision = nextRev
+                            account = account.copy(
+                                mobileCredentials = null,
+                                hasStoredMobileCredentials = false,
+                                revision = nextRev,
+                            )
+                        }
+                        mobilePreviewFallback = null
+                        mobileExpiredNotice = QishuiMobileSession.EXPIRED_MESSAGE
+                        null
+                    } else {
+                        result.media?.let { media ->
+                            mobileRepository.resolveAudioSource(
+                                song = song,
+                                media = media,
+                                quality = quality,
+                                cencKeys = cencKeys,
+                                validateMediaUrl = ::validateMediaUrl,
+                                preferBackup = refresh,
+                            )
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: ApiException) {
+                    requireRevision(expectedRevision)
+                    if (error.kind == ErrorKind.Unauthorized) {
+                        log("[QishuiMobile] Track lookup returned unauthorized; falling back to car channel")
+                        invalidateMobileSession(error.message ?: QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)
+                            ?.let { nextRev ->
+                                expectedRevision = nextRev
+                                account = account.copy(
+                                    mobileCredentials = null,
+                                    hasStoredMobileCredentials = false,
+                                    revision = nextRev,
+                                )
+                            }
+                        mobilePreviewFallback = null
+                        mobileExpiredNotice = error.message ?: QishuiMobileSession.EXPIRED_MESSAGE
+                    } else {
+                        log("[QishuiMobile] Track lookup failed (${error.kind}); falling back to car channel")
+                        mobileFailure = error
+                    }
+                    null
+                } catch (error: IOException) {
+                    requireRevision(expectedRevision)
+                    log("[QishuiMobile] Track lookup network error; falling back to car channel")
+                    mobileFailure = error
+                    null
+                }
+                if (fetchedMobile != null) {
+                    requireRevision(expectedRevision)
+                    log("[QishuiMobile] Source fetched level=${fetchedMobile.level} bitrate=${fetchedMobile.bitrate} format=${fetchedMobile.format} preview=${fetchedMobile.preview}")
+                    if (!fetchedMobile.preview || account.credentials == null) {
+                        return fetchedMobile
+                    }
+                    mobilePreviewFallback = fetchedMobile
+                } else if (mobilePreviewFallback != null && account.credentials == null) {
+                    requireRevision(expectedRevision)
+                    log("[QishuiMobile] Refresh lookup unavailable; reusing cached preview level=${mobilePreviewFallback.level}")
+                    return mobilePreviewFallback
+                }
             }
         } else if (account.hasStoredMobileCredentials) {
             invalidateMobileSession(QishuiMobileSession.EXPIRED_MESSAGE, expectedRevision)?.let { nextRev ->
@@ -675,6 +757,10 @@ class QishuiMusicRepository(
                 )
             }
             mobileExpiredNotice = QishuiMobileSession.EXPIRED_MESSAGE
+        }
+        if (mobileExpiredNotice != null && account.credentials == null) {
+            requireRevision(expectedRevision)
+            throw ApiException(ErrorKind.Unauthorized, userMessage = mobileExpiredNotice)
         }
         var failure: IOException? = null
         suspend fun lookupMget(): JsonObject = try {
@@ -744,7 +830,13 @@ class QishuiMusicRepository(
         }
         for (variant in listOf("full", "preview")) {
             // Even a lower-quality full track takes precedence over a preview.
-            if (variant == "preview" && fallback?.preview == false) emitFallback()?.let { return it }
+            if (variant == "preview") {
+                if (fallback?.preview == false) emitFallback()?.let { return it }
+                mobilePreviewFallback?.let {
+                    requireRevision(expectedRevision)
+                    return it
+                }
+            }
             val variantData = QishuiParsing.obj(player[variant])
             var refusedHost = false
             fun trusted(raw: String): String? = validateMediaUrl(raw).also { if (it == null) refusedHost = true }
@@ -872,8 +964,12 @@ class QishuiMusicRepository(
             }
         }
         emitFallback()?.let { return it }
+        mobilePreviewFallback?.let {
+            requireRevision(expectedRevision)
+            return it
+        }
         requireRevision(expectedRevision)
-        failure?.let { throw it }
+        (failure ?: mobileFailure)?.let { throw it }
         if (mobileExpiredNotice != null && player.isEmpty() && account.credentials == null) {
             throw ApiException(ErrorKind.Unauthorized, userMessage = mobileExpiredNotice)
         }
