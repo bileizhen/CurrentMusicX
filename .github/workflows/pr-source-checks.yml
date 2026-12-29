@@ -72,7 +72,7 @@ jobs:
       # Keep Kotlin, Java, and KSP compilation as the fast required gate.
       # Full Android lint runs independently so its analysis doesn't serialize
       # behind the required 'build' status.
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         if: needs.scope.outputs.required == 'true'
         with:
           distribution: temurin
@@ -123,7 +123,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
