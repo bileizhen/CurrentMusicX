@@ -567,6 +567,26 @@ class QqLyricsTranslationTest {
         )
         assertEquals(listOf("", "", "星空"), sharedSlashAnchorBeforeToleranceDoc.lines.map { it.translation })
         assertEquals(listOf("", "", "hoshizora"), sharedSlashAnchorBeforeToleranceDoc.lines.map { it.romanization })
+
+        // Surplus duplicate auxiliary rows (exact or shifted) must not leak onto the next LRC line
+        // when LyricsParser.lrc deduplicates identical main rows.
+        val deduplicatedMainExactAuxDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]First\n[00:01.000]First\n[00:01.100]Second",
+            transRaw = "[00:01.000]一\n[00:01.000]一",
+            romaRaw = "[00:01.000]yi\n[00:01.000]yi",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("一", ""), deduplicatedMainExactAuxDoc.lines.map { it.translation })
+        assertEquals(listOf("yi", ""), deduplicatedMainExactAuxDoc.lines.map { it.romanization })
+
+        val deduplicatedMainShiftedAuxDoc = QqLyricsDecoder.parseDocument(
+            mainRaw = "[00:01.000]First\n[00:01.000]First\n[00:01.100]Second",
+            transRaw = "[00:01.005]一\n[00:01.005]一",
+            romaRaw = "[00:01.005]yi\n[00:01.005]yi",
+            source = "QQ Music",
+        )
+        assertEquals(listOf("一", ""), deduplicatedMainShiftedAuxDoc.lines.map { it.translation })
+        assertEquals(listOf("yi", ""), deduplicatedMainShiftedAuxDoc.lines.map { it.romanization })
     }
 
     @Test fun decoderHandlesXmlEntitiesLrcWithQrcHintAndPureMusicPayloads() {

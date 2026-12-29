@@ -326,6 +326,7 @@ internal object QqLyricsDecoder {
         if (mainLines.isEmpty() || auxLines.isEmpty()) return matched
 
         val anchors = mutableListOf<Pair<Int, Int>>()
+        val auxReserved = BooleanArray(auxLines.size)
 
         // Pass 1: exact timestamp matches first, 1-to-1 in chronological order.
         var mainIdx = 0
@@ -338,6 +339,7 @@ internal object QqLyricsDecoder {
                 mainTime > auxTime -> auxIdx++
                 else -> {
                     matched[mainIdx] = auxIdx
+                    auxReserved[auxIdx] = true
                     anchors += mainIdx to auxIdx
                     mainIdx++
                     auxIdx++
@@ -345,8 +347,13 @@ internal object QqLyricsDecoder {
             }
         }
 
-        // Pass 2: share uniform exact-timestamp auxiliary anchors across simultaneous main lines
-        // before running tolerance DP so those main rows are excluded from tolerance matching.
+        // Pass 2: reserve exact-timestamp multiplicity mismatches in both directions before
+        // running tolerance DP:
+        // - If more main lines than auxiliary rows share an exact timestamp with uniform auxiliary
+        //   text, share that exact anchor across the remaining simultaneous main lines.
+        // - If more auxiliary rows than main lines share an exact-matched timestamp, reserve any
+        //   surplus duplicate auxiliary rows (same normalized text as an exact-matched row at that
+        //   timestamp) so they cannot leak onto an adjacent main line during tolerance matching.
         val exactUniformAux = HashMap<Long, Int>()
         var auxStart = 0
         while (auxStart < auxLines.size) {
@@ -355,13 +362,24 @@ internal object QqLyricsDecoder {
             while (auxEnd < auxLines.size && auxLines[auxEnd].startTimeMs == time) auxEnd++
             val firstText = normalizeAux(auxLines[auxStart].text)
             var uniform = true
-            for (j in auxStart + 1 until auxEnd) {
-                if (normalizeAux(auxLines[j].text) != firstText) {
-                    uniform = false
-                    break
+            var matchedTextsAtTime: MutableSet<String>? = null
+            for (j in auxStart until auxEnd) {
+                val normalized = normalizeAux(auxLines[j].text)
+                if (normalized != firstText) uniform = false
+                if (auxReserved[j]) {
+                    val bucket = matchedTextsAtTime ?: mutableSetOf<String>().also { matchedTextsAtTime = it }
+                    bucket.add(normalized)
                 }
             }
             if (uniform) exactUniformAux[time] = auxStart
+            val matchedAtTime = matchedTextsAtTime
+            if (matchedAtTime != null) {
+                for (j in auxStart until auxEnd) {
+                    if (!auxReserved[j] && normalizeAux(auxLines[j].text) in matchedAtTime) {
+                        auxReserved[j] = true
+                    }
+                }
+            }
             auxStart = auxEnd
         }
         for (i in mainLines.indices) {
@@ -385,6 +403,8 @@ internal object QqLyricsDecoder {
                     auxFrom = prevAux + 1,
                     auxUntil = nextAux,
                     toleranceMs = toleranceMs,
+                    auxReserved = auxReserved,
+                    normalizeAux = normalizeAux,
                     matched = matched,
                 )
                 prevMain = nextMain
@@ -403,6 +423,8 @@ internal object QqLyricsDecoder {
         auxFrom: Int,
         auxUntil: Int,
         toleranceMs: Long,
+        auxReserved: BooleanArray,
+        normalizeAux: (String) -> String,
         matched: IntArray,
     ) {
         if (mainFrom >= mainUntil || auxFrom >= auxUntil) return
@@ -412,19 +434,65 @@ internal object QqLyricsDecoder {
         }
         if (gapMain.isEmpty()) return
 
+        // Cap identical duplicate auxiliary rows at the same non-exact timestamp to the highest
+        // simultaneous main-line multiplicity within tolerance so deduplicated LRC main rows do
+        // not let surplus duplicate auxiliary rows spill onto a later timestamp.
+        val gapAux = mutableListOf<Int>()
+        val mainTimeCounts = HashMap<Long, Int>()
+        for (i in gapMain) {
+            val t = mainLines[i].startTimeMs
+            mainTimeCounts[t] = (mainTimeCounts[t] ?: 0) + 1
+        }
+        var mainWindowStart = 0
+        var auxRunStart = auxFrom
+        while (auxRunStart < auxUntil) {
+            val time = auxLines[auxRunStart].startTimeMs
+            var auxRunEnd = auxRunStart + 1
+            while (auxRunEnd < auxUntil && auxLines[auxRunEnd].startTimeMs == time) auxRunEnd++
+            while (mainWindowStart < gapMain.size &&
+                mainLines[gapMain[mainWindowStart]].startTimeMs < time - toleranceMs
+            ) {
+                mainWindowStart++
+            }
+            var maxSimultaneousMain = 0
+            var scan = mainWindowStart
+            while (scan < gapMain.size) {
+                val mTime = mainLines[gapMain[scan]].startTimeMs
+                if (mTime > time + toleranceMs) break
+                val count = mainTimeCounts[mTime] ?: 1
+                if (count > maxSimultaneousMain) maxSimultaneousMain = count
+                scan++
+            }
+            if (maxSimultaneousMain > 0) {
+                val seenTextCounts = if (auxRunEnd - auxRunStart > 1) HashMap<String, Int>() else null
+                for (j in auxRunStart until auxRunEnd) {
+                    if (auxReserved[j]) continue
+                    if (seenTextCounts != null) {
+                        val key = normalizeAux(auxLines[j].text)
+                        val used = seenTextCounts[key] ?: 0
+                        if (used >= maxSimultaneousMain) continue
+                        seenTextCounts[key] = used + 1
+                    }
+                    gapAux += j
+                }
+            }
+            auxRunStart = auxRunEnd
+        }
+        if (gapAux.isEmpty()) return
+
         // Split the gap into independent clusters whenever consecutive timestamps differ by > toleranceMs.
         val clusterMain = mutableListOf<Int>()
         val clusterAux = mutableListOf<Int>()
         var m = 0
-        var a = auxFrom
+        var a = 0
         var lastTime = Long.MIN_VALUE
-        while (m < gapMain.size || a < auxUntil) {
+        while (m < gapMain.size || a < gapAux.size) {
             val pickMain = when {
-                a >= auxUntil -> true
+                a >= gapAux.size -> true
                 m >= gapMain.size -> false
-                else -> mainLines[gapMain[m]].startTimeMs <= auxLines[a].startTimeMs
+                else -> mainLines[gapMain[m]].startTimeMs <= auxLines[gapAux[a]].startTimeMs
             }
-            val nextTime = if (pickMain) mainLines[gapMain[m]].startTimeMs else auxLines[a].startTimeMs
+            val nextTime = if (pickMain) mainLines[gapMain[m]].startTimeMs else auxLines[gapAux[a]].startTimeMs
             if ((clusterMain.isNotEmpty() || clusterAux.isNotEmpty()) && nextTime - lastTime > toleranceMs) {
                 solveClusterMonotonically(clusterMain, clusterAux, mainLines, auxLines, toleranceMs, matched)
                 clusterMain.clear()
@@ -433,7 +501,7 @@ internal object QqLyricsDecoder {
             if (pickMain) {
                 clusterMain += gapMain[m++]
             } else {
-                clusterAux += a++
+                clusterAux += gapAux[a++]
             }
             lastTime = nextTime
         }
