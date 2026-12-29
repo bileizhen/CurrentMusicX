@@ -687,6 +687,16 @@ class ServerAudioSourcesTest {
         assertEquals("qqmusic", requests.single().queryParameter("platform"))
         assertEquals("004UgE7o1Gvsui", requests.single().queryParameter("id"))
         assertEquals("master", requests.single().queryParameter("level"))
+        assertNull(requests.single().queryParameter("supportsDtsX"))
+
+        repo.source(song, AudioQuality.AUTO, session = session, supportsDtsX = false)
+        assertNull(requests.last().queryParameter("supportsDtsX"))
+
+        repo.source(song, AudioQuality.AUTO, session = session, supportsDtsX = true)
+        assertEquals("1", requests.last().queryParameter("supportsDtsX"))
+
+        repo.source(song, AudioQuality.QQ_MASTER, session = session, supportsDtsX = true)
+        assertNull(requests.last().queryParameter("supportsDtsX"))
     }
 
     @Test
