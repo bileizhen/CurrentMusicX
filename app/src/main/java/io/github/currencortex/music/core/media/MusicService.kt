@@ -1350,10 +1350,13 @@ class MusicService : MediaSessionService() {
             }
             LocalPlaybackEnd.ADVANCE -> {
                 container.logger.info("Player", "Track ended; advancing local queue")
-                if (queue.nextSkipping(container.autoSkip::skips, automatic = true))
+                if (queue.nextSkipping(container.autoSkip::skips, automatic = true)) {
                     prepareSong(true, 0, newPlayback = true, direction = SKIP_FORWARD)
-                else if (queue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
+                } else if (queue.state.value.radioSession != null) container.playerController.onRadioBoundary?.invoke()
                 else source.pause()
+                // The next item is prepared separately, so Media3 reports no repeat transition for the same
+                // song. Signal after advancing: a listener may pause what has just been requested.
+                container.playerController.completedTracks.value += 1
             }
         }
     }

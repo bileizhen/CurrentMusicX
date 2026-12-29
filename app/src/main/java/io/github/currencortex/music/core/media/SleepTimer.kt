@@ -5,8 +5,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -16,7 +18,16 @@ import kotlinx.coroutines.withTimeoutOrNull
  * keeps working while the player is paused, the sheet is closed or the app is backgrounded. The
  * player stays the only source of truth for what is playing.
  */
-class SleepTimer(private val player: PlayerController, private val scope: CoroutineScope) {
+class SleepTimer internal constructor(
+    private val playback: StateFlow<PlayerState>,
+    private val completedTracks: StateFlow<Long>,
+    private val scope: CoroutineScope,
+    private val now: () -> Long = SystemClock::elapsedRealtime,
+    private val pause: () -> Unit,
+) {
+    constructor(player: PlayerController, scope: CoroutineScope) :
+        this(player.state, player.completedTracks, scope, pause = player::pause)
+
     data class State(
         val enabled: Boolean = false,
         val minutes: Int = 0,
@@ -43,15 +54,15 @@ class SleepTimer(private val player: PlayerController, private val scope: Corout
         schedule(durationMs, 1, extendToSongEnd)
 
     private fun schedule(durationMs: Long, minutes: Int, extendToSongEnd: Boolean) {
-        deadline = SystemClock.elapsedRealtime() + durationMs
+        job?.cancel()
+        deadline = now() + durationMs
         state.value = State(enabled = true, minutes = minutes, extendToSongEnd = extendToSongEnd,
             remainingMs = durationMs)
-        job?.cancel()
         job = scope.launch {
             while (isActive) {
-                val remaining = deadline - SystemClock.elapsedRealtime()
+                val remaining = deadline - now()
                 if (remaining <= 0) break
-                state.value = state.value.copy(remainingMs = remaining)
+                state.update { it.copy(remainingMs = remaining) }
                 delay(500)
             }
             expire()
@@ -66,31 +77,37 @@ class SleepTimer(private val player: PlayerController, private val scope: Corout
     }
 
     fun setExtendToSongEnd(value: Boolean) {
-        state.value = state.value.copy(extendToSongEnd = value)
+        state.update { it.copy(extendToSongEnd = value) }
     }
 
-    fun consumeNotice() { state.value = state.value.copy(notice = null) }
+    fun consumeNotice() { state.update { it.copy(notice = null) } }
 
     private suspend fun expire() {
-        val current = state.value
         // A paused player needs no pause, and there is no song to wait for.
-        if (current.extendToSongEnd && player.state.value.playing) {
-            state.value = current.copy(remainingMs = 0L, waitingForSongEnd = true)
-            val anchor = player.state.value.song?.id
-            val budget = (player.state.value.durationMs - player.state.value.positionMs).coerceAtLeast(0L) + SONG_END_GRACE_MS
-            val boundary = player.completedTracks.value
-            // A repeat-one queue never changes song id, so the wait is bounded by the remaining track.
-            withTimeoutOrNull(budget) {
-                combine(player.state, player.completedTracks) { playing, ended -> playing to ended }.first { (playing, ended) ->
-                    !state.value.extendToSongEnd || (!playing.playing && !playing.playRequested && !playing.loading) ||
-                        playing.song?.id != anchor || ended != boundary ||
-                        (playing.durationMs > 0 && playing.positionMs >= playing.durationMs)
-                }
+        val waited = state.value.extendToSongEnd && playback.value.playing
+        if (waited) {
+            state.update { it.copy(remainingMs = 0L, waitingForSongEnd = true) }
+            // A local song reports its own end, also when it repeats, so seeking back or buffering just
+            // takes longer. A repeating room song does not, so there the wait stays bounded.
+            if (playback.value.mode == PlayerMode.LOCAL) awaitSongEnd()
+            else withTimeoutOrNull((playback.value.durationMs - playback.value.positionMs).coerceAtLeast(0L) + SONG_END_GRACE_MS) {
+                awaitSongEnd()
             }
         }
-        player.pause()
+        val extended = waited && state.value.extendToSongEnd
+        pause()
         job = null
-        state.value = State(notice = if (current.extendToSongEnd) "已播完当前歌曲，已暂停播放" else "定时关闭已生效，已暂停播放")
+        state.value = State(notice = if (extended) "已播完当前歌曲，已暂停播放" else "定时关闭已生效，已暂停播放")
+    }
+
+    private suspend fun awaitSongEnd() {
+        val anchor = playback.value.song?.id
+        val boundary = completedTracks.value
+        combine(playback, completedTracks, state) { playing, ended, timer ->
+            !timer.extendToSongEnd || (!playing.playing && !playing.playRequested && !playing.loading) ||
+                playing.song?.id != anchor || ended != boundary ||
+                (playing.durationMs > 0 && playing.positionMs >= playing.durationMs)
+        }.first { it }
     }
 
     companion object {

@@ -10,6 +10,9 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -62,6 +65,8 @@ class BindingRepository(
         else projectSync.sync(current)
     }
     val state = MutableStateFlow<BindingState?>(null)
+    private val _sessionRevision = MutableStateFlow(0L)
+    val sessionRevision: StateFlow<Long> = _sessionRevision.asStateFlow()
     private val statusMutex = Mutex()
     @Volatile private var stateOwner: RequestSession? = null
     @Volatile private var outageOwner: RequestSession? = null
@@ -80,6 +85,7 @@ class BindingRepository(
         outageOwner = null
         outageRetryAtNanos = 0L
         state.value = null
+        _sessionRevision.update { it + 1 }
         projectSync.reset()
     }
     /** Clears any transient cloud-outage fallback so the next status read re-probes the server. */
@@ -176,7 +182,11 @@ class BindingRepository(
     suspend fun unbind(expected: RequestSession = session()) {
         write("DELETE", "ncmbind", expected = expected)
         if (!sameOwner(expected, loginChanged = api.netease != null)) throw ApiException(ErrorKind.Unauthorized)
-        stateOwner = session(); state.value = BindingState(); invalidate()
+        sessionEpoch.incrementAndGet()
+        stateOwner = session()
+        state.value = BindingState()
+        _sessionRevision.update { it + 1 }
+        invalidate()
     }
     private suspend fun write(method: String, path: String, body: JsonObject = buildJsonObject {}, expected: RequestSession = session()) =
         api.request(method, path, body = body, authenticated = true, expectedSession = expected,
