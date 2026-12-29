@@ -14,7 +14,8 @@ data class CloudDrivePage(val songs: List<Song>, val total: Int, val more: Boole
 
 /** Upstream IDs stay separate from CurrentMusic's imported playlist IDs. */
 class NeteaseLibraryRepository(private val api: ApiClient, private val binding: BindingRepository,
-    private val actions: NeteaseSongActionsRepository, private val session: () -> RequestSession) {
+    private val actions: NeteaseSongActionsRepository, private val session: () -> RequestSession,
+    private val captureMirror: () -> ((Song, Boolean) -> Unit)? = { null }) {
     val revision = MutableStateFlow(0L)
     private val reads = SessionReadCache(session, { revision.value + actions.revision.value })
     private val writeMutex = Mutex()
@@ -182,6 +183,7 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
         if (songs.isEmpty()) return@withLock
         val tracks = songs.associateBy { NeteaseSongActionsRepository.songId(it) ?: throw ApiException(ErrorKind.NotFound) }
         val expected = session()
+        val mirror = captureMirror()
         val uid = owner(fresh = true)
         val target = playlists(fresh = true).firstOrNull { it.id == id && it.ownerId == uid && it.nativeOwned }
             ?: throw ApiException(ErrorKind.Forbidden)
@@ -190,6 +192,7 @@ class NeteaseLibraryRepository(private val api: ApiClient, private val binding: 
             if (target.nativeLiked) tracks.forEach { (songId, song) ->
                 currentCoroutineContext().ensureActive()
                 actions.setLiked(songId, true, expected, song, expectedUid = uid)
+                mirror?.invoke(song, true)
             }
             else tracks.keys.chunked(TRACK_BATCH_SIZE).forEach { chunk ->
                 currentCoroutineContext().ensureActive()

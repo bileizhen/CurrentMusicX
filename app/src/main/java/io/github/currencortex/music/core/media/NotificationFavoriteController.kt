@@ -301,6 +301,7 @@ internal class NotificationFavoriteController(
         publish(buildCurrentState())
 
         val expectedSession = container.musicSession()
+        val mirror = container.aggregateSync.captureMirror()
         val expectedQq = container.qqMusic.audioIdentity
         val expectedKugou = container.kugou.audioIdentity
         val expectedQishui = container.qishui.audioIdentity
@@ -316,6 +317,7 @@ internal class NotificationFavoriteController(
                         val uid = container.neteaseSongActions.boundUid(expectedSession)
                         container.neteaseSongActions.setLiked(id, desired, expectedSession, song, expectedUid = uid)
                         container.libraryRepository.invalidate()
+                        mirror?.invoke(song, desired)
                     }
                     NotificationFavoriteTarget.CURRENT_MUSIC -> {
                         if (expectedSession != container.musicSession()) throw ApiException(ErrorKind.Unauthorized)
@@ -327,14 +329,17 @@ internal class NotificationFavoriteController(
                     NotificationFavoriteTarget.QQ_MUSIC -> {
                         if (expectedQq != container.qqMusic.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
                         container.qqMusic.setLiked(song, desired)
+                        mirror?.invoke(song, desired)
                     }
                     NotificationFavoriteTarget.KUGOU -> {
                         if (expectedKugou != container.kugou.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
                         container.kugou.setLiked(song, desired)
+                        mirror?.invoke(song, desired)
                     }
                     NotificationFavoriteTarget.QISHUI -> {
                         if (expectedQishui != container.qishui.audioIdentity) throw ApiException(ErrorKind.Unauthorized)
                         container.qishui.setLiked(song, desired)
+                        mirror?.invoke(song, desired)
                     }
                     NotificationFavoriteTarget.NAVIDROME -> {
                         if (expectedNav != container.navidrome.session()) throw ApiException(ErrorKind.Unauthorized)

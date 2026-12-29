@@ -54,7 +54,10 @@ internal fun listeningHistorySong(song: Song): ListeningHistorySong {
         MusicSource.SPOTIFY -> listOf(song.externalIds.spotifyId?.takeIf { it.isNotBlank() } ?: song.id.toString())
         MusicSource.KUGOU -> listOf(song.kugou?.hash?.takeIf { it.isNotBlank() } ?: song.id.toString())
         MusicSource.QISHUI -> listOf(song.externalIds.qishuiId?.takeIf { it.isNotBlank() } ?: song.id.toString())
-        MusicSource.BILIBILI -> listOf(song.externalIds.bilibiliBvid?.takeIf { it.isNotBlank() } ?: song.id.toString())
+        MusicSource.BILIBILI -> listOfNotNull(
+            song.externalIds.bilibiliBvid?.takeIf { it.isNotBlank() } ?: song.id.toString(),
+            song.externalIds.bilibiliCid?.takeIf { it.isNotBlank() },
+        )
         MusicSource.SERVICE -> emptyList()
     }
     // Length-prefix fields so different provider/account/track combinations cannot alias.

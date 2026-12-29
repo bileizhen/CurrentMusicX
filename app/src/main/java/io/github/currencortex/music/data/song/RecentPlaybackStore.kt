@@ -214,15 +214,20 @@ class RecentPlaybackStore internal constructor(
         synchronized(lock) { persistedVersions[key] = version }
     }
 
-    private fun prepend(song: Song, existing: List<Song>): List<Song> =
-        (listOf(song) + existing.filterNot { it.id == song.id }).take(MAX_ENTRIES)
+    private fun trackKey(song: Song): Pair<Long, String?> =
+        song.id to song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
+
+    private fun prepend(song: Song, existing: List<Song>): List<Song> {
+        val key = trackKey(song)
+        return (listOf(song) + existing.filterNot { trackKey(it) == key }).take(MAX_ENTRIES)
+    }
 
     private fun mergeLists(primary: List<Song>, secondary: List<Song>): List<Song> =
-        (primary + secondary).distinctBy(Song::id).take(MAX_ENTRIES)
+        (primary + secondary).distinctBy(::trackKey).take(MAX_ENTRIES)
 
     private fun decode(raw: String?): List<Song> = runCatching {
         raw?.let { json.decodeFromString<List<Song>>(it) }
-    }.getOrNull().orEmpty().filter { it.musicSource == source && !it.video }.distinctBy(Song::id).take(MAX_ENTRIES)
+    }.getOrNull().orEmpty().filter { it.musicSource == source && !it.video }.distinctBy(::trackKey).take(MAX_ENTRIES)
 
     private fun preferenceKey(ownerId: String) = "songs:${ownerId.ifBlank { "guest" }}"
 

@@ -346,6 +346,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
             else -> container.musicSession()
         }
         val write = LikeWrite(song, owner, sourceSession, before, !before)
+        val mirror = container.aggregateSync.captureMirror()
         likeWrite = write
         _likePreview.value = PlayerLikePreview(song, write.desired)
         _actions.update { it.copy(liked = write.desired, liking = true, error = null) }
@@ -367,16 +368,19 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                             if (kugou) {
                                 if (owner != likeOwner()) throw ApiException(ErrorKind.Unauthorized)
                                 container.kugou.setLiked(song, desired)
+                                mirror?.invoke(song, desired)
                                 return@appResult desired
                             }
                             if (qqMusic) {
                                 if (owner != likeOwner()) throw ApiException(ErrorKind.Unauthorized)
                                 container.qqMusic.setLiked(song, desired)
+                                mirror?.invoke(song, desired)
                                 return@appResult desired
                             }
                             if (qishui) {
                                 if (owner != likeOwner()) throw ApiException(ErrorKind.Unauthorized)
                                 container.qishui.setLiked(song, desired)
+                                mirror?.invoke(song, desired)
                                 return@appResult desired
                             }
                             if (write.session != (if (song.emby != null) container.emby.session() else container.musicSession()))
@@ -386,6 +390,7 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
                                 val id = NeteaseSongActionsRepository.songId(song) ?: throw ApiException(ErrorKind.NotFound)
                                 val uid = netease.boundUid(write.session)
                                 netease.setLiked(id, desired, write.session, song, expectedUid = uid)
+                                mirror?.invoke(song, desired)
                                 desired
                             } else when (val saved = container.libraryRepository.setLiked(song, desired)) {
                                 is AppResult.Success -> container.libraryRepository.statuses.value[song.id]?.liked == true
@@ -914,13 +919,14 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         }
     }
     fun quality(value: io.github.currencortex.music.core.media.AudioQuality) = viewModelScope.launch {
-        val qq = queue.value.current?.musicSource == MusicSource.QQ_MUSIC
-        val kugou = queue.value.current?.musicSource == MusicSource.KUGOU
-        val qishui = queue.value.current?.musicSource == MusicSource.QISHUI
-        val bilibili = queue.value.current?.musicSource == MusicSource.BILIBILI
-        // An LX script resolves its own qualities; only the direct Qishui source needs a login.
-        val viaLx = container.audioSettings.access().provider ==
-            io.github.currencortex.music.data.settings.AudioProvider.LX
+        val current = queue.value.current
+        val qq = current?.musicSource == MusicSource.QQ_MUSIC
+        val kugou = current?.musicSource == MusicSource.KUGOU
+        val qishui = current?.musicSource == MusicSource.QISHUI
+        val bilibili = current?.musicSource == MusicSource.BILIBILI
+        // An LX script resolves its own qualities; direct tracks always need the native session.
+        val viaLx = current?.directPlaybackOnly != true &&
+            container.audioSettings.access().provider == io.github.currencortex.music.data.settings.AudioProvider.LX
         val selected = if (qishui && !viaLx && !container.qishui.state.value.hasPlaybackSession &&
             value != io.github.currencortex.music.core.media.AudioQuality.STANDARD)
             io.github.currencortex.music.core.media.AudioQuality.STANDARD else value

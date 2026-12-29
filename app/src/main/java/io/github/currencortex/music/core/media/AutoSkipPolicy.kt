@@ -15,7 +15,12 @@ import io.github.currencortex.music.data.song.Song
  * turning into an endless run of requests.
  */
 class AutoSkipPolicy(private val enabled: () -> Boolean) {
-    private data class TrackKey(val source: MusicSource, val id: Long, val libraryIdentity: String?)
+    private data class TrackKey(
+        val source: MusicSource,
+        val id: Long,
+        val libraryIdentity: String?,
+        val bilibiliCid: String?,
+    )
 
     private val shortClips = object : LinkedHashMap<TrackKey, Boolean>(32, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TrackKey, Boolean>?): Boolean = size > MAX_REMEMBERED
@@ -48,7 +53,8 @@ class AutoSkipPolicy(private val enabled: () -> Boolean) {
         failedTracks.clear()
     }
 
-    private val Song.key: TrackKey get() = TrackKey(musicSource, id, privateIdentity)
+    private val Song.key: TrackKey
+        get() = TrackKey(musicSource, id, privateIdentity, externalIds.bilibiliCid?.takeIf(String::isNotBlank))
 
     companion object {
         /** 30 seconds, inclusive. */

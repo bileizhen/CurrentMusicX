@@ -10,7 +10,15 @@ internal data class CachedPlay(val song: Song, val playedAt: Long, val complete:
 internal fun recentCachedPlays(plays: Sequence<CachedPlay>): List<CachedPlay> =
     plays.filter { !it.song.video && it.song.musicSource != MusicSource.LOCAL }
         .sortedByDescending { it.playedAt }
-        .groupBy { Triple(it.song.musicSource, it.song.id, it.song.neteaseCloud) }
+        .groupBy {
+            listOf(
+                it.song.musicSource,
+                it.song.id,
+                it.song.neteaseCloud,
+                it.song.externalIds.bilibiliCid,
+                it.song.directPlaybackOnly,
+            )
+        }
         .values.asSequence()
         .map { versions -> versions.first().copy(complete = versions.any { it.complete }, preview = versions.all { it.preview }) }
         .take(CACHED_PLAYLIST_LIMIT)

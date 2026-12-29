@@ -169,11 +169,20 @@ class PlaybackQueue {
         val current = state.value
         val existing = current.songs.indexOfFirst { sameTrack(it, song) }
         val index = if (existing >= 0) existing else (current.index + 1).coerceIn(0, current.songs.size)
-        val songs = if (existing >= 0) current.songs else current.songs.toMutableList().apply { add(index, song) }
+        val songs = if (existing >= 0) {
+            val updated = mergeTrackPolicy(current.songs[existing], song)
+            if (updated === current.songs[existing]) current.songs
+            else current.songs.toMutableList().apply { set(existing, updated) }
+        } else current.songs.toMutableList().apply { add(index, song) }
         state.value = resetHistory(current.copy(songs = songs, index = index, positionMs = 0, radioSession = null, completeCacheOnly = false))
     }
+    private fun mergeTrackPolicy(existing: Song, incoming: Song): Song =
+        if (incoming.directPlaybackOnly && !existing.directPlaybackOnly) {
+            existing.copy(directPlaybackOnly = true)
+        } else existing
     private fun sameTrack(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource && a.video == b.video &&
-        a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud
+        a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud &&
+        a.externalIds.bilibiliCid == b.externalIds.bilibiliCid
     fun setMode(mode: PlaybackMode) {
         if (state.value.mode != mode) state.value = resetHistory(state.value.copy(mode = mode, heartPlaylistId = 0, radioSession = null))
     }
@@ -200,8 +209,12 @@ class PlaybackQueue {
     fun addAll(songs: List<Song>, next: Boolean = false): Boolean {
         if (songs.isEmpty()) return false
         val s = state.value
-        // A song from outside the cached playlist may need the network, as in [playSong].
-        val completeCacheOnly = s.completeCacheOnly && songs.all { incoming -> s.songs.any { sameTrack(it, incoming) } }
+        // A song from outside the cached playlist, or upgraded to direct-only routing, may need the network.
+        val completeCacheOnly = s.completeCacheOnly && songs.all { incoming ->
+            s.songs.any { existing ->
+                sameTrack(existing, incoming) && (!incoming.directPlaybackOnly || existing.directPlaybackOnly)
+            }
+        }
         if (!next) {
             // Existing indices are unchanged, so tracks already queued to play next stay next.
             plannedShuffle = null
@@ -215,7 +228,9 @@ class PlaybackQueue {
 
         val ordered = ArrayList<Song>(songs.size)
         for (incoming in songs) {
-            if (ordered.none { sameTrack(it, incoming) }) ordered.add(incoming)
+            val dup = ordered.indexOfFirst { sameTrack(it, incoming) }
+            if (dup < 0) ordered.add(incoming)
+            else ordered[dup] = mergeTrackPolicy(ordered[dup], incoming)
         }
         val remaining = ArrayList<Song>(s.songs.size + ordered.size)
         val keptIndex = IntArray(s.songs.size) { -1 }
@@ -243,9 +258,12 @@ class PlaybackQueue {
         // Where the single remaining copy of each requested track ends up.
         val requestIndex = IntArray(ordered.size) { currentIndex }
         ordered.forEachIndexed { idx, incoming ->
-            if (current == null || !sameTrack(current, incoming)) {
+            if (current != null && sameTrack(current, incoming)) {
+                remaining[currentIndex] = mergeTrackPolicy(remaining[currentIndex], incoming)
+            } else {
                 requestIndex[idx] = currentIndex + 1 + toInsert.size
-                toInsert.add(preserved[idx] ?: incoming)
+                val chosen = preserved[idx]?.let { mergeTrackPolicy(it, incoming) } ?: incoming
+                toInsert.add(chosen)
             }
         }
         if (toInsert.isNotEmpty()) {

@@ -206,6 +206,32 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
     private val libraryRevision = MutableStateFlow(0L)
     val changes = libraryRevision.asStateFlow()
     private val writes = Mutex()
+    @Volatile
+    var captureDefaultFolderMirror: () -> ((Song, Boolean) -> Unit)? = { null }
+    private val defaultFolderLock = Any()
+    private var cachedDefaultFolderKey: Pair<Long, Long>? = null
+    private var cachedDefaultFolderId: Long? = null
+
+    private fun resolveDefaultFolderId(cookie: String, revision: Long): Long? {
+        val mid = session.profile?.mid ?: return null
+        val key = revision to mid
+        synchronized(defaultFolderLock) {
+            if (cachedDefaultFolderKey == key && cachedDefaultFolderId != null) {
+                return cachedDefaultFolderId
+            }
+        }
+        val firstId = runCatching {
+            val data = api("/x/v3/fav/folder/created/list?up_mid=$mid&pn=1&ps=1&platform=web", cookie)
+            (data["list"] as? JsonArray)?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
+        }.getOrNull()
+        if (firstId != null && firstId > 0L && session.isSameAuthSession(revision)) {
+            synchronized(defaultFolderLock) {
+                cachedDefaultFolderKey = key
+                cachedDefaultFolderId = firstId
+            }
+        }
+        return firstId
+    }
     private val audioCapabilitiesLock = Any()
     private val audioCapabilitiesCache = object : LinkedHashMap<String, BiliPlayback.AudioCapabilities>(32, 0.75f, true) {
         override fun removeEldestEntry(
@@ -419,6 +445,13 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 secureUrl(item["cover"]?.jsonPrimitive?.contentOrNull.orEmpty()), item["type"]?.jsonPrimitive?.intOrNull == 21)
         }
         requireRevision(revision)
+        if (page == 1 && created) {
+            val firstId = rows.firstOrNull()?.id?.takeIf { it > 0L }
+            synchronized(defaultFolderLock) {
+                cachedDefaultFolderKey = revision to mid
+                cachedDefaultFolderId = firstId
+            }
+        }
         val more = data["has_more"]?.jsonPrimitive?.booleanOrNull
             ?: ((data["count"]?.jsonPrimitive?.intOrNull ?: 0) > page * 20)
         BiliFolders(rows, more && rows.isNotEmpty())
@@ -496,6 +529,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
         val folders = folderIds.filter { it > 0L }.distinct()
         if (targets.isEmpty() || folders.isEmpty()) return@withContext 0
+        val mirror = captureDefaultFolderMirror()
         writes.withLock {
             val (cookie, csrf) = synchronized(session) {
                 requireRevision(revision)
@@ -503,6 +537,8 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 session.cookieHeader() to session.cookies["bili_jct"].orEmpty()
             }
             val addIds = folders.joinToString(",")
+            val touchesDefault = mirror != null &&
+                resolveDefaultFolderId(cookie, revision)?.let { it in folders } == true
             var completed = 0
             try {
                 targets.forEach { song ->
@@ -526,6 +562,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                         ?: BiliVideoState(revision)
                     publish(song, before.copy(revision = revision, favorite = true))
                     completed++
+                    if (touchesDefault) mirror?.invoke(song, true)
                     onProgress?.invoke(completed, targets.size)
                 }
             } finally {
@@ -544,6 +581,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         require(mediaId > 0L)
         val targets = songs.filter { it.musicSource == MusicSource.BILIBILI }.distinctBy(::requireBvid)
         if (targets.isEmpty()) return@withContext 0
+        val mirror = captureDefaultFolderMirror()
         writes.withLock {
             val (cookie, csrf) = synchronized(session) {
                 requireRevision(revision)
@@ -555,6 +593,8 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 requireRevision(revision)
                 song to resolveAid(song, cookie)
             }
+            val touchesDefault = mirror != null &&
+                resolveDefaultFolderId(cookie, revision) == mediaId
             var completed = 0
             try {
                 resolved.chunked(BATCH_DEL_CHUNK_SIZE).forEach { chunk ->
@@ -573,6 +613,9 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                             ),
                         )
                         completed += chunk.size
+                        if (touchesDefault) {
+                            chunk.forEach { (song, _) -> mirror?.invoke(song, false) }
+                        }
                         onProgress?.invoke(completed, targets.size)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                         throw cancelled
@@ -580,7 +623,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                         if (failure.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden) ||
                             failure.status in setOf(-403, 10003)
                         ) throw failure
-                        chunk.forEach { (_, aid) ->
+                        chunk.forEach { (song, aid) ->
                             currentCoroutineContext().ensureActive()
                             requireRevision(revision)
                             api(
@@ -596,6 +639,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                                 ),
                             )
                             completed++
+                            if (touchesDefault) mirror?.invoke(song, false)
                             onProgress?.invoke(completed, targets.size)
                         }
                     }
@@ -609,6 +653,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
 
     suspend fun saveFolders(song: Song, original: BiliFolderSelection, selected: Set<Long>, revision: Long) =
         withContext(Dispatchers.IO) {
+            val mirror = captureDefaultFolderMirror()
             writes.withLock {
                 requireLoggedIn()
                 val cookie = session.cookieHeader()
@@ -621,6 +666,16 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                     ?: BiliVideoState(revision)
                 publish(song, before.copy(revision = revision, favorite = selected.isNotEmpty()))
                 libraryRevision.update { it + 1 }
+                if (mirror != null) {
+                    val defaultFolderId = resolveDefaultFolderId(cookie, revision)
+                    if (defaultFolderId != null) {
+                        val wasInDefault = original.folders.any { it.id == defaultFolderId && it.selected }
+                        val nowInDefault = defaultFolderId in selected
+                        if (wasInDefault != nowInDefault) {
+                            mirror(song, nowInDefault)
+                        }
+                    }
+                }
             }
         }
 
@@ -974,10 +1029,6 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         externalIds = SongExternalIds(bilibiliBvid = bvid),
     )
 
-    private fun stableId(value: String): Long = java.security.MessageDigest.getInstance("SHA-256")
-        .digest(value.toByteArray()).take(8).fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
-        .and(Long.MAX_VALUE).coerceAtLeast(1L)
-
     private fun secureUrl(value: String) = when {
         value.startsWith("//") -> "https:$value"
         value.startsWith("http://") -> value.replaceFirst("http://", "https://")
@@ -991,6 +1042,10 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
     }
 
     companion object {
+        internal fun stableId(value: String): Long = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.toByteArray()).take(8).fold(0L) { result, byte -> (result shl 8) or (byte.toLong() and 0xff) }
+            .and(Long.MAX_VALUE).coerceAtLeast(1L)
+
         private const val PAGE_SIZE = 30
         internal const val BATCH_DEL_CHUNK_SIZE = 20
         private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36"

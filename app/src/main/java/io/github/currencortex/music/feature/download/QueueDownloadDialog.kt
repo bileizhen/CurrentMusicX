@@ -96,12 +96,18 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         val access = container.audioSettings.access()
                         val uid = if (container.nativeNetease != null) container.neteaseSessions.state.value.profile?.uid ?: 0L else -1L
                         val qqViaServer = container.usesServerAudioSourceForQq(access)
-                        if (!qqViaServer) container.qqMusic.selectOwner()
+                        val qqNeedsDirect = downloadable.any {
+                            it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC &&
+                                (it.directPlaybackOnly || !qqViaServer)
+                        }
+                        if (qqNeedsDirect) container.qqMusic.selectOwner()
                         val qq = container.qqMusic.state.value
-                        if (!qqViaServer && downloadable.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC })
-                            check(qq.loggedIn) { "请先登录 QQ 音乐" }
-                        if (downloadable.any { it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI } &&
-                            access.provider != io.github.currencortex.music.data.settings.AudioProvider.LX)
+                        if (qqNeedsDirect) check(qq.loggedIn) { "请先登录 QQ 音乐" }
+                        val qishuiNeedsDirect = downloadable.any {
+                            it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI &&
+                                (it.directPlaybackOnly || access.provider != io.github.currencortex.music.data.settings.AudioProvider.LX)
+                        }
+                        if (qishuiNeedsDirect)
                             check(container.qishui.state.value.hasPlaybackSession) { "请先登录汽水音乐" }
                         if (downloadable.any { it.emby != null }) {
                             val emby = container.emby.state.value
@@ -115,26 +121,35 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                         }
                         downloadable.forEach { song ->
                             val quality = settings.downloadQualityFor(song.musicSource)
-                            if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI)
-                                container.songDownloads.start(song, quality, 0L, "qishui://account", container.qishuiAudioIdentity(access),
+                            if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
+                                val qishuiIdentity = if (song.directPlaybackOnly) container.qishui.audioIdentity
+                                    else container.qishuiAudioIdentity(access)
+                                container.songDownloads.start(song, quality, 0L, "qishui://account", qishuiIdentity,
                                     navidromeRevision = container.qishui.state.value.revision.toString(),
                                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            }
                             else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
-                                if (container.usesServerAudioSourceForKugou(access)) {
-                                    container.songDownloads.start(song, quality, account, server, container.kugouAudioIdentity(access),
+                                val kugouViaServer = !song.directPlaybackOnly && container.usesServerAudioSourceForKugou(access)
+                                val kugouIdentity = if (song.directPlaybackOnly) container.kugou.audioIdentity
+                                    else container.kugouAudioIdentity(access)
+                                if (kugouViaServer) {
+                                    container.songDownloads.start(song, quality, account, server, kugouIdentity,
                                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                                 } else {
-                                    container.songDownloads.start(song, quality, 0L, "kugou://account", container.kugouAudioIdentity(access),
+                                    container.songDownloads.start(song, quality, 0L, "kugou://account", kugouIdentity,
                                         navidromeRevision = container.kugou.state.value.revision.toString(),
                                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                                 }
                             }
                             else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
-                                if (qqViaServer) {
-                                    container.songDownloads.start(song, quality, account, server, container.qqAudioIdentity(access),
+                                val songQqViaServer = !song.directPlaybackOnly && qqViaServer
+                                val qqIdentity = if (song.directPlaybackOnly) container.qqMusic.audioIdentity
+                                    else container.qqAudioIdentity(access)
+                                if (songQqViaServer) {
+                                    container.songDownloads.start(song, quality, account, server, qqIdentity,
                                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                                 } else {
-                                    container.songDownloads.start(song, quality, account, server, container.qqAudioIdentity(access),
+                                    container.songDownloads.start(song, quality, account, server, qqIdentity,
                                         navidromeRevision = qq.revision.toString(),
                                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                                 }
@@ -151,8 +166,15 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                                     navidromeRevision = navidrome.revision,
                                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                             }
-                            else container.songDownloads.start(song, quality, account, server, access.identity, uid,
-                                lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            else {
+                                val neteaseIdentity = if (song.directPlaybackOnly) {
+                                    io.github.currencortex.music.data.settings.AudioSourceAccess(
+                                        io.github.currencortex.music.data.settings.AudioProvider.NETEASE
+                                    ).identity
+                                } else access.identity
+                                container.songDownloads.start(song, quality, account, server, neteaseIdentity, uid,
+                                    lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
+                            }
                         }
                         onDismiss()
                     } catch (e: Exception) { error = e.message ?: "部分下载任务未能创建，请重试" }

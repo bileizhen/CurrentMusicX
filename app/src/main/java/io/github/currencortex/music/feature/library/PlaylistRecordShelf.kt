@@ -69,7 +69,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val refreshRate = LocalRefreshRatePreference.current
     var savedSongId by rememberSaveable(collectionKey) { mutableStateOf<Long?>(null) }
     var savedSongSource by rememberSaveable(collectionKey) { mutableStateOf<String?>(null) }
-    val restoreIdentity = remember(renderer) { savedSongId?.let { id -> savedSongSource?.let { id to it } } }
+    var savedSongBiliCid by rememberSaveable(collectionKey) { mutableStateOf<String?>(null) }
+    val restoreIdentity = remember(renderer) {
+        savedSongId?.let { id -> savedSongSource?.let { source -> Triple(id, source, savedSongBiliCid) } }
+    }
     var selectionRestored by remember(renderer) { mutableStateOf(restoreIdentity == null) }
     var selection by remember(renderer) { mutableIntStateOf(0) }
     var displayedSongs by remember(renderer) { mutableStateOf(songs) }
@@ -90,7 +93,10 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val top = WindowInsets.statusBars.getTop(density).toFloat()
     val activate by rememberUpdatedState<(Int) -> Unit>({ index ->
         if (canPlay && !replacingResults) displayedSongs.getOrNull(index)?.let { song ->
-            songs.indexOfFirst { it.id == song.id && it.musicSource == song.musicSource }.takeIf { it >= 0 }?.let(onPlay)
+            songs.indexOfFirst {
+                it.id == song.id && it.musicSource == song.musicSource &&
+                    it.externalIds.bilibiliCid == song.externalIds.bilibiliCid
+            }.takeIf { it >= 0 }?.let(onPlay)
         }
     })
     val currentSelection by rememberUpdatedState<(Int) -> Unit>({ index ->
@@ -100,6 +106,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         if (selectionRestored) renderer.displayedSongs.getOrNull(index)?.let { song ->
             savedSongId = song.id
             savedSongSource = song.musicSource.name
+            savedSongBiliCid = song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
         }
     })
     val currentPreview by rememberUpdatedState<(Int?) -> Unit>({ index -> onPreview(if (canPlay) index?.let(displayedSongs::getOrNull) else null) })
@@ -107,7 +114,8 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val advancePreview by rememberUpdatedState<(Song) -> Unit>({ finished ->
         if (!replacingResults && previewMode in setOf(RecordShelfPreviewMode.NEXT, RecordShelfPreviewMode.RANDOM) && canPlay && pageActive &&
             owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
-            selected?.id == finished.id && selected.musicSource == finished.musicSource) {
+            selected?.id == finished.id && selected.musicSource == finished.musicSource &&
+            selected.externalIds.bilibiliCid == finished.externalIds.bilibiliCid) {
             nextRecordPreviewIndex(displayedSongs, selection, previewMode == RecordShelfPreviewMode.RANDOM)?.let(renderer::pick)
         }
     })
@@ -134,11 +142,12 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         renderer.configure(filtered, searching = query.isNotBlank())
         if (!selectionRestored && songs.isNotEmpty()) {
             val identity = requireNotNull(restoreIdentity)
-            val index = renderer.restoreSelection(identity.first, identity.second)
+            val index = renderer.restoreSelection(identity.first, identity.second, identity.third)
             val restoredSong = renderer.displayedSongs.getOrNull(index)
             selection = index.coerceAtLeast(0)
             savedSongId = restoredSong?.id
             savedSongSource = restoredSong?.musicSource?.name
+            savedSongBiliCid = restoredSong?.externalIds?.bilibiliCid?.takeIf(String::isNotBlank)
             selectionRestored = true
         }
         displayedSongs = renderer.displayedSongs

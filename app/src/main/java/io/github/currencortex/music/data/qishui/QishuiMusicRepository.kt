@@ -1831,6 +1831,7 @@ class QishuiMusicRepository(
         songs: List<Song>,
         liked: Boolean,
         onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+        onSongWritten: ((Song) -> Unit)? = null,
     ): Int {
         val targets = songs.filter(::accepts).distinctBy(::mediaId)
         if (targets.isEmpty()) return 0
@@ -1843,6 +1844,7 @@ class QishuiMusicRepository(
                     currentCoroutineContext().ensureActive()
                     requireRevision(expectedRevision)
                     setLikedLocked(song, liked, creds, expectedRevision)
+                    onSongWritten?.invoke(song)
                     onProgress?.invoke(index + 1, targets.size)
                 }
                 targets.size
@@ -1858,6 +1860,7 @@ class QishuiMusicRepository(
                 val activeMobile = requireActiveMobileOrNull(latest)
                     ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
                 setMobileLikedLocked(song, liked, activeMobile, expectedRevision)
+                onSongWritten?.invoke(song)
                 onProgress?.invoke(index + 1, targets.size)
             }
             targets.size

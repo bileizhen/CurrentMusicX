@@ -6,6 +6,7 @@ import io.github.currencortex.music.core.alt.selectBiliTrack
 import io.github.currencortex.music.data.roaming.roamingTracks
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.data.song.SongExternalIds
 import io.github.currencortex.music.feature.library.PlaylistCategory
 import io.github.currencortex.music.feature.lyrics.data.*
 import io.github.currencortex.music.feature.roaming.*
@@ -36,6 +37,61 @@ class BiliIntegrationTest {
         assertNull(selectBiliTrack(emptyList(), "", true))
         assertEquals("zh-cn", selectBiliTrack(tracks, "", true)?.code)
         assertEquals("ai-en", selectBiliTrack(tracks, "", false)?.code)
+    }
+
+    @Test fun multiPartBilibiliSongsIsolatePersistedLyricsAndSettingsByCid() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bili-multipart-lyrics").toFile()
+        try {
+            val sharedId = BilibiliRepository.stableId("BV1xx411c7mD")
+            val p1 = Song(
+                sharedId, "Video P1", "UP", musicSource = MusicSource.BILIBILI,
+                externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"),
+            )
+            val p2 = p1.copy(
+                name = "Video P2",
+                externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "102"),
+            )
+            val plain = p1.copy(
+                name = "Video Plain",
+                externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD"),
+            )
+            assertEquals("bilibili:BV1xx411c7mD:101", SongLyricsStore.identity(p1))
+            assertEquals("bilibili:BV1xx411c7mD:102", SongLyricsStore.identity(p2))
+            assertEquals("bilibili:BV1xx411c7mD", SongLyricsStore.identity(plain))
+
+            val store = SongLyricsStore(dir)
+            val p1Doc = io.github.currencortex.music.feature.lyrics.parser.LrcParser.parse("[00:01.00]part one imported")
+            val p2Doc = io.github.currencortex.music.feature.lyrics.parser.LrcParser.parse("[00:01.00]part two imported")
+            store.setOffset(p1, 300)
+            store.selectBiliSubtitle(p1, "ai-ja")
+            store.saveImported(p1, SavedLyrics(p1Doc, LyricsOrigin("p1.lrc", "imported")))
+
+            val forbidden = LyricsProvider { throw AssertionError("unexpected external lyrics") }
+            val repo = LyricsRepository(forbidden, forbidden, LyricsCache(dir), overrides = store)
+            repo.directBili = { song ->
+                if (song.externalIds.bilibiliCid == "102")
+                    io.github.currencortex.music.feature.lyrics.parser.LrcParser.parse("[00:01.00]part two subtitle")
+                else null
+            }
+
+            assertEquals("part one imported", repo.load(p1).document.lines.single().text)
+            assertEquals("part two subtitle", repo.load(p2).document.lines.single().text)
+            assertNull(store.settings(p2).importedOrigin)
+            assertNull(store.settings(p2).biliSubtitle)
+            assertEquals(0L, store.settings(p2).offsetMs)
+
+            store.setOffset(p2, -250)
+            store.saveImported(p2, SavedLyrics(p2Doc, LyricsOrigin("p2.lrc", "imported")))
+
+            val reloaded = SongLyricsStore(dir)
+            assertEquals(300L, reloaded.settings(p1).offsetMs)
+            assertEquals("p1.lrc", reloaded.settings(p1).importedOrigin?.label)
+            assertEquals("part one imported", reloaded.active(p1)?.document?.lines?.single()?.text)
+            assertEquals(-250L, reloaded.settings(p2).offsetMs)
+            assertEquals("p2.lrc", reloaded.settings(p2).importedOrigin?.label)
+            assertEquals("part two imported", reloaded.active(p2)?.document?.lines?.single()?.text)
+            assertNull(reloaded.active(plain))
+        } finally { dir.deleteRecursively() }
     }
 
     @Test fun languageChoiceSurvivesRestartAndDoesNotChangeOtherSongsOrOffset() = runBlocking {

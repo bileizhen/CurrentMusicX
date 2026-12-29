@@ -261,7 +261,11 @@ private fun qqPlaylistSubtitle(playlist: Playlist): String = when {
         val dismiss = LocalDismissSongMenu.current
         MusicDestinationRow(if (song.id in liked) "取消喜欢" else "喜欢", {
             dismiss()
-            action("收藏已更新") { repository.toggleLiked(song) }
+            val mirror = container.aggregateSync.captureMirror()
+            action("收藏已更新") {
+                val nowLiked = repository.toggleLiked(song)
+                mirror?.invoke(song, nowLiked)
+            }
         }, enabled = !busy, chevron = false)
         MusicDestinationRow("加入歌单", {
             dismiss()

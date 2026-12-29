@@ -121,13 +121,15 @@ private class ListeningSocialActions(
     fun like(song: ListeningMonthlyAction.Song, liked: Boolean?) {
         if (liked == null || busy["song:${song.id}"] == true) return
         busy["song:${song.id}"] = true
+        val mirror = container.aggregateSync.captureMirror()
         scope.launch {
             try {
+                val track = Song(song.id, song.name, song.artist, cover = song.cover)
                 gate.run("song:${song.id}") {
-                    container.neteaseSongActions.setLiked(song.id, !liked, requestSession,
-                        Song(song.id, song.name, song.artist, cover = song.cover),
+                    container.neteaseSongActions.setLiked(song.id, !liked, requestSession, track,
                         expectedUid = expected.credential.profile?.uid)
                 }.let { changed -> if (changed) {
+                    mirror?.invoke(track, !liked)
                     likeVersion++
                     likeOverrides[song.id] = !liked
                 } }

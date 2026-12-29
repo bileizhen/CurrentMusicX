@@ -212,7 +212,8 @@ internal class RecordShelfView(context: Context) : View(context) {
         } else applySongs(value)
     }
 
-    private fun sameSong(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource
+    private fun sameSong(a: Song, b: Song) = a.id == b.id && a.musicSource == b.musicSource &&
+        a.externalIds.bilibiliCid?.takeIf(String::isNotBlank) == b.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
 
     /** Snapshot the actual on-screen poses, so typing again never restarts from a stale rack. */
     private fun beginResultsMotion(value: List<Song>) {
@@ -290,9 +291,13 @@ internal class RecordShelfView(context: Context) : View(context) {
     override fun onDetachedFromWindow() { lastFrame = 0L; super.onDetachedFromWindow() }
 
     /** Restore identity before the first frame; do not animate through or audition index zero. */
-    internal fun restoreSelection(songId: Long, source: String): Int {
+    internal fun restoreSelection(songId: Long, source: String, bilibiliCid: String? = null): Int {
         if (songs.isEmpty()) return -1
-        val index = songs.indexOfFirst { it.id == songId && it.musicSource.name == source }.coerceAtLeast(0)
+        val expectedCid = bilibiliCid?.takeIf(String::isNotBlank)
+        val index = songs.indexOfFirst {
+            it.id == songId && it.musicSource.name == source &&
+                it.externalIds.bilibiliCid?.takeIf(String::isNotBlank) == expectedCid
+        }.coerceAtLeast(0)
         preview(null)
         cancelPick()
         position = index.toFloat(); target = position; velocity = 0f

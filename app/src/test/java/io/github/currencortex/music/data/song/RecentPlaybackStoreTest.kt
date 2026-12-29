@@ -146,4 +146,36 @@ class RecentPlaybackStoreTest {
         assertEquals(revisionAfterFirstMerge, store.revision.value)
         assertEquals(emptyList<Long>(), store.loadSongs("u2").map(Song::id))
     }
+
+    @Test
+    fun separatesBilibiliMultiPartTracksByCid() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val persistence = MemoryPersistence()
+        val store = RecentPlaybackStore(persistence, MusicSource.BILIBILI, TestScope(dispatcher), dispatcher)
+
+        val p1 = Song(
+            id = 42L,
+            name = "Bili P1",
+            musicSource = MusicSource.BILIBILI,
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"),
+        )
+        val p2 = p1.copy(
+            name = "Bili P2",
+            externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "102"),
+        )
+
+        store.add(p1, "u1")
+        store.add(p2, "u1")
+        advanceUntilIdle()
+        assertEquals(listOf("102", "101"), store.loadSongs("u1").map { it.externalIds.bilibiliCid })
+
+        // Re-playing P1 moves only P1 to front and preserves P2.
+        store.add(p1, "u1")
+        advanceUntilIdle()
+        assertEquals(listOf("101", "102"), store.loadSongs("u1").map { it.externalIds.bilibiliCid })
+
+        // Reloading from persistence keeps both parts separate.
+        val reloaded = RecentPlaybackStore(persistence, MusicSource.BILIBILI, TestScope(dispatcher), dispatcher)
+        assertEquals(listOf("101", "102"), reloaded.loadSongs("u1").map { it.externalIds.bilibiliCid })
+    }
 }

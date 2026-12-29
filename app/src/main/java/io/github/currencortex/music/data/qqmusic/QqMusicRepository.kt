@@ -959,6 +959,7 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         songs: List<Song>,
         liked: Boolean,
         onProgress: ((completed: Int, total: Int) -> Unit)? = null,
+        onSongWritten: ((Song) -> Unit)? = null,
     ): Int {
         val targets = songs.filter { it.musicSource == MusicSource.QQ_MUSIC }.distinctBy(::mid)
         if (targets.isEmpty()) return 0
@@ -968,6 +969,7 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
                 currentCoroutineContext().ensureActive()
                 if (audioSnapshot() != expected) throw ApiException(ErrorKind.AudioSourceChanged)
                 setLikedLocked(song, liked, expected)
+                onSongWritten?.invoke(song)
                 onProgress?.invoke(index + 1, targets.size)
             }
             targets.size
