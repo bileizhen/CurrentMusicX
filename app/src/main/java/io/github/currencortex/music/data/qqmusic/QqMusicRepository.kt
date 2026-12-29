@@ -594,7 +594,13 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
     suspend fun detail(song: Song): Song = detail(mid(song))
     suspend fun detail(id: String): Song = QqMusicParsing.songs(payload(call("song/detail", mapOf("ids" to remoteId(id))))).firstOrNull()
         ?: throw ApiException(ErrorKind.NotFound)
-    suspend fun source(song: Song, quality: AudioQuality): AudioSource {
+    suspend fun source(
+        song: Song,
+        quality: AudioQuality,
+        supportsDolby: Boolean = false,
+        supportsDtsX: Boolean = false,
+        supports360ra: Boolean = false,
+    ): AudioSource {
         val requestedLevel = when (quality) {
             AudioQuality.STANDARD -> "standard"
             AudioQuality.HIGHER -> "higher"
@@ -607,11 +613,17 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         }
         val expectedAudio = audioSnapshot()
         // The legacy server has no O801 tier. The direct client handles all wire encodings.
-        if (direct != null) return resolveSource(song, requestedLevel, requestedLevel, expectedAudio)
+        if (direct != null) return resolveSource(
+            song, requestedLevel, requestedLevel, expectedAudio,
+            supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, supports360ra = supports360ra,
+        )
         val requestedLevels = QqMusicStreamQuality.fallbackLevels(requestedLevel)
         for (level in requestedLevels) {
             try {
-                return resolveSource(song, level, requestedLevel, expectedAudio)
+                return resolveSource(
+                    song, level, requestedLevel, expectedAudio,
+                    supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, supports360ra = supports360ra,
+                )
             } catch (failure: ApiException) {
                 if (failure.kind != ErrorKind.AudioUnavailable || requestedLevels.last() == level) throw failure
             }
@@ -621,10 +633,16 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
 
     private suspend fun resolveSource(
         song: Song, level: String, requestedLevel: String, expectedAudio: AudioSnapshot? = null,
+        supportsDolby: Boolean = false, supportsDtsX: Boolean = false, supports360ra: Boolean = false,
     ): AudioSource {
         val raw = payload(call("song/url", buildMap {
             put("id", mid(song))
             put("level", level)
+            if (level == "auto") {
+                if (supportsDolby) put("supportsDolby", "1")
+                if (supports360ra) put("supports360ra", "1")
+                if (supportsDtsX) put("supportsDtsX", "1")
+            }
             song.qqMusic?.mediaMid?.takeIf(String::isNotBlank)?.let { put("mediaMid", it) }
         }, requiresSession = true, expectedAudio = expectedAudio))
         val url = raw.text("url")

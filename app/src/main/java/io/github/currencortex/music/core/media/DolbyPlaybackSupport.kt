@@ -93,6 +93,37 @@ internal fun canPreferDtsX(mode: PlayerMode, output: AudioOutputMode,
     decoderAvailable: () -> Boolean): Boolean =
     mode == PlayerMode.LOCAL && output == AudioOutputMode.AUDIO_TRACK && decoderAvailable()
 
+/** Checks whether MediaCodec exposes an MPEG-H 3D Audio (`audio/mhm1`) decoder for QQ 360 Reality Audio. */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class Ra360PlaybackSupport(private val context: Context) {
+    private val hasDecoder by lazy {
+        runCatching {
+            val format = Format.Builder()
+                .setSampleMimeType(MIME_MPEGH_MHM1)
+                .setSampleRate(SOURCE_RATE)
+                .setChannelCount(CHANNELS)
+                .build()
+            MediaCodecSelector.DEFAULT.getDecoderInfos(MIME_MPEGH_MHM1, false, false)
+                .any { it.isFormatSupported(context, format) }
+        }.getOrDefault(false)
+    }
+
+    fun canDecode(): Boolean = hasDecoder
+
+    fun supports(mode: PlayerMode, output: AudioOutputSettings): Boolean =
+        canPrefer360ra(mode, output.mode, decoderAvailable = { hasDecoder })
+
+    private companion object {
+        const val MIME_MPEGH_MHM1 = "audio/mhm1"
+        const val SOURCE_RATE = 48_000
+        const val CHANNELS = 2
+    }
+}
+
+internal fun canPrefer360ra(mode: PlayerMode, output: AudioOutputMode,
+    decoderAvailable: () -> Boolean): Boolean =
+    mode == PlayerMode.LOCAL && output == AudioOutputMode.AUDIO_TRACK && decoderAvailable()
+
 /**
  * Stock Media3 Mp4Extractor does not parse Audio Vivid (`av3a` / AVS3-P3) sample entries,
  * causing zero selected audio tracks and immediate STATE_ENDED with no decoder error.

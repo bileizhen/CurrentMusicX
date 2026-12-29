@@ -1525,19 +1525,21 @@ class QqDirectMusicClient(
     private fun songQualities(query: Map<String, String>): JsonObject {
         val mid = query["mid"].orEmpty()
         if (!mid.matches(Regex("[A-Za-z0-9]{1,64}"))) throw ApiException(ErrorKind.NotFound)
-        // ct=24 is the client identity that returns the full quality size table; the
-        // default ct=11 shape zeroes out 320k/FLAC even when the files exist.
+        // ct=11, cv=14090008 returns the full quality size table including size_hires and
+        // size_360ra; ct=24, cv=0 omits size_360ra and size_hires on some tracks.
         val data = cgi("music.pf_song_detail_svr", "get_song_detail_yqq",
             buildJsonObject { put("song_mid", mid) }, null,
             commOverride = buildJsonObject {
-                put("ct", 24)
-                put("cv", 0)
+                put("ct", 11)
+                put("cv", 14_090_008)
+                put("v", 14_090_008)
                 put("format", "json")
             })
         val track = data["track_info"] as? JsonObject
         val file = track?.get("file") as? JsonObject ?: JsonObject(emptyMap())
         fun size(key: String): Long = file.firstLong(key)
         val newSizes = file.array("size_new").mapNotNull { (it as? JsonPrimitive)?.longOrNull }
+        val ra360Sizes = file.array("size_360ra").mapNotNull { (it as? JsonPrimitive)?.longOrNull }
         fun new(index: Int): Boolean = newSizes.getOrNull(index)?.let { it > 0 } == true
         val available = buildJsonObject {
             put("standard", size("size_128mp3") > 0 || size("size_96aac") > 0 || size("size_48aac") > 0)
@@ -1545,11 +1547,12 @@ class QqDirectMusicClient(
                 size("size_192ogg") > 0 || new(3))
             put("lossless", size("size_flac") > 0 || new(5))
             put("hires", size("size_hires") > 0)
-            put("dolby", size("size_dolby") > 0)
+            put("dolby", size("size_dolby") > 0 || new(10))
+            put("qq_360ra", ra360Sizes.any { it > 0 })
             put("qq_dts_x", size("size_dts") > 0 || new(9))
             put("qq_master", new(0) || size("size_ape") > 0)
-            put("qq_surround", new(1))
-            put("qq_studio", new(2))
+            put("qq_surround", new(2) || new(6))
+            put("qq_studio", new(1))
             put("qq_nac", new(7))
         }
         return wrapped(buildJsonObject { put("available", available) })
@@ -1577,7 +1580,15 @@ class QqDirectMusicClient(
         if (!mid.matches(Regex("[A-Za-z0-9]{1,64}"))) throw ApiException(ErrorKind.NotFound)
         val mediaMid = query["mediaMid"].orEmpty().takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) } ?: mid
         val requested = query["level"].orEmpty().ifBlank { "standard" }
-        val candidates = QqMusicStreamQuality.candidates(requested, supportsDolby = true, supportsDtsX = true)
+        val supportsDolby = if (requested == "auto") query["supportsDolby"] == "1" else query["supportsDolby"] != "0"
+        val supports360ra = if (requested == "auto") query["supports360ra"] == "1" else query["supports360ra"] != "0"
+        val supportsDtsX = if (requested == "auto") query["supportsDtsX"] == "1" else query["supportsDtsX"] != "0"
+        val candidates = QqMusicStreamQuality.candidates(
+            requested,
+            supportsDolby = supportsDolby,
+            supportsDtsX = supportsDtsX,
+            supports360ra = supports360ra,
+        )
         var lastResult = 0L
         var rejected = false
         var hadAddress = false

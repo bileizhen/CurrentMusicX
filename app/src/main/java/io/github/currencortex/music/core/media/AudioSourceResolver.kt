@@ -12,18 +12,25 @@ import java.util.Locale
 data class AudioRequest(val songId: Long, val quality: AudioQuality, val accountId: Long, val session: RequestSession,
     val providerIdentity: String = "netease", val song: io.github.currencortex.music.data.song.Song? = null,
     val refresh: Boolean = false, val supportsDolby: Boolean = false, val supportsVivid: Boolean = false,
-    val supportsDtsX: Boolean = false, val canDecodeDtsX: Boolean = supportsDtsX) {
+    val supportsDtsX: Boolean = false, val canDecodeDtsX: Boolean = supportsDtsX,
+    val supports360ra: Boolean = false, val canDecode360ra: Boolean = supports360ra) {
     val songPrefix get() = AudioCache.songKeyPrefix(session.server, accountId, songId, providerIdentity)
 
     private val dtsxAuto get() = quality == AudioQuality.AUTO &&
-        (providerIdentity.startsWith("qqmusic:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
+        (providerIdentity.startsWith("qqmusic:") ||
             providerIdentity.startsWith("kugou:$SERVER_AUDIO_SOURCE_IDENTITY_PREFIX") ||
             providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
 
+    private val ra360Auto get() = quality == AudioQuality.AUTO &&
+        (providerIdentity.startsWith("qqmusic:") ||
+            providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
+
     internal val canPlayDtsX get() = canDecodeDtsX || supportsDtsX
+    internal val canPlay360ra get() = canDecode360ra || supports360ra
 
     val key get() = AudioCache.key(session.server, accountId, songId, quality, providerIdentity, supportsDolby) +
         (if (supportsVivid) ":prefer-vivid" else "") +
+        (if (ra360Auto && supports360ra) ":prefer-360ra" else "") +
         (if (dtsxAuto && supportsDtsX) ":prefer-dtsx" else "")
 
     internal val neteaseAuto get() = quality == AudioQuality.AUTO &&
@@ -32,11 +39,15 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
     private val dolbyAuto get() = quality == AudioQuality.AUTO &&
         (providerIdentity == "netease" ||
             providerIdentity.startsWith("bilibili:") ||
+            providerIdentity.startsWith("qqmusic:") ||
             providerIdentity.startsWith(SERVER_AUDIO_SOURCE_IDENTITY_PREFIX))
 
     internal fun accepts(source: AudioSource): Boolean =
         (!dolbyAuto || supportsDolby || source.level != AudioQuality.DOLBY.value) &&
             (!neteaseAuto || supportsVivid || source.level != AudioQuality.VIVID.value) &&
+            (!ra360Auto || supports360ra || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_360RA.value) &&
+            (canPlay360ra || quality == AudioQuality.QQ_360RA ||
+                canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_360RA.value) &&
             (!dtsxAuto || supportsDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value) &&
             (canPlayDtsX || quality == AudioQuality.QQ_DTS_X ||
                 canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
@@ -44,6 +55,8 @@ data class AudioRequest(val songId: Long, val quality: AudioQuality, val account
     internal fun acceptsOffline(source: AudioSource): Boolean =
         (!dolbyAuto || supportsDolby || source.level != AudioQuality.DOLBY.value) &&
             (!neteaseAuto || supportsVivid || source.level != AudioQuality.VIVID.value) &&
+            (canPlay360ra || quality == AudioQuality.QQ_360RA ||
+                canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_360RA.value) &&
             (canPlayDtsX || quality == AudioQuality.QQ_DTS_X ||
                 canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
 
@@ -163,6 +176,8 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                         source.level != AudioQuality.DOLBY.value) &&
                     (request.supportsVivid || request.quality == AudioQuality.VIVID ||
                         source.level != AudioQuality.VIVID.value) &&
+                    (request.canPlay360ra || request.quality == AudioQuality.QQ_360RA ||
+                        canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_360RA.value) &&
                     (request.canPlayDtsX || request.quality == AudioQuality.QQ_DTS_X ||
                         canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
             }
@@ -188,6 +203,7 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                         request.acceptsOffline(source) &&
                         (request.supportsDolby || source.level != AudioQuality.DOLBY.value) &&
                         (request.supportsVivid || source.level != AudioQuality.VIVID.value) &&
+                        (request.canPlay360ra || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_360RA.value) &&
                         (request.canPlayDtsX || canonicalAudioQualityLevel(source.level) != AudioQuality.QQ_DTS_X.value)
                 }
                 .sortedWith(compareByDescending<Pair<String, AudioSource>> { !it.second.matched }

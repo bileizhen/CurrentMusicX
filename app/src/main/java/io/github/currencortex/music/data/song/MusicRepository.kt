@@ -63,7 +63,7 @@ class MusicRepository(private val api: ApiClient,
     } else if (song.musicSource == MusicSource.NAVIDROME) appResult { requireNotNull(navidrome).lyrics(song) } else lyricsDocument(song.id)
     suspend fun source(song: Song, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false, forDownload: Boolean = false,
-        supportsDtsX: Boolean = false): AudioSource {
+        supportsDtsX: Boolean = false, supports360ra: Boolean = false): AudioSource {
         if (song.musicSource == MusicSource.QQ_MUSIC) {
             val access = audioAccess()
             val serverSource = access.serverSource
@@ -71,8 +71,9 @@ class MusicRepository(private val api: ApiClient,
                 access.provider == AudioProvider.LX -> lxSource(song, quality, access)
                 access.provider == AudioProvider.SERVER && serverSource != null &&
                     (serverSource.supportsQqmusic() || serverSource.supportsYtmusic()) ->
-                    serverQqSource(song, quality, session, access, refresh, forDownload, supportsDtsX, supportsDolby)
-                else -> requireNotNull(qqMusic).source(song, quality)
+                    serverQqSource(song, quality, session, access, refresh, forDownload, supportsDtsX, supportsDolby, supports360ra)
+                else -> requireNotNull(qqMusic).source(song, quality,
+                    supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, supports360ra = supports360ra)
             }
         }
         if (song.musicSource == MusicSource.KUGOU) {
@@ -99,7 +100,7 @@ class MusicRepository(private val api: ApiClient,
         val access = audioAccess()
         return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
         else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid,
-            fallbackSong = song, forDownload = forDownload, supportsDtsX = supportsDtsX)
+            fallbackSong = song, forDownload = forDownload, supportsDtsX = supportsDtsX, supports360ra = supports360ra)
     }
     private fun validateServerAudioDto(dto: SongUrlDto): SongUrlDto {
         if (dto.freeTrialInfo != null && dto.freeTrialInfo != JsonNull) {
@@ -113,7 +114,7 @@ class MusicRepository(private val api: ApiClient,
     }
     private suspend fun serverQqSource(song: Song, quality: AudioQuality, session: RequestSession?,
         access: AudioSourceAccess, refresh: Boolean, forDownload: Boolean, supportsDtsX: Boolean = false,
-        supportsDolby: Boolean = false): AudioSource {
+        supportsDolby: Boolean = false, supports360ra: Boolean = false): AudioSource {
         val source = requireNotNull(access.serverSource)
         val owner = session ?: throw ApiException(ErrorKind.Unauthorized)
         if (owner.server != access.serverSourceOwner?.server) throw ApiException(ErrorKind.Unauthorized)
@@ -123,9 +124,9 @@ class MusicRepository(private val api: ApiClient,
             val level = serverQqPlaybackLevel(quality)
             try {
                 if (qqMid != null) {
-                    validateServerAudioDto(serverAudioSources.resolveQqmusic(source, qqMid, level, owner, refresh, supportsDtsX, supportsDolby))
+                    validateServerAudioDto(serverAudioSources.resolveQqmusic(source, qqMid, level, owner, refresh, supportsDtsX, supportsDolby, supports360ra))
                 } else if (song.name.isNotBlank()) {
-                    validateServerAudioDto(serverAudioSources.resolveQqmusicMatch(source, song.name, song.artists, song.durationMs, level, owner, supportsDtsX, supportsDolby, refresh = refresh))
+                    validateServerAudioDto(serverAudioSources.resolveQqmusicMatch(source, song.name, song.artists, song.durationMs, level, owner, supportsDtsX, supportsDolby, supports360ra, refresh = refresh))
                 } else {
                     throw ApiException(ErrorKind.NotFound)
                 }
@@ -271,7 +272,7 @@ class MusicRepository(private val api: ApiClient,
             error.kind in setOf(ErrorKind.AudioUnavailable, ErrorKind.NeteaseAudioUnavailable, ErrorKind.NotFound, ErrorKind.Server)
     private suspend fun tryServerQqFallback(source: ServerAudioSource, song: Song, quality: AudioQuality,
         owner: RequestSession, access: AudioSourceAccess, supportsDtsX: Boolean = false,
-        supportsDolby: Boolean = false, refresh: Boolean = false): SongUrlDto? {
+        supportsDolby: Boolean = false, supports360ra: Boolean = false, refresh: Boolean = false): SongUrlDto? {
         return try {
             val dto = validateServerAudioDto(
                 serverAudioSources.resolveQqmusicMatch(
@@ -283,6 +284,7 @@ class MusicRepository(private val api: ApiClient,
                     session = owner,
                     supportsDtsX = supportsDtsX,
                     supportsDolby = supportsDolby,
+                    supports360ra = supports360ra,
                     refresh = refresh,
                 )
             )
@@ -542,7 +544,8 @@ class MusicRepository(private val api: ApiClient,
     }
     suspend fun source(id: Long, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
         supportsDolby: Boolean = false, nativeCloud: Boolean = false, supportsVivid: Boolean = false,
-        fallbackSong: Song? = null, forDownload: Boolean = false, supportsDtsX: Boolean = false): AudioSource {
+        fallbackSong: Song? = null, forDownload: Boolean = false, supportsDtsX: Boolean = false,
+        supports360ra: Boolean = false): AudioSource {
         val access = audioAccess()
         if (!nativeCloud && access.provider == AudioProvider.LX) return lxSource(Song(id, ""), quality, access)
         val query = buildMap {
@@ -576,7 +579,7 @@ class MusicRepository(private val api: ApiClient,
                     primary
                 } catch (error: ApiException) {
                     val qqHit = if (shouldFallbackToServerQq(error, source, fallbackSong)) {
-                        tryServerQqFallback(source, requireNotNull(fallbackSong), quality, owner, access, supportsDtsX, supportsDolby, refresh)
+                        tryServerQqFallback(source, requireNotNull(fallbackSong), quality, owner, access, supportsDtsX, supportsDolby, supports360ra, refresh)
                     } else null
                     if (qqHit != null) {
                         qqHit
@@ -599,6 +602,7 @@ class MusicRepository(private val api: ApiClient,
                             session = owner,
                             supportsDtsX = supportsDtsX,
                             supportsDolby = supportsDolby,
+                            supports360ra = supports360ra,
                             refresh = refresh,
                         )
                     )

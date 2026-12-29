@@ -468,6 +468,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     internal fun supportsDtsX(): Boolean =
         dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
 
+    internal val ra360Playback by lazy { Ra360PlaybackSupport(context.applicationContext) }
+    internal fun canDecode360ra(): Boolean = ra360Playback.canDecode()
+    internal fun supports360ra(): Boolean =
+        ra360Playback.supports(playerController.state.value.mode, audioOutput.state.value)
+
     suspend fun prepareAudioRequest(
         song: io.github.currencortex.music.data.song.Song,
         quality: AudioQuality,
@@ -475,27 +480,33 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         supportsVivid: Boolean = false,
         supportsDtsX: Boolean = false,
         canDecodeDtsX: Boolean = supportsDtsX,
+        supports360ra: Boolean = false,
+        canDecode360ra: Boolean = supports360ra,
     ): AudioRequest {
         if (song.musicSource == MusicSource.NETEASE || song.neteaseCloud) {
             neteaseSessions.ensureLoaded()
         }
         return audioRequest(song, quality, supportsDolby = supportsDolby, supportsVivid = supportsVivid,
-            supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
+            supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX,
+            supports360ra = supports360ra, canDecode360ra = canDecode360ra)
     }
     fun audioRequest(song: io.github.currencortex.music.data.song.Song, quality: AudioQuality,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false, supportsDtsX: Boolean = false,
-        canDecodeDtsX: Boolean = supportsDtsX): AudioRequest {
+        canDecodeDtsX: Boolean = supportsDtsX, supports360ra: Boolean = false,
+        canDecode360ra: Boolean = supports360ra): AudioRequest {
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
             val access = audioSettings.access()
             if (usesServerAudioSourceForQq(access)) {
                 return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                     projectSession(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                    supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
+                    supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX,
+                    supports360ra = supports360ra, canDecode360ra = canDecode360ra)
             }
             qqMusic.selectOwner()
             return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L,
                 qqMusic.session(), qqAudioIdentity(qqMusic.audioIdentity, access), song,
-                supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
+                supportsDolby = supportsDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX,
+                supports360ra = supports360ra, canDecode360ra = canDecode360ra)
         }
         if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
             val access = audioSettings.access()
@@ -542,7 +553,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 supportsVivid = supportsVivid && quality == AudioQuality.AUTO)
         }
         return AudioRequest(song.id, quality, accountRepository.state.value.account?.id ?: 0L, audioSession(), access.identity, song,
-            supportsDolby = preferDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX)
+            supportsDolby = preferDolby, supportsDtsX = supportsDtsX, canDecodeDtsX = canDecodeDtsX,
+            supports360ra = supports360ra, canDecode360ra = canDecode360ra)
     }
     val announcements = io.github.currencortex.music.data.announcement.AnnouncementRepository(apiClient)
     val announcementPreferences = io.github.currencortex.music.data.announcement.AnnouncementPreferences(settingsStore)
@@ -685,9 +697,11 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         } },
         loadTrack = { request -> request.song?.let {
             musicRepository.source(it, request.quality, request.session, request.refresh, request.supportsDolby,
-                supportsVivid = request.supportsVivid, supportsDtsX = request.supportsDtsX)
+                supportsVivid = request.supportsVivid, supportsDtsX = request.supportsDtsX,
+                supports360ra = request.supports360ra)
         } ?: musicRepository.source(request.songId, request.quality, request.session, request.refresh, request.supportsDolby,
-            supportsVivid = request.supportsVivid, supportsDtsX = request.supportsDtsX) },
+            supportsVivid = request.supportsVivid, supportsDtsX = request.supportsDtsX,
+            supports360ra = request.supports360ra) },
         lookupDownload = { request ->
             request.song?.let { song ->
                 songDownloads.findPlayable(song, downloadOwnerKey(song))

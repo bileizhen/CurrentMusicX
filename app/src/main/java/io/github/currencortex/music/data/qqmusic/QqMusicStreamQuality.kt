@@ -58,14 +58,21 @@ internal enum class QqMusicStreamQuality(
                 else -> listOf(level)
             }
 
-        fun candidates(level: String, supportsDolby: Boolean, supportsDtsX: Boolean): List<QqMusicStreamQuality> {
-            val tiers = if (level == "auto") listOf("dolby", "qq_dts_x", "qq_master", "qq_surround", "qq_studio", "hires") + REGULAR_FALLBACK
+        fun candidates(
+            level: String,
+            supportsDolby: Boolean,
+            supportsDtsX: Boolean,
+            supports360ra: Boolean = false,
+        ): List<QqMusicStreamQuality> {
+            val tiers = if (level == "auto") listOf(
+                "dolby", "qq_360ra", "qq_dts_x", "qq_master", "qq_surround", "qq_studio", "hires",
+            ) + REGULAR_FALLBACK
                 else fallbackLevels(level)
             return tiers.flatMap { tier ->
                 when (tier) {
                     "higher", "exhigh" -> HQ_CANDIDATES
                     "dolby" -> if (supportsDolby) listOf(DOLBY_EAC3_768, DOLBY_EAC3_640, DOLBY_EAC3_448, DOLBY, DOLBY_COMPAT) else emptyList()
-                    "qq_360ra" -> listOf(RA_360_4, RA_360_3, RA_360_2, RA_360_1)
+                    "qq_360ra" -> if (supports360ra) listOf(RA_360_4, RA_360_3, RA_360_2, RA_360_1) else emptyList()
                     "qq_dts_x" -> if (supportsDtsX) listOf(DTS_X) else emptyList()
                     "lossless" -> listOf(LOSSLESS, OGG_640)
                     else -> entries.filter { it.level == tier }

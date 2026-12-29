@@ -920,4 +920,32 @@ class AudioSourceResolverTest {
         )
         assertEquals("qq_dts_x", directResolver.resolveOfflineFallback(explicitDtsNoPref)!!.source.level)
     }
+
+    @Test
+    fun `qqmusic auto spatial capabilities gate cache keys and acceptance`() {
+        assertTrue(canPrefer360ra(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) { true })
+        assertFalse(canPrefer360ra(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.AUDIO_TRACK) { false })
+        assertFalse(canPrefer360ra(PlayerMode.LOCAL, io.github.currencortex.music.data.settings.AudioOutputMode.BIT_PERFECT) { true })
+
+        val qqSong = song.copy(musicSource = MusicSource.QQ_MUSIC)
+        val nativeProvider = "qqmusic:owner:account"
+        val noSpatial = AudioRequest(qqSong.id, AudioQuality.AUTO, 7L, session, nativeProvider, qqSong)
+        val withAll = AudioRequest(
+            qqSong.id, AudioQuality.AUTO, 7L, session, nativeProvider, qqSong,
+            supportsDolby = true, supportsDtsX = true, supports360ra = true,
+        )
+        assertNotEquals(noSpatial.key, withAll.key)
+        assertTrue(withAll.key.contains(":prefer-360ra"))
+        assertTrue(withAll.key.contains(":prefer-dtsx"))
+
+        val dolbySource = AudioSource("https://cdn.example/d003.mp4", "dolby", 48000, 6, "mp4")
+        val ra360Source = AudioSource("https://cdn.example/ra04.mp4", "qq_360ra", 48000, 2, "mp4")
+        val dtsSource = AudioSource("https://cdn.example/dt03.mp4", "qq_dts_x", 48000, 6, "mp4")
+        assertFalse(noSpatial.accepts(dolbySource))
+        assertFalse(noSpatial.accepts(ra360Source))
+        assertFalse(noSpatial.accepts(dtsSource))
+        assertTrue(withAll.accepts(dolbySource))
+        assertTrue(withAll.accepts(ra360Source))
+        assertTrue(withAll.accepts(dtsSource))
+    }
 }

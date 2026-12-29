@@ -326,6 +326,7 @@ internal fun qqAudioQualities(access: AudioProviderState, sources: List<LxSource
             "atmos" -> AudioQuality.QQ_STUDIO
             "atmos_plus" -> AudioQuality.QQ_SURROUND
             "master" -> AudioQuality.QQ_MASTER
+            "360ra" -> AudioQuality.QQ_360RA
             "nac" -> AudioQuality.QQ_NAC
             "dtsx" -> AudioQuality.QQ_DTS_X
             "dolby" -> AudioQuality.DOLBY

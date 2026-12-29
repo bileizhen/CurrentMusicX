@@ -112,6 +112,7 @@ class MusicService : MediaSessionService() {
     private data class StagedSpatialFailure(val offer: TransitionOffer, val dolby: Boolean, val vivid: Boolean)
     private val dolbyPlayback by lazy { DolbyPlaybackSupport(this, playbackAttributes) }
     private val dtsXPlayback by lazy { DtsXPlaybackSupport(this) }
+    private val ra360Playback by lazy { Ra360PlaybackSupport(this) }
     private var failedStagedSpatial: StagedSpatialFailure? = null
     private fun applyOutputDevice() {
         val requested = container.audioOutput.state.value
@@ -137,6 +138,7 @@ class MusicService : MediaSessionService() {
             }
         }
         updateDtsXSupport()
+        update360raSupport()
         checkDolbyRoute()
     }
     private fun reportOutput(message: String) {
@@ -253,6 +255,7 @@ class MusicService : MediaSessionService() {
     private val readyForPreload = MutableStateFlow(false)
     private val dolbyAvailable = MutableStateFlow(false)
     private val dtsXAvailable = MutableStateFlow(false)
+    private val ra360Available = MutableStateFlow(false)
     private data class PreloadPlan(val request: AudioRequest, val metered: Boolean, val analyzeLoudness: Boolean)
     // Keep only a startup estimate for the last analyzed rendition, separate from the track-level store.
     private data class PreloadRendition(val key: String, val level: String, val format: String,
@@ -279,11 +282,16 @@ class MusicService : MediaSessionService() {
         container.audioOutput.state.value).also { dolbyAvailable.value = it }
     private fun updateDtsXSupport() = dtsXPlayback.supports(container.playerController.state.value.mode,
         container.audioOutput.state.value).also { dtsXAvailable.value = it }
+    private fun update360raSupport() = ra360Playback.supports(container.playerController.state.value.mode,
+        container.audioOutput.state.value).also { ra360Available.value = it }
     private fun audioRequest(song: Song, quality: AudioQuality, allowDolby: Boolean = dolbyAvailable.value,
         allowVivid: Boolean = supportsVividPlayback(), allowDtsX: Boolean = dtsXAvailable.value,
-        canDecodeDtsX: Boolean = dtsXPlayback.canDecode()) =
+        canDecodeDtsX: Boolean = dtsXPlayback.canDecode(),
+        allow360ra: Boolean = ra360Available.value,
+        canDecode360ra: Boolean = ra360Playback.canDecode()) =
         container.audioRequest(song, quality, supportsDolby = allowDolby, supportsVivid = allowVivid,
-            supportsDtsX = allowDtsX, canDecodeDtsX = canDecodeDtsX)
+            supportsDtsX = allowDtsX, canDecodeDtsX = canDecodeDtsX,
+            supports360ra = allow360ra, canDecode360ra = canDecode360ra)
     private fun playbackQuality(song: Song? = container.playbackQueue.state.value.current) =
         container.musicSettings.state.value.qualityFor(song?.musicSource, container.playbackNetworkStatus.value.kind)
 
@@ -428,7 +436,8 @@ class MusicService : MediaSessionService() {
                         offer.request.session.neteaseRevision != container.neteaseSessions.state.value.revision) {
                         audioRequest(offer.next, offer.request.quality,
                             allowDolby = offer.request.supportsDolby, allowVivid = offer.request.supportsVivid,
-                            allowDtsX = offer.request.supportsDtsX, canDecodeDtsX = offer.request.canDecodeDtsX)
+                            allowDtsX = offer.request.supportsDtsX, canDecodeDtsX = offer.request.canDecodeDtsX,
+                            allow360ra = offer.request.supports360ra, canDecode360ra = offer.request.canDecode360ra)
                     } else offer.request
                     effective to container.audioSources.resolve(effective)
                 }
@@ -540,6 +549,7 @@ class MusicService : MediaSessionService() {
                     it.setHandleAudioBecomingNoisy(output.mode != io.github.currencortex.music.data.settings.AudioOutputMode.NETEASE_USB)
                 }
                 updateDtsXSupport()
+                update360raSupport()
                 engine.configureOutput(output, restart = previous != null)
                 applyOutputDevice()
                 updateEffectDiagnostics()
@@ -597,6 +607,7 @@ class MusicService : MediaSessionService() {
                 val external = state.mode != PlayerMode.LOCAL
                 if (external || wasExternal) {
                     updateDtsXSupport()
+                    update360raSupport()
                     refreshSession()
                 }
                 wasExternal = external
@@ -790,6 +801,7 @@ class MusicService : MediaSessionService() {
             .combine(container.emby.state) { data, _ -> data }
             .combine(dolbyAvailable) { data, _ -> data }
             .combine(dtsXAvailable) { data, _ -> data }
+            .combine(ra360Available) { data, _ -> data }
             .combine(container.playerController.state) { (settings, account), state ->
                 val next = if (!container.playbackQueue.state.value.completeCacheOnly && settings.preloadAudio && state.song?.video != true && (account != null || container.nativeNetease != null || container.navidrome.state.value.configured || container.emby.state.value.configured) && state.mode == PlayerMode.LOCAL && state.playing &&
                     !state.loading && !state.resolving &&
@@ -1102,7 +1114,8 @@ class MusicService : MediaSessionService() {
             player.currentMediaItem?.mediaId != from.id.toString()) return null
         val next = container.playbackQueue.previewNext()?.takeUnless { it.video || container.autoSkip.skips(it) } ?: return null
         return TransitionOffer(from, next, audioRequest(next, playbackQuality(next),
-            allowDtsX = updateDtsXSupport(), canDecodeDtsX = dtsXPlayback.canDecode()))
+            allowDtsX = updateDtsXSupport(), canDecodeDtsX = dtsXPlayback.canDecode(),
+            allow360ra = update360raSupport(), canDecode360ra = ra360Playback.canDecode()))
     }
     private fun promoteTransition(song: Song, outgoing: ExoPlayer, incoming: ExoPlayer) {
         failedStagedSpatial = null
@@ -1505,7 +1518,9 @@ class MusicService : MediaSessionService() {
                         allowDolby = quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
                         allowVivid = supportsVividPlayback(),
                         allowDtsX = updateDtsXSupport(),
-                        canDecodeDtsX = dtsXPlayback.canDecode())
+                        canDecodeDtsX = dtsXPlayback.canDecode(),
+                        allow360ra = update360raSupport(),
+                        canDecode360ra = ra360Playback.canDecode())
                     val offline = runCatching { container.audioSources.resolveOfflineFallback(candidate) }.getOrNull()
                         ?.takeUnless { currentUri.startsWith("cache://audio/") && it.source.url == currentUri }
                     val resolved = offline ?: if (online) {
@@ -1640,7 +1655,9 @@ class MusicService : MediaSessionService() {
                         allowDolby = !retryWithoutDolby && !retryWithoutSpatial && updateDolbySupport(),
                         allowVivid = !retryWithoutVivid && !retryWithoutSpatial && supportsVividPlayback(),
                         allowDtsX = !retryWithoutSpatial && updateDtsXSupport(),
-                        canDecodeDtsX = !retryWithoutSpatial && dtsXPlayback.canDecode())
+                        canDecodeDtsX = !retryWithoutSpatial && dtsXPlayback.canDecode(),
+                        allow360ra = !retryWithoutSpatial && update360raSupport(),
+                        canDecode360ra = !retryWithoutSpatial && ra360Playback.canDecode())
                     // Fixed spatial fallback must not select the failed rendition again.
                     val preferredQuality = if (retryWithoutSpatial) AudioQuality.JYMASTER else playbackQuality(song)
                     val resolved = container.audioSources.resolveCompleteCache(
@@ -1664,7 +1681,9 @@ class MusicService : MediaSessionService() {
                             allowDolby = !retryWithoutDolby && quality in setOf(AudioQuality.AUTO, AudioQuality.DOLBY) && updateDolbySupport(),
                             allowVivid = !retryWithoutVivid && supportsVividPlayback(),
                             allowDtsX = !retryWithoutSpatial && updateDtsXSupport(),
-                            canDecodeDtsX = !retryWithoutSpatial && dtsXPlayback.canDecode())
+                            canDecodeDtsX = !retryWithoutSpatial && dtsXPlayback.canDecode(),
+                            allow360ra = !retryWithoutSpatial && update360raSupport(),
+                            canDecode360ra = !retryWithoutSpatial && ra360Playback.canDecode())
                             .let { candidate ->
                                 if (stagedFailure != null &&
                                     candidate.copy(supportsDolby = stagedFailure.offer.request.supportsDolby) == stagedFailure.offer.request) {

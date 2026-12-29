@@ -14,6 +14,8 @@ import io.github.currencortex.music.data.song.SongExternalIds
 import io.github.currencortex.music.feature.player.shouldShowQqQualityFallbackNotice
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -40,7 +42,9 @@ import org.junit.Test
 class QqFixedQualityFallbackTest {
     @Test fun fixedTiersOnlyUseTheirOwnEncodingsAndLowerRegularTiers() {
         fun prefixes(level: String) =
-            QqMusicStreamQuality.candidates(level, supportsDolby = true, supportsDtsX = true).map { it.prefix }
+            QqMusicStreamQuality.candidates(
+                level, supportsDolby = true, supportsDtsX = true, supports360ra = true,
+            ).map { it.prefix }
         val standard = listOf("M500", "C400")
         val hq = listOf("M800", "O800", "C600", "O601") + standard
         val lossless = listOf("F000", "O801") + hq
@@ -56,10 +60,20 @@ class QqFixedQualityFallbackTest {
         assertEquals(listOf("Q001", "Q003", "Q005") + lossless, prefixes("qq_surround"))
         assertEquals(listOf("DT03") + lossless, prefixes("qq_dts_x"))
         assertEquals(listOf("TL01") + lossless, prefixes("qq_nac"))
-        assertEquals(listOf("D003", "D002", "D001", "D008", "D004", "DT03", "AI00", "Q001", "Q003", "Q005", "Q000", "RS01") + lossless, prefixes("auto"))
-        for (level in listOf("dolby", "qq_dts_x")) {
+        assertEquals(
+            listOf("D003", "D002", "D001", "D008", "D004", "RA04", "RA03", "RA02", "RA01", "DT03",
+                "AI00", "Q001", "Q003", "Q005", "Q000", "RS01") + lossless,
+            prefixes("auto"),
+        )
+        assertEquals(
+            listOf("AI00", "Q001", "Q003", "Q005", "Q000", "RS01") + lossless,
+            QqMusicStreamQuality.candidates(
+                "auto", supportsDolby = false, supportsDtsX = false, supports360ra = false,
+            ).map { it.prefix },
+        )
+        for (level in listOf("dolby", "qq_360ra", "qq_dts_x")) {
             assertEquals(lossless, QqMusicStreamQuality.candidates(
-                level, supportsDolby = false, supportsDtsX = false,
+                level, supportsDolby = false, supportsDtsX = false, supports360ra = false,
             ).map { it.prefix })
         }
     }
@@ -108,14 +122,97 @@ class QqFixedQualityFallbackTest {
         val startedAt = System.nanoTime()
         val data = fixture.resolve("auto")
         assertEquals("qq_ogg_640", data.getValue("level").jsonPrimitive.content)
-        assertEquals(listOf("AI00", "Q000", "RS01", "F000", "O801"), fixture.attempts.distinct())
+        assertEquals(listOf("AI00", "Q001", "Q003", "Q005", "Q000", "RS01", "F000", "O801"), fixture.attempts.distinct())
         val deadlines = fixture.deadlines.groupBy({ it.first }, { it.second })
         assertTrue(deadlines.values.all { it.distinct().size == 1 })
         assertTrue(deadlines.values.flatten().distinct().size > 1)
         assertTrue(fixture.deadlines.size > fixture.attempts.size) // Includes the CDN probe.
         val firstBudgetMs = TimeUnit.NANOSECONDS.toMillis(deadlines.getValue("AI00").first() - startedAt)
-        assertTrue("Expected first auto candidate to keep full ~4s budget, got ${firstBudgetMs}ms",
-            firstBudgetMs in 3_500..4_500)
+        assertTrue("Expected first auto candidate to keep ~2.9s budget across 14 candidates, got ${firstBudgetMs}ms",
+            firstBudgetMs in 2_400..3_400)
+    }
+
+    @Test fun autoDirectPlaybackGatesSpatialTiersAndIncludes360RaAfterDolby() = runBlocking {
+        val fixture = PlaybackFixture().apply { playablePrefix = "AI00" }
+        val unsupported = fixture.resolve("auto")
+        assertEquals("qq_master", unsupported.getValue("level").jsonPrimitive.content)
+        assertEquals(listOf("AI00"), fixture.attempts.distinct())
+
+        val spatialQuery = mapOf("supportsDolby" to "1", "supports360ra" to "1", "supportsDtsX" to "1")
+        for ((target, expectedLevel, expectedAttempts) in listOf(
+            Triple("D003", "dolby", listOf("D003")),
+            Triple("RA04", "qq_360ra", listOf("D003", "D002", "D001", "D008", "D004", "RA04")),
+            Triple("DT03", "qq_dts_x", listOf("D003", "D002", "D001", "D008", "D004", "RA04", "RA03", "RA02", "RA01", "DT03")),
+            Triple("AI00", "qq_master", listOf("D003", "D002", "D001", "D008", "D004", "RA04", "RA03", "RA02", "RA01", "DT03", "AI00")),
+        )) {
+            fixture.attempts.clear()
+            fixture.playablePrefix = target
+            val data = fixture.resolve("auto", spatialQuery)
+            assertEquals(expectedLevel, data.getValue("level").jsonPrimitive.content)
+            assertEquals(expectedAttempts, fixture.attempts.distinct())
+        }
+    }
+
+    @Test fun songQualitiesExposes360RaFromSize360Ra() = runBlocking {
+        val capturedComms = mutableListOf<kotlinx.serialization.json.JsonObject>()
+        var ra360SizesJson = "[6482401,12861110]"
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val bodyText = Buffer().apply { requireNotNull(request.body).writeTo(this) }.readUtf8()
+            val cgi = Json.parseToJsonElement(bodyText).jsonObject
+            capturedComms += cgi.getValue("comm").jsonObject
+            val (method, _) = cgi.entries.single { it.key != "comm" }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK").code(200).body(
+                """{"code":0,"$method":{"code":0,"data":{"track_info":{"file":{"size_128mp3":100,"size_360ra":$ra360SizesJson,"size_dolby":0,"size_new":[0,1,2,0,0,0,0,1,0,0,1]}}}}}"""
+                    .toResponseBody(),
+            ).build()
+        }.build()
+        val direct = QqDirectMusicClient(http, cgiUrl = "https://cgi.example.test/musicu.fcg")
+        val with360 = direct.call("song/qualities", mapOf("mid" to "song1"), null, "GET", false, false, false)
+            .getValue("data").jsonObject.getValue("available").jsonObject
+        assertEquals(11, capturedComms.last()["ct"]?.jsonPrimitive?.intOrNull)
+        assertEquals(14_090_008, capturedComms.last()["cv"]?.jsonPrimitive?.intOrNull)
+        assertEquals(14_090_008, capturedComms.last()["v"]?.jsonPrimitive?.intOrNull)
+        assertEquals(true, with360["qq_360ra"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(true, with360["dolby"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(true, with360["qq_surround"]?.jsonPrimitive?.booleanOrNull)
+        assertEquals(true, with360["qq_studio"]?.jsonPrimitive?.booleanOrNull)
+
+        ra360SizesJson = "[]"
+        val without360 = direct.call("song/qualities", mapOf("mid" to "song1"), null, "GET", false, false, false)
+            .getValue("data").jsonObject.getValue("available").jsonObject
+        assertEquals(false, without360["qq_360ra"]?.jsonPrimitive?.booleanOrNull)
+    }
+
+    @Test fun repositoryForwardsSpatialCapabilitiesOnAuto() = runBlocking {
+        val base = "https://music.20110208.xyz/cm"
+        val account = RequestSession(base, "project-token")
+        val captured = mutableListOf<Triple<String?, String?, String?>>()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            captured += Triple(
+                request.url.queryParameter("supportsDolby"),
+                request.url.queryParameter("supports360ra"),
+                request.url.queryParameter("supportsDtsX"),
+            )
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).message("OK").code(200)
+                .body("""{"code":200,"data":{"url":"https://stream.example.test/song.flac","level":"lossless"}}""".toResponseBody())
+                .build()
+        }.build()
+        val ownerKey = MessageDigest.getInstance("SHA-256")
+            .digest(listOf(base, account.token.orEmpty()).joinToString("\n").toByteArray()).joinToString("") { "%02x".format(it) }
+        val tokens = object : TokenStore {
+            private var value: String? = """{"$ownerKey":{"session":"qq-test-session","uin":"1234"}}"""
+            override fun read() = value
+            override fun write(token: String) { value = token }
+            override fun clear() { value = null }
+        }
+        val repo = QqMusicRepository(ApiClient({ base }, { account.token }, {}, client = http), { account }, tokens)
+        val song = Song(1, "Song", musicSource = MusicSource.QQ_MUSIC,
+            externalIds = SongExternalIds(qqMusicId = "song1"))
+        repo.source(song, AudioQuality.AUTO, supportsDolby = false, supportsDtsX = false, supports360ra = false)
+        repo.source(song, AudioQuality.AUTO, supportsDolby = true, supportsDtsX = true, supports360ra = true)
+        assertEquals(listOf(Triple(null, null, null), Triple("1", "1", "1")), captured)
     }
 
     @Test fun candidateBudgetKeepsFullLimitWhenRoomyAndSplitsTightBudgetsProportionally() {
@@ -171,7 +268,7 @@ class QqFixedQualityFallbackTest {
             val audio = fixture.resolve("auto")
 
             assertEquals("standard", audio.getValue("level").jsonPrimitive.content)
-            assertEquals(listOf("AI00", "Q000", "RS01", "F000", "O801", "M800", "O800",
+            assertEquals(listOf("AI00", "Q001", "Q003", "Q005", "Q000", "RS01", "F000", "O801", "M800", "O800",
                 "C600", "O601", "M500"), fixture.attempts.distinct())
             assertEquals(listOf("cgi", "cgi", "cgi"), fixture.cancelled.toList())
         }
@@ -387,10 +484,14 @@ class QqFixedQualityFallbackTest {
         private val direct = QqDirectMusicClient(http, cgiUrl = "https://cgi.example.test/musicu.fcg",
             playbackTimeoutMillis = totalTimeoutMillis, playbackCandidateTimeoutMillis = stepTimeoutMillis)
 
-        suspend fun resolve(level: String = "lossless") = direct.call(
+        suspend fun resolve(level: String = "lossless", extraQuery: Map<String, String> = emptyMap()) = direct.call(
             "song/url",
-            mapOf("id" to "song1", "level" to level,
-                "credential" to """{"musicid":1234,"musickey":"test"}"""),
+            buildMap {
+                put("id", "song1")
+                put("level", level)
+                put("credential", """{"musicid":1234,"musickey":"test"}""")
+                putAll(extraQuery)
+            },
             null, "GET", true, false, false,
         ).getValue("data").jsonObject
     }
