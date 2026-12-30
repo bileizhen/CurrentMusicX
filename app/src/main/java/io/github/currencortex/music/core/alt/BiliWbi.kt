@@ -12,8 +12,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 
 object BiliWbi {
-    private const val UA =
-        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36"
+    private const val UA = BiliPlayback.DESKTOP_UA
 
     /** 官方 wbi 混入表 */
     private val mixinTable = intArrayOf(

@@ -208,10 +208,14 @@ internal fun biliQualityFallbackNotice(
             "该视频支持杜比音频，登录哔哩哔哩大会员即可解锁，当前已自动切换到可用档位。"
         selected == AudioQuality.DOLBY && capabilities?.videoHasDolby == true && !isVip ->
             "该视频支持杜比音频，需哔哩哔哩大会员权限，当前已自动切换到可用档位。"
+        selected == AudioQuality.DOLBY && capabilities?.videoHasDolby == true ->
+            "该视频支持杜比音频，但当前未能获取到杜比音轨，请检查哔哩哔哩账号状态后重试，已自动切换到可用档位。"
         selected == AudioQuality.HIRES && capabilities?.videoHasHiRes == true && !loggedIn ->
             "该视频支持 Hi-Res 无损，登录哔哩哔哩大会员即可解锁，当前已自动切换到可用档位。"
         selected == AudioQuality.HIRES && capabilities?.videoHasHiRes == true && !isVip ->
             "该视频支持 Hi-Res 无损，需哔哩哔哩大会员权限，当前已自动切换到可用档位。"
+        selected == AudioQuality.HIRES && capabilities?.videoHasHiRes == true ->
+            "该视频支持 Hi-Res 无损，但当前未能获取到无损音轨，请检查哔哩哔哩账号状态后重试，已自动切换到可用档位。"
         else -> "本视频暂未提供所选音质，已自动切换到当前最高可用档位。"
     }
 }
