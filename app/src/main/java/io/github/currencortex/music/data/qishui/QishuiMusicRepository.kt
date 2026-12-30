@@ -2449,7 +2449,10 @@ class QishuiMusicRepository(
         refresh: Boolean,
     ): AudioSource? {
         val knownNotLiked = synchronized(this) {
-            song.id in mutableKnownLikes.value && song.id !in mutableLiked.value
+            val car = credentials
+            val mobile = mobileSession.activeCredentials()
+            val likesMatchMobileAccount = mobile != null && (car == null || car.userId == mobile.userId)
+            likesMatchMobileAccount && song.id in mutableKnownLikes.value && song.id !in mutableLiked.value
         }
         if (knownNotLiked) return null
         return likedFeedLock.withLock {

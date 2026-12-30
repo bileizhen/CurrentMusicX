@@ -1277,4 +1277,83 @@ class QishuiMobileTrackPlaybackTest {
             )
         }
     }
+
+    @Test
+    fun dualChannelDifferentAccountsDoesNotSkipMobileLikedFeedUpgradeOnCarNegativeLike() = runBlocking {
+        val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+        val trackId = "7000000000000000610"
+        val likedFeedCalls = AtomicInteger(0)
+        val server = LocalHttpTestServer { request ->
+            when (request.path) {
+                "/luna/check-update" -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = trackId,
+                        spadeA = spadeA,
+                        trackVid = "v_full_$trackId",
+                        modelVid = "v_prev_$trackId",
+                        previewVid = "v_prev_$trackId",
+                        modelDurationSec = 30.0,
+                        previewDurationMs = 30_000L,
+                        checkContextJson = """{"user_id":1577113469327123,"vip":"free"}""",
+                        previewOnlyTiers = true,
+                    ),
+                )
+                "/luna/feed/playlist-media" -> {
+                    likedFeedCalls.incrementAndGet()
+                    LocalHttpResponse(
+                        body = sampleLikedFeedPage(
+                            tracks = listOf(sampleLikedFeedTrackItem(trackId = trackId, name = "Mobile Liked VIP", spadeA = spadeA, full = true)),
+                            hasMore = false,
+                        ),
+                    )
+                }
+                else -> LocalHttpResponse(code = 404, body = "")
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            // Car account (888888) differs from Mobile account (1577113469327123).
+            val store = MemoryTokenStore(
+                """
+                {
+                  "deviceId":"1234567890123456789",
+                  "account":{
+                    "accessCode":"code123","openId":"open123","ticket":"ticket123",
+                    "guardKey":"key","guardCert":"cert","guardTsSign":"ts",
+                    "expiresAt":4102444800000,"userId":"888888","nickname":"CarUser",
+                    "avatar":"","membership":"NONE","isVip":false
+                  },
+                  "mobileCookie":"sessionid=free_vip_mobile",
+                  "mobileUserId":"1577113469327123",
+                  "mobileExpiresAt":0,
+                  "mobileMembership":"MEMBER",
+                  "mobileMaxQuality":"highest"
+                }
+                """.trimIndent(),
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$trackId","name":"Mobile Liked VIP","duration_ms":184518}}}"""),
+            )
+            // Simulate car account having evaluated like state as "not liked" for this song.
+            val knownField = QishuiMusicRepository::class.java.getDeclaredField("mutableKnownLikes").apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            (knownField.get(repository) as kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>).value = setOf(song.id)
+
+            val resolved = repository.source(song, AudioQuality.HIRES)
+            assertEquals("Mobile liked feed must not be skipped by a different car account's negative like", 1, likedFeedCalls.get())
+            assertFalse(resolved.preview)
+            assertEquals("https://v26-luna.douyinvod.com/liked_${trackId}_hires.m4a", resolved.url)
+        }
+    }
 }
