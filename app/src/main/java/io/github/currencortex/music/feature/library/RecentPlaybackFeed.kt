@@ -33,6 +33,6 @@ internal class RecentPlaybackFeed {
 
     companion object {
         fun merge(local: List<Song>, remote: List<Song>): List<Song> =
-            (local + remote).distinctBy(Song::id)
+            (local + remote).distinctBy { it.id to it.externalIds.bilibiliCid?.takeIf(String::isNotBlank) }
     }
 }

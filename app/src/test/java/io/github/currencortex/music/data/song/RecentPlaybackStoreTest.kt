@@ -146,4 +146,20 @@ class RecentPlaybackStoreTest {
         assertEquals(revisionAfterFirstMerge, store.revision.value)
         assertEquals(emptyList<Long>(), store.loadSongs("u2").map(Song::id))
     }
+
+    @Test
+    fun distinguishesBilibiliPartsByCid() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val persistence = MemoryPersistence()
+        val store = RecentPlaybackStore(persistence, MusicSource.BILIBILI, TestScope(dispatcher), dispatcher)
+
+        val p1 = Song(7L, "P1", musicSource = MusicSource.BILIBILI, externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "101"))
+        val p2 = Song(7L, "P2", musicSource = MusicSource.BILIBILI, externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD", bilibiliCid = "102"))
+        store.add(p1, "bili-1")
+        store.add(p2, "bili-1")
+        store.add(p1, "bili-1")
+        advanceUntilIdle()
+
+        assertEquals(listOf("101", "102"), store.loadSongs("bili-1").map { it.externalIds.bilibiliCid })
+    }
 }

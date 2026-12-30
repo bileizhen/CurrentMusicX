@@ -190,7 +190,7 @@ internal val QueuePageProgress = SemanticsPropertyKey<Float>("QueuePageProgress"
     val rowKeys = remember(queue.songs) {
         val occurrences = mutableMapOf<String, Int>()
         queue.songs.map { song ->
-            val identity = "${song.musicSource}:${song.privateIdentity}:${song.id}:${song.video}:${song.localUri}"
+            val identity = "${song.musicSource}:${song.privateIdentity}:${song.id}:${song.video}:${song.localUri}:${song.externalIds.bilibiliCid?.takeIf(String::isNotBlank).orEmpty()}"
             val occurrence = occurrences.getOrDefault(identity, 0)
             occurrences[identity] = occurrence + 1
             "$identity-$occurrence"

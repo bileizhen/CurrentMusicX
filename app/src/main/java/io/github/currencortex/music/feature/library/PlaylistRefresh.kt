@@ -6,7 +6,9 @@ import io.github.currencortex.music.data.song.Song
 internal fun playlistSongKeys(songs: List<Song>): List<String> {
     val occurrences = mutableMapOf<String, Int>()
     return songs.map { song ->
-        val identity = "${song.musicSource}-${song.id}-${song.video}" + if (song.neteaseCloud) "-cloud" else ""
+        val identity = "${song.musicSource}-${song.id}-${song.video}" +
+            (if (song.neteaseCloud) "-cloud" else "") +
+            song.externalIds.bilibiliCid?.takeIf(String::isNotBlank)?.let { "-cid:$it" }.orEmpty()
         val occurrence = occurrences.getOrDefault(identity, 0)
         occurrences[identity] = occurrence + 1
         "$identity-$occurrence"

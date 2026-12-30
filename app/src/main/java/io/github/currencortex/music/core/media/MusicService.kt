@@ -1318,9 +1318,7 @@ class MusicService : MediaSessionService() {
         val song = queue.state.value.current
         val item = source.currentMediaItem
         val owner = trackedSong
-        val matchesQueue = song != null && item?.mediaId == song.id.toString() &&
-            owner?.id == song.id && owner.musicSource == song.musicSource &&
-            owner.privateIdentity == song.privateIdentity && owner.neteaseCloud == song.neteaseCloud && owner.video == song.video
+        val matchesQueue = song != null && item?.mediaId == song.id.toString() && song.samePlaybackTrack(owner)
         val state = container.playerController.state
         if (song?.video == true) {
             if (matchesQueue && !state.value.resolving) source.pause()
@@ -1382,7 +1380,7 @@ class MusicService : MediaSessionService() {
         if (error.errorCode in setOf(PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED,
                 PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED)) return false
         val song = container.playbackQueue.state.value.current ?: return false
-        if (song.video) return false
+        if (song.video || song.directPlaybackOnly) return false
         val failedId = player.currentMediaItem?.lxSourceId ?: return false
         if (lxRetrySongId != song.id) {
             lxRetrySongId = song.id
@@ -1595,19 +1593,16 @@ class MusicService : MediaSessionService() {
             }
             val previousItem = player.currentMediaItem
             val sameOutgoingTrack = !newPlayback &&
-                trackedSong?.id == song.id &&
-                trackedSong?.musicSource == song.musicSource &&
-                trackedSong?.privateIdentity == song.privateIdentity &&
-                trackedSong?.neteaseCloud == song.neteaseCloud &&
-                trackedSong?.video == song.video &&
+                song.samePlaybackTrack(trackedSong) &&
+                trackedSong?.directPlaybackOnly == song.directPlaybackOnly &&
                 previousItem?.mediaId == song.id.toString()
             val outgoingPreview = translatePreviewPosition && sameOutgoingTrack && previousItem.previewAudio
             val outgoingClipStartMs = if (outgoingPreview) previousItem.previewClipStartMs else 0L
             val stagedFailure = failedStagedSpatial?.takeIf { newPlayback && it.offer.from == trackedSong && it.offer.next == song }
             failedStagedSpatial = null
-            if (newPlayback || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
-                trackedSong?.neteaseCloud != song.neteaseCloud ||
-                trackedSong?.video != song.video || trackedSession != currentSession(song)) {
+            if (newPlayback || !song.samePlaybackTrack(trackedSong) ||
+                trackedSong?.directPlaybackOnly != song.directPlaybackOnly ||
+                trackedSession != currentSession(song)) {
                 flushListening(); trackedSong = song; trackedSession = currentSession(); recorded = false
             }
             recentPlayback.onTrackPrepared(song, trackedSession, forceReset = newPlayback)
@@ -1748,7 +1743,9 @@ class MusicService : MediaSessionService() {
     /** LX reports a song it cannot resolve as a plain I/O failure; offline, that is no evidence against the song. */
     private fun failureBlamesTrack(kind: ErrorKind): Boolean = if (kind != ErrorKind.Network)
         AutoSkipPolicy.isTrackFailure(kind)
-    else container.playbackNetworkStatus.value.online && container.audioSettings.access().provider == AudioProvider.LX &&
+    else container.playbackNetworkStatus.value.online &&
+        container.playbackQueue.state.value.current?.directPlaybackOnly != true &&
+        container.audioSettings.access().provider == AudioProvider.LX &&
         SystemClock.elapsedRealtime() - loadStartedAt < SLOW_FAILURE_MS
     private fun failedTrackIsLoaded(): Boolean =
         player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id.toString()
@@ -2115,5 +2112,4 @@ private const val SESSION_LYRIC_MAX_BYTES = 240
 /** Below the shortest transport timeout, so a stalled connection is never mistaken for a bad track. */
 private const val SLOW_FAILURE_MS = 8_000L
 
-private fun sameTrack(a: Song?, b: Song?): Boolean = a != null && b != null && a.id == b.id &&
-    a.musicSource == b.musicSource && a.privateIdentity == b.privateIdentity && a.neteaseCloud == b.neteaseCloud
+private fun sameTrack(first: Song?, second: Song?): Boolean = first?.samePlaybackTrack(second) == true

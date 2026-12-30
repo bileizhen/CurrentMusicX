@@ -93,45 +93,45 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
         val kugou = song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU
         val qishui = song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI
         fun verifySession() {
+            val access = container.audioSettings.access()
             if (qishui) {
                 val account = container.qishui.state.value
-                val viaLx = container.audioSettings.access().provider ==
+                val viaLx = !song.directPlaybackOnly && access.provider ==
                     io.github.currencortex.music.data.settings.AudioProvider.LX
                 check(canDownloadQishuiSong(
                     account = account,
                     viaLx = viaLx,
                     acceptsSong = container.qishui.accepts(song),
                     expectedProvider = inputData.getString("provider"),
-                    currentProvider = container.qishuiAudioIdentity(),
+                    currentProvider = container.effectiveQishuiIdentity(song, access),
                 )) {
                     "汽水音乐账号或音源已变化，请重新开始下载"
                 }
                 return
             }
             if (kugou) {
-                val viaServer = container.usesServerAudioSourceForKugou()
-                if (viaServer) {
+                if (container.usesServerAudioForKugou(song, access)) {
                     check(container.kugou.accepts(song) &&
                         inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
                         inputData.getString("server") == container.accountRepository.server &&
-                        inputData.getString("provider") == container.kugouAudioIdentity()) {
+                        inputData.getString("provider") == container.effectiveKugouIdentity(song, access)) {
                         "酷狗音乐账号或音源已变化，请重新开始下载"
                     }
                     return
                 }
                 val account = container.kugou.state.value
                 check(container.kugou.accepts(song) &&
-                    inputData.getString("provider") == container.kugouAudioIdentity() &&
+                    inputData.getString("provider") == container.effectiveKugouIdentity(song, access) &&
                     inputData.getString("navidrome_revision") == account.revision.toString()) {
                     "酷狗音乐账号或音源已变化，请重新开始下载"
                 }
                 return
             }
             if (qq) {
-                if (container.usesServerAudioSourceForQq()) {
+                if (container.usesServerAudioForQq(song, access)) {
                     check(inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
                         inputData.getString("server") == container.accountRepository.server &&
-                        inputData.getString("provider") == container.qqAudioIdentity()) {
+                        inputData.getString("provider") == container.effectiveQqIdentity(song, access)) {
                         "QQ 音乐账号或音源已变化，请重新开始下载"
                     }
                     return
@@ -141,7 +141,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
                 check(account.loggedIn &&
                     inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
                     inputData.getString("server") == container.accountRepository.server &&
-                    inputData.getString("provider") == container.qqAudioIdentity() &&
+                    inputData.getString("provider") == container.effectiveQqIdentity(song, access) &&
                     inputData.getString("navidrome_revision") == account.revision.toString()) {
                     "QQ 音乐账号或音源已变化，请重新开始下载"
                 }
@@ -165,7 +165,7 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
             }
             check(inputData.getLong("account", -1) == (container.accountRepository.state.value.account?.id ?: 0L) &&
                 inputData.getString("server") == container.accountRepository.server &&
-                inputData.getString("provider") == container.audioSettings.access().identity &&
+                inputData.getString("provider") == container.effectiveNeteaseIdentity(song, access) &&
                 (inputData.getLong("netease_uid", -1) < 0 || inputData.getLong("netease_uid", -1) ==
                     (container.neteaseSessions.state.value.profile?.uid ?: 0L))) {
                 "账号或音源已变化，请重新开始下载"
@@ -175,20 +175,24 @@ open class SongDownloadWorker(context: Context, params: WorkerParameters) : Coro
         verifySession()
         fun currentSession() = if (qishui) container.qishui.session()
             else if (kugou) {
-                if (container.usesServerAudioSourceForKugou()) container.projectSession()
+                if (container.usesServerAudioForKugou(song)) container.projectSession()
                 else container.kugou.session()
             } else if (qq) {
-                if (container.usesServerAudioSourceForQq()) container.projectSession()
+                if (container.usesServerAudioForQq(song)) container.projectSession()
                 else container.qqMusic.session()
             }
             else if (emby) container.emby.session()
-            else if (nav) container.navidrome.session() else container.musicSession()
+            else if (nav) container.navidrome.session()
+            else if (song.directPlaybackOnly) container.directNeteaseSession()
+            else container.musicSession()
         val session = currentSession()
         return SongDownloadEngine(File(applicationContext.cacheDir, "song-downloads"),
             resolve = { track, quality -> verifySession(); if (emby) container.emby.source(track, download = true)
                 else if (nav) container.navidrome.source(track, quality, download = true)
-                else container.musicRepository.source(track, quality, if (qq || kugou || qishui) session else container.audioSession(), forDownload = true) },
-            detail = { track -> if ((kugou && container.usesServerAudioSourceForKugou()) || (qq && container.usesServerAudioSourceForQq())) track else container.musicRepository.detail(track) },
+                else container.musicRepository.source(track, quality,
+                    if (qq || kugou || qishui || track.directPlaybackOnly) session else container.audioSession(),
+                    forDownload = true) },
+            detail = { track -> if ((kugou && container.usesServerAudioForKugou(track)) || (qq && container.usesServerAudioForQq(track))) track else container.musicRepository.detail(track) },
             lyrics = { track -> container.lyricsRepository.load(track).document },
             store = SongDownloadStore(applicationContext),
             guard = { verifySession(); check(session == currentSession()) { "账号已变化，请重新开始下载" } },

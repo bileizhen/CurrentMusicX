@@ -13,10 +13,15 @@ import kotlinx.serialization.SerialName
                               val aliases: List<String> = emptyList(), val neteaseCloud: Boolean = false,
                               val qqMusic: QqMusicTrackRef? = null,
                               val kugou: KugouTrackRef? = null,
-                              val qishui: QishuiTrackRef? = null) {
+                              val qishui: QishuiTrackRef? = null,
+                              val directPlaybackOnly: Boolean = false) {
     val canDownload get() = !video && musicSource != MusicSource.LOCAL && musicSource != MusicSource.BILIBILI
     val privateLibrary get() = musicSource == MusicSource.NAVIDROME || musicSource == MusicSource.EMBY
     val privateIdentity get() = emby?.identity ?: navidrome?.identity
+    internal fun samePlaybackTrack(other: Song?): Boolean = other != null &&
+        id == other.id && musicSource == other.musicSource && video == other.video &&
+        privateIdentity == other.privateIdentity && neteaseCloud == other.neteaseCloud &&
+        externalIds.bilibiliCid?.takeIf(String::isNotBlank) == other.externalIds.bilibiliCid?.takeIf(String::isNotBlank)
     val hasMv get() = mv > 0 || !kugou?.mvHash.isNullOrBlank() || !qqMusic?.mvVid.isNullOrBlank()
     val originalQualityLabel get() = if (musicSource == MusicSource.EMBY) "Emby 原音质" else "Navidrome 原音质"
     /** Names a Chinese search result may carry besides its original title. */
@@ -26,7 +31,33 @@ import kotlinx.serialization.SerialName
 }
 @Serializable enum class MusicSource { NETEASE, QQ_MUSIC, KUGOU, QISHUI, APPLE_MUSIC, SPOTIFY, NAVIDROME, LOCAL, EMBY,
     /** Persisted by the removed external-service feature; filtered when restoring a saved queue. */
-    SERVICE, BILIBILI }
+    SERVICE, BILIBILI;
+
+    val aggregateProviderKey: String?
+        get() = when (this) {
+            NETEASE -> "netease"
+            KUGOU -> "kugou"
+            QQ_MUSIC -> "qqmusic"
+            QISHUI -> "qishui"
+            BILIBILI -> "bilibili"
+            else -> null
+        }
+
+    val aggregateLabel: String
+        get() = when (this) {
+            NETEASE -> "网易云音乐"
+            KUGOU -> "酷狗概念版"
+            QQ_MUSIC -> "QQ 音乐"
+            QISHUI -> "汽水音乐"
+            BILIBILI -> "哔哩哔哩"
+            NAVIDROME -> "Navidrome"
+            EMBY -> "Emby"
+            LOCAL -> "本地音乐"
+            APPLE_MUSIC -> "Apple Music"
+            SPOTIFY -> "Spotify"
+            SERVICE -> "外部服务"
+        }
+}
 @Serializable data class QqMusicTrackRef(val mid: String, val songId: Long = 0, val albumMid: String = "",
     val singerMids: List<String> = emptyList(), val mediaMid: String = "", val mvVid: String = "")
 /** KuGou identifies a recording by file hash; the other hashes are the higher-quality files of the same song. */
