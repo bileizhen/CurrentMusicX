@@ -173,6 +173,21 @@ class QishuiMobileRepository(
         val expiresAtMs: Long,
     )
 
+    private data class CommerceBenefits(
+        val membership: QishuiMembership = QishuiMembership.NONE,
+        val maxQuality: String = "",
+        val updatedCookie: String = "",
+    )
+
+    private data class LikedFeedPage(
+        val feed: QishuiMobileFeedResult,
+        val hasMore: Boolean,
+        val serverSessionId: String,
+        val feedSessionId: JsonPrimitive?,
+        val hasFullVipTrack: Boolean,
+        val hasPreviewOnlyVipTrack: Boolean,
+    )
+
     private val cacheLock = Any()
     private val pendingQr = ConcurrentHashMap<String, PendingMobileQr>()
     private val playlistCursors = linkedMapOf<String, MobilePlaylistCursor>()
@@ -301,22 +316,26 @@ class QishuiMobileRepository(
     /** Validates a high-res Cookie via `GET /luna/pc/me` and fetches membership/quality capability. */
     suspend fun fetchProfile(cookie: String): QishuiMobileProfile {
         val me = client.get("/luna/pc/me", cookie)
-        val mergedCookie = QishuiMobileSession.mergeSetCookies(cookie, me.setCookies)
+        var mergedCookie = QishuiMobileSession.mergeSetCookies(cookie, me.setCookies)
         val myInfo = obj(me.root["my_info"])
         val userId = myInfo.text("id")
         if (!QishuiProtocol.ACCOUNT_ID.matches(userId)) {
             throw ApiException(ErrorKind.Unauthorized, userMessage = QishuiMobileSession.EXPIRED_MESSAGE)
         }
-        val membership = QishuiMembership.fromSignals(myInfo.text("vip_stage"), myInfo.bool("is_vip"))
+        val baseMembership = QishuiMembership.fromSignals(myInfo.text("vip_stage"), myInfo.bool("is_vip"))
             ?: QishuiMembership.NONE
-        // Blank when the lookup failed: the caller keeps the known tier, or the session shows the default.
-        val maxQuality = fetchMaxQualityLabel(mergedCookie)
+        // Blank maxQuality when the lookup failed: the caller keeps the known tier, or the session shows the default.
+        val commerce = fetchCommerceBenefits(mergedCookie)
+        if (commerce.updatedCookie.isNotBlank()) {
+            mergedCookie = commerce.updatedCookie
+        }
+        val effectiveMembership = maxMembership(baseMembership, commerce.membership)
         return QishuiMobileProfile(
             userId = userId,
             nickname = myInfo.text("nickname", "public_name"),
             avatar = QishuiParsing.accountAvatar(myInfo),
-            membership = membership,
-            maxQuality = maxQuality,
+            membership = effectiveMembership,
+            maxQuality = commerce.maxQuality,
             updatedCookie = mergedCookie,
         )
     }
@@ -328,8 +347,9 @@ class QishuiMobileRepository(
     }
 
     /**
-     * Fetches songs with embedded `player_info` via `POST /luna/feed/song-tab` (`full_media = true`).
-     * Supports optional scene mode ID or recommendation preference (`familiar` / `fresh`).
+     * Fetches songs with embedded `player_info` via `POST /luna/feed/song-tab` (`aid=8478`,
+     * `full_media = true`), which honors both paid VIP and free-VIP (`incentive`) entitlements,
+     * falling back cleanly to `/luna/pc/feed/song-tab` (`aid=386088`) when needed.
      */
     suspend fun fetchFeedSongTab(
         cookie: String,
@@ -350,13 +370,39 @@ class QishuiMobileRepository(
             totalRequestCount = totalRequestCount,
             modeRequestCount = modeRequestCount,
         )
-        val response = client.postJson("/luna/pc/feed/song-tab", body, cookie)
-        val mergedCookie = QishuiMobileSession.mergeSetCookies(cookie, response.setCookies)
-        val parsed = parseFeedResponse(response.root, clockMs())
-        if (parsed.serverRecognizedAccount) {
-            cacheAll(parsed.mediaByTrackId, sessionRevision)
+        var mergedCookie = cookie
+        val androidProfiles = listOf(
+            QishuiMobileClient.ClientProfile.ANDROID,
+            QishuiMobileClient.ClientProfile.ANDROID_WEB,
+        )
+        for (profile in androidProfiles) {
+            val response = try {
+                client.postJson("/luna/feed/song-tab", body, mergedCookie, profile = profile)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: ApiException) {
+                if (failure.kind == ErrorKind.Forbidden) continue
+                break
+            }
+            mergedCookie = QishuiMobileSession.mergeSetCookies(mergedCookie, response.setCookies)
+            val parsed = parseFeedResponse(response.root, clockMs()).copy(updatedCookie = mergedCookie)
+            if (parsed.serverRecognizedAccount) {
+                cacheAll(parsed.mediaByTrackId, sessionRevision)
+            }
+            return parsed
         }
-        return parsed.copy(updatedCookie = mergedCookie)
+        val pcResponse = client.postJson(
+            "/luna/pc/feed/song-tab",
+            body,
+            mergedCookie,
+            profile = QishuiMobileClient.ClientProfile.PC,
+        )
+        mergedCookie = QishuiMobileSession.mergeSetCookies(mergedCookie, pcResponse.setCookies)
+        val pcParsed = parseFeedResponse(pcResponse.root, clockMs()).copy(updatedCookie = mergedCookie)
+        if (pcParsed.serverRecognizedAccount) {
+            cacheAll(pcParsed.mediaByTrackId, sessionRevision)
+        }
+        return pcParsed
     }
 
     /**
@@ -382,30 +428,138 @@ class QishuiMobileRepository(
         return parsed.copy(updatedCookie = mergedCookie)
     }
 
-    /** Fetches liked songs with full mobile `player_info` via `POST /luna/feed/playlist-media`. */
+    /**
+     * Fetches liked songs with full mobile `player_info` via `POST /luna/feed/playlist-media`
+     * under `aid=8478` (which honors both paid VIP and free-VIP / `incentive` listening).
+     */
     suspend fun fetchLikedFeed(
         cookie: String,
         sessionRevision: Long,
-        count: Int = 20,
+        count: Int = MAX_FEED_COUNT,
     ): QishuiMobileFeedResult {
-        val body = buildJsonObject {
-            put("type", "liked")
-            put("count", count.coerceIn(1, MAX_FEED_COUNT))
-            put("played_media", JsonArray(emptyList()))
-            put("full_media", true)
-            putJsonObject("player_info_param") {
-                put("is_login_support", true)
-                put("is_logout_support", true)
-                put("enable_dash", false)
+        val (page, _) = fetchLikedFeedPageWithFallback(
+            cookie = cookie,
+            count = count.coerceIn(1, MAX_FEED_COUNT),
+            playedTrackIds = emptyList(),
+            serverSessionId = "",
+            feedSessionId = null,
+            preferredProfile = QishuiMobileClient.ClientProfile.ANDROID,
+        )
+        if (page.feed.serverRecognizedAccount) {
+            cacheAll(page.feed.mediaByTrackId, sessionRevision)
+        }
+        return page.feed
+    }
+
+    /**
+     * Paginates `POST /luna/feed/playlist-media` (`type = "liked"`, `full_media = true`) under
+     * `aid=8478` to resolve full VIP streams for [targetTrackId] when PC (`aid=386088`)
+     * `/luna/check-update` only returns a preview (e.g. accounts with active free-VIP listening).
+     *
+     * Every recognized track returned along the way is cached so subsequent liked tracks play
+     * without extra network calls. Stops early once [targetTrackId] is resolved, when page 1
+     * proves VIP tracks are still preview-only, or when pagination stops advancing.
+     */
+    suspend fun fetchLikedTrackMedia(
+        cookie: String,
+        sessionRevision: Long,
+        targetTrackId: String,
+        maxPages: Int = MAX_LIKED_FEED_PAGES,
+    ): QishuiMobileTrackMediaResult {
+        var mergedCookie = cookie
+        var activeProfile = QishuiMobileClient.ClientProfile.ANDROID
+        var serverSessionId = ""
+        var feedSessionId: JsonPrimitive? = null
+        val seenTrackIds = linkedSetOf<String>()
+        var matchedMedia: QishuiMobileTrackMedia? = null
+        val pageLimit = maxPages.coerceIn(1, MAX_LIKED_FEED_PAGES)
+
+        for (pageIndex in 0 until pageLimit) {
+            val (page, usedProfile) = fetchLikedFeedPageWithFallback(
+                cookie = mergedCookie,
+                count = MAX_FEED_COUNT,
+                playedTrackIds = seenTrackIds,
+                serverSessionId = serverSessionId,
+                feedSessionId = feedSessionId,
+                preferredProfile = activeProfile,
+            )
+            activeProfile = usedProfile
+            mergedCookie = page.feed.updatedCookie.ifBlank { mergedCookie }
+            if (!page.feed.serverRecognizedAccount) {
+                return QishuiMobileTrackMediaResult(
+                    media = matchedMedia,
+                    serverRecognizedAccount = false,
+                    updatedCookie = mergedCookie,
+                )
             }
+            cacheAll(page.feed.mediaByTrackId, sessionRevision)
+            page.feed.mediaByTrackId[targetTrackId]?.let { candidate ->
+                matchedMedia = candidate
+                if (!candidate.preview) {
+                    return QishuiMobileTrackMediaResult(
+                        media = candidate,
+                        serverRecognizedAccount = true,
+                        updatedCookie = mergedCookie,
+                    )
+                }
+            }
+            if (pageIndex == 0 && page.hasPreviewOnlyVipTrack && !page.hasFullVipTrack) {
+                break
+            }
+            var added = 0
+            page.feed.songs.forEach { song ->
+                val tid = song.qishui?.id.orEmpty()
+                if (tid.isNotBlank() && seenTrackIds.add(tid)) added++
+            }
+            page.feed.mediaByTrackId.keys.forEach { tid ->
+                if (seenTrackIds.add(tid)) added++
+            }
+            if (page.serverSessionId.isNotBlank()) serverSessionId = page.serverSessionId
+            if (page.feedSessionId != null) feedSessionId = page.feedSessionId
+            if (!page.hasMore || added == 0) break
         }
-        val response = client.postJson("/luna/feed/playlist-media", body, cookie)
-        val mergedCookie = QishuiMobileSession.mergeSetCookies(cookie, response.setCookies)
-        val parsed = parseFeedResponse(response.root, clockMs())
-        if (parsed.serverRecognizedAccount) {
-            cacheAll(parsed.mediaByTrackId, sessionRevision)
+        return QishuiMobileTrackMediaResult(
+            media = matchedMedia,
+            serverRecognizedAccount = true,
+            updatedCookie = mergedCookie,
+        )
+    }
+
+    private suspend fun fetchLikedFeedPageWithFallback(
+        cookie: String,
+        count: Int,
+        playedTrackIds: Collection<String>,
+        serverSessionId: String,
+        feedSessionId: JsonPrimitive?,
+        preferredProfile: QishuiMobileClient.ClientProfile,
+    ): Pair<LikedFeedPage, QishuiMobileClient.ClientProfile> {
+        val body = buildLikedFeedBody(
+            count = count,
+            playedTrackIds = playedTrackIds,
+            serverSessionId = serverSessionId,
+            feedSessionId = feedSessionId,
+        )
+        val profiles = if (preferredProfile == QishuiMobileClient.ClientProfile.ANDROID) {
+            listOf(QishuiMobileClient.ClientProfile.ANDROID, QishuiMobileClient.ClientProfile.ANDROID_WEB)
+        } else {
+            listOf(preferredProfile)
         }
-        return parsed.copy(updatedCookie = mergedCookie)
+        var mergedCookie = cookie
+        var lastError: ApiException? = null
+        for (profile in profiles) {
+            val response = try {
+                client.postJson("/luna/feed/playlist-media", body, mergedCookie, profile = profile)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: ApiException) {
+                lastError = failure
+                if (failure.kind == ErrorKind.Forbidden) continue
+                throw failure
+            }
+            mergedCookie = QishuiMobileSession.mergeSetCookies(mergedCookie, response.setCookies)
+            return parseLikedFeedPage(response.root, clockMs(), mergedCookie) to profile
+        }
+        throw lastError ?: ApiException(ErrorKind.Server, userMessage = "汽水手机版喜欢列表暂不可用")
     }
 
     /**
@@ -895,9 +1049,18 @@ class QishuiMobileRepository(
 
     internal fun cacheAll(entries: Map<String, QishuiMobileTrackMedia>, sessionRevision: Long) {
         if (entries.isEmpty()) return
+        val now = clockMs()
         synchronized(cacheLock) {
             entries.forEach { (id, media) ->
-                mediaCache[id] = CachedMedia(media, sessionRevision)
+                val existing = mediaCache[id]
+                val keepExistingFull = media.preview &&
+                    existing != null &&
+                    existing.sessionRevision == sessionRevision &&
+                    existing.media.expireAtMs > now &&
+                    !existing.media.preview
+                if (!keepExistingFull) {
+                    mediaCache[id] = CachedMedia(media, sessionRevision)
+                }
             }
         }
     }
@@ -984,20 +1147,96 @@ class QishuiMobileRepository(
         }
     }
 
-    private suspend fun fetchMaxQualityLabel(cookie: String): String = try {
+    private suspend fun fetchCommerceBenefits(cookie: String): CommerceBenefits = try {
         val body = buildJsonObject {
-            put("includes", JsonArray(listOf(JsonPrimitive("membership"), JsonPrimitive("benefit_base"))))
+            put(
+                "includes",
+                JsonArray(
+                    listOf(
+                        JsonPrimitive("membership"),
+                        JsonPrimitive("benefit_base"),
+                        JsonPrimitive("incentive"),
+                        JsonPrimitive("activity_free_vip"),
+                    ),
+                ),
+            )
         }
         val response = client.postJson("/luna/commerce/v2/commerce_info", body, cookie)
+        val updatedCookie = QishuiMobileSession.mergeSetCookies(cookie, response.setCookies)
+        val nowMs = clockMs()
         val benefitBase = obj(response.root["benefit_base"])
         val quality = obj(benefitBase["quality"])
         val maxLevel = quality.int("max_level") ?: 0
-        QishuiMobileSession.qualityLabelFromBenefitLevel(maxLevel)
+        val maxQuality = QishuiMobileSession.qualityLabelFromBenefitLevel(maxLevel)
+        val membership = parseCommerceMembership(response.root, nowMs)
+        CommerceBenefits(
+            membership = membership,
+            maxQuality = maxQuality,
+            updatedCookie = updatedCookie,
+        )
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (_: Exception) {
         currentCoroutineContext().ensureActive()
-        ""
+        CommerceBenefits()
+    }
+
+    internal fun parseCommerceMembership(root: JsonObject, nowMs: Long): QishuiMembership {
+        var resolved = QishuiMembership.NONE
+        val membershipObj = obj(root["membership"])
+        if (membershipObj.isNotEmpty()) {
+            val fromMembership = QishuiMembership.fromSignals(
+                membershipObj.text("membership_type"),
+                membershipObj.bool("is_membership"),
+            ) ?: QishuiMembership.NONE
+            resolved = maxMembership(resolved, fromMembership)
+        }
+        val playTrack = obj(obj(root["benefit_base"])["play_track"])
+        val playTrackExpireMs = canonicalEpochMs(playTrack.long("expire_time"))
+        if (playTrackExpireMs > nowMs) {
+            resolved = maxMembership(resolved, QishuiMembership.MEMBER)
+        }
+        val incentive = obj(root["incentive"])
+        if (incentive.bool("available") == true) {
+            val expireMs = canonicalEpochMs(incentive.long("expire_time"))
+            if (expireMs == 0L || expireMs > nowMs) {
+                resolved = maxMembership(resolved, QishuiMembership.MEMBER)
+            }
+        }
+        val activityFreeVip = obj(root["activity_free_vip"])
+        if (activityFreeVip.bool("available") == true || activityFreeVip.bool("is_free_vip") == true) {
+            val expireMs = canonicalEpochMs(activityFreeVip.long("expire_time"))
+            if (expireMs == 0L || expireMs > nowMs) {
+                resolved = maxMembership(resolved, QishuiMembership.MEMBER)
+            }
+        }
+        return resolved
+    }
+
+    private fun parseLikedFeedPage(root: JsonObject, nowMs: Long, updatedCookie: String): LikedFeedPage {
+        val parsed = parseFeedResponse(root, nowMs).copy(updatedCookie = updatedCookie)
+        val rows = (root["items"] as? JsonArray) ?: (root["media_resources"] as? JsonArray) ?: JsonArray(emptyList())
+        var hasFullVip = false
+        var hasPreviewOnlyVip = false
+        for (rawRow in rows) {
+            val row = obj(rawRow)
+            val rowType = row.text("type")
+            if (rowType.isNotBlank() && rowType != "track") continue
+            val track = extractMobileTrack(row) ?: continue
+            val onlyVip = obj(track["label_info"]).bool("only_vip_playable") == true
+            if (!onlyVip) continue
+            val media = parsed.mediaByTrackId[track.text("id")] ?: continue
+            if (media.preview) hasPreviewOnlyVip = true else hasFullVip = true
+        }
+        val feedSessionId = root["feed_session_id"] as? JsonPrimitive
+        return LikedFeedPage(
+            feed = parsed,
+            hasMore = root.bool("has_more") == true,
+            serverSessionId = root.text("server_session_id").trim(),
+            feedSessionId = feedSessionId?.takeUnless { it.contentOrNull.isNullOrBlank() },
+            hasFullVipTrack = hasFullVip,
+            hasPreviewOnlyVipTrack = hasPreviewOnlyVip,
+        )
     }
 
     /** Parses `items[]` (from `/luna/feed/song-tab`) or `media_resources[]` (from `/luna/feed/playlist-media`). */
@@ -1188,6 +1427,8 @@ class QishuiMobileRepository(
         const val SOURCE_MOBILE_PREVIEW = "qishui-mobile-preview"
         private const val MAX_CACHED_TRACKS = 256
         private const val MAX_FEED_COUNT = 30
+        private const val MAX_LIKED_FEED_PAGES = 10
+        private const val LIKED_PLAYED_MILLIS = 1_000
         private const val LIBRARY_PAGE_SIZE = 100
         private const val MAX_CURSOR_PAGES = 500
         private const val MAX_PLAYLIST_CURSORS = 32
@@ -1196,6 +1437,52 @@ class QishuiMobileRepository(
         private const val DEFAULT_QR_TTL_MS = 5 * 60_000L
         private const val PREVIEW_DURATION_TOLERANCE_MS = 5_000L
         private const val CHECK_UPDATE_SCENE_PLAY = 1
+
+        private fun membershipRank(membership: QishuiMembership): Int = when (membership) {
+            QishuiMembership.NONE -> 0
+            QishuiMembership.MEMBER -> 1
+            QishuiMembership.VIP -> 2
+            QishuiMembership.SVIP -> 3
+        }
+
+        private fun maxMembership(a: QishuiMembership, b: QishuiMembership): QishuiMembership =
+            if (membershipRank(b) > membershipRank(a)) b else a
+
+        private fun canonicalEpochMs(value: Long?): Long = when {
+            value == null || value <= 0L -> 0L
+            value >= 1_000_000_000_000L -> value
+            value >= 1_000_000_000L -> value * 1000L
+            else -> 0L
+        }
+
+        internal fun buildLikedFeedBody(
+            count: Int,
+            playedTrackIds: Collection<String> = emptyList(),
+            serverSessionId: String = "",
+            feedSessionId: JsonPrimitive? = null,
+        ): JsonObject = buildJsonObject {
+            put("type", "liked")
+            put("count", count.coerceIn(1, MAX_FEED_COUNT))
+            if (serverSessionId.isNotBlank()) put("server_session_id", serverSessionId)
+            if (feedSessionId != null) put("feed_session_id", feedSessionId)
+            putJsonArray("played_media") {
+                playedTrackIds.forEach { tid ->
+                    add(
+                        buildJsonObject {
+                            put("media_id", tid)
+                            put("type", "track")
+                            put("played_mills", LIKED_PLAYED_MILLIS)
+                        },
+                    )
+                }
+            }
+            put("full_media", true)
+            putJsonObject("player_info_param") {
+                put("is_login_support", true)
+                put("is_logout_support", true)
+                put("enable_dash", false)
+            }
+        }
 
         /**
          * Builds the official Qishui App scan URL for a Passport QR `token`.

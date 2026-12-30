@@ -93,7 +93,10 @@ class QishuiMusicRepository(
 
     private val loginLock = Mutex()
     private val likedLock = Mutex()
+    private val likedFeedLock = Mutex()
     private val persistLock = Any()
+    @Volatile private var likedFeedScannedRevision = -1L
+    @Volatile private var likedFeedScannedAtMs = 0L
     private val playlistIndex = QishuiPlaylistIndexCache()
     private val cencKeys = QishuiCencKeyRegistry()
     private val pending = ConcurrentHashMap<String, PendingQr>()
@@ -370,10 +373,15 @@ class QishuiMusicRepository(
                 installId = mobileInstallId,
             )
             val identityChanged = updated.userId != active.userId || updated.cookie != active.cookie
+            val entitlementChanged = updated.membership != active.membership || updated.maxQuality != active.maxQuality
             if (identityChanged) {
                 storeMobile(updated)
             } else {
                 mobileSession.store(updated)
+                if (entitlementChanged) {
+                    resetLikedFeedScan()
+                    mobileRepository.clearCache()
+                }
                 save()
                 publish(mutableState.value.authorizationError)
             }
@@ -412,7 +420,12 @@ class QishuiMusicRepository(
                 maxQuality = profile.maxQualityOr(active),
                 installId = mobileInstallId,
             )
+            val entitlementChanged = updated.membership != active.membership || updated.maxQuality != active.maxQuality
             mobileSession.store(updated)
+            if (entitlementChanged) {
+                resetLikedFeedScan()
+                mobileRepository.clearCache()
+            }
             save()
             publish(mutableState.value.authorizationError)
             state.value
@@ -458,8 +471,14 @@ class QishuiMusicRepository(
         publish(mutableState.value.authorizationError)
     }
 
+    private fun resetLikedFeedScan() {
+        likedFeedScannedRevision = -1L
+        likedFeedScannedAtMs = 0L
+    }
+
     private fun resetStateAfterMobileChangeLocked(): Boolean {
         revision++
+        resetLikedFeedScan()
         homeSnapshot = QishuiHomeSnapshot()
         val withoutCar = credentials == null
         if (withoutCar) {
@@ -665,7 +684,22 @@ class QishuiMusicRepository(
             if (cachedMobile != null && (!cachedMobile.preview || !refresh)) {
                 requireRevision(expectedRevision)
                 log("[QishuiMobile] Source hit level=${cachedMobile.level} bitrate=${cachedMobile.bitrate} format=${cachedMobile.format} preview=${cachedMobile.preview}")
-                if (!cachedMobile.preview || account.credentials == null) {
+                if (!cachedMobile.preview) {
+                    return cachedMobile
+                }
+                val upgradedFromLiked = tryUpgradeMobileSourceFromLikedFeed(
+                    song = song,
+                    trackId = id,
+                    expectedRevision = expectedRevision,
+                    quality = quality,
+                    refresh = false,
+                )
+                if (upgradedFromLiked != null) {
+                    requireRevision(expectedRevision)
+                    log("[QishuiMobile] Cached preview upgraded via liked feed level=${upgradedFromLiked.level} bitrate=${upgradedFromLiked.bitrate} format=${upgradedFromLiked.format}")
+                    return upgradedFromLiked
+                }
+                if (account.credentials == null) {
                     return cachedMobile
                 }
                 mobilePreviewFallback = cachedMobile
@@ -734,13 +768,37 @@ class QishuiMusicRepository(
                     mobileFailure = error
                     null
                 }
+                if (fetchedMobile != null && !fetchedMobile.preview) {
+                    requireRevision(expectedRevision)
+                    log("[QishuiMobile] Source fetched level=${fetchedMobile.level} bitrate=${fetchedMobile.bitrate} format=${fetchedMobile.format} preview=false")
+                    return fetchedMobile
+                }
+                if (fetchedMobile != null) {
+                    mobilePreviewFallback = fetchedMobile
+                }
+                // Free-VIP ("免费会员畅听") accounts are served preview-only streams by aid=386088
+                // /luna/check-update, while aid=8478 /luna/feed/playlist-media returns full streams
+                // for liked tracks. Attempt a bounded liked-feed lookup before accepting a preview.
+                if (mobileExpiredNotice == null && account.mobileCredentials != null) {
+                    val upgradedFromLiked = tryUpgradeMobileSourceFromLikedFeed(
+                        song = song,
+                        trackId = id,
+                        expectedRevision = expectedRevision,
+                        quality = quality,
+                        refresh = refresh,
+                    )
+                    if (upgradedFromLiked != null) {
+                        requireRevision(expectedRevision)
+                        log("[QishuiMobile] Source upgraded via liked feed level=${upgradedFromLiked.level} bitrate=${upgradedFromLiked.bitrate} format=${upgradedFromLiked.format}")
+                        return upgradedFromLiked
+                    }
+                }
                 if (fetchedMobile != null) {
                     requireRevision(expectedRevision)
                     log("[QishuiMobile] Source fetched level=${fetchedMobile.level} bitrate=${fetchedMobile.bitrate} format=${fetchedMobile.format} preview=${fetchedMobile.preview}")
-                    if (!fetchedMobile.preview || account.credentials == null) {
+                    if (account.credentials == null) {
                         return fetchedMobile
                     }
-                    mobilePreviewFallback = fetchedMobile
                 } else if (mobilePreviewFallback != null && account.credentials == null) {
                     requireRevision(expectedRevision)
                     log("[QishuiMobile] Refresh lookup unavailable; reusing cached preview level=${mobilePreviewFallback.level}")
@@ -1779,6 +1837,7 @@ class QishuiMusicRepository(
             mutableLikedPlaylistRevision.value++
             mutablePlaylistRevision.value++
         }
+        if (liked) resetLikedFeedScan()
         mobileRepository.clearPlaylistCursors(expectedRevision)
         mirror?.invoke(song, liked)
         return liked
@@ -1816,6 +1875,7 @@ class QishuiMusicRepository(
             mutableLikedPlaylistRevision.value++
             mutablePlaylistRevision.value++
         }
+        if (liked) resetLikedFeedScan()
         mirror?.invoke(song, liked)
         return liked
     }
@@ -2381,10 +2441,92 @@ class QishuiMusicRepository(
         publish()
     }
 
+    private suspend fun tryUpgradeMobileSourceFromLikedFeed(
+        song: Song,
+        trackId: String,
+        expectedRevision: Long,
+        quality: AudioQuality,
+        refresh: Boolean,
+    ): AudioSource? {
+        val knownNotLiked = synchronized(this) {
+            song.id in mutableKnownLikes.value && song.id !in mutableLiked.value
+        }
+        if (knownNotLiked) return null
+        return likedFeedLock.withLock {
+            requireRevision(expectedRevision)
+            mobileRepository.resolveCachedAudioSource(
+                song = song,
+                quality = quality,
+                expectedRevision = expectedRevision,
+                cencKeys = cencKeys,
+                validateMediaUrl = ::validateMediaUrl,
+                preferBackup = refresh,
+            )?.takeUnless { it.preview }?.let { return@withLock it }
+
+            val now = clockMs()
+            if (!refresh &&
+                likedFeedScannedRevision == expectedRevision &&
+                now - likedFeedScannedAtMs in 0 until LIKED_FEED_SCAN_COOLDOWN_MS
+            ) {
+                return@withLock null
+            }
+
+            val currentMobile = synchronized(this) {
+                if (revision != expectedRevision) null else mobileSession.activeCredentials()
+            } ?: return@withLock null
+
+            val result = try {
+                mobileRepository.fetchLikedTrackMedia(
+                    cookie = currentMobile.cookie,
+                    sessionRevision = expectedRevision,
+                    targetTrackId = trackId,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: ApiException) {
+                requireRevision(expectedRevision)
+                log("[QishuiMobile] Liked feed upgrade skipped (${error.kind})")
+                likedFeedScannedRevision = expectedRevision
+                likedFeedScannedAtMs = clockMs()
+                return@withLock null
+            } catch (_: IOException) {
+                requireRevision(expectedRevision)
+                log("[QishuiMobile] Liked feed upgrade network error")
+                return@withLock null
+            }
+
+            persistRotatedMobileCookie(result.updatedCookie, expectedRevision)
+            requireRevision(expectedRevision)
+            if (!result.serverRecognizedAccount) {
+                log("[QishuiMobile] Liked feed did not recognize account; keeping fallback source")
+                likedFeedScannedRevision = expectedRevision
+                likedFeedScannedAtMs = clockMs()
+                return@withLock null
+            }
+
+            val resolved = result.media?.takeUnless { it.preview }?.let { media ->
+                mobileRepository.resolveAudioSource(
+                    song = song,
+                    media = media,
+                    quality = quality,
+                    cencKeys = cencKeys,
+                    validateMediaUrl = ::validateMediaUrl,
+                    preferBackup = refresh,
+                )
+            }
+            if (resolved == null) {
+                likedFeedScannedRevision = expectedRevision
+                likedFeedScannedAtMs = clockMs()
+            }
+            resolved
+        }
+    }
+
     private fun clearSession() {
         synchronized(this) {
             credentials = null
             revision++
+            resetLikedFeedScan()
             homeSnapshot = QishuiHomeSnapshot()
             likedCache = null
             playlistCursors.clear()
@@ -2413,6 +2555,7 @@ class QishuiMusicRepository(
         private const val MAX_CURSOR_PAGES = 500
         private const val MAX_PLAYLIST_CURSORS = 32
         private const val PLAYLIST_CURSOR_TTL_MS = 5 * 60 * 1000L
+        private const val LIKED_FEED_SCAN_COOLDOWN_MS = 2 * 60 * 1000L
         private const val SOCIAL_TTL_MS = 5 * 60 * 1000L
         private val TRUSTED_MEDIA_HOSTS = listOf(
             "365yg.com", "douyinvod.com", "douyinscdn.com", "bytefcdn.com", "bytecdn.cn", "byteicdn.com",

@@ -726,4 +726,555 @@ class QishuiMobileTrackPlaybackTest {
             assertFalse(repository.state.value.mobileLoggedIn)
         }
     }
+
+    private fun LocalHttpRequest.param(name: String): String? = queryParams[name]?.firstOrNull()
+
+    private fun sampleLikedFeedPage(
+        tracks: List<String>,
+        hasMore: Boolean = false,
+        serverSessionId: String = "ss-liked-1",
+        feedSessionId: Long = 8526856706050L,
+    ): String = """
+        {
+          "status_info": {"now": 1750000000},
+          "has_more": $hasMore,
+          "server_session_id": "$serverSessionId",
+          "feed_session_id": $feedSessionId,
+          "items": [${tracks.joinToString(",")}]
+        }
+    """.trimIndent()
+
+    private fun sampleLikedFeedTrackItem(
+        trackId: String,
+        name: String,
+        spadeA: String,
+        full: Boolean,
+        onlyVipPlayable: Boolean = true,
+        trackDurationMs: Long = 184_518L,
+        previewStartMs: Long = 81_984L,
+        previewDurationMs: Long = 29_002L,
+        hiresUrl: String = "https://v26-luna.douyinvod.com/liked_${trackId}_hires.m4a",
+        previewUrl: String = "https://v26-luna.douyinvod.com/liked_${trackId}_prev.m4a",
+        checkContextJson: String = """{"version":"1798613890","user_id":1577113469327123,"req_time":1798645733,"vip":"free"}""",
+        expireAtSec: Long = 1_900_000_000L,
+    ): String {
+        val trackVid = "v_full_$trackId"
+        val prevVid = "v_prev_$trackId"
+        val modelVid = if (full) trackVid else prevVid
+        val modelDurationSec = if (full) trackDurationMs / 1000.0 else previewDurationMs / 1000.0
+        val videoList = if (full) {
+            """[
+              {"main_url":"$previewUrl","video_meta":{"quality":"higher","bitrate":132000,"codec_type":"aac","audio_sample_rate":44100,"size":3000000},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}},
+              {"main_url":"$hiresUrl","video_meta":{"quality":"hi_res","bitrate":2100000,"codec_type":"flac","audio_sample_rate":96000,"size":42000000},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}}
+            ]""".trimIndent().replace("\n", "")
+        } else {
+            """[{"main_url":"$previewUrl","video_meta":{"quality":"higher","bitrate":132000,"codec_type":"aac","audio_sample_rate":44100,"size":480000},"encrypt_info":{"encrypt":true,"encryption_method":"cenc-aes-ctr","spade_a":"$spadeA"}}]"""
+        }
+        val videoModel = """{"video_id":"$modelVid","video_duration":$modelDurationSec,"url_expire":$expireAtSec,"video_list":$videoList}"""
+        val escapedModel = videoModel.replace("\\", "\\\\").replace("\"", "\\\"")
+        val escapedContext = checkContextJson.replace("\"", "\\\"")
+        return """
+            {
+              "type": "track",
+              "entity": {
+                "track_wrapper": {
+                  "track": {
+                    "id": "$trackId",
+                    "name": "$name",
+                    "vid": "$trackVid",
+                    "duration": $trackDurationMs,
+                    "label_info": {"only_vip_playable": $onlyVipPlayable},
+                    "preview": {"vid": "$prevVid", "start": $previewStartMs, "duration": $previewDurationMs},
+                    "check_context": "$escapedContext",
+                    "player_info": {
+                      "expire_at": $expireAtSec,
+                      "video_model": "$escapedModel"
+                    }
+                  }
+                }
+              }
+            }
+        """.trimIndent()
+    }
+
+    @Test
+    fun freeVipLikedTrackUpgradesPreviewViaAndroidLikedFeedAndCachesBatch() = runBlocking {
+        val requests = Collections.synchronizedList(mutableListOf<LocalHttpRequest>())
+        val keyHex = "00112233445566778899aabbccddeeff"
+        val expectedKeyBytes = ByteArray(16) { idx ->
+            keyHex.substring(idx * 2, idx * 2 + 2).toInt(16).toByte()
+        }
+        val spadeA = encodeTestSpadeKey(keyHex)
+        val track1 = "7536402895756101633"
+        val track2 = "7652553663638980634"
+        val server = LocalHttpTestServer { request ->
+            requests += request
+            when (request.path) {
+                "/luna/check-update" -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = track1,
+                        spadeA = spadeA,
+                        trackVid = "v_full_$track1",
+                        modelVid = "v_prev_$track1",
+                        previewVid = "v_prev_$track1",
+                        trackDurationMs = 184_518L,
+                        modelDurationSec = 29.002,
+                        previewStartMs = 81_984L,
+                        previewDurationMs = 29_002L,
+                        checkContextJson = """{"user_id":1577113469327123,"req_time":1798645733,"vip":"free"}""",
+                        previewOnlyTiers = true,
+                    ),
+                )
+                "/luna/feed/playlist-media" -> LocalHttpResponse(
+                    body = sampleLikedFeedPage(
+                        tracks = listOf(
+                            sampleLikedFeedTrackItem(trackId = track1, name = "Last Shot", spadeA = spadeA, full = true),
+                            sampleLikedFeedTrackItem(trackId = track2, name = "Sions De Natal", spadeA = spadeA, full = true, trackDurationMs = 129_569L),
+                        ),
+                        hasMore = false,
+                    ),
+                    headers = listOf("Set-Cookie" to "sessionid=free_vip_rotated_secret; Path=/"),
+                )
+                else -> LocalHttpResponse(code = 404, body = "")
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val logs = Collections.synchronizedList(mutableListOf<String>())
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=free_vip_cookie_secret","mobileUserId":"1577113469327123","mobileExpiresAt":0,"mobileMembership":"MEMBER","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                log = logs::add,
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song1 = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$track1","name":"Last Shot","duration_ms":184518}}}"""),
+            )
+            val song2 = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$track2","name":"Sions De Natal","duration_ms":129569}}}"""),
+            )
+
+            val resolved1 = repository.source(song1, AudioQuality.HIRES)
+            assertEquals(QishuiMobileRepository.SOURCE_MOBILE, resolved1.source)
+            assertFalse("Free-VIP liked track must upgrade from preview to full audio", resolved1.preview)
+            assertEquals(0L, resolved1.clipStartMs)
+            assertEquals(184_518L, resolved1.durationMs)
+            assertEquals(AudioQuality.HIRES.value, resolved1.level)
+            assertEquals("https://v26-luna.douyinvod.com/liked_${track1}_hires.m4a", resolved1.url)
+            assertArrayEquals(expectedKeyBytes, repository.cencKeyFor(resolved1.url))
+
+            val likedReq = requests.single { it.path == "/luna/feed/playlist-media" }
+            assertEquals(QishuiMobileClient.ANDROID_AID, likedReq.param("aid"))
+            assertEquals(QishuiMobileClient.ANDROID_APP_NAME, likedReq.param("app_name"))
+            assertEquals(QishuiMobileClient.ANDROID_VERSION_CODE, likedReq.param("version_code"))
+            assertEquals(QishuiMobileClient.ANDROID_VERSION_NAME, likedReq.param("version_name"))
+            assertEquals(QishuiMobileClient.ANDROID_DEVICE_PLATFORM, likedReq.param("device_platform"))
+            assertEquals(QishuiMobileClient.ANDROID_CHANNEL, likedReq.param("channel"))
+            for (forbidden in listOf("x-argus", "x-gorgon", "x-khronos", "x-ladon", "x-perseus", "x-helios", "x-medusa")) {
+                assertNull("Must not send signature header $forbidden", likedReq.headers[forbidden])
+            }
+            assertTrue("Rotated cookie must be persisted", store.value!!.contains("sessionid=free_vip_rotated_secret"))
+            assertTrue("Cookie must never leak into logs", logs.none { "free_vip_cookie_secret" in it || "free_vip_rotated_secret" in it })
+
+            // Sibling liked track returned in the same batch must hit cache directly with zero extra HTTP requests
+            val countBeforeSong2 = requests.size
+            val resolved2 = repository.source(song2, AudioQuality.HIRES)
+            assertFalse(resolved2.preview)
+            assertEquals("https://v26-luna.douyinvod.com/liked_${track2}_hires.m4a", resolved2.url)
+            assertEquals(countBeforeSong2, requests.size)
+        }
+    }
+
+    @Test
+    fun freeVipLikedTrackPaginatesWithPlayedMediaAndSessionIds() = runBlocking {
+        val likedRequests = Collections.synchronizedList(mutableListOf<LocalHttpRequest>())
+        val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+        val trackA = "7000000000000000601"
+        val trackB = "7000000000000000602"
+        val targetTrack = "7000000000000000603"
+        val server = LocalHttpTestServer { request ->
+            when (request.path) {
+                "/luna/check-update" -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = targetTrack,
+                        spadeA = spadeA,
+                        trackVid = "v_full_$targetTrack",
+                        modelVid = "v_prev_$targetTrack",
+                        previewVid = "v_prev_$targetTrack",
+                        modelDurationSec = 30.0,
+                        previewDurationMs = 30_000L,
+                        checkContextJson = """{"user_id":1577113469327123,"vip":"free"}""",
+                        previewOnlyTiers = true,
+                    ),
+                )
+                "/luna/feed/playlist-media" -> {
+                    likedRequests += request
+                    if (likedRequests.size == 1) {
+                        LocalHttpResponse(
+                            body = sampleLikedFeedPage(
+                                tracks = listOf(
+                                    sampleLikedFeedTrackItem(trackId = trackA, name = "Track A", spadeA = spadeA, full = true),
+                                    sampleLikedFeedTrackItem(trackId = trackB, name = "Track B", spadeA = spadeA, full = true),
+                                ),
+                                hasMore = true,
+                                serverSessionId = "ss-page-1",
+                                feedSessionId = 9001L,
+                            ),
+                        )
+                    } else {
+                        LocalHttpResponse(
+                            body = sampleLikedFeedPage(
+                                tracks = listOf(
+                                    sampleLikedFeedTrackItem(trackId = targetTrack, name = "Track C", spadeA = spadeA, full = true),
+                                ),
+                                hasMore = true,
+                                serverSessionId = "ss-page-2",
+                                feedSessionId = 9001L,
+                            ),
+                        )
+                    }
+                }
+                else -> LocalHttpResponse(code = 404, body = "")
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=free_vip_cookie","mobileUserId":"1577113469327123","mobileExpiresAt":0,"mobileMembership":"MEMBER","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$targetTrack","name":"Track C","duration_ms":184518}}}"""),
+            )
+
+            val resolved = repository.source(song, AudioQuality.HIRES)
+            assertFalse(resolved.preview)
+            assertEquals("https://v26-luna.douyinvod.com/liked_${targetTrack}_hires.m4a", resolved.url)
+            assertEquals("Must stop paginating immediately once target track is resolved", 2, likedRequests.size)
+            val page2Body = likedRequests[1].body
+            assertTrue("Page 2 must echo server_session_id", page2Body.contains(""""server_session_id":"ss-page-1""""))
+            assertTrue("Page 2 must echo feed_session_id", page2Body.contains(""""feed_session_id":9001"""))
+            assertTrue("Page 2 must pass played_media with media_id for track A", page2Body.contains(""""media_id":"$trackA""""))
+            assertTrue("Page 2 must pass played_media with media_id for track B", page2Body.contains(""""media_id":"$trackB""""))
+        }
+    }
+
+    @Test
+    fun freeVipLikedFeedFallsBackToAndroidWebAndPcRetriesOn1000006() = runBlocking {
+        val requests = Collections.synchronizedList(mutableListOf<LocalHttpRequest>())
+        val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+        val trackId = "7000000000000000604"
+        val server = LocalHttpTestServer { request ->
+            requests += request
+            when {
+                request.path == "/luna/check-update" && request.param("device_platform") == "windows" ->
+                    LocalHttpResponse(body = """{"status_code":1000006,"status_info":{"status_msg":"ERR_REQUEST_FORBIDDEN"}}""")
+                request.path == "/luna/check-update" && request.param("device_platform") == "web" ->
+                    LocalHttpResponse(
+                        body = sampleCheckUpdateResponse(
+                            trackId = trackId,
+                            spadeA = spadeA,
+                            trackVid = "v_full_$trackId",
+                            modelVid = "v_prev_$trackId",
+                            previewVid = "v_prev_$trackId",
+                            modelDurationSec = 30.0,
+                            previewDurationMs = 30_000L,
+                            checkContextJson = """{"user_id":1577113469327123,"vip":"free"}""",
+                            previewOnlyTiers = true,
+                        ),
+                    )
+                request.path == "/luna/feed/playlist-media" && request.param("device_platform") == "android" ->
+                    LocalHttpResponse(body = """{"status_code":1000006,"status_info":{"status_msg":"ERR_REQUEST_FORBIDDEN"}}""")
+                request.path == "/luna/feed/playlist-media" && request.param("device_platform") == "web" ->
+                    LocalHttpResponse(
+                        body = sampleLikedFeedPage(
+                            tracks = listOf(sampleLikedFeedTrackItem(trackId = trackId, name = "Web Fallback Track", spadeA = spadeA, full = true)),
+                            hasMore = false,
+                        ),
+                    )
+                else -> LocalHttpResponse(code = 404, body = "")
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=android_origin_cookie","mobileUserId":"1577113469327123","mobileExpiresAt":0,"mobileMembership":"MEMBER","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$trackId","name":"Web Fallback Track","duration_ms":184518}}}"""),
+            )
+
+            val resolved = repository.source(song, AudioQuality.HIRES)
+            assertFalse("Fallback via PC_WEB + ANDROID_WEB must resolve full audio", resolved.preview)
+            assertEquals("https://v26-luna.douyinvod.com/liked_${trackId}_hires.m4a", resolved.url)
+            assertTrue("Session must remain active after 1000006 platform fallback", repository.state.value.mobileLoggedIn)
+            assertEquals(
+                listOf(
+                    "/luna/check-update:386088:windows",
+                    "/luna/check-update:386088:web",
+                    "/luna/feed/playlist-media:8478:android",
+                    "/luna/feed/playlist-media:8478:web",
+                ),
+                requests.map { "${it.path}:${it.param("aid")}:${it.param("device_platform")}" },
+            )
+        }
+    }
+
+    @Test
+    fun feedSongTabUsesAndroidAid8478AndFallsBackToPcOnRiskControl() = runBlocking {
+        val requests = Collections.synchronizedList(mutableListOf<LocalHttpRequest>())
+        val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+        val trackAndroid = "7000000000000000605"
+        val trackPc = "7000000000000000606"
+        var blockAndroid = false
+        val server = LocalHttpTestServer { request ->
+            requests += request
+            when {
+                request.path == "/luna/feed/song-tab" && !blockAndroid -> LocalHttpResponse(
+                    body = sampleLikedFeedPage(
+                        tracks = listOf(sampleLikedFeedTrackItem(trackId = trackAndroid, name = "Android Feed VIP", spadeA = spadeA, full = true)),
+                    ),
+                )
+                request.path == "/luna/feed/song-tab" && blockAndroid -> LocalHttpResponse(
+                    body = """{"status_code":1000062,"status_info":{"status_msg":"risk"}}""",
+                )
+                request.path == "/luna/pc/feed/song-tab" -> LocalHttpResponse(
+                    body = sampleLikedFeedPage(
+                        tracks = listOf(sampleLikedFeedTrackItem(trackId = trackPc, name = "PC Feed Fallback", spadeA = spadeA, full = true)),
+                    ),
+                )
+                else -> LocalHttpResponse(code = 404, body = "")
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=feed_cookie","mobileUserId":"1577113469327123","mobileExpiresAt":0,"mobileMembership":"MEMBER","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+
+            val androidSongs = repository.personalFm(limit = 6)
+            assertEquals(1, androidSongs.size)
+            assertEquals(trackAndroid, androidSongs.single().qishui?.id)
+            val firstSource = repository.source(androidSongs.single(), AudioQuality.HIRES)
+            assertFalse(firstSource.preview)
+            assertEquals(QishuiMobileClient.ANDROID_AID, requests.single().param("aid"))
+
+            blockAndroid = true
+            requests.clear()
+            val fallbackSongs = repository.personalFm(limit = 6)
+            assertEquals(1, fallbackSongs.size)
+            assertEquals(trackPc, fallbackSongs.single().qishui?.id)
+            assertEquals(
+                listOf(
+                    "/luna/feed/song-tab:8478:android",
+                    "/luna/feed/song-tab:8478:web",
+                    "/luna/pc/feed/song-tab:386088:windows",
+                ),
+                requests.map { "${it.path}:${it.param("aid")}:${it.param("device_platform")}" },
+            )
+        }
+    }
+
+    @Test
+    fun genuineFreeAccountStopsLikedFeedAfterPage1AndRespectsCooldown() = runBlocking {
+        val likedCalls = AtomicInteger(0)
+        val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+        val track1 = "7000000000000000607"
+        val track2 = "7000000000000000608"
+        val server = LocalHttpTestServer { request ->
+            when (request.path) {
+                "/luna/check-update" -> {
+                    val tid = if (track2 in request.body) track2 else track1
+                    LocalHttpResponse(
+                        body = sampleCheckUpdateResponse(
+                            trackId = tid,
+                            spadeA = spadeA,
+                            trackVid = "v_full_$tid",
+                            modelVid = "v_prev_$tid",
+                            previewVid = "v_prev_$tid",
+                            modelDurationSec = 30.0,
+                            previewDurationMs = 30_000L,
+                            checkContextJson = """{"user_id":1577113469327123,"vip":"free"}""",
+                            previewOnlyTiers = true,
+                        ),
+                    )
+                }
+                "/luna/feed/playlist-media" -> {
+                    likedCalls.incrementAndGet()
+                    LocalHttpResponse(
+                        body = sampleLikedFeedPage(
+                            tracks = listOf(
+                                sampleLikedFeedTrackItem(trackId = "7000000000000000699", name = "Other VIP", spadeA = spadeA, full = false, onlyVipPlayable = true),
+                            ),
+                            hasMore = true,
+                        ),
+                    )
+                }
+                else -> LocalHttpResponse(code = 404, body = "")
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=true_free_cookie","mobileUserId":"1577113469327123","mobileExpiresAt":0,"mobileMembership":"NONE","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song1 = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$track1","name":"Free Track 1","duration_ms":184518}}}"""),
+            )
+            val song2 = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$track2","name":"Free Track 2","duration_ms":184518}}}"""),
+            )
+
+            assertTrue(repository.source(song1, AudioQuality.HIRES).preview)
+            assertEquals("Must stop after page 1 when VIP tracks on aid=8478 are still preview-only", 1, likedCalls.get())
+
+            assertTrue(repository.source(song2, AudioQuality.HIRES).preview)
+            assertEquals("Must skip liked-feed scan during cooldown", 1, likedCalls.get())
+            assertTrue(repository.state.value.mobileLoggedIn)
+        }
+    }
+
+    @Test
+    fun verifyMobileSessionEntitlementUpgradeClearsStalePreviewCacheAndPreventsDowngrade() = runBlocking {
+        val spadeA = encodeTestSpadeKey("00112233445566778899aabbccddeeff")
+        val trackId = "7000000000000000609"
+        var freeVipActive = false
+        val futureSec = 1_800_000_000L
+        val server = LocalHttpTestServer { request ->
+            when (request.path) {
+                "/luna/pc/me" -> LocalHttpResponse(
+                    body = """{"status_code":0,"my_info":{"id":"1577113469327123","nickname":"FreeVipUser","vip_stage":"free","is_vip":false}}""",
+                )
+                "/luna/commerce/v2/commerce_info" -> LocalHttpResponse(
+                    body = if (freeVipActive) {
+                        """{"status_code":0,"benefit_base":{"play_track":{"expire_time":$futureSec},"quality":{"max_level":3}},"incentive":{"available":true,"expire_time":$futureSec}}"""
+                    } else {
+                        """{"status_code":0,"benefit_base":{"quality":{"max_level":3}},"incentive":{"available":false,"expire_time":0}}"""
+                    },
+                )
+                "/luna/check-update" -> LocalHttpResponse(
+                    body = sampleCheckUpdateResponse(
+                        trackId = trackId,
+                        spadeA = spadeA,
+                        trackVid = "v_full_$trackId",
+                        modelVid = "v_prev_$trackId",
+                        previewVid = "v_prev_$trackId",
+                        modelDurationSec = 30.0,
+                        previewDurationMs = 30_000L,
+                        checkContextJson = """{"user_id":1577113469327123,"vip":"free"}""",
+                        previewOnlyTiers = true,
+                    ),
+                )
+                "/luna/feed/playlist-media" -> LocalHttpResponse(
+                    body = sampleLikedFeedPage(
+                        tracks = listOf(sampleLikedFeedTrackItem(trackId = trackId, name = "Upgraded VIP", spadeA = spadeA, full = freeVipActive)),
+                        hasMore = false,
+                    ),
+                )
+                else -> LocalHttpResponse(code = 404, body = "")
+            }
+        }
+        server.use {
+            val base = server.url("/")
+            val fixedNow = 1_750_000_000_000L
+            val store = MemoryTokenStore(
+                """{"deviceId":"1234567890123456789","mobileCookie":"sessionid=upgrade_cookie","mobileUserId":"1577113469327123","mobileExpiresAt":0,"mobileMembership":"NONE","mobileMaxQuality":"highest"}""",
+            )
+            val repository = QishuiMusicRepository(
+                tokenStore = store,
+                httpClient = noProxyClient(),
+                newDeviceId = { "1234567890123456789" },
+                mobileApiBaseUrl = base,
+                mobileBeatBaseUrl = base,
+                mobilePassportBaseUrl = base,
+                mobileMinIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val song = QishuiParsing.requiredTrack(
+                Json.parseToJsonElement("""{"track_entity":{"base_info":{"id":"$trackId","name":"Upgraded VIP","duration_ms":184518}}}"""),
+            )
+
+            // 1. Before unlocking free VIP: returns preview and caches it.
+            assertTrue(repository.source(song, AudioQuality.HIRES).preview)
+
+            // 2. User unlocks free VIP and verifies session -> membership becomes MEMBER and stale preview cache + cooldown clear.
+            freeVipActive = true
+            val verified = repository.verifyMobileSession()
+            assertEquals(QishuiMembership.MEMBER, verified.mobileMembership)
+
+            // 3. Next source() call (even with refresh = false) upgrades to full audio!
+            val upgraded = repository.source(song, AudioQuality.HIRES, refresh = false)
+            assertFalse("After entitlement upgrade, source must resolve full audio instead of stale cached preview", upgraded.preview)
+            assertEquals("https://v26-luna.douyinvod.com/liked_${trackId}_hires.m4a", upgraded.url)
+
+            // 4. Subsequent check-update preview must never downgrade the unexpired full cache entry.
+            val mobileClient = QishuiMobileClient(
+                client = noProxyClient(),
+                deviceId = "1234567890123456789",
+                apiBaseUrl = base,
+                beatBaseUrl = base,
+                minIntervalMs = 0L,
+                clockMs = { fixedNow },
+            )
+            val mobileRepo = QishuiMobileRepository(mobileClient, clockMs = { fixedNow })
+            mobileRepo.fetchLikedTrackMedia("sessionid=upgrade_cookie", 1L, trackId)
+            mobileRepo.fetchTrackMedia("sessionid=upgrade_cookie", 1L, trackId)
+            assertFalse(
+                "Preview response must not overwrite unexpired full media in cache",
+                mobileRepo.cachedMedia(trackId, 1L)!!.preview,
+            )
+        }
+    }
 }
