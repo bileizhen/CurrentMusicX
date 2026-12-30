@@ -288,9 +288,10 @@ class AggregateLibraryRepositoryTest {
         assertTrue(pushed.isEmpty())
         assertTrue(queue.hasPendingRemoval(sessionA, "netease", song))
 
-        // Once network recovers, flushing retries and clears the pending removal.
+        // Once network recovers, flushing retries, returns the flushed removal key, and clears pending.
         failNext = false
-        mutex.withLock { queue.flushPendingLocked(sessionA) }
+        val flushed = mutex.withLock { queue.flushPendingLocked(sessionA) }
+        assertEquals(setOf("netease" to "55"), flushed)
         assertEquals(listOf(Triple(55L, false, sessionA)), pushed)
         assertFalse(queue.hasPendingRemoval(sessionA, "netease", song))
 
@@ -304,9 +305,44 @@ class AggregateLibraryRepositoryTest {
 
         failNext = false
         activeSession = sessionB
-        mutex.withLock { queue.flushPendingLocked(sessionB) }
+        val flushedB = mutex.withLock { queue.flushPendingLocked(sessionB) }
+        assertTrue(flushedB.isEmpty())
         assertEquals(1, pushed.size)
         assertFalse(queue.hasPendingRemoval(sessionA, "qqmusic", song2))
+    }
+
+    @Test
+    fun flushPendingReturnsOnlyFlushedRemovalsNotAdditions() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val scope = TestScope(dispatcher)
+        val mutex = Mutex()
+        val session = RequestSession("https://cm.example/", "tok-1")
+        val pushed = mutableListOf<Pair<String, Boolean>>()
+        val queue = AggregateFavoriteMirrorQueue(
+            scope = scope,
+            mutex = mutex,
+            currentSession = { session },
+            push = { song, selected, _, _ ->
+                pushed += aggregateTrackId(song)!! to selected
+                true
+            },
+            dispatcher = dispatcher,
+        )
+
+        val removed = Song(1L, "移除视频", musicSource = MusicSource.BILIBILI, externalIds = SongExternalIds(bilibiliBvid = "BV1xx411c7mD"))
+        val added = Song(2L, "新增视频", musicSource = MusicSource.BILIBILI, externalIds = SongExternalIds(bilibiliBvid = "BV1yy411c7mD"))
+        // Hold mutex while enqueuing (simulating backfill holding syncMutex during loadSongs).
+        mutex.withLock {
+            queue.enqueue(session, removed, selected = false, directNetease = false)
+            queue.enqueue(session, added, selected = true, directNetease = false)
+            assertTrue(queue.hasPendingRemoval(session, "bilibili", removed))
+            assertFalse(queue.hasPendingRemoval(session, "bilibili", added))
+            val flushedRemovals = queue.flushPendingLocked(session)
+            assertEquals(setOf("bilibili" to "BV1xx411c7mD"), flushedRemovals)
+        }
+        advanceUntilIdle()
+        // Launched coroutines see pending already drained and do not duplicate writes.
+        assertEquals(2, pushed.size)
     }
 
     @Test

@@ -74,26 +74,39 @@ internal class AggregateFavoriteMirrorQueue(
         return pending[Key(expected, provider, trackId)]?.selected == false
     }
 
-    /** Caller must hold [mutex]. Retries all pending intents belonging to [expected]. */
-    suspend fun flushPendingLocked(expected: RequestSession) {
+    /**
+     * Caller must hold [mutex]. Retries all pending intents belonging to [expected], updating
+     * [flushedRemovals] with `(provider, trackId)` pairs of flushed removal intents (and removing
+     * entries superseded by a flushed addition) so an in-progress `mode="merge"` backfill cannot
+     * re-add removed tracks from an earlier snapshot.
+     */
+    suspend fun flushPendingLocked(
+        expected: RequestSession,
+        flushedRemovals: MutableSet<Pair<String, String>> = mutableSetOf(),
+    ): Set<Pair<String, String>> {
         dropStale(expected)
         val snapshot = pending.entries.filter { it.key.session == expected }
         for ((key, intent) in snapshot) {
             if (currentSession() != expected) {
                 dropStale(null)
-                return
+                return flushedRemovals
             }
             if (pending[key] !== intent) continue
             when (val result = appResult { push(intent.song, intent.selected, intent.origin, expected) }) {
-                is AppResult.Success -> pending.remove(key, intent)
+                is AppResult.Success -> {
+                    pending.remove(key, intent)
+                    if (intent.selected) flushedRemovals.remove(key.provider to key.trackId)
+                    else flushedRemovals.add(key.provider to key.trackId)
+                }
                 is AppResult.Failure -> {
                     if (currentSession() != expected) {
                         dropStale(null)
-                        return
+                        return flushedRemovals
                     }
                     onFailure(key.provider, result.kind, true)
                 }
             }
         }
+        return flushedRemovals
     }
 }

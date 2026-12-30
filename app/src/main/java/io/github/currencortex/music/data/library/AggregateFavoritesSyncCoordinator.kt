@@ -102,13 +102,14 @@ class AggregateFavoritesSyncCoordinator(
         return withContext(Dispatchers.IO) {
             syncMutex.withLock {
                 container.bilibili.flushDeferredMirrors()
-                mirrorQueue.flushPendingLocked(expected)
+                val flushedRemovals = mutableSetOf<Pair<String, String>>()
+                mirrorQueue.flushPendingLocked(expected, flushedRemovals)
                 var totalAdded = 0
                 for (provider in AGGREGATE_PROVIDER_ORDER) {
                     if (expected != container.aggregateLibrary.captureProjectSession() ||
                         accountId != container.accountRepository.state.value.account?.id) break
                     val identity = platformIdentity(provider) ?: continue
-                    totalAdded += syncOne(expected, accountId, provider, identity, force)
+                    totalAdded += syncOne(expected, accountId, provider, identity, force, flushedRemovals)
                 }
                 totalAdded
             }
@@ -151,6 +152,7 @@ class AggregateFavoritesSyncCoordinator(
         provider: String,
         identity: String,
         force: Boolean,
+        flushedRemovals: MutableSet<Pair<String, String>>,
     ): Int {
         fun current() = expected == container.aggregateLibrary.captureProjectSession() &&
             accountId == container.accountRepository.state.value.account?.id && identity == platformIdentity(provider)
@@ -160,12 +162,23 @@ class AggregateFavoritesSyncCoordinator(
         val synced = appResult {
             val songs = loadSongs(provider, force)
             if (provider == "bilibili") {
+                // Move any newly-resolved Bilibili default-folder removals into mirrorQueue without
+                // consuming them before filtering, so mode="merge" cannot re-add removed videos.
                 container.bilibili.flushDeferredMirrors()
-                mirrorQueue.flushPendingLocked(expected)
             }
             if (!current()) return@appResult 0
-            val filtered = songs.filterNot { song -> mirrorQueue.hasPendingRemoval(expected, provider, song) }
-            container.aggregateLibrary.syncPlatformFavorites(provider, filtered, expected, origin).added
+            val filtered = songs.filterNot { song ->
+                val trackId = aggregateTrackId(normalizeAggregateFavoriteSong(song))
+                mirrorQueue.hasPendingRemoval(expected, provider, song) ||
+                    (trackId != null && (provider to trackId) in flushedRemovals)
+            }
+            try {
+                container.aggregateLibrary.syncPlatformFavorites(provider, filtered, expected, origin).added
+            } finally {
+                if (expected == container.aggregateLibrary.captureProjectSession()) {
+                    mirrorQueue.flushPendingLocked(expected, flushedRemovals)
+                }
+            }
         }
         if (synced !is AppResult.Success || !current()) return 0
         store.edit { prefs -> if (current()) prefs[key] = true }
