@@ -278,10 +278,62 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         wasSelectedIds: Set<Long>?,
     ) {
         synchronized(deferredMirrorLock) {
-            deferredMirrors.removeAll { it.song.id == song.id }
-            deferredMirrors += DeferredBiliMirror(song, revision, capture, touched, selected, wasSelectedIds)
+            val existingIndex = deferredMirrors.indexOfFirst { it.song.id == song.id }
+            if (existingIndex >= 0) {
+                val existing = deferredMirrors[existingIndex]
+                val merged = mergeDeferredMirror(existing, touched, selected, wasSelectedIds)
+                if (merged != null) {
+                    deferredMirrors[existingIndex] = merged
+                } else {
+                    // A later write that no longer concerns the folders of the earlier deferred
+                    // change must not discard it: keep the earlier intent untouched.
+                    return@synchronized
+                }
+            } else {
+                deferredMirrors += DeferredBiliMirror(song, revision, capture, touched, selected, wasSelectedIds)
+            }
         }
         libraryRevision.update { it + 1 }
+    }
+
+    /**
+     * Merges a later deferred change into an earlier one for the same track. Returns null when
+     * the later change does not overlap the folders of the earlier deferred change, in which
+     * case the earlier intent must survive untouched — only a change that actually concerns the
+     * previously touched folders (or a saveFolders snapshot superseding it) may replace it.
+     */
+    private fun mergeDeferredMirror(
+        existing: DeferredBiliMirror,
+        touched: Set<Long>,
+        selected: Boolean?,
+        wasSelectedIds: Set<Long>?,
+    ): DeferredBiliMirror? {
+        // saveFolders form (explicit before-snapshot) supersedes / absorbs earlier entries.
+        if (wasSelectedIds != null) {
+            return DeferredBiliMirror(
+                existing.song, existing.revision, existing.capture,
+                touched, selected, wasSelectedIds,
+            )
+        }
+        if (existing.wasSelectedIds != null) {
+            // Earlier entry has a full snapshot; a later add/remove only overrides it when it
+            // targets a folder the snapshot says changed, otherwise keep the snapshot.
+            if (touched.none { it in existing.touched }) return null
+            val base = existing.wasSelectedIds.toMutableSet()
+            touched.forEach { folder ->
+                if (selected == true) base += folder else base -= folder
+            }
+            return DeferredBiliMirror(
+                existing.song, existing.revision, existing.capture,
+                existing.touched + touched, selected, base.toSet(),
+            )
+        }
+        // Both are add/remove forms: merge only on overlapping folders.
+        if (touched.none { it in existing.touched }) return null
+        return DeferredBiliMirror(
+            existing.song, existing.revision, existing.capture,
+            existing.touched + touched, selected, wasSelectedIds,
+        )
     }
 
     /** A successful write for a track supersedes any deferred intent still queued for it. */
@@ -291,40 +343,49 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         }
     }
 
-    private fun flushDeferredMirrors(cookie: String) {
+    /**
+     * Caller must hold [writes]. Replays deferred mirrors only after the default folder has been
+     * confirmed, and only for changes that actually concern that folder; entries whose default
+     * relationship cannot be decided yet stay queued.
+     */
+    private fun flushDeferredMirrorsLocked(cookie: String) {
         dropStaleDeferredMirrors()
         val revision = deferredMirrorRevision()
         if (revision < 0L || !session.isSameAuthSession(revision)) return
         val defaultId = resolveDefaultFolderId(cookie, revision) ?: return
-        val pending = synchronized(deferredMirrorLock) {
-            val copy = deferredMirrors.filter { it.revision == revision }
-            deferredMirrors.removeAll(copy.toSet())
-            copy
-        }
-        pending.forEach { item ->
-            if (item.wasSelectedIds != null) {
-                // saveFolders form: [touched] is exactly the folders whose membership changed,
-                // so a changed default folder flips its membership.
-                if (defaultId in item.touched) {
-                    val wasInDefault = item.wasSelectedIds.contains(defaultId)
-                    item.capture(item.song, !wasInDefault)
-                }
-            } else if (defaultId in item.touched) {
-                if (item.selected == true) {
-                    // addToFolders: the video entered the touched folders, default included.
-                    item.capture(item.song, true)
-                } else if (item.selected == false) {
-                    // removeFromFolder: the video left the touched folder, which is the default.
-                    item.capture(item.song, false)
+        val decisions = synchronized(deferredMirrorLock) {
+            val items = deferredMirrors.filter { it.revision == revision }
+            val replay = mutableListOf<Pair<DeferredBiliMirror, Boolean>>()
+            val keep = mutableListOf<DeferredBiliMirror>()
+            items.forEach { item ->
+                val outcome = deferredOutcome(item, defaultId)
+                if (outcome == null) {
+                    keep += item
+                } else {
+                    replay += item to outcome
                 }
             }
+            deferredMirrors.clear()
+            deferredMirrors += keep
+            replay
         }
+        decisions.forEach { (item, selected) -> item.capture(item.song, selected) }
     }
 
-    /** Entry point for [AggregateFavoritesSyncCoordinator] to drain mirrors deferred while the
-     *  default-folder lookup was unavailable. The pinned callback captured at enqueue time is used,
-     *  never the caller's current session. */
-    internal fun flushDeferredFoldMirror(cookie: String) = flushDeferredMirrors(cookie)
+    private fun deferredOutcome(item: DeferredBiliMirror, defaultFolderId: Long): Boolean? {
+        if (item.wasSelectedIds == null) {
+            if (defaultFolderId !in item.touched) return null
+            return item.selected
+        }
+        if (defaultFolderId !in item.touched) return null
+        return !item.wasSelectedIds.contains(defaultFolderId)
+    }
+
+    /** Serialized with folder writes via [writes] so a background flush can never race a
+     *  foreground write that supersedes a queued intent (e.g. reblocking clear-then-replay). */
+    internal suspend fun flushDeferredMirror(cookie: String) {
+        writes.withLock { flushDeferredMirrorsLocked(cookie) }
+    }
 
     private val audioCapabilitiesLock = Any()
     private val audioCapabilitiesCache = object : LinkedHashMap<String, BiliPlayback.AudioCapabilities>(32, 0.75f, true) {
@@ -610,7 +671,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 publish(song, before.copy(revision = revision, liked = liked))
                 onProgress?.invoke(index + 1, targets.size)
             }
-            captureDefaultFolderMirror()?.let { session.cookieHeader().let { ck -> flushDeferredMirrors(ck) } }
+            captureDefaultFolderMirror()?.let { session.cookieHeader().let { ck -> flushDeferredMirrorsLocked(ck) } }
             targets.size
         }
     }
@@ -669,7 +730,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             } finally {
                 if (completed > 0 && session.isSameAuthSession(revision)) libraryRevision.update { it + 1 }
             }
-            if (completed > 0 && mirror != null) flushDeferredMirrors(cookie)
+            if (completed > 0 && mirror != null) flushDeferredMirrorsLocked(cookie)
             completed
         }
     }
@@ -762,7 +823,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             } finally {
                 if (completed > 0 && session.isSameAuthSession(revision)) libraryRevision.update { it + 1 }
             }
-            if (completed > 0 && mirror != null) flushDeferredMirrors(cookie)
+            if (completed > 0 && mirror != null) flushDeferredMirrorsLocked(cookie)
             completed
         }
     }
@@ -785,10 +846,13 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 if (mirror != null) {
                     val defaultFolderId = resolveDefaultFolderId(cookie, revision)
                     if (defaultFolderId != null) {
-                        clearDeferredMirror(song.id)
                         val wasInDefault = original.folders.any { it.id == defaultFolderId && it.selected }
                         val nowInDefault = defaultFolderId in selected
                         if (wasInDefault != nowInDefault) {
+                            // Only a write that actually decides the default-folder state for
+                            // this track supersedes a queued deferred intent; a change confined
+                            // to other folders leaves the earlier intent intact.
+                            clearDeferredMirror(song.id)
                             mirror(song, nowInDefault)
                         }
                     } else {
@@ -806,7 +870,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                         }
                     }
                 }
-                if (mirror != null) flushDeferredMirrors(cookie)
+                if (mirror != null) flushDeferredMirrorsLocked(cookie)
             }
         }
 
