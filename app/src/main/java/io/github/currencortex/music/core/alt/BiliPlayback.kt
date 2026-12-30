@@ -73,8 +73,49 @@ object BiliPlayback {
     /** 最近一次字幕抓取的诊断信息（bvid / 语言 / 行数），显示在歌词管理里 */
     @Volatile var lastSubtitleInfo: String = ""
 
-    private const val UA =
-        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36"
+    // Bilibili UPOS and PCDN media nodes reject Mobile/Android User-Agents with HTTP 403,
+    // and www.bilibili.com redirects Mobile UAs to m.bilibili.com without issuing buvid3.
+    internal const val DESKTOP_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    private const val UA = DESKTOP_UA
+
+    private val mediaHostsLock = Any()
+    private val resolvedMediaHosts = object : LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?): Boolean = size > 64
+    }
+
+    internal fun isTrustedBilibiliHost(host: String): Boolean {
+        val clean = host.trim().lowercase(Locale.ROOT).trimEnd('.')
+        return clean == "bilibili.com" || clean.endsWith(".bilibili.com") ||
+            clean.endsWith(".bilivideo.com") || clean.endsWith(".bilivideo.cn") ||
+            clean.endsWith(".bilivideo.net") || clean.endsWith(".hdslb.com")
+    }
+
+    private fun isKnownMediaCdnHost(host: String): Boolean {
+        val clean = host.trim().lowercase(Locale.ROOT).trimEnd('.')
+        return clean.endsWith(".akamaized.net") || clean.endsWith(".akamaihd.net") ||
+            clean.endsWith(".mountaintoys.cn") || clean.endsWith(".szbdyd.com")
+    }
+
+    private fun isRememberedMediaHost(host: String): Boolean {
+        val clean = host.trim().lowercase(Locale.ROOT).trimEnd('.')
+        if (clean.isEmpty()) return false
+        synchronized(mediaHostsLock) { return resolvedMediaHosts[clean] == true }
+    }
+
+    internal fun rememberMediaHost(url: String) {
+        val parsed = runCatching { URL(url) }.getOrNull() ?: return
+        val scheme = parsed.protocol.lowercase(Locale.ROOT)
+        if (scheme != "http" && scheme != "https") return
+        val host = parsed.host.trim().lowercase(Locale.ROOT).trimEnd('.')
+        if (host.isEmpty() || isTrustedBilibiliHost(host) || isKnownMediaCdnHost(host)) return
+        synchronized(mediaHostsLock) { resolvedMediaHosts[host] = true }
+    }
+
+    internal fun clearRememberedMediaHostsForTest() {
+        synchronized(mediaHostsLock) { resolvedMediaHosts.clear() }
+    }
 
     data class Creator(val mid: Long, val name: String, val avatar: String, val sign: String, val fans: Long, val videos: Int)
     data class RelatedVideo(val bvid: String, val title: String, val cover: String, val owner: String, val durationSec: Int)
@@ -98,12 +139,15 @@ object BiliPlayback {
 
     data class Danmaku(val timeMs: Long, val mode: Int, val fontScale: Float, val color: Int, val text: String)
 
-    internal fun mediaHeaders(host: String, https: Boolean, cookie: () -> String): Map<String, String> {
-        val bilibiliHost = host == "bilibili.com" || host.endsWith(".bilibili.com") ||
-            host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.cn") ||
-            host.endsWith(".bilivideo.net") || host.endsWith(".hdslb.com")
-        val mediaCdn = host.endsWith(".akamaized.net") || host.endsWith(".akamaihd.net")
-        if (!bilibiliHost && !mediaCdn) return emptyMap()
+    internal fun mediaHeaders(
+        host: String,
+        https: Boolean,
+        cookie: () -> String,
+        allowUnknownMediaCdn: Boolean = false,
+    ): Map<String, String> {
+        val bilibiliHost = isTrustedBilibiliHost(host)
+        val mediaCdn = isKnownMediaCdnHost(host) || isRememberedMediaHost(host)
+        if (!bilibiliHost && !mediaCdn && !allowUnknownMediaCdn) return emptyMap()
         return buildMap {
             put("User-Agent", UA)
             put("Referer", "https://www.bilibili.com/")
@@ -111,10 +155,14 @@ object BiliPlayback {
         }
     }
 
-    private fun open(url: String, cookie: String = ""): HttpURLConnection =
+    private fun open(url: String, cookie: String = "", allowUnknownMediaCdn: Boolean = false): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
-            mediaHeaders(this.url.host.lowercase(), this.url.protocol.equals("https", ignoreCase = true)) { cookie }
-                .forEach { (name, value) -> setRequestProperty(name, value) }
+            mediaHeaders(
+                this.url.host.lowercase(Locale.ROOT),
+                this.url.protocol.equals("https", ignoreCase = true),
+                { cookie },
+                allowUnknownMediaCdn = allowUnknownMediaCdn,
+            ).forEach { (name, value) -> setRequestProperty(name, value) }
             connectTimeout = 12000; readTimeout = 15000
         }
 
@@ -318,9 +366,9 @@ object BiliPlayback {
         val capabilities: AudioCapabilities = AudioCapabilities(),
     )
 
-    /** 探测地址是否可读：带 Cookie 请求第一个字节 */
+    /** 探测地址是否可读：带桌面端请求头与必要 Cookie 请求第一个字节 */
     private fun probe(url: String, cookie: String): Int = mediaRequest {
-        val c = open(url, cookie).apply {
+        val c = open(url, cookie, allowUnknownMediaCdn = true).apply {
             setRequestProperty("Range", "bytes=0-1")
             requestMethod = "GET"
         }
@@ -341,6 +389,19 @@ object BiliPlayback {
     private fun JsonObject.singleFile(): JsonObject? =
         (get("durl") as? JsonArray)?.singleOrNull() as? JsonObject
 
+    private fun cdnPriority(url: String): Int {
+        val host = runCatching { URL(url).host.lowercase(Locale.ROOT).trimEnd('.') }.getOrDefault("")
+        if (host.isEmpty()) return 3
+        val isMcdnOrPcdn = host.contains(".mcdn.") || host.contains(".pcdn.")
+        return when {
+            !isMcdnOrPcdn && (host.endsWith(".bilivideo.com") || host.endsWith(".bilivideo.net") ||
+                host.endsWith(".hdslb.com") || host.endsWith(".bilivideo.cn")) -> 0
+            host.endsWith(".akamaized.net") || host.endsWith(".akamaihd.net") -> 1
+            isMcdnOrPcdn -> 2
+            else -> 3
+        }
+    }
+
     private fun extractTrackUrls(track: JsonObject): List<String> {
         val primary = track["baseUrl"] ?: track["base_url"] ?: track["url"]
         val backups = (track["backupUrl"] ?: track["backup_url"]) as? JsonArray
@@ -348,6 +409,7 @@ object BiliPlayback {
             backups.orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull })
             .filter(String::isNotBlank)
             .distinct()
+            .sortedBy(::cdnPriority)
     }
 
     private fun jsonObjectsOf(element: kotlinx.serialization.json.JsonElement?): List<JsonObject> = when (element) {
@@ -516,7 +578,7 @@ object BiliPlayback {
                         bvid, cid, format, track.tier.name, track.id, track.codecs,
                         track.bandwidth, track.size, path,
                     ).joinToString("|")
-                    for (url in track.urls.asSequence().filter { checked.add(it) }.take(3)) {
+                    for (url in track.urls.asSequence().filter { checked.add(it) }.take(4)) {
                         val status = try {
                             mediaRequest { checkUrl(url, cookie) }
                         } catch (error: ApiException) {
@@ -524,16 +586,19 @@ object BiliPlayback {
                             continue
                         }
                         when (status) {
-                            in 200..299 -> return Resolved(
-                                url = url,
-                                needsLogin = false,
-                                trackIdentity = identity,
-                                quality = track.tier.quality,
-                                format = track.format,
-                                bitrate = track.bandwidth,
-                                dolbyType = if (track.tier == AudioTier.DOLBY) capabilities.dolbyType else 0,
-                                capabilities = capabilities,
-                            )
+                            in 200..299 -> {
+                                rememberMediaHost(url)
+                                return Resolved(
+                                    url = url,
+                                    needsLogin = false,
+                                    trackIdentity = identity,
+                                    quality = track.tier.quality,
+                                    format = track.format,
+                                    bitrate = track.bandwidth,
+                                    dolbyType = if (track.tier == AudioTier.DOLBY) capabilities.dolbyType else 0,
+                                    capabilities = capabilities,
+                                )
+                            }
                             401, 403 -> denied = true
                             408, 504 -> rememberFailure(ApiException(ErrorKind.Timeout, status))
                             in 100..599 -> rememberFailure(ApiException(ErrorKind.Server, status))
@@ -558,15 +623,18 @@ object BiliPlayback {
                         continue
                     }
                     when (status) {
-                        in 200..299 -> return Resolved(
-                            url = url,
-                            needsLogin = false,
-                            trackIdentity = identity,
-                            quality = AudioQuality.STANDARD,
-                            format = if (url.contains(".mp4", ignoreCase = true)) "mp4" else "aac",
-                            bitrate = 0L,
-                            capabilities = capabilities,
-                        )
+                        in 200..299 -> {
+                            rememberMediaHost(url)
+                            return Resolved(
+                                url = url,
+                                needsLogin = false,
+                                trackIdentity = identity,
+                                quality = AudioQuality.STANDARD,
+                                format = if (url.contains(".mp4", ignoreCase = true)) "mp4" else "aac",
+                                bitrate = 0L,
+                                capabilities = capabilities,
+                            )
+                        }
                         401, 403 -> denied = true
                         408, 504 -> rememberFailure(ApiException(ErrorKind.Timeout, status))
                         in 100..599 -> rememberFailure(ApiException(ErrorKind.Server, status))
@@ -615,7 +683,7 @@ object BiliPlayback {
             data class Track(val url: String, val id: Int, val band: Long, val codec: String)
             val tracks = data.get("dash")?.jsonObject?.get("video")?.jsonArray?.mapNotNull { el ->
                     val o = el.jsonObject
-                    val u = (o["baseUrl"] ?: o["base_url"])?.jsonPrimitive?.content ?: return@mapNotNull null
+                    val u = extractTrackUrls(o).firstOrNull() ?: return@mapNotNull null
                     Track(u, o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
                         o["bandwidth"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
                         o["codecs"]?.jsonPrimitive?.content ?: "")
@@ -624,12 +692,16 @@ object BiliPlayback {
             val best = tracks.filter { it.codec.startsWith("avc1") && it.id <= cap }.maxByOrNull { it.band }
                 ?: tracks.filter { it.id <= cap }.maxByOrNull { it.band }
             if (best != null && probe(best.url, cookie) in 200..299) {
+                rememberMediaHost(best.url)
                 return@runCatching VideoSource(best.url, qualityLabelOf(best.id))
             }
         }
         // html5 的 mp4 同时含画面与声音，且签名在本机可用
         html5Mp4(bvid, cid, cookie, if (lowQuality) 16 else 80)?.let { (url, label) ->
-            if (probe(url, cookie) in 200..299) return@runCatching VideoSource(url, label)
+            if (probe(url, cookie) in 200..299) {
+                rememberMediaHost(url)
+                return@runCatching VideoSource(url, label)
+            }
         }
         runCatching {
             val data = media.play(bvid, cid, cookie, "4048")
@@ -637,7 +709,7 @@ object BiliPlayback {
             data class Track(val url: String, val id: Int, val band: Long, val codec: String)
             val tracks = videos?.mapNotNull { el ->
                 val o = el.jsonObject
-                val url = (o["baseUrl"] ?: o["base_url"])?.jsonPrimitive?.content ?: return@mapNotNull null
+                val url = extractTrackUrls(o).firstOrNull() ?: return@mapNotNull null
                 Track(url,
                     o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0,
                     o["bandwidth"]?.jsonPrimitive?.content?.toLongOrNull() ?: 0L,
@@ -649,6 +721,7 @@ object BiliPlayback {
                 ?: tracks.filter { it.id <= cap }.maxByOrNull { it.band }
                 ?: tracks.maxByOrNull { it.band }
             if (best != null) {
+                rememberMediaHost(best.url)
                 val label = when (best.id) {
                     6, 16 -> "360P"; 32 -> "480P"; 64, 74 -> "720P"; 80 -> "1080P"; 112, 116, 120 -> "1080P+"
                     else -> "视频"
@@ -658,7 +731,10 @@ object BiliPlayback {
         }
         runCatching {
             val durl = media.play(bvid, cid, cookie, "1").singleFile()
-            durl?.get("url")?.jsonPrimitive?.content?.let { VideoSource(it, "MP4") }
+            durl?.get("url")?.jsonPrimitive?.content?.let {
+                rememberMediaHost(it)
+                VideoSource(it, "MP4")
+            }
         }.getOrNull()
     }.getOrNull()
 
@@ -685,7 +761,7 @@ object BiliPlayback {
     )
 
     private fun parseTrack(o: kotlinx.serialization.json.JsonObject): Track? {
-        val url = (o["baseUrl"] ?: o["base_url"])?.jsonPrimitive?.content ?: return null
+        val url = extractTrackUrls(o).firstOrNull() ?: return null
         val seg = runCatching { o["SegmentBase"]?.jsonObject }.getOrNull()
             ?: runCatching { o["segment_base"]?.jsonObject }.getOrNull()
         val indexRange = seg?.get("indexRange")?.jsonPrimitive?.content
@@ -758,11 +834,15 @@ object BiliPlayback {
         read("4048")?.let { d ->
             fromDash(d)?.takeIf { plan ->
                 listOfNotNull(plan.video, plan.audio).all { probe(it.url, cookie) in 200..299 }
+            }?.also { plan ->
+                listOfNotNull(plan.video, plan.audio).forEach { rememberMediaHost(it.url) }
             }?.let { return it }
         }
         read("1")?.let { d ->
             fromMp4(d)?.takeIf { plan ->
                 plan.mp4?.let { probe(it, cookie) in 200..299 } == true
+            }?.also { plan ->
+                plan.mp4?.let(::rememberMediaHost)
             }?.let { return it }
         }
         return null

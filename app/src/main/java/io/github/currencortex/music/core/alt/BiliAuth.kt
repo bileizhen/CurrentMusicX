@@ -65,8 +65,7 @@ internal fun selectBiliTrack(tracks: List<BiliSubtitleTrack>, code: String, pref
 }
 
 object BiliAuth {
-    private const val UA =
-        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126 Mobile Safari/537.36"
+    private const val UA = BiliPlayback.DESKTOP_UA
 
     data class QrCode(val url: String, val key: String)
     enum class Poll { WAITING, SCANNED, EXPIRED, SUCCESS, UNKNOWN }
@@ -202,6 +201,9 @@ object BiliAuth {
                     }
                 }
             }
+        }
+        if ("buvid3" !in merged) {
+            fetchBuvidCookies().forEach { (name, value) -> merged.putIfAbsent(name, value) }
         }
         return merged
     }

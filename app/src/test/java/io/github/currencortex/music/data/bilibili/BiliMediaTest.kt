@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-3.0-only
+﻿// SPDX-License-Identifier: GPL-3.0-only
 package io.github.currencortex.music.data.bilibili
 
 import io.github.currencortex.music.core.alt.BiliAuth
@@ -215,10 +215,94 @@ class BiliMediaTest {
             capabilities = resolved.capabilities).orEmpty().contains("需哔哩哔哩大会员权限"))
         assertTrue(biliQualityFallbackNotice(true, AudioQuality.HIRES, info, loggedIn = true, isVip = false,
             capabilities = resolved.capabilities).orEmpty().contains("Hi-Res 无损"))
+        assertTrue(biliQualityFallbackNotice(true, AudioQuality.HIRES, info, loggedIn = true, isVip = true,
+            capabilities = resolved.capabilities).orEmpty().contains("未能获取到无损音轨"))
+        assertTrue(biliQualityFallbackNotice(true, AudioQuality.DOLBY, info, loggedIn = true, isVip = true,
+            capabilities = resolved.capabilities).orEmpty().contains("未能获取到杜比音轨"))
         assertNull(biliQualityFallbackNotice(true, AudioQuality.AUTO, info, loggedIn = false, isVip = false,
             capabilities = resolved.capabilities))
         assertNull(biliQualityFallbackNotice(true, AudioQuality.EXHIGH, info, loggedIn = false, isVip = false,
             capabilities = resolved.capabilities))
+    }
+
+    @Test fun dashAudioPrioritizesOfficialUposOverPcdnAndRemembersResolvedPcdnHost() {
+        BiliPlayback.clearRememberedMediaHostsForTest()
+        try {
+            val probed = mutableListOf<String>()
+            val media = BiliMediaApi { _, _, _ ->
+                """{"code":0,"data":{"dash":{
+                    "flac":{"display":true,"audio":{
+                        "id":30251,
+                        "baseUrl":"https://b-abc.edge.mountaintoys.cn/v1/resource/hires.m4s",
+                        "backupUrl":[
+                            "https://xy1x2x3x4xy.mcdn.bilivideo.cn/upgcxcode/hires.m4s",
+                            "https://upos-sz-mirrorcoso1.bilivideo.com/upgcxcode/hires.m4s"
+                        ],
+                        "codecs":"fLaC","mimeType":"audio/mp4","bandwidth":1520000
+                    }}
+                }}}"""
+            }
+            val resolved = BiliPlayback.resolveAudio("BV1", "2", "SESSDATA=vip", media,
+                requested = AudioQuality.HIRES, supportsDolby = false) { url, _ ->
+                probed.add(url)
+                206
+            }
+            assertEquals("https://upos-sz-mirrorcoso1.bilivideo.com/upgcxcode/hires.m4s", resolved.url)
+            assertEquals(AudioQuality.HIRES, resolved.quality)
+            assertEquals(listOf("https://upos-sz-mirrorcoso1.bilivideo.com/upgcxcode/hires.m4s"), probed)
+
+            // When only a dynamic third-party PCDN host works, probe remembers it so ExoPlayer sends
+            // desktop UA + Referer without leaking Bilibili account cookies.
+            val dynamicHost = "edge-node.dynamic-pcdn.example"
+            val pcdnMedia = BiliMediaApi { _, _, _ ->
+                """{"code":0,"data":{"dash":{
+                    "flac":{"display":true,"audio":{
+                        "id":30251,
+                        "baseUrl":"https://$dynamicHost/hires.m4s",
+                        "codecs":"fLaC","mimeType":"audio/mp4","bandwidth":1520000
+                    }}
+                }}}"""
+            }
+            assertTrue(BiliPlayback.mediaHeaders(dynamicHost, https = true, cookie = { "SESSDATA=vip" }).isEmpty())
+            val pcdnResolved = BiliPlayback.resolveAudio("BV1", "2", "SESSDATA=vip", pcdnMedia,
+                requested = AudioQuality.HIRES) { _, _ -> 206 }
+            assertEquals("https://$dynamicHost/hires.m4s", pcdnResolved.url)
+            val headers = BiliPlayback.mediaHeaders(dynamicHost, https = true, cookie = { "SESSDATA=vip" })
+            assertEquals("https://www.bilibili.com/", headers["Referer"])
+            assertEquals(BiliPlayback.DESKTOP_UA, headers["User-Agent"])
+            assertFalse(headers.containsKey("Cookie"))
+        } finally {
+            BiliPlayback.clearRememberedMediaHostsForTest()
+        }
+    }
+
+    @Test fun mediaHeadersUsesDesktopUaAndSupportsKnownPcdnWithoutCookies() {
+        BiliPlayback.clearRememberedMediaHostsForTest()
+        assertFalse(BiliPlayback.DESKTOP_UA.contains("Android", ignoreCase = true))
+        assertFalse(BiliPlayback.DESKTOP_UA.contains("Mobile", ignoreCase = true))
+
+        val upos = BiliPlayback.mediaHeaders("upos-sz-mirrorcoso1.bilivideo.com", https = true, cookie = { "SESSDATA=vip" })
+        assertEquals(BiliPlayback.DESKTOP_UA, upos["User-Agent"])
+        assertEquals("https://www.bilibili.com/", upos["Referer"])
+        assertEquals("SESSDATA=vip", upos["Cookie"])
+
+        for (pcdnHost in listOf("b-abc.edge.mountaintoys.cn", "node1.szbdyd.com", "cdn.akamaized.net")) {
+            val headers = BiliPlayback.mediaHeaders(pcdnHost, https = true, cookie = { "SESSDATA=vip" })
+            assertEquals(pcdnHost, BiliPlayback.DESKTOP_UA, headers["User-Agent"])
+            assertEquals(pcdnHost, "https://www.bilibili.com/", headers["Referer"])
+            assertFalse(pcdnHost, headers.containsKey("Cookie"))
+        }
+
+        val probeUnknown = BiliPlayback.mediaHeaders(
+            "edge.unlisted-pcdn.example",
+            https = true,
+            cookie = { "SESSDATA=vip" },
+            allowUnknownMediaCdn = true,
+        )
+        assertEquals(BiliPlayback.DESKTOP_UA, probeUnknown["User-Agent"])
+        assertEquals("https://www.bilibili.com/", probeUnknown["Referer"])
+        assertFalse(probeUnknown.containsKey("Cookie"))
+        assertTrue(BiliPlayback.mediaHeaders("edge.unlisted-pcdn.example", https = true, cookie = { "SESSDATA=vip" }).isEmpty())
     }
 
     @Test fun dashCacheSeparatesTracksButReusesMirrorsAndRenewedUrls() {

@@ -1049,7 +1049,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
 
         private const val PAGE_SIZE = 30
         internal const val BATCH_DEL_CHUNK_SIZE = 20
-        private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126 Mobile Safari/537.36"
+        private const val USER_AGENT = BiliPlayback.DESKTOP_UA
         private val BVID = Regex("BV[0-9A-Za-z]{10}")
     }
 }
