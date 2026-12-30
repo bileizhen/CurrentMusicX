@@ -233,7 +233,7 @@ private class PopupShape(val frame: () -> GlassPopupFrame, val origin: Offset) :
     onDepthChanged: (Int) -> Unit = {}, onPathChanged: (List<String>) -> Unit = {},
     onInteractionChanged: (Boolean) -> Unit = {}, menuWidth: Dp? = 192.dp, bottomInset:Dp=0.dp, topInset:Dp=0.dp,
     rootOwner: GlassMenuItem? = null, showDividers: Boolean = true, pullPastEdges: Boolean = true,
-    flipRootAtEdges: Boolean = false,
+    flipRootAtEdges: Boolean = false, centerBelowAnchor: Boolean = false,
     description: GlassPopupText? = null,
     parentWidth: Dp? = null, onParentTransition: (Float) -> Unit = {},
     content:@Composable ()->Unit={}, toolbar: @Composable () -> Unit) {
@@ -246,7 +246,7 @@ private class PopupShape(val frame: () -> GlassPopupFrame, val origin: Offset) :
     val typography=MusicTheme.typography
     val labelStyle=typography.preferenceTitle
     val subtitleStyle=typography.preferenceSummary
-    val contentHeights=remember(density.density,density.fontScale){mutableStateMapOf<List<String>,Int>()}
+    val contentHeights=remember(density.density,density.fontScale,labelStyle,subtitleStyle){mutableStateMapOf<List<String>,Int>()}
     val haptics=LocalHapticFeedback.current
     val ink=COUITheme.colorScheme.labelPrimary
     val dimColor=COUITheme.colorScheme.surface
@@ -341,9 +341,9 @@ private class PopupShape(val frame: () -> GlassPopupFrame, val origin: Offset) :
     val rootAbove=flipRootAtEdges&&rootOwner!=null&&requestedRootHeight>spaceBelow&&spaceAbove>spaceBelow
     val rootHeight=if(flipRootAtEdges&&rootOwner!=null)
         min(requestedRootHeight,(if(rootAbove)spaceAbove else spaceBelow).coerceAtLeast(1f))else requestedRootHeight
-    val rootTop=(if(rootAbove)a.bottom+inset-rootHeight else a.top-inset)
+    val rootTop=(if(centerBelowAnchor) a.bottom+6*frameDensity else if(rootAbove)a.bottom+inset-rootHeight else a.top-inset)
         .coerceIn(safeTop,(bottomEdge-rootHeight).coerceAtLeast(safeTop))
-    val rootRight=a.right.coerceIn(rootWidth+16*frameDensity,(rootSize.width-16*frameDensity).coerceAtLeast(rootWidth+16*frameDensity))
+    val rootRight=(if(centerBelowAnchor) a.center.x + rootWidth/2 else a.right).coerceIn(rootWidth+16*frameDensity,(rootSize.width-16*frameDensity).coerceAtLeast(rootWidth+16*frameDensity))
     val rootCard=Rect(rootRight-rootWidth,rootTop,rootRight,rootTop+rootHeight)
     fun opensAbove(level: MenuLevel): Boolean {
         val step=level.step ?: return rootAbove
@@ -694,7 +694,7 @@ private class PopupShape(val frame: () -> GlassPopupFrame, val origin: Offset) :
                     // Navigation changes paint/input ownership, not the mounted row tree.
                     // Keep active/expanded reads inside callbacks and draw phases so returning
                     // to the parent does not rebuild every source row in the handoff frame.
-                    val content: @Composable ()->Unit = remember(key,ink,frameDensity,density.fontScale,contentHeights,tags.actionPrefix,showDividers,headerAtBottom) { {
+                    val content: @Composable ()->Unit = remember(key,ink,frameDensity,density.fontScale,labelStyle,subtitleStyle,contentHeights,tags.actionPrefix,showDividers,headerAtBottom) { {
                     val owner=currentOwner.value
                     LookaheadScope {
                     Column(Modifier.fillMaxWidth().padding(8.dp)

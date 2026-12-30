@@ -147,6 +147,58 @@ object MusicIcons {
         }.build()
     }
 
+    val OutputSpeaker by lazy {
+        glyphIcon("OutputSpeaker", {
+            moveTo(15.7f, 8.7f)
+            curveTo(17.45f, 10.55f, 17.45f, 13.45f, 15.7f, 15.3f)
+            moveTo(18.55f, 5.9f)
+            curveTo(21.85f, 9.3f, 21.85f, 14.7f, 18.55f, 18.1f)
+        }, {
+            moveTo(2.25f, 10.2f)
+            curveTo(2.25f, 8.95f, 2.98f, 8.25f, 4.2f, 8.25f)
+            lineTo(6.3f, 8.25f)
+            curveTo(6.88f, 8.25f, 7.18f, 8.08f, 7.65f, 7.68f)
+            lineTo(11.08f, 4.78f)
+            curveTo(12.08f, 3.94f, 13.1f, 4.32f, 13.1f, 5.65f)
+            lineTo(13.1f, 18.35f)
+            curveTo(13.1f, 19.68f, 12.08f, 20.06f, 11.08f, 19.22f)
+            lineTo(7.65f, 16.32f)
+            curveTo(7.18f, 15.92f, 6.88f, 15.75f, 6.3f, 15.75f)
+            lineTo(4.2f, 15.75f)
+            curveTo(2.98f, 15.75f, 2.25f, 15.05f, 2.25f, 13.8f)
+            close()
+        })
+    }
+
+    val OutputBuds by lazy {
+        glyphIcon("OutputBuds", {
+            for (side in listOf(-1f, 1f)) {
+                fun x(offset: Float) = 12f + side * offset
+                moveTo(x(6.5f), 11f)
+                curveTo(x(4f), 11f, x(1.8f), 9.9f, x(1.8f), 7.5f)
+                curveTo(x(1.8f), 4.8f, x(3.8f), 3.6f, x(6.4f), 3.6f)
+                curveTo(x(9.3f), 3.6f, x(10f), 5.9f, x(9.9f), 8.2f)
+                lineTo(x(9.4f), 18.8f)
+                curveTo(x(9.3f), 21f, x(6.5f), 21f, x(6.5f), 18.8f)
+                close()
+            }
+        }, { solidCircle(6.8f, 7.3f, 1.1f); solidCircle(17.2f, 7.3f, 1.1f) })
+    }
+
+    val OutputBox by lazy {
+        glyphIcon("OutputBox", {
+            roundedRect(5f, 2.5f, 19f, 21.5f, 4f)
+            solidCircle(12f, 14.1f, 4.05f)
+        }, { solidCircle(12f, 6.5f, 1.25f); solidCircle(12f, 14.1f, 1.4f) })
+    }
+
+    val OutputBluetooth by lazy {
+        icon("OutputBluetooth") {
+            moveTo(6f, 6f); lineTo(17f, 17f); lineTo(11f, 22f)
+            lineTo(11f, 2f); lineTo(17f, 7f); lineTo(6f, 18f)
+        }
+    }
+
     val Headphones: ImageVector by lazy {
         icon("Headphones") {
             moveTo(4.2f, 13.6f)
