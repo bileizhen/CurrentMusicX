@@ -63,6 +63,7 @@ android {
         versionCode = 42
         versionName = "1.3.9"
         versionCode = requireNotNull(versionCode) * 100_000 + ciBuildNumber
+        buildConfigField("boolean", "CI_FEATURE_POLLS", (ciBuildNumber > 0).toString())
         if (ciBuildNumber > 0) versionName = "$versionName-ci.$ciBuildNumber"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("boolean", "UPDATE_DOWNLOAD_EXPERIENCE", "false")

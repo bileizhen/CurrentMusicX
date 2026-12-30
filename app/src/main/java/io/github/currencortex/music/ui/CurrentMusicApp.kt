@@ -2198,8 +2198,16 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                 action?.invoke()
             })
         }
-        io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsRecommendation(container,
+        val recommendingLyrics = io.github.currencortex.music.feature.lyrics.desktop.DesktopLyricsRecommendation(container,
             eligible = launchFinished && announcements.isEmpty() && !updateDialogVisible && pendingPlay == null)
+        if (BuildConfig.CI_FEATURE_POLLS) {
+            io.github.currencortex.music.feature.polls.FeaturePollPrompt(
+                container, account.account?.id, sessionRevision,
+                eligible = launchFinished && startupRouted && !account.loading && selected == HOME_TAB &&
+                    backStack.last() == ROOT.toString() && !rootOverlayBlockingBack && !playerPresented &&
+                    !searchPresented && !recommendingLyrics,
+            )
+        }
         }
         }
         AvatarFlightOverlay(avatarFlight)
