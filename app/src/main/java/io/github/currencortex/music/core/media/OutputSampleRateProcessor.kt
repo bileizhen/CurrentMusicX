@@ -11,6 +11,7 @@ import androidx.media3.common.util.Util
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class OutputSampleRateProcessor(
     private val requestedRate: () -> Int,
+    private val bypassResampling: () -> Boolean = { false },
     private val sonic: SonicAudioProcessor = SonicAudioProcessor(),
     private val supportsSampleRate: (sampleRate: Int, channelCount: Int, encoding: Int) -> Boolean = ::isAudioTrackSampleRateSupported,
     private val recordDiagnostic: (String) -> Unit = CurrentMusicAudioDiagnostics::record,
@@ -21,6 +22,10 @@ internal class OutputSampleRateProcessor(
     override fun configure(inputAudioFormat: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat {
         if (inputAudioFormat.sampleRate <= 0 || inputAudioFormat.channelCount <= 0) {
             throw AudioProcessor.UnhandledAudioFormatException(inputAudioFormat)
+        }
+        if (bypassResampling()) {
+            sonic.setOutputSampleRateHz(SonicAudioProcessor.SAMPLE_RATE_NO_CHANGE)
+            return sonic.configure(inputAudioFormat)
         }
         val requested = requestedRate().takeIf { it > 0 } ?: 0
         val desired = if (requested > 0) requested else inputAudioFormat.sampleRate

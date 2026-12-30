@@ -43,6 +43,18 @@ class HiResPlaybackError1004Test {
         // Second call is a no-op once already little-endian.
         assertFalse(ensureLittleEndianPcmBuffer(buffer))
         assertFalse(ensureLittleEndianPcmBuffer(null))
+
+        // Read-only BIG_ENDIAN buffers (e.g. sliced/duplicated MediaCodec outputs) normalize cleanly.
+        val readOnly = ByteBuffer.wrap(raw).asReadOnlyBuffer().order(ByteOrder.BIG_ENDIAN)
+        readOnly.position(1)
+        readOnly.limit(5)
+        assertTrue(ensureLittleEndianPcmBuffer(readOnly))
+        assertEquals(ByteOrder.LITTLE_ENDIAN, readOnly.order())
+        assertEquals(1, readOnly.position())
+        assertEquals(5, readOnly.limit())
+        val readOnlyBytes = ByteArray(readOnly.remaining())
+        readOnly.slice().get(readOnlyBytes)
+        assertArrayEquals(byteArrayOf(0x02, 0x03, 0x04, 0x11), readOnlyBytes)
     }
 
     @Test
@@ -205,6 +217,19 @@ class HiResPlaybackError1004Test {
             if (producedBytes > 0 && !out.hasRemaining() && !resampler.isEnded) break
         }
         assertTrue("Expected resampled PCM output bytes", producedBytes > 0)
+
+        // Direct / bypassProcessing mode skips both user-requested and automatic AudioTrack resampling.
+        val directDiagnostics = mutableListOf<String>()
+        val directBypass = OutputSampleRateProcessor(
+            requestedRate = { 48_000 },
+            bypassResampling = { true },
+            supportsSampleRate = { rate, _, _ -> rate <= 48_000 },
+            recordDiagnostic = directDiagnostics::add,
+        )
+        val outDirect = directBypass.configure(input192k)
+        assertEquals(192_000, outDirect.sampleRate)
+        assertFalse(directBypass.isActive)
+        assertTrue(directDiagnostics.isEmpty())
 
         // Invalid sampleRate / channelCount throws UnhandledAudioFormatException rather than 1004.
         try {
