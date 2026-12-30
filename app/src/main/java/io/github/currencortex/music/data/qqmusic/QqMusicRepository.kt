@@ -926,8 +926,15 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             }
         }
     }
+    @Volatile
+    var captureAggregateMirror: () -> ((Song, Boolean) -> Unit)? = { null }
     private suspend fun numericSong(song: Song): Song = song.takeIf { (it.qqMusic?.songId ?: 0) > 0 } ?: detail(song)
-    private suspend fun setLikedLocked(song: Song, liked: Boolean, expected: AudioSnapshot) = withWriteOwner(expected) {
+    private suspend fun setLikedLocked(
+        song: Song,
+        liked: Boolean,
+        expected: AudioSnapshot,
+        mirror: ((Song, Boolean) -> Unit)?,
+    ) = withWriteOwner(expected) {
         val full = numericSong(song); val id = full.qqMusic?.songId?.takeIf { it > 0 } ?: throw ApiException(ErrorKind.Parse)
         if (audioSnapshot() != expected) throw ApiException(ErrorKind.AudioSourceChanged)
         val raw = write("user/song/like", buildJsonObject {
@@ -936,23 +943,26 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         if ((raw["liked"] as? JsonPrimitive)?.booleanOrNull != liked)
             throw ApiException(ErrorKind.Server, userMessage = "QQ 音乐未确认收藏结果，请刷新后重试")
         publishSingleLike(expected, song, liked)
+        mirror?.invoke(song, liked)
         liked
     }
     suspend fun toggleLiked(song: Song, desiredLiked: Boolean? = null): Boolean {
         val expected = audioSnapshot()
+        val mirror = captureAggregateMirror()
         return likesRefreshMutex.withLock {
             if (audioSnapshot() != expected) throw ApiException(ErrorKind.AudioSourceChanged)
             val target = desiredLiked ?: synchronized(this) {
                 if (song.id in knownLikes) song.id !in likes.value else true
             }
-            setLikedLocked(song, target, expected)
+            setLikedLocked(song, target, expected, mirror)
         }
     }
     suspend fun setLiked(song: Song, liked: Boolean): Boolean {
         val expected = audioSnapshot()
+        val mirror = captureAggregateMirror()
         return likesRefreshMutex.withLock {
             if (audioSnapshot() != expected) throw ApiException(ErrorKind.AudioSourceChanged)
-            setLikedLocked(song, liked, expected)
+            setLikedLocked(song, liked, expected, mirror)
         }
     }
     suspend fun setLikedBatch(
@@ -963,11 +973,12 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         val targets = songs.filter { it.musicSource == MusicSource.QQ_MUSIC }.distinctBy(::mid)
         if (targets.isEmpty()) return 0
         val expected = audioSnapshot()
+        val mirror = captureAggregateMirror()
         return likesRefreshMutex.withLock {
             targets.forEachIndexed { index, song ->
                 currentCoroutineContext().ensureActive()
                 if (audioSnapshot() != expected) throw ApiException(ErrorKind.AudioSourceChanged)
-                setLikedLocked(song, liked, expected)
+                setLikedLocked(song, liked, expected, mirror)
                 onProgress?.invoke(index + 1, targets.size)
             }
             targets.size

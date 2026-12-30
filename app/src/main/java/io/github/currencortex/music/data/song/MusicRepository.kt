@@ -65,6 +65,7 @@ class MusicRepository(private val api: ApiClient,
         supportsDolby: Boolean = false, supportsVivid: Boolean = false, forDownload: Boolean = false,
         supportsDtsX: Boolean = false): AudioSource {
         if (song.musicSource == MusicSource.QQ_MUSIC) {
+            if (song.directPlaybackOnly) return requireNotNull(qqMusic).source(song, quality)
             val access = audioAccess()
             val serverSource = access.serverSource
             return when {
@@ -76,6 +77,7 @@ class MusicRepository(private val api: ApiClient,
             }
         }
         if (song.musicSource == MusicSource.KUGOU) {
+            if (song.directPlaybackOnly) return requireNotNull(kugou).source(song, quality)
             val access = audioAccess()
             val serverSource = access.serverSource
             return when {
@@ -87,6 +89,7 @@ class MusicRepository(private val api: ApiClient,
             }
         }
         if (song.musicSource == MusicSource.QISHUI) {
+            if (song.directPlaybackOnly) return requireNotNull(qishui).source(song, quality, refresh)
             val access = audioAccess()
             return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
                 else requireNotNull(qishui).source(song, quality, refresh)
@@ -96,6 +99,9 @@ class MusicRepository(private val api: ApiClient,
         if (song.musicSource == MusicSource.EMBY) return requireNotNull(emby).source(song)
         if (song.neteaseCloud) return source(song.id, quality, session, refresh, supportsDolby,
             nativeCloud = true, supportsVivid = supportsVivid, forDownload = forDownload)
+        if (song.directPlaybackOnly) return source(song.id, quality, session, refresh, supportsDolby,
+            supportsVivid = supportsVivid, fallbackSong = song, forDownload = forDownload, forceDirect = true,
+            supportsDtsX = supportsDtsX)
         val access = audioAccess()
         return if (access.provider == AudioProvider.LX) lxSource(song, quality, access)
         else source(song.id, quality, session, refresh, supportsDolby, supportsVivid = supportsVivid,
@@ -538,9 +544,10 @@ class MusicRepository(private val api: ApiClient,
     }
     suspend fun source(id: Long, quality: AudioQuality, session: RequestSession? = null, refresh: Boolean = false,
         supportsDolby: Boolean = false, nativeCloud: Boolean = false, supportsVivid: Boolean = false,
-        fallbackSong: Song? = null, forDownload: Boolean = false, supportsDtsX: Boolean = false): AudioSource {
-        val access = audioAccess()
-        if (!nativeCloud && access.provider == AudioProvider.LX) return lxSource(Song(id, ""), quality, access)
+        fallbackSong: Song? = null, forDownload: Boolean = false, forceDirect: Boolean = false,
+        supportsDtsX: Boolean = false): AudioSource {
+        val access = if (forceDirect) AudioSourceAccess(AudioProvider.NETEASE) else audioAccess()
+        if (!nativeCloud && !forceDirect && access.provider == AudioProvider.LX) return lxSource(Song(id, ""), quality, access)
         val query = buildMap {
             put("id", "$id"); put("level", quality.value)
             if (quality == AudioQuality.AUTO && supportsDolby) put("supportsDolby", "1")
@@ -552,7 +559,7 @@ class MusicRepository(private val api: ApiClient,
             (freeTrialInfo == null || freeTrialInfo == JsonNull)
 
         val serverSource = access.serverSource
-        val imported = !nativeCloud && access.provider == AudioProvider.SERVER &&
+        val imported = !nativeCloud && !forceDirect && access.provider == AudioProvider.SERVER &&
             serverSource != null && (serverSource.supportsNetease() || serverSource.supportsQqmusic() || serverSource.supportsYtmusic())
         val ytmusicFormat = if (forDownload) "m4a" else "auto"
         val dto = if (imported) {
@@ -627,7 +634,7 @@ class MusicRepository(private val api: ApiClient,
         val url = dto.url?.toHttpUrlOrNull() ?: throw ApiException(ErrorKind.NotFound)
         if (imported && (url.username.isNotEmpty() || url.password.isNotEmpty()))
             throw ApiException(ErrorKind.Parse)
-        if (!nativeCloud && audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
+        if (!nativeCloud && !forceDirect && audioAccess().identity != access.identity) throw ApiException(ErrorKind.AudioSourceChanged)
         val (preview, clipStartMs) = parseNeteaseFreeTrial(dto.freeTrialInfo)
         val resolvedDurationMs = dto.durationMs.takeIf { it > 0 } ?: dto.time.takeIf { it > 0 } ?: 0L
         val resolvedType = dto.type.ifBlank { dto.format }

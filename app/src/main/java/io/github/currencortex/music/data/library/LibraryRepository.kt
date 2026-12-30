@@ -22,6 +22,8 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
     private val session: () -> RequestSession) {
     val statuses = MutableStateFlow<Map<Long, SongStatus>>(emptyMap())
     val revision = MutableStateFlow(0L)
+    @Volatile
+    var onLikeChanged: () -> Unit = {}
     private val mutationMutex = Mutex()
     private val reads = SessionReadCache(session, { revision.value })
     val hasCurrentMusicAccount get() = accountId() > 0 && session().token != null
@@ -127,7 +129,10 @@ class LibraryRepository(private val api: ApiClient, private val accountId: () ->
         if (expected == session()) {
             statuses.update { it + (song.id to if (result is AppResult.Success) (it[song.id] ?: before).copy(
                 liked = (result.value as? JsonObject)?.get("on")?.jsonPrimitive?.booleanOrNull ?: !before.liked, pending = false) else before) }
-            if (result is AppResult.Success) revision.update { it + 1 }
+            if (result is AppResult.Success) {
+                revision.update { it + 1 }
+                onLikeChanged()
+            }
         }
         when (result) { is AppResult.Success -> AppResult.Success(Unit); is AppResult.Failure -> result }
     }

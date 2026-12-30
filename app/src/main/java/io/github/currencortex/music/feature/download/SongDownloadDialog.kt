@@ -26,6 +26,7 @@ import android.provider.DocumentsContract
 import androidx.work.WorkInfo
 import io.github.currencortex.music.ui.util.showMusicError
 import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.core.download.songDownloadKey
 import io.github.currencortex.music.core.media.AudioQuality
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.player.AudioQualitySheet
@@ -49,30 +50,14 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val qishuiAccount by container.qishui.state.collectAsStateWithLifecycle()
     val settings by container.musicSettings.state.collectAsStateWithLifecycle()
     val audioProvider by container.audioSettings.state.collectAsStateWithLifecycle()
-    val owner = remember(song.id, song.musicSource, project.account?.id, settings.server, qqAccount.revision,
+    val owner = remember(song.id, song.musicSource, song.directPlaybackOnly, project.account?.id, settings.server, qqAccount.revision,
         kugouAccount.revision, qishuiAccount.revision, audioProvider.identity, audioProvider.serverSource) {
-        if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
-            manager.ownerKey(song, 0L, "qishui://account", container.qishuiAudioIdentity(), qishuiAccount.revision.toString())
-        } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
-            if (container.usesServerAudioSourceForQq()) {
-                manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
-                    container.qqAudioIdentity())
-            } else {
-                container.qqMusic.selectOwner()
-                manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
-                    container.qqAudioIdentity(), container.qqMusic.state.value.revision.toString())
-            }
-        } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
-            if (container.usesServerAudioSourceForKugou()) {
-                manager.ownerKey(song, project.account?.id ?: 0L, container.accountRepository.server,
-                    container.kugouAudioIdentity())
-            } else {
-                manager.ownerKey(song, 0L, "kugou://account", container.kugouAudioIdentity(), kugouAccount.revision.toString())
-            }
-        } else ""
+        container.downloadOwnerKey(song)
     }
-    val info by remember(manager, song.id, song.musicSource, owner) { manager.observe(song, owner) }.collectAsStateWithLifecycle(null)
-    var selectedQuality by rememberSaveable(song.id, song.musicSource) { mutableStateOf<String?>(null) }
+    val info by key(songDownloadKey(song, owner)) {
+        remember(manager) { manager.observe(song, owner) }.collectAsStateWithLifecycle(null)
+    }
+    var selectedQuality by rememberSaveable(song.id, song.musicSource, song.directPlaybackOnly) { mutableStateOf<String?>(null) }
     val quality = selectedQuality?.let(AudioQuality::from) ?: settings.downloadQualityFor(song.musicSource)
     // Per-download overrides; the persistent defaults live under Settings → Playback → Download files.
     var saveLyricsFileOverride by rememberSaveable(song.id, song.musicSource) { mutableStateOf<Boolean?>(null) }
@@ -87,33 +72,36 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
     val saved = info?.state == WorkInfo.State.SUCCEEDED
     fun start() {
         try {
+            val access = container.audioSettings.access()
             if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI) {
-                val viaLx = audioProvider.provider == io.github.currencortex.music.data.settings.AudioProvider.LX
+                val viaLx = !song.directPlaybackOnly && access.provider == io.github.currencortex.music.data.settings.AudioProvider.LX
                 if (!viaLx && !container.qishui.state.value.hasPlaybackSession) { context.showMusicError("请先登录汽水音乐"); return }
-                manager.start(song, quality, 0L, "qishui://account", container.qishuiAudioIdentity(),
+                manager.start(song, quality, 0L, "qishui://account", container.effectiveQishuiIdentity(song, access),
                     navidromeRevision = container.qishui.state.value.revision.toString(),
                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
             } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU) {
-                if (container.usesServerAudioSourceForKugou()) {
+                val kugouIdentity = container.effectiveKugouIdentity(song, access)
+                if (container.usesServerAudioForKugou(song, access)) {
                     manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
-                        container.accountRepository.server, container.kugouAudioIdentity(),
+                        container.accountRepository.server, kugouIdentity,
                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                 } else {
-                    manager.start(song, quality, 0L, "kugou://account", container.kugouAudioIdentity(),
+                    manager.start(song, quality, 0L, "kugou://account", kugouIdentity,
                         navidromeRevision = container.kugou.state.value.revision.toString(),
                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                 }
             } else if (song.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC) {
-                if (container.usesServerAudioSourceForQq()) {
+                val qqIdentity = container.effectiveQqIdentity(song, access)
+                if (container.usesServerAudioForQq(song, access)) {
                     manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
-                        container.accountRepository.server, container.qqAudioIdentity(),
+                        container.accountRepository.server, qqIdentity,
                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                 } else {
                     container.qqMusic.selectOwner()
                     val account = container.qqMusic.state.value
                     if (!account.loggedIn) { context.showMusicError("请先登录 QQ 音乐"); return }
                     manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
-                        container.accountRepository.server, container.qqAudioIdentity(),
+                        container.accountRepository.server, qqIdentity,
                         navidromeRevision = account.revision.toString(),
                         lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
                 }
@@ -129,7 +117,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     navidromeRevision = account.revision,
                     lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
             } else manager.start(song, quality, container.accountRepository.state.value.account?.id ?: 0L,
-                container.accountRepository.server, container.audioSettings.access().identity,
+                container.accountRepository.server, container.effectiveNeteaseIdentity(song, access),
                 if (container.nativeNetease != null) container.neteaseSessions.state.value.profile?.uid ?: 0L else -1,
                 lyricsFile = saveLyricsFile, coverFile = saveCoverFile)
         } catch (cancelled: CancellationException) { throw cancelled }

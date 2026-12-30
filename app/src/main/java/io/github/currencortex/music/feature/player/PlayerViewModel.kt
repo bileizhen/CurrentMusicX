@@ -914,13 +914,14 @@ class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
         }
     }
     fun quality(value: io.github.currencortex.music.core.media.AudioQuality) = viewModelScope.launch {
-        val qq = queue.value.current?.musicSource == MusicSource.QQ_MUSIC
-        val kugou = queue.value.current?.musicSource == MusicSource.KUGOU
-        val qishui = queue.value.current?.musicSource == MusicSource.QISHUI
-        val bilibili = queue.value.current?.musicSource == MusicSource.BILIBILI
-        // An LX script resolves its own qualities; only the direct Qishui source needs a login.
-        val viaLx = container.audioSettings.access().provider ==
-            io.github.currencortex.music.data.settings.AudioProvider.LX
+        val current = queue.value.current
+        val qq = current?.musicSource == MusicSource.QQ_MUSIC
+        val kugou = current?.musicSource == MusicSource.KUGOU
+        val qishui = current?.musicSource == MusicSource.QISHUI
+        val bilibili = current?.musicSource == MusicSource.BILIBILI
+        // An LX script resolves its own qualities; direct tracks always need the native session.
+        val viaLx = current?.directPlaybackOnly != true &&
+            container.audioSettings.access().provider == io.github.currencortex.music.data.settings.AudioProvider.LX
         val selected = if (qishui && !viaLx && !container.qishui.state.value.hasPlaybackSession &&
             value != io.github.currencortex.music.core.media.AudioQuality.STANDARD)
             io.github.currencortex.music.core.media.AudioQuality.STANDARD else value

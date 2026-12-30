@@ -21,8 +21,9 @@ internal class RecentPlaybackTracker(
     }
 
     fun onTrackPrepared(song: Song, session: RequestSession, forceReset: Boolean = false) {
-        if (forceReset || trackedSong?.id != song.id || trackedSong?.musicSource != song.musicSource ||
-            trackedSong?.video != song.video || trackedSession != session
+        if (forceReset || !song.samePlaybackTrack(trackedSong) ||
+            trackedSong?.directPlaybackOnly != song.directPlaybackOnly ||
+            trackedSession != session
         ) {
             reset(song, session)
         }

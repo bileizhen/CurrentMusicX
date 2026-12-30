@@ -168,7 +168,7 @@ fun SongMultiSelectHost(
         "加入歌单"
     }
 
-    val downloadableSelected = remember(distinctSongs) { distinctSongs.filter { it.canDownload } }
+    val downloadableSelected = remember(selectedSongs) { selectedSongs.filter { it.canDownload } }
     val listHasDownloadable = remember(songs) { songs.any { it.canDownload } }
     val showDownload = allowDownload && listHasDownloadable
     val downloadEnabled = hasSelection && downloadableSelected.isNotEmpty()
