@@ -35,6 +35,8 @@ class QishuiMobileMaxQualityTest {
     @Volatile private var maxLevel: Int? = null
     @Volatile private var userId = "987654321"
     @Volatile private var stage = "vip"
+    @Volatile private var commerceBodyOverride: String? = null
+    @Volatile private var lastCommerceRequestBody: String = ""
     @Volatile private var commerceEntered: CountDownLatch? = null
     @Volatile private var commerceGate: CountDownLatch? = null
     @Volatile private var passportGate: CountDownLatch? = null
@@ -50,12 +52,15 @@ class QishuiMobileMaxQualityTest {
             when (request.path) {
                 "/passport/token/beat/v2/" -> LocalHttpResponse(body = """{"message":"success","data":{}}""")
                 "/luna/pc/me" -> LocalHttpResponse(
-                    body = """{"status_code":0,"my_info":{"id":"$userId","nickname":"User","vip_stage":"$stage","is_vip":${stage.isNotEmpty()}}}""",
+                    body = """{"status_code":0,"my_info":{"id":"$userId","nickname":"User","vip_stage":"$stage","is_vip":${stage.isNotEmpty() && stage != "free"}}}""",
                 )
                 "/luna/commerce/v2/commerce_info" -> {
+                    lastCommerceRequestBody = request.body
                     commerceEntered?.countDown()
                     commerceGate?.await(10, TimeUnit.SECONDS)
-                    maxLevel?.let { level ->
+                    commerceBodyOverride?.let { override ->
+                        LocalHttpResponse(body = override)
+                    } ?: maxLevel?.let { level ->
                         LocalHttpResponse(body = """{"status_code":0,"benefit_base":{"quality":{"max_level":$level}}}""")
                     } ?: LocalHttpResponse(code = 502, body = "")
                 }
@@ -229,5 +234,46 @@ class QishuiMobileMaxQualityTest {
         assertFalse("Cancelled renewal must not complete normally", completedNormally.get())
         assertTrue("Cancelled renewal must propagate CancellationException", caughtCancellation.get())
         assertEquals(initialStored, store.value)
+    }
+
+    @Test fun freeVipIncentiveAndPlayTrackBenefitsUpgradeMembershipToMember() = runBlocking {
+        stage = "free"
+        val futureSec = (System.currentTimeMillis() / 1000L) + 86_400L
+        commerceBodyOverride = """
+            {
+              "status_code": 0,
+              "membership": {"is_membership": false, "membership_type": "free", "expire_time": 0, "last_membership_type": "incentive_vip"},
+              "benefit_base": {
+                "play_track": {"expire_time": $futureSec},
+                "quality": {"max_level": 3}
+              },
+              "incentive": {"available": true, "expire_time": $futureSec}
+            }
+        """.trimIndent()
+        store.value = null
+        val state = repository().completeMobileCookieLogin("sessionid=free_vip_cookie")
+        assertTrue(lastCommerceRequestBody.contains(""""incentive""""))
+        assertTrue(lastCommerceRequestBody.contains(""""activity_free_vip""""))
+        assertEquals(QishuiMembership.MEMBER, state.mobileMembership)
+        assertEquals("highest", state.mobileMaxQuality)
+    }
+
+    @Test fun expiredFreeVipIncentiveRemainsNoneMembership() = runBlocking {
+        stage = "free"
+        val expiredSec = 1_600_000_000L
+        commerceBodyOverride = """
+            {
+              "status_code": 0,
+              "membership": {"is_membership": false, "membership_type": "free", "expire_time": 0},
+              "benefit_base": {
+                "play_track": {"expire_time": $expiredSec},
+                "quality": {"max_level": 3}
+              },
+              "incentive": {"available": true, "expire_time": $expiredSec}
+            }
+        """.trimIndent()
+        store.value = null
+        val state = repository().completeMobileCookieLogin("sessionid=expired_free_vip_cookie")
+        assertEquals(QishuiMembership.NONE, state.mobileMembership)
     }
 }

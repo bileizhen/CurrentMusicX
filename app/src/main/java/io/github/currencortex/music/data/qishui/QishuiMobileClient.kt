@@ -79,6 +79,58 @@ class QishuiMobileClient(
         require(callTimeoutMs > 0L) { "callTimeoutMs must be positive" }
     }
 
+    enum class ClientProfile(
+        val aid: String,
+        val appName: String,
+        val versionCode: String,
+        val versionName: String,
+        val devicePlatform: String,
+        val os: String,
+        val channel: String?,
+        val userAgent: String,
+    ) {
+        PC(
+            aid = AID,
+            appName = APP_NAME,
+            versionCode = VERSION_CODE,
+            versionName = VERSION_NAME,
+            devicePlatform = DEVICE_PLATFORM,
+            os = DEVICE_PLATFORM,
+            channel = null,
+            userAgent = USER_AGENT,
+        ),
+        PC_WEB(
+            aid = AID,
+            appName = APP_NAME,
+            versionCode = VERSION_CODE,
+            versionName = VERSION_NAME,
+            devicePlatform = "web",
+            os = "web",
+            channel = null,
+            userAgent = USER_AGENT,
+        ),
+        ANDROID(
+            aid = ANDROID_AID,
+            appName = ANDROID_APP_NAME,
+            versionCode = ANDROID_VERSION_CODE,
+            versionName = ANDROID_VERSION_NAME,
+            devicePlatform = ANDROID_DEVICE_PLATFORM,
+            os = ANDROID_DEVICE_PLATFORM,
+            channel = ANDROID_CHANNEL,
+            userAgent = ANDROID_USER_AGENT,
+        ),
+        ANDROID_WEB(
+            aid = ANDROID_AID,
+            appName = ANDROID_APP_NAME,
+            versionCode = ANDROID_VERSION_CODE,
+            versionName = ANDROID_VERSION_NAME,
+            devicePlatform = "web",
+            os = "web",
+            channel = ANDROID_CHANNEL,
+            userAgent = ANDROID_USER_AGENT,
+        ),
+    }
+
     data class ResponseData(
         val root: JsonObject,
         val headers: Headers,
@@ -89,12 +141,30 @@ class QishuiMobileClient(
         path: String,
         cookie: String,
         extraQuery: Map<String, String> = emptyMap(),
+        profile: ClientProfile = ClientProfile.PC,
     ): ResponseData {
-        val url = buildUrl(apiBase, path, extraQuery)
+        return try {
+            executeGet(path, cookie, extraQuery, profile)
+        } catch (error: ApiException) {
+            if (shouldRetryPcAsWeb(error, profile, extraQuery)) {
+                executeGet(path, cookie, extraQuery, ClientProfile.PC_WEB)
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private suspend fun executeGet(
+        path: String,
+        cookie: String,
+        extraQuery: Map<String, String>,
+        profile: ClientProfile,
+    ): ResponseData {
+        val url = buildUrl(apiBase, path, extraQuery, profile)
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", profile.userAgent)
             .header("x-luna-api-version", LUNA_API_VERSION)
             .header("x-luna-background-type", "foreground")
             .header("x-luna-is-background-req", "0")
@@ -110,14 +180,33 @@ class QishuiMobileClient(
         body: JsonObject,
         cookie: String,
         extraQuery: Map<String, String> = emptyMap(),
+        profile: ClientProfile = ClientProfile.PC,
+    ): ResponseData {
+        return try {
+            executePostJson(path, body, cookie, extraQuery, profile)
+        } catch (error: ApiException) {
+            if (shouldRetryPcAsWeb(error, profile, extraQuery)) {
+                executePostJson(path, body, cookie, extraQuery, ClientProfile.PC_WEB)
+            } else {
+                throw error
+            }
+        }
+    }
+
+    private suspend fun executePostJson(
+        path: String,
+        body: JsonObject,
+        cookie: String,
+        extraQuery: Map<String, String>,
+        profile: ClientProfile,
     ): ResponseData {
         val payloadBytes = body.toString().toByteArray(Charsets.UTF_8)
         val stub = md5Stub(payloadBytes)
-        val url = buildUrl(apiBase, path, extraQuery)
+        val url = buildUrl(apiBase, path, extraQuery, profile)
         val request = Request.Builder()
             .url(url)
             .header("Accept", "application/json")
-            .header("User-Agent", USER_AGENT)
+            .header("User-Agent", profile.userAgent)
             .header("x-luna-api-version", LUNA_API_VERSION)
             .header("X-SS-STUB", stub)
             .apply { if (cookie.isNotBlank()) header("Cookie", cookie) }
@@ -125,6 +214,15 @@ class QishuiMobileClient(
             .build()
         return execute(request, path)
     }
+
+    private fun shouldRetryPcAsWeb(
+        error: ApiException,
+        profile: ClientProfile,
+        extraQuery: Map<String, String>,
+    ): Boolean = profile == ClientProfile.PC &&
+        "device_platform" !in extraQuery &&
+        error.kind == ErrorKind.Forbidden &&
+        error.providerCode == STATUS_REQUEST_FORBIDDEN.toString()
 
     /** Optional session heartbeat to keep mobile Cookie fresh and observe rotated Set-Cookie headers. */
     suspend fun beat(cookie: String): ResponseData {
@@ -234,10 +332,11 @@ class QishuiMobileClient(
         base: HttpUrl,
         path: String,
         extraQuery: Map<String, String> = emptyMap(),
+        profile: ClientProfile = ClientProfile.PC,
     ): HttpUrl = base.newBuilder()
         .addPathSegments(path.trimStart('/'))
         .apply {
-            val merged = LinkedHashMap(commonQueryParams(deviceId, installId, clockMs()))
+            val merged = LinkedHashMap(commonQueryParams(deviceId, installId, clockMs(), profile))
             extraQuery.forEach { (key, value) -> merged[key] = value }
             merged.forEach { (key, value) -> addQueryParameter(key, value) }
         }
@@ -448,6 +547,11 @@ class QishuiMobileClient(
             providerCode = statusCode.toString(),
             userMessage = "汽水触发风控校验，已自动回退其他通道（$statusCode）",
         )
+        STATUS_REQUEST_FORBIDDEN -> ApiException(
+            ErrorKind.Forbidden,
+            providerCode = statusCode.toString(),
+            userMessage = statusMsg.ifBlank { "汽水手机版接口拒绝当前设备参数（$statusCode）" },
+        )
         else -> ApiException(
             ErrorKind.Server,
             providerCode = statusCode.toString(),
@@ -475,8 +579,15 @@ class QishuiMobileClient(
         const val VERSION_CODE = "30020100"
         const val VERSION_NAME = "3.5.2"
         const val DEVICE_PLATFORM = "windows"
+        const val ANDROID_AID = "8478"
+        const val ANDROID_APP_NAME = "luna"
+        const val ANDROID_VERSION_CODE = "100220030"
+        const val ANDROID_VERSION_NAME = "22.0.0"
+        const val ANDROID_DEVICE_PLATFORM = "android"
+        const val ANDROID_CHANNEL = "oppo_8478_64"
         const val LUNA_API_VERSION = "2023-01-04"
         const val USER_AGENT = "LunaPC/3.3.0(359450208)"
+        const val ANDROID_USER_AGENT = "okhttp/4.12.0"
         const val WEB_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
         const val PASSPORT_AID = "386088"
@@ -485,6 +596,7 @@ class QishuiMobileClient(
         const val PASSPORT_NEXT = "https://api.qishui.com"
         const val PASSPORT_IID = "27960026095955"
 
+        const val STATUS_REQUEST_FORBIDDEN = 1000006
         const val STATUS_SESSION_EXPIRED = 1000016
         const val STATUS_RISK_CONTROL = 1000062
         const val DEFAULT_CALL_TIMEOUT_MS = 30_000L
@@ -496,19 +608,25 @@ class QishuiMobileClient(
         private val JSON_MEDIA_TYPE = "application/json; charset=UTF-8".toMediaType()
         private val NUMERIC_ID_19 = Regex("[0-9]{19}")
 
-        fun commonQueryParams(deviceId: String, installId: String, nowMs: Long): Map<String, String> = linkedMapOf(
-            "aid" to AID,
-            "app_name" to APP_NAME,
-            "version_code" to VERSION_CODE,
-            "version_name" to VERSION_NAME,
-            "device_platform" to DEVICE_PLATFORM,
-            "os" to DEVICE_PLATFORM,
-            "ssmix" to "a",
-            "device_id" to deviceId,
-            "iid" to installId,
-            "_rticket" to nowMs.toString(),
-            "language" to "zh",
-        )
+        fun commonQueryParams(
+            deviceId: String,
+            installId: String,
+            nowMs: Long,
+            profile: ClientProfile = ClientProfile.PC,
+        ): Map<String, String> = linkedMapOf<String, String>().apply {
+            put("aid", profile.aid)
+            put("app_name", profile.appName)
+            put("version_code", profile.versionCode)
+            put("version_name", profile.versionName)
+            put("device_platform", profile.devicePlatform)
+            put("os", profile.os)
+            profile.channel?.let { put("channel", it) }
+            put("ssmix", "a")
+            put("device_id", deviceId)
+            put("iid", installId)
+            put("_rticket", nowMs.toString())
+            put("language", "zh")
+        }
 
         fun md5Stub(bytes: ByteArray): String = MessageDigest.getInstance("MD5")
             .digest(bytes)
