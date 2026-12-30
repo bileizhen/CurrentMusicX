@@ -18,6 +18,14 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 30
+    # GitHub's hosted macOS arm64 capacity can leave a job unacquired for
+    # ~15 minutes, after which the job is cancelled before any step runs
+    # ("The job was not acquired by Runner of type hosted even after
+    # multiple attempts", runner_name empty, steps []). That is an infra
+    # failure, not a code failure. GitHub Actions has no native job retry,
+    # so the `rerun-unacquired` watchdog job below re-runs failed jobs --
+    # but only when the failure matches that signature (see its script).
+    continue-on-error: false
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,9 +102,78 @@ jobs:
           print(f'CurrentMusicMac.jar OK ({len(names)} entries)')
           PY
 
+  # Watchdog for the hosted-runner acquisition failure described above.
+  # Runs on ubuntu (never starved by the macOS shortage) whenever `build`
+  # needs attention, and re-runs the run's failed jobs only when the
+  # failure is the unacquired-runner signature: job cancelled, no runner,
+  # no steps, and the check-run annotation says the job was not acquired.
+  # Any real compile/test failure has steps and is left failing. Bounded
+  # by the run attempt number so a persistent capacity outage cannot loop
+  # forever; the final attempt leaves the run red for a human to re-run.
+  rerun-unacquired:
+    needs: build
+    if: >-
+      always() &&
+      needs.build.result == 'failure' &&
+      github.run_attempt <= 2 &&
+      github.repository == 'bileizhen/CurrentMusicX'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Re-run failed jobs on runner-acquisition failure
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const marker = 'was not acquired by Runner of type hosted';
+            const jobs = await github.paginate(
+              github.rest.actions.listJobsForWorkflowRun, {
+                ...context.repo,
+                run_id: context.runId,
+                filter: 'latest',
+                per_page: 100,
+              });
+            const build = jobs.find((j) => j.name === 'build');
+            if (!build) {
+              core.info('build job not found; leaving result unchanged');
+              return;
+            }
+            const unacquired =
+              build.conclusion === 'cancelled' &&
+              !build.runner_name &&
+              (!build.steps || build.steps.length === 0);
+            if (!unacquired) {
+              core.info(
+                `build failure is not the unacquired-runner signature ` +
+                `(conclusion=${build.conclusion}, runner=${build.runner_name || 'none'}, ` +
+                `steps=${(build.steps || []).length}); leaving it failing`);
+              return;
+            }
+            const annotations = await github.paginate(
+              github.rest.checks.listCheckRunAnnotations, {
+                ...context.repo,
+                check_run_id: build.id,
+                per_page: 100,
+              });
+            const confirmed = annotations.some(
+              (a) => (a.message || '').includes(marker));
+            if (!confirmed) {
+              core.info('no unacquired-runner annotation; leaving result unchanged');
+              return;
+            }
+            core.warning(
+              `build job ${build.id} was not acquired by a hosted runner ` +
+              `(attempt ${context.runAttempt}); re-running failed jobs`);
+            await github.rest.actions.reRunWorkflowFailedJobs({
+              ...context.repo,
+              run_id: context.runId,
+            });
+
   wake-unified-ci:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/desktop/macos' && github.repository == 'bileizhen/CurrentMusicX'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/desktop/macos' && github.repository == 'bileizhen/CurrentMusicX' && needs.build.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
