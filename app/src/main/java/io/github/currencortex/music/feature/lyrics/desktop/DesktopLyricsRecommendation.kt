@@ -14,7 +14,7 @@ import io.github.currencortex.music.ui.component.nativeui.SettingsDialog
 import kotlinx.coroutines.launch
 
 /** A one-time, optional shortcut using the same activation guard as desktop settings. */
-@Composable internal fun DesktopLyricsRecommendation(container: AppContainer, eligible: Boolean) {
+@Composable internal fun DesktopLyricsRecommendation(container: AppContainer, eligible: Boolean): Boolean {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val offered by produceState(false, container) { value = container.desktopLyrics.shouldRecommend() }
@@ -34,8 +34,9 @@ import kotlinx.coroutines.launch
     }
     fun markSeen() { scope.launch { container.desktopLyrics.markRecommendationSeen() } }
     fun dismiss() { dismissed = true; pending = false; activation.request(false); markSeen() }
+    val visible = eligible && offered && !dismissed && !options.enabled
     SettingsDialog(
-        show = eligible && offered && !dismissed && !options.enabled,
+        show = visible,
         title = "试试桌面歌词灵动岛",
         onDismissRequest = ::dismiss,
         summary = buildString {
@@ -58,4 +59,5 @@ import kotlinx.coroutines.launch
         negativeText = "暂不开启",
         onNegative = ::dismiss,
     )
+    return visible
 }
