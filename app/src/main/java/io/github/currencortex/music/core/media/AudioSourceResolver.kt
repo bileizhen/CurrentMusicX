@@ -114,7 +114,8 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
         if (reusable != null) {
             cache.completeSource(reusable)?.takeIf(accepts)?.takeUnless { it.matched || it.preview }?.let { audio ->
                 if (reusable.startsWith("$key:match:vivid:") || audio.lxSourceId != null ||
-                    (audio.source == "bilibili" && reusable == sourceCacheKey(key, audio))) {
+                    (audio.source == "bilibili" && reusable == sourceCacheKey(key, audio) &&
+                        biliCacheSatisfiesOnlineRequest(candidate, audio))) {
                     return ResolvedAudio(audio, reusable, refreshAfterMs = Long.MAX_VALUE)
                 }
             }
@@ -375,6 +376,18 @@ internal fun downloadSatisfiesRequest(source: AudioSource, requested: AudioQuali
     val actualRank = audioQualityRank(source.level)
     val requestedRank = audioQualityRank(requested.value)
     return actualRank > 0 && requestedRank > 0 && actualRank >= requestedRank
+}
+
+internal fun biliCacheSatisfiesOnlineRequest(candidate: AudioRequest, audio: AudioSource): Boolean {
+    val actual = canonicalAudioQualityLevel(audio.level)
+    if (candidate.quality != AudioQuality.AUTO) {
+        return actual == candidate.quality.value
+    }
+    return if (candidate.supportsDolby) {
+        actual == AudioQuality.DOLBY.value
+    } else {
+        actual == AudioQuality.HIRES.value
+    }
 }
 
 internal fun cachedSatisfiesOnlineRequest(source: AudioSource, requested: AudioQuality, metered: Boolean = false,

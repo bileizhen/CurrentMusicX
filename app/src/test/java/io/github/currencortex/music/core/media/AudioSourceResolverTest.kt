@@ -178,6 +178,60 @@ class AudioSourceResolverTest {
         assertEquals("flac", resolved.source.format)
     }
 
+    @Test fun bilibiliStaleDegradedFallbackCacheRevalidatesOnlineAndUpgradesToHiRes() = runBlocking {
+        val cache = FakeAudioCacheStore()
+        val biliSong = song.copy(musicSource = MusicSource.BILIBILI)
+        val provider = "bilibili:42:account:42:hash:vip"
+        val hiresReq = AudioRequest(biliSong.id, AudioQuality.HIRES, 42L, session, provider, biliSong)
+        val degraded = AudioSource("https://mcdn.bilivideo.cn/132k.m4s", AudioQuality.HIGHER.value, 0, 0,
+            format = "aac", source = "bilibili", requestedLevel = AudioQuality.HIRES.value, trackIdentity = "132k-id")
+        val degradedKey = sourceCacheKey(hiresReq.key, degraded)
+        cache.putComplete(degradedKey, degraded)
+        cache.rememberSelection(hiresReq.key, degradedKey)
+
+        // Offline playback still uses the cached degraded fallback.
+        val offlineResolver = AudioSourceResolver(cache, { session }, currentProvider = { provider }) { _, _, _ ->
+            throw IOException("offline")
+        }
+        assertEquals(AudioQuality.HIGHER.value, offlineResolver.resolve(hiresReq).source.level)
+
+        // Online playback must not stay stuck on a cached degraded fallback when Hi-Res is requested.
+        val networkCalls = AtomicInteger(0)
+        val onlineResolver = AudioSourceResolver(cache, { session }, currentProvider = { provider }) { _, _, _ ->
+            networkCalls.incrementAndGet()
+            AudioSource("https://upos-sz-mirrorcoso1.bilivideo.com/hires.m4s", AudioQuality.HIRES.value, 0, 0,
+                format = "flac", source = "bilibili", requestedLevel = AudioQuality.HIRES.value, trackIdentity = "hires-id")
+        }
+        val upgraded = onlineResolver.resolve(hiresReq)
+        assertEquals(AudioQuality.HIRES.value, upgraded.source.level)
+        assertEquals("flac", upgraded.source.format)
+        assertEquals(1, networkCalls.get())
+
+        // Once the matching Hi-Res track is cached completely, online playback reuses it without network calls.
+        cache.putComplete(upgraded.key, upgraded.source)
+        val freshResolver = AudioSourceResolver(cache, { session }, currentProvider = { provider }) { _, _, _ ->
+            error("unexpected network call when exact Hi-Res cache is complete")
+        }
+        val cachedHiRes = freshResolver.resolve(hiresReq)
+        assertEquals(AudioQuality.HIRES.value, cachedHiRes.source.level)
+        assertEquals("flac", cachedHiRes.source.format)
+
+        // AUTO mode also revalidates a cached 132K fallback online and upgrades to Hi-Res.
+        val autoReq = AudioRequest(biliSong.id, AudioQuality.AUTO, 42L, session, provider, biliSong, supportsDolby = false)
+        val autoDegradedKey = sourceCacheKey(autoReq.key, degraded)
+        cache.putComplete(autoDegradedKey, degraded)
+        cache.rememberSelection(autoReq.key, autoDegradedKey)
+        val autoNetworkCalls = AtomicInteger(0)
+        val autoResolver = AudioSourceResolver(cache, { session }, currentProvider = { provider }) { _, _, _ ->
+            autoNetworkCalls.incrementAndGet()
+            AudioSource("https://upos-sz-mirrorcoso1.bilivideo.com/hires.m4s", AudioQuality.HIRES.value, 0, 0,
+                format = "flac", source = "bilibili", requestedLevel = AudioQuality.AUTO.value, trackIdentity = "hires-id")
+        }
+        val autoUpgraded = autoResolver.resolve(autoReq)
+        assertEquals(AudioQuality.HIRES.value, autoUpgraded.source.level)
+        assertEquals(1, autoNetworkCalls.get())
+    }
+
     @Test fun bilibiliMetadataSyncDoesNotInvalidateInFlightAudioResolution() = runBlocking {
         val storage = object : TokenStore {
             var value: String? = null
