@@ -35,6 +35,7 @@ fun main() {
 
     sharedLinkCheck()
     lrcOffsetCheck()
+    biliSearchTextCheck()
 
     // 2. Parse unified 3-platform releases (CI + Stable)
     val macSha = "a".repeat(64)
