@@ -835,6 +835,8 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         log = { logger.debug("Lyrics", it) })
     private val qishuiLyricsMatching = io.github.currencortex.music.feature.lyrics.data.QishuiLyricsMatchSource()
     val onlineLyrics = io.github.currencortex.music.feature.lyrics.data.OnlineLyricsMatcher(
+        searchSession = { Triple(accountRepository.server, accountRepository.sessionRevision.value,
+            neteaseSessions.state.value.revision) },
         searchNetease = { query -> when (val result = musicRepository.searchForLyricsMatching(query,
             io.github.currencortex.music.data.settings.LyricsSource.NETEASE)) {
             is io.github.currencortex.music.core.network.AppResult.Success -> result.value.songs
@@ -1149,7 +1151,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 it.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI ||
                     it.musicSource == io.github.currencortex.music.data.song.MusicSource.NETEASE
             }?.let { state.audioInfo?.clipStartMs } ?: 0L
-        }.distinctUntilChanged())
+        }.distinctUntilChanged(), cachedPreview = lyricsRepository::cachedPreview)
     private val lyriconBridge = io.github.currencortex.music.feature.lyrics.data.LyriconBridge(
         context.applicationContext, musicSettings.state, playerController.state, playbackLyrics.state, playerScope)
     val sleepTimer = io.github.currencortex.music.core.media.SleepTimer(playerController, playerScope)

@@ -12,6 +12,7 @@ import io.github.currencortex.music.feature.lyrics.domain.FoliaLyricsMatchPolicy
 import io.github.currencortex.music.feature.lyrics.domain.isExplicitPureMusic
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.*
 import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -52,6 +53,7 @@ class OnlineLyricsMatcher(
     private val loadCurrentMusic: (suspend (Long) -> LyricsDocument)? = null,
     private val additionalSources: Map<LyricsMatchSource, LyricsMatchAdapter> = emptyMap(),
     private val scoreDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val searchSession: () -> Any? = { null },
 ) {
     private val client = client.newBuilder().connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS).callTimeout(6, TimeUnit.SECONDS)
@@ -64,11 +66,18 @@ class OnlineLyricsMatcher(
     private val kugouLyricsBase = kugouLyricsBaseUrl.toHttpUrl()
     private val kugouCatalogBase = kugouCatalogBaseUrl.toHttpUrl()
 
+    private val searchCache = LyricsSearchCache()
+
     suspend fun search(source: LyricsMatchSource, query: String): List<LyricsCandidate> {
         val text = query.trim()
         if (text.isEmpty()) return emptyList()
         require(text.length <= MAX_QUERY_LENGTH) { "搜索关键词过长" }
         return bounded(source, 8_000) {
+            searchCache.search(source, text, searchSession) { searchCatalogue(source, text) }
+        }
+    }
+
+    private suspend fun searchCatalogue(source: LyricsMatchSource, text: String): List<LyricsCandidate> =
             (if (source != LyricsMatchSource.NETEASE && additionalSources.containsKey(source))
                 additionalSources.getValue(source).search(text) else when (source) {
                 LyricsMatchSource.AMLL -> searchAmll(text)
@@ -86,8 +95,6 @@ class OnlineLyricsMatcher(
                 LyricsMatchSource.KUGOU -> searchKugou(text)
             }).onEach { require(it.source == source) { "歌词搜索来源不一致" } }
                 .distinctBy { it.reference.ifEmpty { it.id } }.take(MAX_RESULTS)
-        }
-    }
 
     suspend fun load(candidate: LyricsCandidate): SavedLyrics = bounded(candidate.source, 7_000) {
         require(candidate.id.isNotBlank() && candidate.id.length <= 128 && candidate.reference.length <= 256) { "歌词候选无效" }
@@ -116,41 +123,112 @@ class OnlineLyricsMatcher(
     suspend fun bestMatch(song: Song, preferred: LyricsMatchSource = LyricsMatchSource.QQ_MUSIC): SavedLyrics? =
         bestMatchDetailed(song, preferred)?.saved
 
-    /** Folia: source order, one reliable song per platform, first word timing or first line fallback. */
+    /** Only trust an id belonging to the active platform, never a title or another library's local key. */
+    internal fun exactCandidate(song: Song, source: LyricsMatchSource): LyricsCandidate? {
+        val id = when {
+            source == LyricsMatchSource.QQ_MUSIC && song.musicSource == MusicSource.QQ_MUSIC ->
+                song.qqMusic?.takeIf { it.songId > 0 }?.mid?.takeIf { it.matches(PLATFORM_ID) }
+            source == LyricsMatchSource.KUGOU && song.musicSource == MusicSource.KUGOU ->
+                song.kugou?.hash?.uppercase(Locale.ROOT)?.takeIf { it.matches(KUGOU_HASH) }
+            source == LyricsMatchSource.QISHUI && song.musicSource == MusicSource.QISHUI ->
+                (song.qishui?.id ?: song.externalIds.qishuiId)?.takeIf { it.matches(Regex("[0-9]{1,30}")) }
+            else -> null
+        } ?: return null
+        val reference = if (source == LyricsMatchSource.QQ_MUSIC) song.qqMusic!!.songId.toString() else id
+        return LyricsCandidate(source, id, song.name, song.artists, song.album, song.durationMs, reference, song.cover)
+    }
+
+    /** Stagger lookups so a fast preferred source can finish without launching every provider. */
     suspend fun bestMatchDetailed(song: Song, preferred: LyricsMatchSource = LyricsMatchSource.QQ_MUSIC): LyricsMatchResult? {
         if (song.video || song.name.isBlank()) return null
-        val candidates = mutableMapOf<LyricsMatchSource, LyricsCandidate?>()
-        var fallback: LyricsMatchResult? = null
-        suspend fun candidate(source: LyricsMatchSource): LyricsCandidate? {
-            if (candidates.containsKey(source)) return candidates[source]
-            val found = withTimeoutOrNull(3_500) {
-                // The active NetEase id is already an exact identity, like Folia's providerCandidate.
-                val known = if (source == LyricsMatchSource.NETEASE) automaticCandidates(song, source, query(song)) else search(source, query(song))
-                if (source == LyricsMatchSource.NETEASE && LyricsMatcher.candidates(song).any { it.source == MusicSource.NETEASE }) known.firstOrNull()
-                else withContext(scoreDispatcher) {
-                    rankCandidates(song, known.take(10)).firstOrNull { isReliableMatch(song, it) }
+        val text = withContext(scoreDispatcher) { query(song) }
+        suspend fun candidate(source: LyricsMatchSource): LyricsCandidate? = withTimeoutOrNull(3_500) {
+            val known = automaticCandidates(song, source, text)
+            if (source == LyricsMatchSource.NETEASE && LyricsMatcher.candidates(song).any {
+                    it.source == MusicSource.NETEASE && it.songId == known.firstOrNull()?.id
+                }) known.firstOrNull()
+            else withContext(scoreDispatcher) {
+                rankCandidates(song, known.take(10)).firstOrNull { isReliableMatch(song, it) }
+            }
+        }
+        return coroutineScope {
+            // Both exact NCM and AMLL need the same verified identity. Never search AMLL by lyric text.
+            val netease = async(start = CoroutineStart.LAZY) {
+                try { candidate(LyricsMatchSource.NETEASE) }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            }
+            try {
+                chooseAutomaticMatch(automaticSources(preferred)) { source ->
+                    val direct = exactCandidate(song, source)
+                    if (direct != null) {
+                        val hit = try { withTimeoutOrNull(3_500) { load(direct) } }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { null }
+                        if (hit != null) return@chooseAutomaticMatch LyricsMatchResult(hit, assess(song, direct, hit), direct)
+                    }
+                    val chosen = when (source) {
+                        LyricsMatchSource.NETEASE -> netease.await()
+                        LyricsMatchSource.AMLL -> netease.await()?.let {
+                            it.copy(source = source, reference = "ncm:${it.id}")
+                        }
+                        else -> candidate(source)
+                    } ?: return@chooseAutomaticMatch null
+                    if (direct != null && direct.id == chosen.id && direct.reference == chosen.reference) return@chooseAutomaticMatch null
+                    val saved = withTimeoutOrNull(5_000) { load(chosen) } ?: return@chooseAutomaticMatch null
+                    LyricsMatchResult(saved, assess(song, chosen, saved), chosen)
+                }
+            } finally { netease.cancel() }
+        }
+    }
+
+    /** Keep source priority among timely replies. Never wait out every timeout after a useful hit. */
+    internal suspend fun chooseAutomaticMatch(sources: List<LyricsMatchSource>,
+        lookup: suspend (LyricsMatchSource) -> LyricsMatchResult?): LyricsMatchResult? = coroutineScope {
+        val replies = kotlinx.coroutines.channels.Channel<Pair<Int, LyricsMatchResult?>>(sources.size)
+        val permits = kotlinx.coroutines.sync.Semaphore(3)
+        val jobs = sources.mapIndexed { index, source ->
+            launch {
+                if (index > 0) delay(index * 90L)
+                val result = try { permits.withPermit { lookup(source) } }
+                catch (e: CancellationException) { currentCoroutineContext().ensureActive(); null }
+                catch (_: Exception) { currentCoroutineContext().ensureActive(); null }
+                replies.send(index to result)
+            }
+        }
+        val results = arrayOfNulls<LyricsMatchResult>(sources.size)
+        val done = BooleanArray(sources.size)
+        var remaining = sources.size
+        var winner = sources.size
+        suspend fun receive() {
+            val (index, result) = replies.receive()
+            done[index] = true
+            remaining--
+            results[index] = result
+            if (result != null && (result.assessment.hasWordTiming || isPureMusicResult(sources[index], result.saved.document)))
+                winner = minOf(winner, index)
+        }
+        try {
+            withTimeoutOrNull(8_500) {
+                while (remaining > 0) {
+                    receive()
+                    if (winner < sources.size) break
+                    if (results.any { it != null }) {
+                        // Give word timing a short head start over the first available line result.
+                        withTimeoutOrNull(1_000) {
+                            while (remaining > 0 && winner == sources.size) receive()
+                        }
+                        break
+                    }
+                }
+                if (winner < sources.size) withTimeoutOrNull(240) {
+                    while ((0 until winner).any { !done[it] }) receive()
                 }
             }
-            candidates[source] = found
-            return found
+            results.getOrNull(winner) ?: results.firstOrNull { it != null }
+        } finally {
+            jobs.forEach { it.cancel() }
         }
-        for (source in automaticSources(preferred)) {
-            try {
-                val chosen = if (source == LyricsMatchSource.AMLL) {
-                    // Automatic AMLL lookup uses the reliable NCM identity; no global title search.
-                    val netease = candidate(LyricsMatchSource.NETEASE) ?: continue
-                    netease.copy(source = LyricsMatchSource.AMLL, reference = "ncm:${netease.id}")
-                } else candidate(source) ?: continue
-                val saved = withTimeoutOrNull(5_000) { load(chosen) } ?: continue
-                val assessment = assess(song, chosen, saved)
-                val result = LyricsMatchResult(saved, assessment, chosen)
-                if (hasRealWordTiming(saved.document) || isPureMusicResult(source, saved.document)) return result
-                if (fallback == null) fallback = result
-            } catch (e: TimeoutCancellationException) { currentCoroutineContext().ensureActive() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { currentCoroutineContext().ensureActive() }
-        }
-        return fallback
     }
 
     /** Preview uses the same Folia metadata gate. It never fetches a comparison lyric. */
@@ -397,6 +475,7 @@ class OnlineLyricsMatcher(
         fun metadataMatchPercent(song: Song, candidate: LyricsCandidate): Int =
             FoliaLyricsMatchPolicy.details(song, candidate).score
         fun rankCandidates(song: Song, candidates: List<LyricsCandidate>): List<LyricsCandidate> =
-            candidates.sortedByDescending { metadataMatchPercent(song, it) }
+            candidates.map { it to metadataMatchPercent(song, it) }
+                .sortedByDescending { it.second }.map { it.first }
     }
 }
