@@ -34,6 +34,7 @@ fun main() {
     check(ciBuild.displayLabel() == "1.6.31 · CI #371 (1cf62c6)")
 
     sharedLinkCheck()
+    biliSearchTextCheck()
 
     // 2. Parse unified 3-platform releases (CI + Stable)
     val macSha = "a".repeat(64)
