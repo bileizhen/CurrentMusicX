@@ -61,10 +61,13 @@ object FoliaLyricsMatchPolicy {
 
     private fun duration(value: Long): Double = if (value <= 0) 0.0 else if (value > 43_200_000) value / 1000.0 else value.toDouble()
     private val version = Regex("instrumental|inst|off\\s*vocal|karaoke|remix|mix|version|ver\\.?|cover|live|edit|arrange|伴奏|カラオケ|インスト|リミックス|remaster|remastered", RegexOption.IGNORE_CASE)
+    private val featureGroup = Regex("[（(\\[【]\\s*(feat|featuring|ft)\\.?\\s+[^)\\]）】]+[)\\]）】]", RegexOption.IGNORE_CASE)
+    private val featureSuffix = Regex("\\b(feat|featuring|ft)\\.?\\s+.+$", RegexOption.IGNORE_CASE)
+    private val titleGroup = Regex("[(\\[（【]([^)\\]）】]+)[)\\]）】]")
     private fun title(value: String): String = normalize(value
-        .replace(Regex("[（(\\[【]\\s*(feat|featuring|ft)\\.?\\s+[^)\\]）】]+[)\\]）】]", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("\\b(feat|featuring|ft)\\.?\\s+.+$", RegexOption.IGNORE_CASE), "")
-        .replace(Regex("[(\\[（【]([^)\\]）】]+)[)\\]）】]")) { if (version.containsMatchIn(it.groupValues[1])) it.value else "" })
+        .replace(featureGroup, "")
+        .replace(featureSuffix, "")
+        .replace(titleGroup) { if (version.containsMatchIn(it.groupValues[1])) it.value else "" })
 
     private fun similarity(first: String, second: String, normalizer: (String) -> String = ::normalize): Double {
         val a = normalizer(first); val b = normalizer(second)
@@ -75,10 +78,10 @@ object FoliaLyricsMatchPolicy {
         return left.intersect(right).size.toDouble() / left.union(right).size
     }
 
+    private val artistSeparator = Regex("[,&、/]|feat\\.?|ft\\.?|featuring|与", RegexOption.IGNORE_CASE)
     private fun artistSimilarity(first: String, second: String): Double {
-        val split = Regex("[,&、/]|feat\\.?|ft\\.?|featuring|与", RegexOption.IGNORE_CASE)
-        val a = first.split(split).map(::normalize).filter(String::isNotEmpty)
-        val b = second.split(split).map(::normalize).filter(String::isNotEmpty)
+        val a = first.split(artistSeparator).map(::normalize).filter(String::isNotEmpty)
+        val b = second.split(artistSeparator).map(::normalize).filter(String::isNotEmpty)
         if (a.isEmpty() || b.isEmpty()) return similarity(first, second)
         fun matches(left: String, right: String) = left == right || left.length >= 3 && right.contains(left) || right.length >= 3 && left.contains(right)
         val tokens = a.count { left -> b.any { matches(left, it) } }.toDouble() / max(a.size, b.size)
@@ -104,6 +107,8 @@ object FoliaLyricsMatchPolicy {
         } }
     }
 
+    private val punctuation = Regex("""[\p{P}\p{S}]""")
+    private val whitespace = Regex("""\s+""")
     @Synchronized fun normalize(value: String): String {
         val input = value.take(2048)
         return cache.getOrPut(input) {
@@ -111,7 +116,7 @@ object FoliaLyricsMatchPolicy {
                 Context.toString((ScriptableObject.getProperty(scope, "foliaNormalize") as Function).call(cx, scope, scope, arrayOf(input)))
             }
             if (cache.size >= 512) cache.remove(cache.keys.first())
-            converted.lowercase(Locale.ROOT).replace(Regex("[\\p{P}\\p{S}]"), "").replace(Regex("\\s+"), " ").trim()
+            converted.lowercase(Locale.ROOT).replace(punctuation, "").replace(whitespace, " ").trim()
         }
     }
 }

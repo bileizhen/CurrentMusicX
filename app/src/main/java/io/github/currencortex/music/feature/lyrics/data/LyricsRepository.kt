@@ -36,16 +36,37 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
     private val matchedCache: MatchedLyricsCache? = null,
     private val now: () -> Long = System::currentTimeMillis) {
     var directBili: (suspend (Song) -> LyricsDocument?)? = null
-    private val lock = Mutex()
+    // Downloads of other tracks must not queue playback behind slow network calls.
+    private class SongLock(val mutex: Mutex = Mutex(), var users: Int = 0)
+    private val locks = mutableMapOf<String, SongLock>()
+    private suspend fun <T> withSongLock(song: Song, block: suspend () -> T): T {
+        val key = SongLyricsStore.identity(song)
+        val lock = synchronized(locks) { locks.getOrPut(key) { SongLock() }.also { it.users++ } }
+        return try { lock.mutex.withLock { block() } } finally {
+            synchronized(locks) { if (--lock.users == 0) locks.remove(key) }
+        }
+    }
+
+    /** Optional first paint only. The normal load still refreshes and re-ranks every source. */
+    internal suspend fun cachedPreview(song: Song): LyricsResult? = withContext(Dispatchers.IO) {
+        if (song.video || song.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI ||
+            song.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL ||
+            selection?.invoke()?.automatic != true || overrides?.settings(song)?.activeOrigin != null) return@withContext null
+        val saved = matchedCache?.read(song) ?: return@withContext null
+        val document = saved.document.withInlineTranslationBlocks()
+        LyricsResult(saved.timingAlignment?.applyTo(document) ?: document, origin = saved.origin,
+            sourceDocument = document, timingAlignment = saved.timingAlignment, channel = LyricsLoadChannel.CACHE)
+    }
+
     private data class MemoryEntry(val result: LyricsResult, val savedAtMillis: Long, val expiresAtMillis: Long?)
     private val memory = linkedMapOf<Pair<List<Any?>, List<LyricsKey>>, MemoryEntry>()
-    suspend fun load(song: Song): LyricsResult = withContext(Dispatchers.IO) { lock.withLock {
+    suspend fun load(song: Song): LyricsResult = withContext(Dispatchers.IO) { withSongLock(song) {
         // User-selected files/matches are authoritative, including explicit instrumental results.
         overrides?.active(song)?.let { saved ->
             val aligned = if (saved.timingAlignment == null && saved.origin.provider in
                 setOf("amll", "qq_music", "qishui", "current_music", "kugou")) alignMatch?.invoke(song, saved) ?: saved else saved
             val channel = if (aligned.origin.provider == "imported") LyricsLoadChannel.IMPORTED else LyricsLoadChannel.MANUAL_MATCH
-            return@withLock LyricsResult(aligned.timingAlignment?.applyTo(aligned.document) ?: aligned.document,
+            return@withSongLock LyricsResult(aligned.timingAlignment?.applyTo(aligned.document) ?: aligned.document,
                 origin = aligned.origin, sourceDocument = aligned.document, timingAlignment = aligned.timingAlignment,
                 channel = channel)
         }
@@ -53,7 +74,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             val document = try { directBili?.invoke(song) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { null }
-            return@withLock if (document?.lines?.isNotEmpty() == true) {
+            return@withSongLock if (document?.lines?.isNotEmpty() == true) {
                 val origin = LyricsOrigin("哔哩哔哩字幕", "bilibili", song.externalIds.bilibiliBvid.orEmpty())
                 LyricsResult(document, origin = origin, sourceDocument = document)
             } else LyricsResult(error = "暂无字幕")
@@ -73,7 +94,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             }
             local?.takeIf { it.document.lines.isNotEmpty() }?.let {
                 val channel = if (it.origin.label.contains("内嵌")) LyricsLoadChannel.LOCAL_EMBEDDED else LyricsLoadChannel.LOCAL_FILE
-                return@withLock LyricsResult(it.document, origin = it.origin, sourceDocument = it.document, channel = channel)
+                return@withSongLock LyricsResult(it.document, origin = it.origin, sourceDocument = it.document, channel = channel)
             }
         }
         val keys = LyricsMatcher.candidates(song)
@@ -96,7 +117,7 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             expiresAtMillis: Long? = null, channel: LyricsLoadChannel? = LyricsLoadChannel.ONLINE): LyricsResult {
             val result = LyricsResult(document, issues = issues.toList(), origin = origin,
                 sourceDocument = source, timingAlignment = alignment, channel = channel)
-            if (keys.isNotEmpty()) {
+            if (keys.isNotEmpty()) synchronized(memory) {
                 memory[memoryKey] = MemoryEntry(result, now(), expiresAtMillis)
                 if (memory.size > 16) memory.remove(memory.keys.first())
             }
@@ -106,7 +127,8 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         suspend fun matchAutomatically(): LyricsResult? = try {
             autoMatch?.invoke(song)?.takeIf { it.document.lines.isNotEmpty() }?.let {
                 // Keep the winner on disk so the next load can fall back without a network.
-                matchedCache?.write(song, it)
+                currentCoroutineContext().ensureActive()
+                matchedCache?.let { cache -> synchronized(cache) { cache.write(song, it) } }
                 remember(it.timingAlignment?.applyTo(it.document) ?: it.document, it.origin, it.document, it.timingAlignment,
                     channel = LyricsLoadChannel.AUTO_MATCH)
             }
@@ -130,17 +152,19 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
         var automaticMatchAttempted = false
         if (selected?.automatic == true && !qishui) {
             automaticMatchAttempted = true
-            matchAutomatically()?.let { return@withLock it }
+            matchAutomatically()?.let { return@withSongLock it }
             // Matching compares providers afresh every load; only when it fails is the last
             // winner used, so an offline session still shows lyrics.
-            cachedAutomaticMatch()?.let { return@withLock it }
-            if (!qqMusic) return@withLock unavailable()
+            cachedAutomaticMatch()?.let { return@withSongLock it }
+            if (!qqMusic) return@withSongLock unavailable()
         }
-        memory[memoryKey]?.takeIf { keys.isNotEmpty() }?.let { entry ->
-            val at = now()
-            if (entry.expiresAtMillis == null || at >= entry.savedAtMillis && at < entry.expiresAtMillis)
-                return@withLock entry.result
-            memory.remove(memoryKey)
+        synchronized(memory) {
+            memory[memoryKey]?.takeIf { keys.isNotEmpty() }?.let { entry ->
+                val at = now()
+                if (entry.expiresAtMillis == null || at >= entry.savedAtMillis && at < entry.expiresAtMillis)
+                    return@withSongLock entry.result
+                memory.remove(memoryKey)
+            }
         }
         fun parse(raw: String, key: LyricsKey): LyricsDocument {
             val document = TtmlParser.parse(raw)
@@ -148,10 +172,10 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             return document
         }
         // An explicitly selected source must not be overridden by cached AMLL TTML.
-        for (key in if (selected == null) keys else emptyList()) {
+        for (key in if (selected == null) keys else emptyList()) synchronized(cache) {
             try {
                 cache.read(key)?.let {
-                    return@withLock remember(parse(it, key), LyricsOrigin("AMLL 逐字歌词", "amll", key.songId),
+                    return@withSongLock remember(parse(it, key), LyricsOrigin("AMLL 逐字歌词", "amll", key.songId),
                         channel = LyricsLoadChannel.CACHE)
                 }
             } catch (e: LyricsException) {
@@ -167,23 +191,23 @@ class LyricsRepository(private val ttml: LyricsProvider, private val fallback: L
             when (result) {
                 is LyricsProviderResult.Failure -> issue(result.code, result.detail)
                 is LyricsProviderResult.Parsed -> if (result.document.lines.isNotEmpty())
-                    return@withLock remember(result.document, expiresAtMillis = result.expiresAtMillis,
+                    return@withSongLock remember(result.document, expiresAtMillis = result.expiresAtMillis,
                         channel = if (result.fromCache) LyricsLoadChannel.CACHE else LyricsLoadChannel.ONLINE)
                     else issue(LyricsErrorCode.NO_LYRICS, "Provider returned an empty document")
                 is LyricsProviderResult.Ttml -> try {
                     val document = parse(result.text, result.key)
-                    try { cache.write(result.key, result.text) } catch (e: Exception) { issue(LyricsErrorCode.PARSE_ERROR, "Cache write: ${e.javaClass.simpleName}") }
-                    return@withLock remember(document, LyricsOrigin("AMLL 逐字歌词", "amll", result.key.songId),
+                    try { synchronized(cache) { cache.write(result.key, result.text) } } catch (e: Exception) { issue(LyricsErrorCode.PARSE_ERROR, "Cache write: ${e.javaClass.simpleName}") }
+                    return@withSongLock remember(document, LyricsOrigin("AMLL 逐字歌词", "amll", result.key.songId),
                         channel = LyricsLoadChannel.ONLINE)
                 } catch (e: LyricsException) { issue(e.code, e.message.orEmpty()) }
             }
         }
         // A failed default lookup may still have a reliable match on another platform.
         // Cache that document as a lookup result, separately from durable manual choices.
-        if (!automaticMatchAttempted) matchAutomatically()?.let { return@withLock it }
+        if (!automaticMatchAttempted) matchAutomatically()?.let { return@withSongLock it }
         // Qishui checks native lyrics before automatic matching, so its offline fallback is
         // reached here rather than through the early AUTO path above.
-        if (qishui && selected?.automatic == true) cachedAutomaticMatch()?.let { return@withLock it }
+        if (qishui && selected?.automatic == true) cachedAutomaticMatch()?.let { return@withSongLock it }
         unavailable()
     }.let { result -> result.copy(document = result.document.withInlineTranslationBlocks(),
         sourceDocument = result.sourceDocument?.withInlineTranslationBlocks()) } }

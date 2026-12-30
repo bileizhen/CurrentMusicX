@@ -59,9 +59,9 @@ import java.util.Locale
 /** A bounded, state-only matching workspace. Network requests and persistence belong to its owner. */
 @Composable internal fun PlayerLyricsMatchPanel(
     song: Song,
-    source: LyricsMatchSource,
+    source: LyricsMatchSource?,
     query: String,
-    results: List<LyricsCandidate>,
+    results: List<ManualLyricsHit>,
     selectedCandidate: LyricsCandidate?,
     preview: SavedLyrics?,
     assessment: LyricsMatchAssessment?,
@@ -72,7 +72,7 @@ import java.util.Locale
     message: String?,
     messageError: Boolean,
     hasSearched: Boolean,
-    onSource: (LyricsMatchSource) -> Unit,
+    onSource: (LyricsMatchSource?) -> Unit,
     onQuery: (String) -> Unit,
     onSearch: () -> Unit,
     onAutomatic: () -> Unit,
@@ -87,7 +87,7 @@ import java.util.Locale
     val keyboard = LocalSoftwareKeyboardController.current
     val songKey = remember(song) { SongLyricsStore.identity(song) }
     var showingPreview by rememberSaveable(songKey) { mutableStateOf(preview != null || selectedCandidate != null) }
-    LaunchedEffect(selectedCandidate, preview) {
+    LaunchedEffect(selectedCandidate) {
         if (selectedCandidate != null || preview != null) showingPreview = true
     }
     val loading = searching || previewing
@@ -101,7 +101,7 @@ import java.util.Locale
             if (wide || !showingPreview) {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("lyrics_match_sources"),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                LyricsMatchSource.entries.forEach { choice ->
+                (listOf(null) + LyricsMatchSource.entries).forEach { choice ->
                     val chosen = source == choice
                     Box(Modifier.height(44.dp)
                             .drawBehind {
@@ -113,9 +113,9 @@ import java.util.Locale
                             .selectable(chosen, enabled = !busy, role = Role.Tab, onClick = {
                                 if (!chosen) { showingPreview = false; onSource(choice) }
                                 focus.clearFocus(); keyboard?.hide()
-                            }).testTag("lyrics_match_source_${choice.name.lowercase(Locale.ROOT)}")
+                            }).testTag("lyrics_match_source_${choice?.name?.lowercase(Locale.ROOT) ?: "all"}")
                             .padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-                        Text(choice.shortLabel, style = MusicTheme.typography.actionLink,
+                        Text(choice?.shortLabel ?: "全部", style = MusicTheme.typography.actionLink,
                             color = if (chosen) colors.primary else colors.labelSecondaryVariant)
                     }
                 }
@@ -133,13 +133,13 @@ import java.util.Locale
                     enabled = !busy && !searching && query.isNotBlank(), primary = true)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (searching) "正在搜索…" else if (previewing) "正在读取歌词…"
+                Text(if (searching && results.isNotEmpty()) "已找到 ${results.size} 个，搜索中…" else if (searching) "正在搜索…" else if (previewing) "正在读取歌词…"
                     else if (hasSearched) "${MusicTextFormat.valueWithUnit(results.size, "个候选")} · 信息匹配度" else "信息匹配 ≥75% · 逐字优先 · 逐行兜底",
                     Modifier.weight(1f), style = MusicTheme.typography.numericCounter, color = colors.labelSecondaryVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 LyricsActionButton("自动择优", {
                     focus.clearFocus(); keyboard?.hide(); showingPreview = true; onAutomatic()
-                }, Modifier.testTag("lyrics_match_auto"), enabled = !busy && !loading)
+                }, Modifier.testTag("lyrics_match_auto"), enabled = !busy && !previewing)
                 if (loading) LyricsActionButton("停止", onCancelLoading,
                     Modifier.testTag("lyrics_match_cancel_loading"), enabled = !busy)
             }
@@ -158,7 +158,7 @@ import java.util.Locale
                     focus.clearFocus(); keyboard?.hide(); showingPreview = true; onCandidate(it)
                 }
                 if (wide) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    LyricsMatchResults(song, source, results, selectedCandidate, searching, busy, hasSearched,
+                    LyricsMatchResults(source, results, selectedCandidate, searching, busy, hasSearched,
                         choose, Modifier.weight(.60f).fillMaxHeight())
                     Box(Modifier.width(1.dp).fillMaxHeight().background(colors.labelPrimary.copy(alpha = .08f)))
                     LyricsMatchPreview(selectedCandidate, preview, assessment, assessmentNote, previewing,
@@ -166,7 +166,7 @@ import java.util.Locale
                 } else if (showingPreview) {
                     LyricsMatchPreview(selectedCandidate, preview, assessment, assessmentNote, previewing,
                         onBackToResults = { showingPreview = false }, wide = false, modifier = Modifier.fillMaxSize())
-                } else LyricsMatchResults(song, source, results, selectedCandidate, searching, busy, hasSearched,
+                } else LyricsMatchResults(source, results, selectedCandidate, searching, busy, hasSearched,
                     choose, Modifier.fillMaxSize())
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(colors.labelPrimary.copy(alpha = .08f)))
@@ -197,27 +197,28 @@ import java.util.Locale
     }
 }
 
-@Composable private fun LyricsMatchResults(song: Song, source: LyricsMatchSource, results: List<LyricsCandidate>,
+@Composable private fun LyricsMatchResults(source: LyricsMatchSource?, results: List<ManualLyricsHit>,
     selected: LyricsCandidate?, searching: Boolean, busy: Boolean, hasSearched: Boolean,
     onCandidate: (LyricsCandidate) -> Unit, modifier: Modifier) {
     val colors = COUITheme.colorScheme
     val scroll = rememberLazyListState()
-    LaunchedEffect(source, results) { scroll.scrollToItem(0) }
+    LaunchedEffect(source, results.isEmpty()) { if (results.isEmpty()) scroll.scrollToItem(0) }
     LazyColumn(modifier.testTag("lyrics_match_results"), state = scroll,
         verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
         if (results.isEmpty()) item {
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(if (searching) "正在搜索 ${source.shortLabel}…" else if (hasSearched) "没有找到候选" else "搜索这首歌的歌词",
+                Text(if (searching) "正在搜索 ${source?.shortLabel ?: "各来源"}…" else if (hasSearched) "没有找到候选" else "搜索这首歌的歌词",
                     style = MusicTheme.typography.trackTitle, color = colors.labelPrimary, textAlign = TextAlign.Center)
                 Text(if (searching) "可随时停止" else if (hasSearched) "修改关键词或切换来源重试" else "也可以自动比较各来源的歌词",
                     style = MusicTheme.typography.bodyCompact, color = colors.labelSecondaryVariant, textAlign = TextAlign.Center)
             }
         }
-        itemsIndexed(results, key = { index, candidate -> "${candidate.source}:${candidate.reference.ifEmpty { candidate.id }}:$index" }) { index, candidate ->
+        itemsIndexed(results, key = { _, hit -> "${hit.key.first}:${hit.key.second}" }) { index, hit ->
+            val candidate = hit.candidate
             val chosen = candidate == selected
-            val metadataPercent = OnlineLyricsMatcher.metadataMatchPercent(song, candidate)
+            val scoreLabel = hit.score?.let { "$it%" } ?: "同 ID"
             Row(Modifier.fillMaxWidth().clip(squircleDp(12.dp))
                 .background(if (chosen) colors.primary.copy(alpha = .10f) else colors.cardBackground.copy(alpha = .35f))
                 .then(if (chosen) Modifier.border(1.dp, colors.primary.copy(alpha = .45f), squircleDp(12.dp)) else Modifier)
@@ -229,13 +230,13 @@ import java.util.Locale
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(candidate.title, Modifier.weight(1f, fill = false), style = MusicTheme.typography.trackTitleCompact,
                             color = colors.labelPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("$metadataPercent%", Modifier.testTag("lyrics_match_metadata_$index")
-                            .clearAndSetSemantics { text = AnnotatedString("信息匹配 $metadataPercent%") }
+                        Text(scoreLabel, Modifier.testTag("lyrics_match_metadata_$index")
+                            .clearAndSetSemantics { text = AnnotatedString("信息匹配 $scoreLabel") }
                             .clip(squircleDp(6.dp)).background(colors.primary.copy(alpha = .12f))
                             .padding(horizontal = 6.dp, vertical = 2.dp), style = MusicTheme.typography.numericBadge,
                             color = colors.primary)
                     }
-                    Text(MusicTextFormat.joinMetadata(candidate.artists.ifBlank { "歌手信息缺失" }, candidate.album),
+                    Text(MusicTextFormat.joinMetadata(candidate.source.shortLabel, candidate.artists.ifBlank { "歌手信息缺失" }, candidate.album),
                         style = MusicTheme.typography.trackSubtitle,
                         color = colors.labelSecondaryVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -256,7 +257,7 @@ import java.util.Locale
     val previewDocument = remember(preview) {
         preview?.timingAlignment?.applyTo(preview.document) ?: preview?.document
     }
-    LaunchedEffect(candidate, preview) { scroll.scrollToItem(0) }
+    LaunchedEffect(candidate) { scroll.scrollToItem(0) }
     Column(modifier.testTag("lyrics_match_preview"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (onBackToResults != null) LyricsActionButton("‹ 返回结果", onBackToResults,
             Modifier.testTag("lyrics_match_back_results"))

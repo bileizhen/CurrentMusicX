@@ -26,7 +26,8 @@ fun managedLyricsRequests(requests: Flow<LyricsRequest>, settings: Flow<Map<Stri
 /** Application-owned data, not tied to an Activity, renderer, or PlayerViewModel subscriber. */
 class PlaybackLyrics(requests: Flow<LyricsRequest>, private val load: suspend (Song) -> LyricsResult,
     scope: CoroutineScope, songSettings: StateFlow<Map<String, LyricsSongSettings>>? = null,
-    previewStartMs: Flow<Long> = flowOf(0L)) {
+    previewStartMs: Flow<Long> = flowOf(0L),
+    cachedPreview: (suspend (Song) -> LyricsResult?)? = null) {
     private val mutable = MutableStateFlow(PlaybackLyricsState())
     val state: StateFlow<PlaybackLyricsState> = combine(mutable,
         songSettings ?: flowOf(emptyMap()), previewStartMs) { lyrics, settings, clipStartMs ->
@@ -44,15 +45,24 @@ class PlaybackLyrics(requests: Flow<LyricsRequest>, private val load: suspend (S
             val key = song?.let(SongLyricsStore::identity)
             mutable.value = if (song == null) PlaybackLyricsState() else PlaybackLyricsState(loading = true, songId = song.id, songKey = key)
             if (song != null) pending = launch {
-                try {
-                    val result = load(song)
+                fun publish(result: LyricsResult) {
                     ensureActive()
                     if (epoch == current) mutable.value = PlaybackLyricsState(result.document, error = result.error,
                         issues = result.issues, songId = song.id, songKey = key, origin = result.origin,
                         sourceDocument = result.sourceDocument, timingAlignment = result.timingAlignment,
                         channel = result.channel)
+                }
+                val preview = try { cachedPreview?.invoke(song)?.takeIf { it.document.lines.isNotEmpty() } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                if (preview != null) publish(preview)
+                try {
+                    val result = load(song)
+                    if (preview == null || result.document.lines.isNotEmpty()) publish(result)
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { if (epoch == current) mutable.value = PlaybackLyricsState(error = "歌词暂时无法读取", songId = song.id, songKey = key) }
+                catch (_: Exception) {
+                    if (preview == null) publish(LyricsResult(error = "歌词暂时无法读取"))
+                }
             }
         } } finally { pending?.cancel() }
     } }
