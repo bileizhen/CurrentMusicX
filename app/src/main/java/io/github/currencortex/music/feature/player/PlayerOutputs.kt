@@ -59,8 +59,10 @@ internal fun Device.playerOutput(): PlayerOutput? {
 }
 
 internal fun currentOutput(devices: List<PlayerOutput>, measured: Int?, policy: Int?, preferred: String): PlayerOutput? =
-    devices.find { it.id == measured } ?: devices.find { it.id == policy }
-        ?: devices.find { preferred.isNotBlank() && it.key == preferred } ?: devices.singleOrNull()
+    devices.find { it.id == measured }
+        ?: devices.find { preferred.isNotBlank() && it.key == preferred }
+        ?: devices.find { it.id == policy }
+        ?: devices.singleOrNull()
 
 @Composable
 internal fun rememberPlayerOutputs(container: AppContainer, playing: Boolean): PlayerOutputs {

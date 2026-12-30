@@ -16,6 +16,13 @@ class PlayerOutputsTest {
         assertNull(currentOutput(devices, null, null, ""))
     }
 
+    @Test fun pausedPlaybackPrefersConnectedSelectionOverSystemPolicy() {
+        assertEquals(speaker, currentOutput(devices, null, 8, "s"))
+        assertEquals(buds, currentOutput(devices, null, 2, "b"))
+        assertEquals(buds, currentOutput(devices, null, 8, "disconnected"))
+        assertEquals(buds, currentOutput(devices, 8, 2, "s"))
+    }
+
     @Test fun noticeOnlyOnFirstVisitAndNewConnections() {
         assertEquals(speaker, connectedNotice(null, outputs))
         assertNull(connectedNotice(setOf(8), outputs))
