@@ -41,7 +41,7 @@ import io.github.suqi8.coui.kmp.utils.CouiHapticEffect
 import io.github.suqi8.coui.kmp.utils.rememberCouiHaptic
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = MusicTextFormat.joinMetadata(song.artists, song.album), val compact: Boolean = false)
+data class SongRowUi(val song: Song, val title: String = song.name, val subtitle: String = MusicTextFormat.joinMetadata(song.artists, song.album), val compact: Boolean = false, val badges: List<String> = emptyList())
 fun coverRequestUrl(url: String, pixels: Int): String {
     val parsed = url.toHttpUrlOrNull() ?: return url
     qishuiCoverAtSize(parsed, pixels)?.let { return it }
@@ -195,9 +195,32 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                 style = MusicTheme.typography.trackSubtitle,
                 color = COUITheme.colorScheme.labelSecondaryVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (!row.compact && row.song.hasMv) Text("MV",
-                style = MusicTheme.typography.badgeMicro,
-                color = COUITheme.colorScheme.primary)
+            if (!row.compact && (row.song.hasMv || row.badges.isNotEmpty())) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                    if (row.song.hasMv) Text("MV",
+                        style = MusicTheme.typography.badgeMicro,
+                        color = COUITheme.colorScheme.primary)
+                    row.badges.forEach { badge ->
+                        val isDirect = badge == "平台直连"
+                        Box(
+                            Modifier
+                                .clip(squircleDp(4.dp))
+                                .background(
+                                    if (isDirect) COUITheme.colorScheme.primary.copy(alpha = .16f)
+                                    else COUITheme.colorScheme.labelPrimary.copy(alpha = .08f)
+                                )
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        ) {
+                            Text(
+                                badge,
+                                style = MusicTheme.typography.badgeMicro,
+                                color = if (isDirect) COUITheme.colorScheme.primary else COUITheme.colorScheme.labelSecondaryVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
         }
         if (!selectionMode) {
             Box(
