@@ -2004,7 +2004,11 @@ class KugouMusicRepository(
         mutableLiked.value = (mutableLiked.value - songs.map(Song::id).toSet()) + matched
     }
 
+    @Volatile
+    var captureAggregateMirror: () -> ((Song, Boolean) -> Unit)? = { null }
+
     suspend fun setLiked(song: Song, liked: Boolean) {
+        val mirror = captureAggregateMirror()
         if (liked) addToPlaylist(KugouProtocol.LIKED_LIST_ID, listOf(song))
         else {
             val fileId = synchronized(this) { likedFileIds[song.id] }
@@ -2024,6 +2028,7 @@ class KugouMusicRepository(
         mutableKnownLikes.value = mutableKnownLikes.value + song.id
         mutableLiked.value = if (liked) mutableLiked.value + song.id else mutableLiked.value - song.id
         mutablePlaylistRevision.value++
+        mirror?.invoke(song, liked)
     }
 
     suspend fun toggleLiked(song: Song, desiredLiked: Boolean? = null): Boolean {
@@ -2041,39 +2046,75 @@ class KugouMusicRepository(
         val targets = songs.filter { it.musicSource == MusicSource.KUGOU && it.kugou != null }
             .distinctBy { it.kugou?.hash?.lowercase()?.takeIf(String::isNotBlank) ?: it.id.toString() }
         if (targets.isEmpty()) return 0
+        val mirror = captureAggregateMirror()
         val expected = requireAccountSession()
         if (liked) {
             var completed = 0
-            addToPlaylistInternal(KugouProtocol.LIKED_LIST_ID, targets, expected) { chunkSize ->
-                completed += chunkSize
-                onProgress?.invoke(completed.coerceAtMost(targets.size), targets.size)
-            }
+            addToPlaylistInternal(
+                KugouProtocol.LIKED_LIST_ID,
+                targets,
+                expected,
+                onChunkAdded = { chunkSize ->
+                    completed += chunkSize
+                    onProgress?.invoke(completed.coerceAtMost(targets.size), targets.size)
+                },
+                onSongsAdded = { written -> written.forEach { mirror?.invoke(it, true) } },
+            )
             if (completed < targets.size) onProgress?.invoke(targets.size, targets.size)
             return targets.size
         }
         val missing = mutableListOf<Song>()
         val directFileIds = mutableListOf<Int>()
+        val fileIdToSong = mutableMapOf<Int, Song>()
         synchronized(this) {
             ensureAccountSessionLocked(expected)
             targets.forEach { song ->
                 // `song.kugou.fileId` belongs to the playlist the song was picked from, which is
                 // not necessarily "我喜欢", so only IDs read from the liked list are safe to delete.
                 val fid = likedFileIds[song.id]?.takeIf { it > 0 }
-                if (fid != null) directFileIds += fid else missing += song
+                if (fid != null) {
+                    directFileIds += fid
+                    fileIdToSong[fid] = song
+                } else {
+                    missing += song
+                }
             }
         }
         val resolvedFileIds = if (missing.isEmpty()) directFileIds else {
             val freshLiked = likedSongsInternal(fresh = true, expected = expected)
             ensureAccountSession(expected)
-            directFileIds + resolveKugouFileIds(freshLiked, missing, directFileIds.toSet())
+            val claimed = directFileIds.toMutableSet()
+            val extra = mutableListOf<Int>()
+            missing.forEach { song ->
+                val matched = resolveKugouFileIds(freshLiked, listOf(song), claimed).firstOrNull()
+                if (matched != null) {
+                    claimed += matched
+                    extra += matched
+                    fileIdToSong[matched] = song
+                }
+            }
+            directFileIds + extra
         }
         val uniqueFileIds = resolvedFileIds.filter { it > 0 }.distinct()
         var removedCount = 0
+        val mirroredIds = mutableSetOf<Long>()
         if (uniqueFileIds.isNotEmpty()) {
-            removeFromPlaylistInternal(KugouProtocol.LIKED_LIST_ID, uniqueFileIds, expected) { chunkSize ->
-                removedCount += chunkSize
-                onProgress?.invoke(removedCount.coerceAtMost(targets.size), targets.size)
-            }
+            removeFromPlaylistInternal(
+                KugouProtocol.LIKED_LIST_ID,
+                uniqueFileIds,
+                expected,
+                onChunkRemoved = { chunkSize ->
+                    removedCount += chunkSize
+                    onProgress?.invoke(removedCount.coerceAtMost(targets.size), targets.size)
+                },
+                onChunkIdsRemoved = { ids ->
+                    ids.forEach { fid ->
+                        fileIdToSong[fid]?.let { song ->
+                            if (mirroredIds.add(song.id)) mirror?.invoke(song, false)
+                        }
+                    }
+                },
+            )
         }
         val targetIds = targets.map(Song::id).toSet()
         val targetHashes = targets.mapNotNull { it.kugou?.hash?.lowercase()?.takeIf(String::isNotBlank) }.toSet()
@@ -2087,6 +2128,9 @@ class KugouMusicRepository(
             mutableLiked.value = mutableLiked.value - targetIds
         }
         if (isSameAccountSession(expected)) mutablePlaylistRevision.value++
+        targets.forEach { song ->
+            if (mirroredIds.add(song.id)) mirror?.invoke(song, false)
+        }
         if (removedCount < targets.size) onProgress?.invoke(targets.size, targets.size)
         return targets.size
     }
@@ -2277,6 +2321,7 @@ class KugouMusicRepository(
         songs: List<Song>,
         expected: AccountSession,
         onChunkAdded: ((chunkSize: Int) -> Unit)? = null,
+        onSongsAdded: ((List<Song>) -> Unit)? = null,
     ) {
         if (songs.isEmpty()) return
         ensureAccountSession(expected)
@@ -2371,6 +2416,7 @@ class KugouMusicRepository(
                     }
                 }
                 onChunkAdded?.invoke(chunk.size)
+                onSongsAdded?.invoke(chunk.map { it.first })
             }
         } finally {
             if (anyAdded && isSameAccountSession(expected)) mutablePlaylistRevision.value++
@@ -2422,6 +2468,7 @@ class KugouMusicRepository(
         fileIds: List<Int>,
         expected: AccountSession,
         onChunkRemoved: ((chunkSize: Int) -> Unit)? = null,
+        onChunkIdsRemoved: ((List<Int>) -> Unit)? = null,
     ) {
         val valid = fileIds.filter { it > 0 }.distinct()
         if (valid.isEmpty()) return
@@ -2459,6 +2506,7 @@ class KugouMusicRepository(
                     }
                 }
                 onChunkRemoved?.invoke(chunk.size)
+                onChunkIdsRemoved?.invoke(chunk)
             }
         } finally {
             if (anyRemoved && isSameAccountSession(expected)) mutablePlaylistRevision.value++

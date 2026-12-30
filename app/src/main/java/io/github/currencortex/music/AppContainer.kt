@@ -741,6 +741,16 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         load = { id, quality, session -> musicRepository.source(id, quality, session) })
     val libraryRepository = io.github.currencortex.music.data.library.LibraryRepository(apiClient,
         { accountRepository.state.value.account?.id ?: 0L }, { musicSession() })
+    val aggregateLibrary = io.github.currencortex.music.data.library.AggregateLibraryRepository(
+        api = apiClient,
+        session = ::projectSession,
+        hasAccount = { libraryRepository.hasCurrentMusicAccount },
+    )
+    val aggregateSync = io.github.currencortex.music.data.library.AggregateFavoritesSyncCoordinator(
+        container = this,
+        store = settingsStore,
+        scope = appScope,
+    )
     val todayListening = TodayListeningStore(context.applicationContext, storageSuffix)
     val listeningReports = run {
         val listened = mutableMapOf<Pair<Long, RequestSession>, Long>()
@@ -1371,6 +1381,13 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 if (qishui.state.value.mobileLoggedIn) appResult { qishui.renewMobileSession() }
             }
         }
+        neteaseSongActions.captureAggregateMirror = aggregateSync::captureMirror
+        libraryRepository.onLikeChanged = aggregateLibrary::invalidate
+        qqMusic.captureAggregateMirror = aggregateSync::captureMirror
+        kugou.captureAggregateMirror = aggregateSync::captureMirror
+        qishui.captureAggregateMirror = aggregateSync::captureMirror
+        bilibili.captureDefaultFolderMirror = aggregateSync::captureMirror
+        aggregateSync.start()
     }
     val settings = SettingsRepository(settingsStore, appScope)
     val playerBackgrounds = io.github.currencortex.music.data.settings.PlayerBackgroundStore(context, settings, storageSuffix)

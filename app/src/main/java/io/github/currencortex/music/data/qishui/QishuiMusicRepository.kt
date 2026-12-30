@@ -1734,16 +1734,20 @@ class QishuiMusicRepository(
         }
     }
 
+    @Volatile
+    var captureAggregateMirror: () -> ((Song, Boolean) -> Unit)? = { null }
+
     suspend fun setLiked(song: Song, liked: Boolean): Boolean {
+        val mirror = captureAggregateMirror()
         val account = accountSnapshot()
         val expectedRevision = account.revision
         val creds = account.credentials
         if (creds != null) {
-            return likedLock.withLock { setLikedLocked(song, liked, creds, expectedRevision) }
+            return likedLock.withLock { setLikedLocked(song, liked, creds, expectedRevision, mirror) }
         }
         val activeMobile = requireActiveMobileOrNull(account)
             ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
-        return likedLock.withLock { setMobileLikedLocked(song, liked, activeMobile, expectedRevision) }
+        return likedLock.withLock { setMobileLikedLocked(song, liked, activeMobile, expectedRevision, mirror) }
     }
 
     private suspend fun setMobileLikedLocked(
@@ -1751,6 +1755,7 @@ class QishuiMusicRepository(
         liked: Boolean,
         activeMobile: QishuiMobileCredentials,
         expectedRevision: Long,
+        mirror: ((Song, Boolean) -> Unit)?,
     ): Boolean {
         requireRevision(expectedRevision)
         val id = mediaId(song)
@@ -1775,10 +1780,17 @@ class QishuiMusicRepository(
             mutablePlaylistRevision.value++
         }
         mobileRepository.clearPlaylistCursors(expectedRevision)
+        mirror?.invoke(song, liked)
         return liked
     }
 
-    private suspend fun setLikedLocked(song: Song, liked: Boolean, creds: QishuiCredentials, expectedRevision: Long): Boolean {
+    private suspend fun setLikedLocked(
+        song: Song,
+        liked: Boolean,
+        creds: QishuiCredentials,
+        expectedRevision: Long,
+        mirror: ((Song, Boolean) -> Unit)?,
+    ): Boolean {
         requireRevision(expectedRevision)
         val id = mediaId(song)
         if (liked) {
@@ -1804,10 +1816,12 @@ class QishuiMusicRepository(
             mutableLikedPlaylistRevision.value++
             mutablePlaylistRevision.value++
         }
+        mirror?.invoke(song, liked)
         return liked
     }
 
     suspend fun toggleLiked(song: Song, desiredLiked: Boolean? = null): Boolean {
+        val mirror = captureAggregateMirror()
         val account = accountSnapshot()
         val expectedRevision = account.revision
         val creds = account.credentials
@@ -1815,7 +1829,7 @@ class QishuiMusicRepository(
             return likedLock.withLock {
                 requireRevision(expectedRevision)
                 val target = desiredLiked ?: !loadLikedSongs(false).any { it.qishui?.id == song.qishui?.id }
-                setLikedLocked(song, target, creds, expectedRevision)
+                setLikedLocked(song, target, creds, expectedRevision, mirror)
             }
         }
         val activeMobile = requireActiveMobileOrNull(account)
@@ -1823,7 +1837,7 @@ class QishuiMusicRepository(
         return likedLock.withLock {
             requireRevision(expectedRevision)
             val target = desiredLiked ?: !loadLikedSongs(false).any { it.qishui?.id == song.qishui?.id }
-            setMobileLikedLocked(song, target, activeMobile, expectedRevision)
+            setMobileLikedLocked(song, target, activeMobile, expectedRevision, mirror)
         }
     }
 
@@ -1834,6 +1848,7 @@ class QishuiMusicRepository(
     ): Int {
         val targets = songs.filter(::accepts).distinctBy(::mediaId)
         if (targets.isEmpty()) return 0
+        val mirror = captureAggregateMirror()
         val account = accountSnapshot()
         val expectedRevision = account.revision
         val creds = account.credentials
@@ -1842,7 +1857,7 @@ class QishuiMusicRepository(
                 targets.forEachIndexed { index, song ->
                     currentCoroutineContext().ensureActive()
                     requireRevision(expectedRevision)
-                    setLikedLocked(song, liked, creds, expectedRevision)
+                    setLikedLocked(song, liked, creds, expectedRevision, mirror)
                     onProgress?.invoke(index + 1, targets.size)
                 }
                 targets.size
@@ -1857,7 +1872,7 @@ class QishuiMusicRepository(
                 requireRevision(expectedRevision)
                 val activeMobile = requireActiveMobileOrNull(latest)
                     ?: throw ApiException(ErrorKind.Unauthorized, userMessage = "请先登录汽水音乐账号")
-                setMobileLikedLocked(song, liked, activeMobile, expectedRevision)
+                setMobileLikedLocked(song, liked, activeMobile, expectedRevision, mirror)
                 onProgress?.invoke(index + 1, targets.size)
             }
             targets.size

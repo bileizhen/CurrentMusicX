@@ -29,6 +29,8 @@ class NeteaseSongActionsRepository(private val api: ApiClient, private val now: 
     private val session: () -> RequestSession) {
     val revision = MutableStateFlow(0L)
     val likedState = MutableStateFlow<Set<Long>>(emptySet())
+    @Volatile
+    var captureAggregateMirror: () -> ((Song, Boolean) -> Unit)? = { null }
     private val reads = SessionReadCache(session, { 0L })
     private val likeWriteMutex = Mutex()
     private data class LikedSnapshot(val uid: Long, val ids: Set<Long>)
@@ -172,35 +174,39 @@ class NeteaseSongActionsRepository(private val api: ApiClient, private val now: 
     }
     suspend fun boundUid(expected: RequestSession = session()): Long = binding(expected).profile!!.uid
     suspend fun setLiked(id: Long, liked: Boolean, expected: RequestSession = session(), song: Song? = null,
-        expectedUid: Long? = null) = likeWriteMutex.withLock {
-        val bound = binding(expected)
-        if (expectedUid != null && expectedUid != bound.profile!!.uid) throw ApiException(ErrorKind.NeteaseSessionChanged)
-        if (expected != session()) throw ApiException(ErrorKind.NeteaseSessionChanged)
-        val response = try {
-            api.request("POST", "ncmbind/like/$id", query = mapOf("timestamp" to "${System.currentTimeMillis()}"), body = buildJsonObject {
-                LibraryRepository.metadata(song ?: Song(id, "")).forEach { (key, value) -> put(key, value) }
-                put("ncm_id", id); put("like", liked)
-            }, authenticated = true, expectedSession = expected)
-        } catch (failure: ApiException) {
-            if (failure.kind != ErrorKind.NotFound) throw failure
-            request("like", mapOf("id" to "$id", "like" to "$liked", "timestamp" to "${System.currentTimeMillis()}"), expected)
+        expectedUid: Long? = null) {
+        val mirror = captureAggregateMirror()
+        likeWriteMutex.withLock {
+            val bound = binding(expected)
+            if (expectedUid != null && expectedUid != bound.profile!!.uid) throw ApiException(ErrorKind.NeteaseSessionChanged)
+            if (expected != session()) throw ApiException(ErrorKind.NeteaseSessionChanged)
+            val response = try {
+                api.request("POST", "ncmbind/like/$id", query = mapOf("timestamp" to "${System.currentTimeMillis()}"), body = buildJsonObject {
+                    LibraryRepository.metadata(song ?: Song(id, "")).forEach { (key, value) -> put(key, value) }
+                    put("ncm_id", id); put("like", liked)
+                }, authenticated = true, expectedSession = expected)
+            } catch (failure: ApiException) {
+                if (failure.kind != ErrorKind.NotFound) throw failure
+                request("like", mapOf("id" to "$id", "like" to "$liked", "timestamp" to "${System.currentTimeMillis()}"), expected)
+            }
+            if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
+            val code = (response as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
+            if (code != null && code != 200) throw ApiException(when (code) {
+                301, 401 -> ErrorKind.NeteaseBindingRequired
+                405 -> ErrorKind.NeteaseRateLimited
+                403 -> ErrorKind.Forbidden
+                429 -> ErrorKind.RateLimited
+                else -> ErrorKind.Server
+            }, code)
+            val acknowledged = (response as? JsonObject)?.let { it["like"] ?: it["on"] }?.jsonPrimitive?.booleanOrNull
+            if (acknowledged != null && acknowledged != liked) throw ApiException(ErrorKind.Server)
+            confirmedLikes.entries.removeIf { it.key.session != expected || it.value.until <= now() }
+            confirmedLikes[WriteKey(expected, bound.profile!!.uid, id)] = ConfirmedLike(liked, now() + 120_000_000_000L)
+            likedState.update { if (liked) it + id else it - id }
+            reads.clear()
+            revision.update { it + 1 }
+            mirror?.invoke(song ?: Song(id, ""), liked)
         }
-        if (expected != session()) throw ApiException(ErrorKind.Unauthorized)
-        val code = (response as? JsonObject)?.get("code")?.jsonPrimitive?.intOrNull
-        if (code != null && code != 200) throw ApiException(when (code) {
-            301, 401 -> ErrorKind.NeteaseBindingRequired
-            405 -> ErrorKind.NeteaseRateLimited
-            403 -> ErrorKind.Forbidden
-            429 -> ErrorKind.RateLimited
-            else -> ErrorKind.Server
-        }, code)
-        val acknowledged = (response as? JsonObject)?.let { it["like"] ?: it["on"] }?.jsonPrimitive?.booleanOrNull
-        if (acknowledged != null && acknowledged != liked) throw ApiException(ErrorKind.Server)
-        confirmedLikes.entries.removeIf { it.key.session != expected || it.value.until <= now() }
-        confirmedLikes[WriteKey(expected, bound.profile!!.uid, id)] = ConfirmedLike(liked, now() + 120_000_000_000L)
-        likedState.update { if (liked) it + id else it - id }
-        reads.clear()
-        revision.update { it + 1 }
     }
     suspend fun heartList(seedId: Long, playlistId: Long? = null): NeteaseHeartList = withContext(Dispatchers.Default) {
         val expected = session()
