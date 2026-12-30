@@ -256,4 +256,25 @@ class DirectPlaybackRoutingTest {
         assertNotEquals(k1, kPlain)
         assertNotEquals(k2, kPlain)
     }
+
+    @Test
+    fun autoSkipSeparatesDirectPlaybackOnlyFromServerRouting() {
+        val normal = Song(42L, "Track", durationMs = 180_000L, musicSource = MusicSource.QQ_MUSIC)
+        val direct = normal.copy(directPlaybackOnly = true)
+
+        val policy = AutoSkipPolicy { true }
+        policy.markFailed(normal)
+        policy.learnShort(normal)
+        assertTrue(policy.alreadyFailed(normal))
+        assertTrue(policy.skips(normal))
+        assertFalse(policy.alreadyFailed(direct))
+        assertFalse(policy.skips(direct))
+
+        policy.learnShort(direct)
+        policy.reset()
+        // reset() clears failures but learned short clips survive for their own routing.
+        assertFalse(policy.alreadyFailed(normal))
+        assertTrue(policy.skips(normal))
+        assertTrue(policy.skips(direct))
+    }
 }

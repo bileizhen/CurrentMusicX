@@ -20,6 +20,7 @@ class AutoSkipPolicy(private val enabled: () -> Boolean) {
         val id: Long,
         val libraryIdentity: String?,
         val bilibiliCid: String?,
+        val directPlaybackOnly: Boolean,
     )
 
     private val shortClips = object : LinkedHashMap<TrackKey, Boolean>(32, 0.75f, true) {
@@ -54,7 +55,11 @@ class AutoSkipPolicy(private val enabled: () -> Boolean) {
     }
 
     private val Song.key: TrackKey
-        get() = TrackKey(musicSource, id, privateIdentity, externalIds.bilibiliCid?.takeIf(String::isNotBlank))
+        get() = TrackKey(
+            musicSource, id, privateIdentity,
+            externalIds.bilibiliCid?.takeIf(String::isNotBlank),
+            directPlaybackOnly,
+        )
 
     companion object {
         /** 30 seconds, inclusive. */

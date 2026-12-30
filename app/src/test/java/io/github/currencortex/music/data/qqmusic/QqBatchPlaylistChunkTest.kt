@@ -118,9 +118,9 @@ class QqBatchPlaylistChunkTest {
             assertEquals(listOf(100, 25), delChunkSizes)
 
             val progress = mutableListOf<Pair<Int, Int>>()
-            val likedCount = repo.setLikedBatch(songs.take(3), liked = true) { done, total ->
+            val likedCount = repo.setLikedBatch(songs.take(3), liked = true, onProgress = { done, total ->
                 progress += done to total
-            }
+            })
             assertEquals(3, likedCount)
             assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), progress)
             assertTrue(repo.isLiked(songs[0]))

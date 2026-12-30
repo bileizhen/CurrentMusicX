@@ -37,7 +37,7 @@ class AggregateFavoritesSyncCoordinator(
 ) {
     private val syncMutex = Mutex()
     private data class MirrorKey(val session: RequestSession, val provider: String, val trackId: String)
-    private class MirrorIntent(val selected: Boolean)
+    private class MirrorIntent(val song: Song, val selected: Boolean, val origin: String)
     private val pending = ConcurrentHashMap<MirrorKey, MirrorIntent>()
 
     fun start() {
@@ -88,30 +88,59 @@ class AggregateFavoritesSyncCoordinator(
         val provider = song.musicSource.aggregateProviderKey ?: return
         val origin = aggregateFavoriteOrigin(provider, directNetease)
         val key = MirrorKey(expected, provider, aggregateTrackId(song) ?: return)
-        val intent = MirrorIntent(selected)
+        val intent = MirrorIntent(song, selected, origin)
         pending[key] = intent
         scope.launch(Dispatchers.IO) {
-            try {
-                syncMutex.withLock {
-                    if (pending[key] !== intent) return@withLock
-                    val result = appResult {
-                        container.aggregateLibrary.setFavorite(song, selected, origin, expectedSession = expected)
-                    }
-                    if (result is AppResult.Failure) {
-                        container.logger.warn("Aggregate", "Mirror favorite failed ($provider): ${result.kind}")
-                    }
+            syncMutex.withLock {
+                if (pending[key] !== intent) return@withLock
+                val result = appResult {
+                    container.aggregateLibrary.setFavorite(intent.song, intent.selected, intent.origin, expectedSession = expected)
                 }
-            } finally {
-                pending.remove(key, intent)
+                when (result) {
+                    is AppResult.Success -> pending.remove(key, intent)
+                    is AppResult.Failure -> container.logger.warn("Aggregate", "Mirror favorite failed ($provider): ${result.kind}")
+                }
             }
         }
     }
 
+    private fun dropStalePending(current: RequestSession?) {
+        pending.keys.removeAll { it.session != current }
+    }
+
+    private suspend fun flushPendingMirrors(expected: RequestSession) {
+        while (true) {
+            val entries = pending.entries.filter { it.key.session == expected }
+            if (entries.isEmpty()) return
+            var progressed = false
+            for ((key, intent) in entries) {
+                if (pending[key] !== intent) continue
+                val result = appResult {
+                    container.aggregateLibrary.setFavorite(intent.song, intent.selected, intent.origin, expectedSession = expected)
+                }
+                when (result) {
+                    is AppResult.Success -> {
+                        pending.remove(key, intent)
+                        progressed = true
+                    }
+                    is AppResult.Failure ->
+                        container.logger.warn("Aggregate", "Mirror favorite retry failed (${key.provider}): ${result.kind}")
+                }
+            }
+            if (!progressed) return
+        }
+    }
+
     suspend fun syncAllLoggedInPlatforms(force: Boolean = false): Int {
-        val expected = container.aggregateLibrary.captureProjectSession() ?: return 0
+        val expected = container.aggregateLibrary.captureProjectSession() ?: run {
+            dropStalePending(null)
+            return 0
+        }
+        dropStalePending(expected)
         val accountId = container.accountRepository.state.value.account?.id ?: return 0
         return withContext(Dispatchers.IO) {
             syncMutex.withLock {
+                flushPendingMirrors(expected)
                 var totalAdded = 0
                 for (provider in AGGREGATE_PROVIDER_ORDER) {
                     if (expected != container.aggregateLibrary.captureProjectSession() ||

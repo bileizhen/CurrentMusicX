@@ -153,9 +153,9 @@ class KugouBatchChunkOrderTest {
 
             val songs = (1..250).map { kgSong(it) }
             val progress = mutableListOf<Pair<Int, Int>>()
-            val likedCount = repo.setLikedBatch(songs, liked = true) { done, total ->
+            val likedCount = repo.setLikedBatch(songs, liked = true, onProgress = { done, total ->
                 progress += done to total
-            }
+            })
 
             assertEquals(250, likedCount)
             assertEquals(listOf(50 to 250, 150 to 250, 250 to 250), progress)
@@ -191,12 +191,12 @@ class KugouBatchChunkOrderTest {
             var switched = false
 
             try {
-                repo.setLikedBatch(songs, liked = true) { _, _ ->
+                repo.setLikedBatch(songs, liked = true, onProgress = { _, _ ->
                     if (!switched) {
                         switched = true
                         runBlocking { repo.loginByToken(222L, "token_b") }
                     }
-                }
+                })
                 fail("Expected AudioSourceChanged when KuGou account switches mid-batch")
             } catch (error: ApiException) {
                 assertEquals(ErrorKind.AudioSourceChanged, error.kind)
@@ -339,12 +339,12 @@ class KugouBatchChunkOrderTest {
             var switched = false
 
             try {
-                repo.setLikedBatch(songs, liked = false) { _, _ ->
+                repo.setLikedBatch(songs, liked = false, onProgress = { _, _ ->
                     if (!switched) {
                         switched = true
                         runBlocking { repo.loginByToken(222L, "token_b") }
                     }
-                }
+                })
                 fail("Expected AudioSourceChanged when KuGou account switches during unlike batch")
             } catch (error: ApiException) {
                 assertEquals(ErrorKind.AudioSourceChanged, error.kind)
