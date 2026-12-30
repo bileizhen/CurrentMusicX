@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.player
 
+import io.github.currencortex.music.data.settings.AudioOutputMode
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -21,6 +22,17 @@ class PlayerOutputsTest {
         assertEquals(buds, currentOutput(devices, null, 2, "b"))
         assertEquals(buds, currentOutput(devices, null, 8, "disconnected"))
         assertEquals(buds, currentOutput(devices, 8, 2, "s"))
+    }
+
+    @Test fun oboeUsesActualBackendAndGuardsAndroidEightBeforeFirstReport() {
+        val oboe = AudioOutputMode.OBOE
+        assertNotNull(outputRestriction(oboe, null, 26))
+        assertNotNull(outputRestriction(oboe, "OpenSL ES", 26))
+        assertNotNull(outputRestriction(oboe, "OpenSL ES", 34))
+        assertNull(outputRestriction(oboe, "AudioTrack", 26))
+        assertNull(outputRestriction(oboe, "AAudio", 34))
+        assertNull(outputRestriction(AudioOutputMode.AUDIO_TRACK, "OpenSL ES", 26))
+        assertNotNull(outputRestriction(AudioOutputMode.BIT_PERFECT, null, 34))
     }
 
     @Test fun noticeOnlyOnFirstVisitAndNewConnections() {

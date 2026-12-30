@@ -64,15 +64,24 @@ internal fun currentOutput(devices: List<PlayerOutput>, measured: Int?, policy: 
         ?: devices.find { it.id == policy }
         ?: devices.singleOrNull()
 
+internal fun outputRestriction(mode: AudioOutputMode, backend: String?, sdk: Int): String? = when {
+    mode.rawPcm -> "请先在音频输出设置退出独占模式"
+    mode == AudioOutputMode.OPENSL_ES -> "OpenSL ES 跟随系统输出"
+    // Oboe selects OpenSL ES on API 26. An observed AudioTrack fallback can still route.
+    mode == AudioOutputMode.OBOE && (backend == "OpenSL ES" || (backend == null && sdk == 26)) ->
+        "OpenSL ES 跟随系统输出"
+    else -> null
+}
+
 @Composable
 internal fun rememberPlayerOutputs(container: AppContainer, playing: Boolean): PlayerOutputs {
     val context = LocalContext.current
     val ports by container.audioDevices.devices.collectAsStateWithLifecycle()
     val settings by container.audioOutput.state.collectAsStateWithLifecycle()
     val route = remember(container) { container.audioDiagnostics.state.map {
-        it.deviceId to it.device.takeIf { _ -> it.usbCapabilities != null }
+        Triple(it.deviceId, it.device.takeIf { _ -> it.usbCapabilities != null }, it.backend)
     }.distinctUntilChanged() }
-    val measured by route.collectAsStateWithLifecycle(null to null)
+    val measured by route.collectAsStateWithLifecycle(Triple(null, null, null))
     val devices = remember(ports) { ports.mapNotNull { it.playerOutput() }.distinctBy { it.key } }
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val policy = remember(ports, playing, settings.deviceKey, lifecycle) {
@@ -82,11 +91,7 @@ internal fun rememberPlayerOutputs(container: AppContainer, playing: Boolean): P
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()).singleOrNull()?.id
         }.getOrNull() else null
     }
-    val restriction = when {
-        settings.mode.rawPcm -> "请先在音频输出设置退出独占模式"
-        settings.mode == AudioOutputMode.OPENSL_ES -> "OpenSL ES 跟随系统输出"
-        else -> null
-    }
+    val restriction = outputRestriction(settings.mode, measured.third, Build.VERSION.SDK_INT)
     val key = if (restriction == null) settings.deviceKey else ""
     val activeId = measured.first.takeIf { playing }
     val usb = measured.second?.takeIf { playing && settings.mode.rawPcm }
