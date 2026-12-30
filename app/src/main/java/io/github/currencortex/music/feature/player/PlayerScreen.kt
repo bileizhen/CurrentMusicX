@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import io.github.suqi8.coui.kmp.blur.layerBackdrop
+import io.github.currencortex.music.ui.component.nativeui.rememberGlassBackdrop
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
@@ -75,7 +77,7 @@ import kotlinx.coroutines.delay
 
 private enum class PlayerContent { COVER, LYRICS }
 private data class SongLyricShare(val song: Song, val lines: List<String>, val closeSelection: () -> Unit)
-private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, SHARE, LYRIC_POSTER, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT, IMMERSION }
+private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, OUTPUT, SHARE, LYRIC_POSTER, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT, IMMERSION }
 internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePosition")
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -501,6 +503,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 onOptions = if (widePlayer && !spaciousWidePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }),
                 onBiliLogin = { onAiNavigate("bili/account") })
         }
+        val outputs = rememberPlayerOutputs(vm.container, state.playing)
+        var outputAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+        val outputBackdrop = rememberGlassBackdrop()
         val header: @Composable () -> Unit = {
             val headerAlpha = if (widePlayer) 1f else headerVisibility().coerceIn(0f, 1f)
             val headerEnabled = headerAlpha > .5f
@@ -514,13 +519,13 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 ) {
                     PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack, Modifier.testTag("navigate_back"),
                         enabled = headerEnabled)
-                    if (spaciousWidePlayer && roaming.active) {
+                    if (roaming.active) {
                         val roamingPrefix = if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
                             state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
                             state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
                             "猜你喜欢" else "私人漫游"
                         Text(MusicTextFormat.joinMetadata(roamingPrefix, roaming.choice.title),
-                            Modifier.testTag("open_roaming_modes")
+                            Modifier.widthIn(max = if (spaciousWidePlayer) 156.dp else (this@BoxWithConstraints.maxWidth / 2 - 122.dp).coerceAtLeast(40.dp)).testTag("open_roaming_modes")
                                 .clip(squircleDp(16.dp))
                                 .background(Color.White.copy(alpha = .08f))
                                 .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
@@ -536,22 +541,17 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             queueCount = queue.songs.size,
                             onSelect = { wideRightTab = it },
                         )
-                    } else if (roaming.active) {
-                        val roamingPrefix = if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
-                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
-                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
-                            "猜你喜欢" else "私人漫游"
-                        Text(MusicTextFormat.joinMetadata(roamingPrefix, roaming.choice.title),
-                            Modifier.testTag("open_roaming_modes")
-                                .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
-                                .padding(horizontal = 8.dp, vertical = 14.dp), color = MusicInk.MediaSecondary,
-                            style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    } else {
+                        PlayerOutputButton(outputs.current, headerEnabled, { outputAnchor = it }) { overlay = PlayerOverlay.OUTPUT }
                     }
                 }
                 Row(
                     Modifier.align(Alignment.CenterEnd),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (spaciousWidePlayer) {
+                        PlayerOutputButton(outputs.current, headerEnabled, { outputAnchor = it }) { overlay = PlayerOverlay.OUTPUT }
+                    }
                     if (mvSongKey != null && !widePlayer) {
                         PlayerIconButton(PlayerIcon.VIDEO,
                             if (mvBackground) "关闭 MV 背景" else "把 MV 当背景播放",
@@ -628,7 +628,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         NestedMusicTheme(colors = colors, isDark = true, darkStyle = DarkStyle.Enhanced) {
         CompositionLocalProvider(LocalIndication provides indication) {
         CompositionLocalProvider(LocalPlayerPagerArtwork provides pagerArtwork, LocalPlayerCoverMotion provides coverMotion) {
-        Box(Modifier.fillMaxSize().onGloballyPositioned { pagerArtwork.root = it; pagerArtwork.updateBounds() }) {
+        Box(Modifier.fillMaxSize().then(if (outputBackdrop != null) Modifier.layerBackdrop(outputBackdrop) else Modifier)
+            .onGloballyPositioned { pagerArtwork.root = it; pagerArtwork.updateBounds() }) {
         if (immersiveCover && !widePlayer) PlayerPagerArtwork(pagerArtwork, queue.current, drawText = false,
             concept = concept, videoAlpha = { conceptVideoAlpha.floatValue })
         if (immersiveCover && !widePlayer && dynamicCoverUrl != null) {
@@ -937,9 +938,15 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
         }
         }
+        NestedMusicTheme(colors = colors, isDark = true, darkStyle = DarkStyle.Enhanced) {
+            PlayerOutputPicker(vm.container, outputs, outputAnchor,
+                expanded && pageActive && !sidePage.active && !queueGesture && overlay == PlayerOverlay.NONE &&
+                    (widePlayer || headerVisibility() > .5f),
+                overlay == PlayerOverlay.OUTPUT, dismiss, outputBackdrop)
+        }
         BackHandler(enabled = sidePage.active && !sideDialog && overlay == PlayerOverlay.NONE && !queueGesture) { sidePage.close() }
         when (overlay) {
-            PlayerOverlay.NONE -> Unit
+            PlayerOverlay.NONE, PlayerOverlay.OUTPUT -> Unit
             PlayerOverlay.BACKGROUND -> PlayerBackgroundDialog(vm.container, dismiss)
             PlayerOverlay.LYRICS_MANAGEMENT -> queue.current?.let { PlayerLyricsManagementDialog(vm.container, it, dismiss) }
             PlayerOverlay.SHARE -> queue.current?.let { SongShareDialog(it, dismiss) }
