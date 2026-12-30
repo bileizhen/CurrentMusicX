@@ -82,7 +82,8 @@ internal object LrcParser {
         val format = if (lines.any { it.words.isNotEmpty() || it.backgroundVocals.any { bg -> bg.words.isNotEmpty() } }) "ELRC" else "LRC"
         val document = applyLrcExtensions(LyricsDocument(lines, LyricsMetadata(agents = agents, format = format)), source)
         val offset = offsetTag.find(source)?.groupValues?.get(1)?.toLongOrNull() ?: 0
-        return if (offset == 0L) document else shift(document, offset)
+        // LRC convention: a positive offset makes lyrics appear sooner, so it is subtracted from every time.
+        return if (offset == 0L) document else shift(document, -offset.coerceIn(-MAX_TIME, MAX_TIME))
     }
 
     private fun readRow(raw: String, previous: LyricLine?): Row? {
