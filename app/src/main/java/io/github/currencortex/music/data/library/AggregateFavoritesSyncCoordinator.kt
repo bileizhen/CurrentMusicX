@@ -140,7 +140,7 @@ class AggregateFavoritesSyncCoordinator(
         val accountId = container.accountRepository.state.value.account?.id ?: return 0
         return withContext(Dispatchers.IO) {
             syncMutex.withLock {
-                captureMirror()?.let { mirror -> container.bilibili.flushDeferredFoldMirror(mirror) }
+                container.bilibili.flushDeferredFoldMirror(container.biliSession.cookieHeader())
                 flushPendingMirrors(expected)
                 var totalAdded = 0
                 for (provider in AGGREGATE_PROVIDER_ORDER) {

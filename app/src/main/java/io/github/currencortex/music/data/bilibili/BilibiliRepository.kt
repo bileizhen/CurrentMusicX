@@ -234,10 +234,29 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         return firstId
     }
 
-    private data class DeferredBiliMirror(val song: Song, val selected: Boolean, val revision: Long)
+    /**
+     * A favorite change whose effect on the default folder could not be confirmed at write time,
+     * because the default-folder lookup failed. [capture] pins the aggregate callback (and thus the
+     * project session) from the moment of the original favorite operation, so a change captured
+     * under one CurrentMusic account is never replayed into another account's favorites.
+     * [touched] records which folders changed so the change can be judged once the default
+     * folder is known: addToFolders/removeFromFolder store the target folder set with
+     * [selected] = true/false and [wasSelectedIds] = null; saveFolders stores the folders whose
+     * membership flipped with [wasSelectedIds] = the pre-write selected ids.
+     */
+    private data class DeferredBiliMirror(
+        val song: Song,
+        val revision: Long,
+        val capture: (Song, Boolean) -> Unit,
+        val touched: Set<Long>,
+        val selected: Boolean?,
+        val wasSelectedIds: Set<Long>?,
+    )
     private val deferredMirrors = mutableListOf<DeferredBiliMirror>()
 
-    private fun deferredMirrorRevision(): Long = deferredMirrors.firstOrNull()?.revision ?: -1L
+    private fun deferredMirrorRevision(): Long = synchronized(deferredMirrorLock) {
+        deferredMirrors.firstOrNull()?.revision ?: -1L
+    }
 
     /**
      * Drops deferred mirrors captured under a previous Bilibili session so a new account
@@ -250,29 +269,62 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
         }
     }
 
-    private fun queueDeferredMirror(song: Song, selected: Boolean, revision: Long) {
+    private fun queueDeferredMirror(
+        song: Song,
+        revision: Long,
+        capture: (Song, Boolean) -> Unit,
+        touched: Set<Long>,
+        selected: Boolean?,
+        wasSelectedIds: Set<Long>?,
+    ) {
         synchronized(deferredMirrorLock) {
-            deferredMirrors.removeAll { it.revision != revision && it.song.id == song.id }
-            deferredMirrors.removeAll { it.revision == revision && it.song.id == song.id }
-            deferredMirrors += DeferredBiliMirror(song, selected, revision)
+            deferredMirrors.removeAll { it.song.id == song.id }
+            deferredMirrors += DeferredBiliMirror(song, revision, capture, touched, selected, wasSelectedIds)
         }
         libraryRevision.update { it + 1 }
     }
 
-    private fun flushDeferredMirrors(mirror: (Song, Boolean) -> Unit) {
+    /** A successful write for a track supersedes any deferred intent still queued for it. */
+    private fun clearDeferredMirror(songId: Long) {
+        synchronized(deferredMirrorLock) {
+            deferredMirrors.removeAll { it.song.id == songId }
+        }
+    }
+
+    private fun flushDeferredMirrors(cookie: String) {
         dropStaleDeferredMirrors()
-        if (deferredMirrorRevision() < 0L) return
+        val revision = deferredMirrorRevision()
+        if (revision < 0L || !session.isSameAuthSession(revision)) return
+        val defaultId = resolveDefaultFolderId(cookie, revision) ?: return
         val pending = synchronized(deferredMirrorLock) {
-            val copy = deferredMirrors.filter { it.revision == session.revision.value }
+            val copy = deferredMirrors.filter { it.revision == revision }
             deferredMirrors.removeAll(copy.toSet())
             copy
         }
-        pending.forEach { mirror(it.song, it.selected) }
+        pending.forEach { item ->
+            if (item.wasSelectedIds != null) {
+                // saveFolders form: [touched] is exactly the folders whose membership changed,
+                // so a changed default folder flips its membership.
+                if (defaultId in item.touched) {
+                    val wasInDefault = item.wasSelectedIds.contains(defaultId)
+                    item.capture(item.song, !wasInDefault)
+                }
+            } else if (defaultId in item.touched) {
+                if (item.selected == true) {
+                    // addToFolders: the video entered the touched folders, default included.
+                    item.capture(item.song, true)
+                } else if (item.selected == false) {
+                    // removeFromFolder: the video left the touched folder, which is the default.
+                    item.capture(item.song, false)
+                }
+            }
+        }
     }
 
     /** Entry point for [AggregateFavoritesSyncCoordinator] to drain mirrors deferred while the
-     *  default-folder lookup was unavailable. */
-    internal fun flushDeferredFoldMirror(mirror: (Song, Boolean) -> Unit) = flushDeferredMirrors(mirror)
+     *  default-folder lookup was unavailable. The pinned callback captured at enqueue time is used,
+     *  never the caller's current session. */
+    internal fun flushDeferredFoldMirror(cookie: String) = flushDeferredMirrors(cookie)
 
     private val audioCapabilitiesLock = Any()
     private val audioCapabilitiesCache = object : LinkedHashMap<String, BiliPlayback.AudioCapabilities>(32, 0.75f, true) {
@@ -558,7 +610,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 publish(song, before.copy(revision = revision, liked = liked))
                 onProgress?.invoke(index + 1, targets.size)
             }
-            captureDefaultFolderMirror()?.let { flushDeferredMirrors(it) }
+            captureDefaultFolderMirror()?.let { session.cookieHeader().let { ck -> flushDeferredMirrors(ck) } }
             targets.size
         }
     }
@@ -606,14 +658,18 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                         ?: BiliVideoState(revision)
                     publish(song, before.copy(revision = revision, favorite = true))
                     completed++
-                    if (touchesDefault) mirror?.invoke(song, true)
-                    else if (deferDefault) queueDeferredMirror(song, true, revision)
+                    if (touchesDefault) {
+                        clearDeferredMirror(song.id)
+                        mirror?.invoke(song, true)
+                    } else if (deferDefault) {
+                        queueDeferredMirror(song, revision, mirror!!, folders.toSet(), true, null)
+                    }
                     onProgress?.invoke(completed, targets.size)
                 }
             } finally {
                 if (completed > 0 && session.isSameAuthSession(revision)) libraryRevision.update { it + 1 }
             }
-            if (completed > 0 && mirror != null) flushDeferredMirrors(mirror)
+            if (completed > 0 && mirror != null) flushDeferredMirrors(cookie)
             completed
         }
     }
@@ -661,9 +717,14 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                         )
                         completed += chunk.size
                         if (touchesDefault) {
-                            chunk.forEach { (song, _) -> mirror?.invoke(song, false) }
+                            chunk.forEach { (song, _) ->
+                                clearDeferredMirror(song.id)
+                                mirror?.invoke(song, false)
+                            }
                         } else if (deferDefault) {
-                            chunk.forEach { (song, _) -> queueDeferredMirror(song, false, revision) }
+                            chunk.forEach { (song, _) ->
+                                queueDeferredMirror(song, revision, mirror!!, setOf(mediaId), false, null)
+                            }
                         }
                         onProgress?.invoke(completed, targets.size)
                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -688,8 +749,12 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                                 ),
                             )
                             completed++
-                            if (touchesDefault) mirror?.invoke(song, false)
-                            else if (deferDefault) queueDeferredMirror(song, false, revision)
+                            if (touchesDefault) {
+                                clearDeferredMirror(song.id)
+                                mirror?.invoke(song, false)
+                            } else if (deferDefault) {
+                                queueDeferredMirror(song, revision, mirror!!, setOf(mediaId), false, null)
+                            }
                             onProgress?.invoke(completed, targets.size)
                         }
                     }
@@ -697,6 +762,7 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
             } finally {
                 if (completed > 0 && session.isSameAuthSession(revision)) libraryRevision.update { it + 1 }
             }
+            if (completed > 0 && mirror != null) flushDeferredMirrors(cookie)
             completed
         }
     }
@@ -719,20 +785,28 @@ class BilibiliRepository(context: Context, private val session: BiliSessionStore
                 if (mirror != null) {
                     val defaultFolderId = resolveDefaultFolderId(cookie, revision)
                     if (defaultFolderId != null) {
+                        clearDeferredMirror(song.id)
                         val wasInDefault = original.folders.any { it.id == defaultFolderId && it.selected }
                         val nowInDefault = defaultFolderId in selected
                         if (wasInDefault != nowInDefault) {
                             mirror(song, nowInDefault)
                         }
                     } else {
-                        val wasInDefault = original.folders.firstOrNull { it.selected }
-                        val nowInDefault = selected.isNotEmpty()
-                        if (wasInDefault != null || nowInDefault) {
-                            queueDeferredMirror(song, nowInDefault, revision)
+                        // No default id available: record every folder whose membership changed
+                        // plus the pre-write selection, so flush time can judge whether the
+                        // (then known) default folder flipped.
+                        val beforeIds = original.folders.filter { it.selected }.map { it.id }.toSet()
+                        val changed = (beforeIds - selected) + (selected - beforeIds)
+                        if (changed.isNotEmpty()) {
+                            queueDeferredMirror(
+                                song, revision, mirror, changed,
+                                selected = null,
+                                wasSelectedIds = beforeIds,
+                            )
                         }
                     }
                 }
-                if (mirror != null) flushDeferredMirrors(mirror)
+                if (mirror != null) flushDeferredMirrors(cookie)
             }
         }
 
