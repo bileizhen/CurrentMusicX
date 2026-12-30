@@ -1057,7 +1057,16 @@ class MusicService : MediaSessionService() {
                     loading = false, resolving = false, error = if (container.audioOutput.state.value.mode.rawPcm)
                         container.audioOutput.status.value else if (container.playbackQueue.state.value.current?.video == true)
                         "MV 播放失败，请重试或降低清晰度" else "音频播放失败，请重试或降低音质")
-                container.logger.warn("Player", "Playback failed errorCode=${error.errorCode}")
+                val errorType = (error as? ExoPlaybackException)?.type
+                val causeChain = generateSequence<Throwable>(error.cause) { it.cause }
+                    .take(4)
+                    .joinToString("->") { it.javaClass.simpleName }
+                container.logger.warn(
+                    "Player",
+                    "Playback failed errorCode=${error.errorCode}" +
+                        (errorType?.let { " type=$it" }.orEmpty()) +
+                        (causeChain.takeIf { it.isNotEmpty() }?.let { " causes=$it" }.orEmpty()),
+                )
                 if (container.playerController.state.value.mode == PlayerMode.ROOM) container.playerController.external?.failed()
             }
         })

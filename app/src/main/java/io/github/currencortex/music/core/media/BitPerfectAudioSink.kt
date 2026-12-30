@@ -93,7 +93,16 @@ internal class BitPerfectAudioSink(normal: AudioSink, private val settings: () -
         if (active && stream != null) { next = config; return }
         active = selected()
         usbVolume = active && settings().mode == AudioOutputMode.NETEASE_USB
-        if (!active) { super.configure(config); return }
+        if (!active) {
+            try {
+                super.configure(config)
+            } catch (error: IllegalArgumentException) {
+                throw AudioSink.ConfigurationException(error, config.format)
+            } catch (error: IllegalStateException) {
+                throw AudioSink.ConfigurationException(error, config.format)
+            }
+            return
+        }
         sourceFormat = config.format
         format = sourceFormat
         CurrentMusicAudioDiagnostics.format("decodedPcm.sink", sourceFormat)
@@ -104,16 +113,23 @@ internal class BitPerfectAudioSink(normal: AudioSink, private val settings: () -
             report(reason)
             throw AudioSink.ConfigurationException(reason, sourceFormat)
         }
-        channelAdapter = if (settings().mode == AudioOutputMode.NETEASE_USB && sourceFormat.channelCount > 2) {
-            NeteaseUsbChannelProcessor { true }.also {
-                format = sourceFormat.buildUpon().setChannelCount(2).setChannelMask(Format.NO_VALUE).build()
-                it.configure(AudioProcessor.AudioFormat(sourceFormat))
-                it.flush(AudioProcessor.StreamMetadata(C.TIME_UNSET))
-            }
-        } else null
-        frameSize = Util.getPcmFrameSize(format.pcmEncoding, format.channelCount)
-        trim.setTrimFrameCount(sourceFormat.encoderDelay, sourceFormat.encoderPadding)
-        trim.configure(AudioProcessor.AudioFormat(sourceFormat))
+        try {
+            channelAdapter = if (settings().mode == AudioOutputMode.NETEASE_USB && sourceFormat.channelCount > 2) {
+                NeteaseUsbChannelProcessor { true }.also {
+                    format = sourceFormat.buildUpon().setChannelCount(2).setChannelMask(Format.NO_VALUE).build()
+                    it.configure(AudioProcessor.AudioFormat(sourceFormat))
+                    it.flush(AudioProcessor.StreamMetadata(C.TIME_UNSET))
+                }
+            } else null
+            frameSize = Util.getPcmFrameSize(format.pcmEncoding, format.channelCount)
+            trim.setTrimFrameCount(sourceFormat.encoderDelay, sourceFormat.encoderPadding)
+            trim.configure(AudioProcessor.AudioFormat(sourceFormat))
+        } catch (error: RuntimeException) {
+            if (error !is IllegalArgumentException && error !is IllegalStateException) throw error
+            val reason = "$label 已停止：音频格式配置失败（${error.javaClass.simpleName}）"
+            report(reason)
+            throw AudioSink.ConfigurationException(error, sourceFormat)
+        }
         clearPosition()
     }
     private fun clearPosition() {
@@ -163,6 +179,7 @@ internal class BitPerfectAudioSink(normal: AudioSink, private val settings: () -
         written += before - pending.remaining()
     }
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
+        ensureLittleEndianPcmBuffer(buffer)
         next?.let { config ->
             playToEndOfStream()
             if (hasPendingData()) return false

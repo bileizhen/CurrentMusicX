@@ -32,6 +32,11 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
     private val volumeNormalizationMeasured: (String, Float, Float, Int) -> Unit = { _, _, _, _ -> },
     private val volumeNormalizationReport: (VolumeNormalizationRuntime) -> Unit = {}) : DefaultRenderersFactory(context) {
     private val latestSourceBits = java.util.concurrent.atomic.AtomicInteger(16)
+    init {
+        // Allow Media3 to try secondary platform decoders (e.g. c2.android.flac.decoder)
+        // if the primary decoder fails initialization on newer Android versions.
+        setEnableDecoderFallback(true)
+    }
     override fun buildAudioRenderers(context: Context, extensionRendererMode: Int,
         mediaCodecSelector: androidx.media3.exoplayer.mediacodec.MediaCodecSelector, enableDecoderFallback: Boolean,
         audioSink: AudioSink, eventHandler: android.os.Handler,
@@ -103,7 +108,30 @@ internal class DockRenderersFactory(context: Context, private val meter: DockAud
                         }
                     }
                 }
-                super.onOutputFormatChanged(format, mediaFormat)
+                val sanitizedFormat = sanitizeDecoderOutputMediaFormat(format, mediaFormat)
+                super.onOutputFormatChanged(sanitizedFormat, mediaFormat)
+            }
+            override fun processOutputBuffer(
+                positionUs: Long,
+                elapsedRealtimeUs: Long,
+                codec: androidx.media3.exoplayer.mediacodec.MediaCodecAdapter?,
+                buffer: java.nio.ByteBuffer?,
+                bufferIndex: Int,
+                bufferFlags: Int,
+                sampleCount: Int,
+                bufferPresentationTimeUs: Long,
+                isDecodeOnlyBuffer: Boolean,
+                isLastBuffer: Boolean,
+                format: androidx.media3.common.Format,
+            ): Boolean {
+                // DefaultAudioSink.handleBuffer() enforces ByteOrder.LITTLE_ENDIAN with
+                // Preconditions.checkArgument (uncaught -> errorCode=1004). Some Android 17+
+                // and vendor FLAC decoders return ByteBuffers with JVM's default BIG_ENDIAN.
+                ensureLittleEndianPcmBuffer(buffer)
+                return super.processOutputBuffer(
+                    positionUs, elapsedRealtimeUs, codec, buffer, bufferIndex, bufferFlags,
+                    sampleCount, bufferPresentationTimeUs, isDecodeOnlyBuffer, isLastBuffer, format,
+                )
             }
         })
     }
@@ -218,4 +246,157 @@ internal fun repairVorbisOutputMediaFormat(
         "decoder.vorbisChannelCountRepaired declared=$repaired reported=$reported",
     )
     return repaired
+}
+
+/**
+ * Normalizes decoded PCM output buffers to [java.nio.ByteOrder.LITTLE_ENDIAN] without altering
+ * buffer position, limit, or contents. Returns true if the buffer's byte order was changed.
+ */
+internal fun ensureLittleEndianPcmBuffer(buffer: java.nio.ByteBuffer?): Boolean {
+    if (buffer == null || buffer.order() == java.nio.ByteOrder.LITTLE_ENDIAN) return false
+    buffer.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    return true
+}
+
+private val CHANNEL_OUT_LR_PAIRS = arrayOf(
+    0x4 to 0x8,             // FL / FR
+    0x40 to 0x80,           // BL / BR
+    0x100 to 0x200,         // FLC / FRC
+    0x800 to 0x1000,        // SL / SR
+    0x4000 to 0x10000,      // TFL / TFR
+    0x20000 to 0x80000,     // TBL / TBR
+    0x100000 to 0x200000,   // TSL / TSR
+    0x400000 to 0x1000000,  // BFL / BFR
+    0x4000000 to 0x8000000, // FWL / FWR
+)
+
+/**
+ * Validates that [mask] is a legal Android [android.media.AudioFormat] `CHANNEL_OUT_*` bitmask
+ * matching [channelCount]. Rejects WAVE/FLAC speaker masks (e.g. stereo `0x3`, 5.1 `0x3F`) that
+ * set invalid bits 0-1 and cause `AudioTrack.getMinBufferSize()` to fail with `ERROR_BAD_VALUE`.
+ */
+internal fun isValidAndroidOutputChannelMask(
+    mask: Int,
+    channelCount: Int,
+    sdkInt: Int = android.os.Build.VERSION.SDK_INT,
+): Boolean {
+    if (mask <= 0 || channelCount <= 0) return false
+    val validBits = if (sdkInt >= 32) 0x0FFFFFFC else 0x000FFFFC
+    if ((mask and validBits.inv()) != 0) return false
+    if (Integer.bitCount(mask) != channelCount) return false
+    return when (channelCount) {
+        1 -> mask == 0x4
+        2 -> mask == 0xC
+        else -> (mask and 0xC) == 0xC &&
+            CHANNEL_OUT_LR_PAIRS.all { (left, right) -> ((mask and left) != 0) == ((mask and right) != 0) }
+    }
+}
+
+/**
+ * Returns a valid linear-PCM encoding override when a decoder's reported `pcm-encoding` or
+ * `v-bits-per-sample` would otherwise cause Media3's `DefaultAudioSink` to fail its linear-PCM
+ * precondition (`errorCode=1004`), or null when no repair is needed.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun resolvedDecoderOutputPcmEncoding(
+    declaredPcmEncoding: Int,
+    reportedPcmEncoding: Int?,
+    reportedBitsPerSample: Int?,
+): Int? {
+    if (reportedPcmEncoding != null) {
+        if (androidx.media3.common.util.Util.isEncodingLinearPcm(reportedPcmEncoding)) return null
+        val fromBits = reportedBitsPerSample
+            ?.let(androidx.media3.common.util.Util::getPcmEncoding)
+            ?.takeIf(androidx.media3.common.util.Util::isEncodingLinearPcm)
+        return fromBits
+            ?: declaredPcmEncoding.takeIf(androidx.media3.common.util.Util::isEncodingLinearPcm)
+            ?: androidx.media3.common.C.ENCODING_PCM_16BIT
+    }
+    if (reportedBitsPerSample != null) {
+        val fromBits = androidx.media3.common.util.Util.getPcmEncoding(reportedBitsPerSample)
+        if (!androidx.media3.common.util.Util.isEncodingLinearPcm(fromBits)) {
+            return declaredPcmEncoding.takeIf(androidx.media3.common.util.Util::isEncodingLinearPcm)
+                ?: androidx.media3.common.C.ENCODING_PCM_16BIT
+        }
+    }
+    return null
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal fun sanitizeDecoderOutputMediaFormat(
+    format: androidx.media3.common.Format,
+    mediaFormat: android.media.MediaFormat?,
+    recordDiagnostic: (String) -> Unit = CurrentMusicAudioDiagnostics::record,
+): androidx.media3.common.Format {
+    var effectiveChannelCount = format.channelCount
+    if (mediaFormat != null) {
+        val reportedRate = if (mediaFormat.containsKey(android.media.MediaFormat.KEY_SAMPLE_RATE)) {
+            mediaFormat.getInteger(android.media.MediaFormat.KEY_SAMPLE_RATE)
+        } else {
+            androidx.media3.common.Format.NO_VALUE
+        }
+        if (reportedRate <= 0 && format.sampleRate > 0) {
+            mediaFormat.setInteger(android.media.MediaFormat.KEY_SAMPLE_RATE, format.sampleRate)
+            recordDiagnostic("decoder.sampleRateRepaired declared=${format.sampleRate} reported=$reportedRate")
+        }
+
+        val reportedChannels = if (mediaFormat.containsKey(android.media.MediaFormat.KEY_CHANNEL_COUNT)) {
+            mediaFormat.getInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT)
+        } else {
+            androidx.media3.common.Format.NO_VALUE
+        }
+        if (reportedChannels <= 0 && format.channelCount > 0) {
+            mediaFormat.setInteger(android.media.MediaFormat.KEY_CHANNEL_COUNT, format.channelCount)
+            recordDiagnostic("decoder.channelCountRepaired declared=${format.channelCount} reported=$reportedChannels")
+        } else if (reportedChannels > 0) {
+            effectiveChannelCount = reportedChannels
+        }
+
+        if (format.sampleMimeType != androidx.media3.common.MimeTypes.AUDIO_RAW) {
+            val reportedPcm = if (mediaFormat.containsKey(android.media.MediaFormat.KEY_PCM_ENCODING)) {
+                mediaFormat.getInteger(android.media.MediaFormat.KEY_PCM_ENCODING)
+            } else {
+                null
+            }
+            val reportedBits = if (mediaFormat.containsKey("v-bits-per-sample")) {
+                mediaFormat.getInteger("v-bits-per-sample")
+            } else {
+                null
+            }
+            val repairedPcm = resolvedDecoderOutputPcmEncoding(format.pcmEncoding, reportedPcm, reportedBits)
+            if (repairedPcm != null) {
+                mediaFormat.setInteger(android.media.MediaFormat.KEY_PCM_ENCODING, repairedPcm)
+                recordDiagnostic(
+                    "decoder.pcmEncodingRepaired reported=$reportedPcm bits=$reportedBits repaired=$repairedPcm",
+                )
+            }
+        }
+
+        if (mediaFormat.containsKey(android.media.MediaFormat.KEY_CHANNEL_MASK)) {
+            val reportedMask = mediaFormat.getInteger(android.media.MediaFormat.KEY_CHANNEL_MASK)
+            if (reportedMask != 0 && !isValidAndroidOutputChannelMask(reportedMask, effectiveChannelCount)) {
+                mediaFormat.setInteger(android.media.MediaFormat.KEY_CHANNEL_MASK, 0)
+                recordDiagnostic(
+                    "decoder.channelMaskCleared reported=0x${reportedMask.toString(16)} channels=$effectiveChannelCount",
+                )
+            }
+        }
+    }
+
+    var sanitized = format
+    if (sanitized.channelMask != androidx.media3.common.Format.NO_VALUE &&
+        !isValidAndroidOutputChannelMask(sanitized.channelMask, effectiveChannelCount)
+    ) {
+        recordDiagnostic(
+            "source.channelMaskCleared mask=0x${sanitized.channelMask.toString(16)} channels=$effectiveChannelCount",
+        )
+        sanitized = sanitized.buildUpon().setChannelMask(androidx.media3.common.Format.NO_VALUE).build()
+    }
+    if (sanitized.sampleMimeType == androidx.media3.common.MimeTypes.AUDIO_RAW &&
+        !androidx.media3.common.util.Util.isEncodingLinearPcm(sanitized.pcmEncoding)
+    ) {
+        recordDiagnostic("source.rawPcmEncodingRepaired reported=${sanitized.pcmEncoding}")
+        sanitized = sanitized.buildUpon().setPcmEncoding(androidx.media3.common.C.ENCODING_PCM_16BIT).build()
+    }
+    return sanitized
 }
