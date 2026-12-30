@@ -39,7 +39,8 @@ internal fun FeaturePollPrompt(container: AppContainer, accountId: Long?, revisi
         fun skippedKey(id: Long) = "${session.server}:$accountId:$id"
         fun current() = revision == container.accountRepository.sessionRevision.value &&
             session == container.projectSession() && accountId == container.accountRepository.state.value.account?.id
-        var checked by rememberSaveable { mutableStateOf(false) }
+        // After recreation, recheck an interrupted request or an unanswered poll.
+        var finished by rememberSaveable { mutableStateOf(false) }
         var poll by remember { mutableStateOf<FeaturePoll?>(null) }
         var busy by remember { mutableStateOf(false) }
         var error by remember { mutableStateOf<String?>(null) }
@@ -47,24 +48,30 @@ internal fun FeaturePollPrompt(container: AppContainer, accountId: Long?, revisi
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val ready = eligible && lifecycle == Lifecycle.State.RESUMED
         LaunchedEffect(ready) {
-            if (!ready || checked) return@LaunchedEffect
+            if (!ready || finished || poll != null) return@LaunchedEffect
             delay(5000)
             if (!current()) return@LaunchedEffect
-            checked = true
             try {
                 val items = FeaturePollApi.list(container.apiClient, session, BuildConfig.VERSION_NAME)
-                if (current()) poll = items.firstOrNull { !prefs.getBoolean(skippedKey(it.id), false) }
+                if (current()) {
+                    poll = items.firstOrNull { !prefs.getBoolean(skippedKey(it.id), false) }
+                    finished = poll == null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Optional startup check. A failed read should never interrupt playback.
+                finished = true // Avoid retrying a failed startup check on each navigation.
             }
         }
         val item = poll ?: return@key
         if (!ready) return@key
+        fun finish() {
+            finished = true
+            poll = null
+        }
         fun skip() {
             if (!busy) prefs.edit().putBoolean(skippedKey(item.id), true).apply()
-            poll = null
+            finish()
         }
         fun vote(like: Boolean) {
             if (busy || !current()) return
@@ -73,7 +80,7 @@ internal fun FeaturePollPrompt(container: AppContainer, accountId: Long?, revisi
             scope.launch {
                 try {
                     FeaturePollApi.vote(container.apiClient, session, BuildConfig.VERSION_NAME, item.id, like)
-                    poll = null
+                    finish()
                     if (current()) context.showMusicMessage("已投票，感谢反馈")
                 } catch (e: CancellationException) {
                     throw e
@@ -81,7 +88,7 @@ internal fun FeaturePollPrompt(container: AppContainer, accountId: Long?, revisi
                     if (!current()) return@launch
                     when ((e as? ApiException)?.status) {
                         404, 409 -> {
-                            poll = null
+                            finish()
                             context.showMusicMessage("该投票已结束或不可用")
                         }
                         401 -> error = "登录已失效，请重新登录"
