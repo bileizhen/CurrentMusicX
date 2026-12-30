@@ -38,8 +38,21 @@ internal fun unreadableFolderImportCheck() {
             Files.write(song, byteArrayOf(1))
         }
         Files.write(root.resolve("notes.txt"), byteArrayOf(1))
+        Files.write(root.resolve(".hidden.mp3"), byteArrayOf(1))
+        val link = root.resolve("link.mp3")
+        val hasLink = runCatching { Files.createSymbolicLink(link, songs.first()) }.isSuccess
         val expected = songs.map { it.toFile().absoluteFile }.sorted()
         check(collectAudio(listOf(root.toFile())) == Batch(expected, 0))
+        // Unsupported, hidden, and symlinked entries must be filtered inside the visitor rather than retained.
+        val visited = mutableListOf<File>()
+        val retained = filesUnder(root, keep = { file ->
+            visited += file
+            file.isFile && !file.name.startsWith(".") && !Files.isSymbolicLink(file.toPath()) &&
+                file.extension.lowercase() in formats
+        }) {}
+        check(visited.any { it.name == "notes.txt" } && visited.any { it.name == ".hidden.mp3" })
+        check(!hasLink || visited.any { it.name == "link.mp3" })
+        check(retained.map { it.absoluteFile }.sorted() == expected)
 
         val blocked = Files.createDirectory(root.resolve("locked"))
         Files.write(blocked.resolve("d.mp3"), byteArrayOf(1))
