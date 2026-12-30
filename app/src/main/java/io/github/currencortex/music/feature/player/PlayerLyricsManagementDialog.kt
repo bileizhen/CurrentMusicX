@@ -17,6 +17,7 @@ import io.github.currencortex.music.feature.lyrics.data.*
 import io.github.currencortex.music.feature.lyrics.model.LyricsException
 import io.github.currencortex.music.feature.lyrics.model.LyricsErrorCode
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
 import java.io.ByteArrayOutputStream
 
 /** Per-song editing state; the root document host owns any outstanding picker request. */
@@ -43,10 +44,10 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
     var offsetInput by remember(options.offsetMs) { mutableStateOf(options.offsetMs.toString()) }
 
     var matching by remember { mutableStateOf(false) }
-    var source by remember { mutableStateOf(LyricsMatchSource.NETEASE) }
-    var query by remember { mutableStateOf(listOf(song.name, song.artists, song.album).filter(String::isNotBlank)
-        .joinToString(" - ").take(OnlineLyricsMatcher.MAX_QUERY_LENGTH)) }
-    var results by remember { mutableStateOf<List<LyricsCandidate>>(emptyList()) }
+    var source by remember { mutableStateOf<LyricsMatchSource?>(null) }
+    val originalQuery = remember(song) { manualLyricsQuery(song) }
+    var query by remember { mutableStateOf(originalQuery) }
+    var results by remember { mutableStateOf<List<ManualLyricsHit>>(emptyList()) }
     var selectedCandidate by remember { mutableStateOf<LyricsCandidate?>(null) }
     var preview by remember { mutableStateOf<SavedLyrics?>(null) }
     var assessment by remember { mutableStateOf<LyricsMatchAssessment?>(null) }
@@ -91,12 +92,17 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
         searching = true; message = null
         searchJob = scope.launch {
             try {
-                val found = container.onlineLyrics.search(requestedSource, requestedQuery)
+                manualLyricsSearch(song, requestedSource, requestedQuery, container.onlineLyrics::search).collect { batch ->
+                    ensureActive()
+                    if (epoch == requested) {
+                        results = batch
+                        hasSearched = true
+                    }
+                }
                 ensureActive()
                 if (epoch == requested) {
-                    results = OnlineLyricsMatcher.rankCandidates(song, found)
                     hasSearched = true
-                    if (found.isEmpty()) notify("这个来源没有找到候选，可修改关键词或切换来源")
+                    if (results.isEmpty()) notify("没有找到候选，可修改关键词或切换来源")
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { if (epoch == requested) notify(lyricManagementError(failure), true) }
@@ -111,12 +117,19 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
         previewing = true; message = null
         previewJob = scope.launch {
             try {
-                val loaded = container.onlineLyrics.align(song, container.onlineLyrics.load(candidate))
+                val loaded = withContext(Dispatchers.IO) { container.onlineLyrics.load(candidate) }
                 ensureActive()
-                if (epoch == requested) preview = loaded
+                if (epoch == requested) {
+                    preview = loaded
+                    previewing = false
+                }
                 val checked = container.onlineLyrics.assess(song, candidate, loaded)
                 ensureActive()
                 if (epoch == requested) assessment = checked
+                // Timing alignment is optional. Never hold the preview or Save behind another provider.
+                val aligned = withContext(Dispatchers.Default) { container.onlineLyrics.align(song, loaded) }
+                ensureActive()
+                if (epoch == requested) preview = aligned
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { if (epoch == requested) notify(lyricManagementError(failure), true) }
             finally { if (epoch == requested) previewing = false }
@@ -212,18 +225,26 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
             PlayerLyricsMatchPanel(song, source, query, results, selectedCandidate, preview,
                 assessment, assessment?.unavailableReason, searching, previewing, blocked,
                 message, messageError, hasSearched,
-                onSource = { value -> if (source != value) { cancelMatching(); source = value; message = null } },
+                onSource = { value -> if (source != value) {
+                    val searchImmediately = hasSearched || searching || song.canStartLyricsSearch()
+                    cancelMatching(); source = value; message = null
+                    if (searchImmediately) runSearch()
+                } },
                 onQuery = { value -> if (!blocked && value.length <= OnlineLyricsMatcher.MAX_QUERY_LENGTH) {
                     cancelMatching(); query = value; message = null
                 } }, onSearch = ::runSearch, onAutomatic = ::findAutomatically, onCandidate = ::loadPreview,
                 onCancelLoading = { cancelMatching(clearResults = false); message = "已停止匹配" },
                 onBack = ::leaveMatching,
-                onApply = { preview?.let { saved -> operation("匹配歌词已应用") {
-                    container.songLyrics.saveMatched(song, saved)
-                    currentCoroutineContext().ensureActive()
-                    matching = false
-                    cancelMatching()
-                } } })
+                onApply = { preview?.let { saved ->
+                    epoch++
+                    previewJob?.cancel()
+                    operation("匹配歌词已应用") {
+                        container.songLyrics.saveMatched(song, saved)
+                        currentCoroutineContext().ensureActive()
+                        matching = false
+                        cancelMatching()
+                    }
+                } })
         } else {
             PlayerLyricsManagementPanel(
                 currentSource = displayedLabel, defaultSource = defaultLabel, automatic = automatic,
@@ -252,7 +273,10 @@ private enum class LyricExportFormat(val extension: String) { FIA("fia"), LRC("l
                 } }, onMatched = { operation("已切换到匹配歌词") { container.songLyrics.selectImported(song, false) } },
                 onImported = { operation("已切换到导入歌词") { container.songLyrics.selectImported(song, true) } },
                 onReset = { operation(restoredMessage) { container.songLyrics.reset(song) } },
-                onMatch = { matching = true; message = null },
+                onMatch = {
+                    matching = true; message = null
+                    if (song.canStartLyricsSearch() && query == originalQuery) runSearch()
+                },
                 onImport = {
                     if (!blocked) {
                         cancelMatching()
