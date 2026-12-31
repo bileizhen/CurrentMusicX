@@ -194,7 +194,8 @@ internal fun aggregateTrackToSong(dto: AggregateTrackDto): Song? {
                 musicSource = MusicSource.KUGOU,
                 externalIds = SongExternalIds(kugouId = norm),
                 kugou = KugouTrackRef(
-                    hash = hash,
+                    // KugouParsing keeps hashes upper-case; lyrics settings and listening history key on it.
+                    hash = hash.uppercase(Locale.ROOT),
                     albumId = albumId,
                     albumAudioId = albumAudioId,
                     audioId = audioId,
