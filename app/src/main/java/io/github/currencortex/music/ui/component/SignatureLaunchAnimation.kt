@@ -61,6 +61,7 @@ internal const val SIGNATURE_DURATION_MS = 2100L
             alpha = 1f - exit * exit * (3f - 2f * exit)
         }
         .skipLaunchOnDoubleTap(finish)) {
+        LocalLaunchSource.current?.let { LaunchMediaBackground(it) }
         SignatureLaunchFrame(name, { if (reduced) 1600f else elapsed }, onPrepared = { prepared = true })
     }
 }
@@ -70,6 +71,7 @@ internal const val SIGNATURE_DURATION_MS = 2100L
     modifier: Modifier = Modifier, onPrepared: () -> Unit = {}) {
     val context = LocalContext.current
     val name = remember(username) { signatureName(username) }
+    val custom = LocalLaunchSource.current != null
     val renderer by produceState<SignatureLaunchRenderer?>(null, context, name) {
         value = null
         value = withContext(Dispatchers.Default) {
@@ -102,7 +104,7 @@ internal const val SIGNATURE_DURATION_MS = 2100L
     LaunchedEffect(renderer) { if (renderer != null) prepared() }
     Canvas(modifier.fillMaxSize().testTag("signature_launch_frame")
         .semantics { contentDescription = "CurrentMusic · $name" }) {
-        drawRect(Color(0xFF05070C))
-        renderer?.draw(drawContext.canvas.nativeCanvas, size.width, size.height, time())
+        if (!custom) drawRect(Color(0xFF05070C))
+        renderer?.draw(drawContext.canvas.nativeCanvas, size.width, size.height, time(), custom)
     }
 }

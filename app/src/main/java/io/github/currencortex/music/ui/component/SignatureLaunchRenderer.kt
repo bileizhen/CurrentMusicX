@@ -185,9 +185,9 @@ internal class SignatureLaunchRenderer(
         }
     }
 
-    fun draw(canvas: Canvas, width: Float, height: Float, timeMs: Float) {
+    fun draw(canvas: Canvas, width: Float, height: Float, timeMs: Float, custom: Boolean = false) {
         if (width <= 0f || height <= 0f) return
-        canvas.drawColor(Color.rgb(5, 7, 12))
+        if (!custom) canvas.drawColor(Color.rgb(5, 7, 12))
         if (lastWidth != width || lastHeight != height) {
             lastWidth = width; lastHeight = height
             ambient = RadialGradient(width * .5f, height * .48f, min(width * .7f, height * .55f),
@@ -196,7 +196,7 @@ internal class SignatureLaunchRenderer(
         paint.style = Paint.Style.FILL
         paint.shader = ambient
         paint.alpha = (ease(timeMs / 250f) * 255).toInt()
-        canvas.drawRect(0f, 0f, width, height, paint)
+        if (!custom) canvas.drawRect(0f, 0f, width, height, paint)
         paint.shader = null
         paint.alpha = 255
         if (timeMs <= 250f) return
