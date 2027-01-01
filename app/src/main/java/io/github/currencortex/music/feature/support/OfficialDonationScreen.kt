@@ -40,7 +40,8 @@ import kotlinx.coroutines.launch
     val scope = rememberCoroutineScope()
     var fileBusy by remember { mutableStateOf(false) }
     val pendingSave by vm.qrSavePending.collectAsStateWithLifecycle()
-    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
+    val format = state.qr?.let { DonationImage.detect(it) } ?: DonationImage.JPEG
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(format.mime)) { uri ->
         val bytes = vm.takePendingQrSave()
         if (uri != null && bytes == null) context.showMusicError("捐赠码保存状态已丢失，请重新保存")
         else if (uri != null && bytes != null) scope.launch {
@@ -103,6 +104,13 @@ import kotlinx.coroutines.launch
                         SettingsSection("扫码捐赠") {
                             Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (info.recipients != null) {
+                                    SettingsHint(if (info.channels.isEmpty()) "暂无可用捐赠渠道" else "请选择收款对象和支付方式")
+                                    info.channels.forEach { channel ->
+                                        SettingsActionButton(channel.label, { vm.selectChannel(channel) },
+                                            primary = channel == state.channel, enabled = !fileBusy && pendingSave == null)
+                                    }
+                                }
                                 if (state.qrLoading) SettingsHint("正在获取官方捐赠码…")
                                 state.qrError?.let { SettingsHint(it, error = true) }
                                 var decoded by remember(state.qr) { mutableStateOf(false) }
@@ -116,7 +124,7 @@ import kotlinx.coroutines.launch
                                     if (decodeFailed) SettingsHint("捐赠码无法显示，请重新获取", error = true)
                                     SettingsActionButton("保存捐赠码", {
                                         if (!fileBusy && vm.beginQrSave(bytes)) {
-                                            try { save.launch("currentmusic-official-donation.jpg") }
+                                            try { save.launch("currentmusic-official-donation.${format.extension}") }
                                             catch (_: Exception) { vm.takePendingQrSave(); context.showMusicError("未找到可以保存图片的应用") }
                                         }
                                     }, Modifier.testTag("donation_save_qr"), enabled = decoded && !fileBusy && pendingSave == null)
@@ -133,7 +141,7 @@ import kotlinx.coroutines.launch
                                         }
                                     }, enabled = decoded && !fileBusy)
                                 }
-                                if (state.qr == null || decodeFailed) SettingsActionButton("重新获取捐赠码", vm::loadQr,
+                                if (info.pathFor(state.channel) != null && (state.qr == null || decodeFailed)) SettingsActionButton("重新获取捐赠码", vm::loadQr,
                                     enabled = !state.qrLoading)
                                 Text("请使用对应支付应用扫码。金额由你自行决定；同一部手机可保存图片后从扫一扫的相册选择。",
                                     style = MusicTheme.typography.bodySecondary,
@@ -151,6 +159,7 @@ import kotlinx.coroutines.launch
                     2 -> item("form") {
                         SettingsSection("登记捐赠") {
                             Column(Modifier.fillMaxWidth().imePadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                state.channel?.let { SettingsHint("捐赠渠道：${it.label}") }
                                 Text("捐赠账号：${info.profile.username}", style = MusicTheme.typography.bodySecondary)
                                 TextField(state.input.amount, { vm.edit(state.input.copy(amount = it.take(16))) },
                                     label = "捐赠金额（元）", singleLine = true, enabled = !state.busy,
@@ -191,6 +200,7 @@ import kotlinx.coroutines.launch
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(MusicTypographySpacing.InnerGapDefault)) {
                             Text(MusicTextFormat.joinMetadata("¥${donationMoney(record.amount_cents)}", donationDate(record.created_at)),
                                 style = MusicTheme.typography.trackTitle.copy(fontFeatureSettings = "tnum, lnum, kern"))
+                            info.historyLabel(record).takeIf { it.isNotBlank() }?.let { SettingsHint(it) }
                             Text("交易单号：${record.txn_id}", style = MusicTheme.typography.codeInline,
                                 color = COUITheme.colorScheme.labelSecondaryVariant)
                             record.note?.takeIf { it.isNotBlank() }?.let {
