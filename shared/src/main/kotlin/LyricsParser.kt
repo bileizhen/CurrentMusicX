@@ -6,7 +6,8 @@ import kotlinx.serialization.json.*
 /** Accepts CurrentMusic's normalized response and upstream raw lyrics without inventing timing. */
 object LyricsParser {
     private val yrcLine = Regex("^\\[(\\d+),(\\d+)\\](.*)$")
-    private val yrcWord = Regex("\\((\\d+),(\\d+),\\d+\\)([^()]*)")
+    /** Word text runs up to the next timing tag, so parentheses that belong to the lyric survive. */
+    private val yrcWord = Regex("\\((\\d+),(\\d+),\\d+\\)(.*?)(?=\\(\\d+,\\d+,\\d+\\)|$)")
 
     fun parse(payload: JsonElement): LyricsDocument {
         if (payload is JsonArray) return normalized(payload)
