@@ -60,7 +60,7 @@ data class AppearanceSettings(
     val colorStyle: ThemeColorStyle = ThemeColorStyle.VIVID,
     val customTextScale: Boolean = false,
     val textScale: Float = 1f,
-    val playerCoverStyle: PlayerCoverStyle = PlayerCoverStyle.CIRCLE,
+    val playerCoverStyle: PlayerCoverStyle = PlayerCoverStyle.CONCEPT,
     val playerDynamicCover: Boolean = true,
     val playerHideStatusBar: Boolean = false,
     val playerCoverHideControls: Boolean = false,
