@@ -10,11 +10,46 @@ import java.math.BigDecimal
 @Serializable data class DonationProfile(val username: String, val nickname: String? = null,
     val email: String? = null, val phone: String? = null, val created_at: Long? = null)
 @Serializable data class DonationRecord(val id: Long, val amount_cents: Long, val note: String? = null,
-    val txn_id: String, val created_at: Long)
+    val txn_id: String, val created_at: Long,
+    val recipient_id: String? = null, val payment_method: String? = null)
+@Serializable data class DonationRecipient(val id: String, val name: String, val methods: List<DonationMethod>)
+@Serializable data class DonationMethod(val id: String, val name: String, val qrPath: String)
+
+data class DonationChannel(val recipient: DonationRecipient, val method: DonationMethod) {
+    val label get() = "${recipient.name} · ${method.name}"
+}
+
+enum class DonationImage(val mime: String, val extension: String) {
+    JPEG("image/jpeg", "jpg"), PNG("image/png", "png");
+
+    companion object {
+        fun detect(bytes: ByteArray): DonationImage? = when {
+            bytes.take(3) == listOf<Byte>(-1, -40, -1) -> JPEG
+            bytes.take(8) == listOf<Byte>(-119, 80, 78, 71, 13, 10, 26, 10) -> PNG
+            else -> null
+        }
+    }
+}
 @Serializable data class DonationHistory(val items: List<DonationRecord> = emptyList(),
     val count: Int = 0, val totalCents: Long = 0)
 @Serializable data class DonationInfo(val profile: DonationProfile, val noteMax: Int = 120,
-    val txnMax: Int = 64, val mine: DonationHistory = DonationHistory()) {
+    val txnMax: Int = 64, val mine: DonationHistory = DonationHistory(),
+    val qrPath: String = "/donation/qr", val recipients: List<DonationRecipient>? = null) {
+    val channels get() = recipients.orEmpty().flatMap { recipient ->
+        recipient.methods.map { DonationChannel(recipient, it) }
+    }
+
+    fun pathFor(channel: DonationChannel?): String? =
+        if (recipients == null && channel == null) qrPath
+        else channels.firstOrNull { it == channel }?.method?.qrPath
+
+    fun historyLabel(record: DonationRecord): String {
+        val recipient = recipients?.find { it.id == record.recipient_id }
+        val method = recipient?.methods?.find { it.id == record.payment_method }
+        return listOfNotNull(recipient?.name ?: record.recipient_id, method?.name ?: record.payment_method)
+            .joinToString(" · ")
+    }
+
     val noteLimit get() = noteMax.coerceIn(0, 120)
     val transactionLimit get() = txnMax.coerceIn(6, 64)
 }
@@ -34,8 +69,8 @@ data class DonationInput(val amount: String = "", val transaction: String = "", 
 
 interface DonationApi {
     suspend fun info(owner: RequestSession): DonationInfo
-    suspend fun qr(owner: RequestSession): ByteArray
-    suspend fun submit(owner: RequestSession, input: DonationInput, info: DonationInfo): DonationHistory
+    suspend fun qr(owner: RequestSession, path: String): ByteArray
+    suspend fun submit(owner: RequestSession, input: DonationInput, info: DonationInfo, channel: DonationChannel?): DonationHistory
 }
 
 class DonationRepository(private val api: ApiClient,
@@ -43,32 +78,44 @@ class DonationRepository(private val api: ApiClient,
     override suspend fun info(owner: RequestSession): DonationInfo = api.decode(api.request("GET", "donation/info",
         authenticated = true, expectedSession = owner, projectOnly = true))
 
-    override suspend fun qr(owner: RequestSession): ByteArray {
-        // Fixed public path on the selected server: never attach an account token to the image.
-        val url = ServerUrl.endpoint(api.routeServer(owner.server), "donation/qr", emptyMap())
-        return images.newCall(Request.Builder().url(url).header("Accept", "image/jpeg").build()).readResponse { response ->
+    override suspend fun qr(owner: RequestSession, path: String): ByteArray {
+        if (!path.matches(Regex("/?donation/qr(?:/[A-Za-z0-9_-]+)*"))) throw ApiException(ErrorKind.Parse)
+        val url = ServerUrl.endpoint(api.routeServer(owner.server), path, emptyMap())
+        return images.newCall(Request.Builder().url(url).header("Accept", "image/jpeg, image/png").build()).readResponse { response ->
             if (!response.isSuccessful) throw ApiException(if (response.code == 404) ErrorKind.NotFound else ErrorKind.Server, response.code)
             val body = response.body ?: throw ApiException(ErrorKind.Parse)
             val limit = 5L * 1024 * 1024
-            if (body.contentType()?.let { it.type == "image" && it.subtype == "jpeg" } != true ||
+            val mime = body.contentType()?.let { "${it.type}/${it.subtype}" }
+            if (mime == null ||
                 body.contentLength() > limit) throw ApiException(ErrorKind.Parse)
             val source = body.source()
             if (source.request(limit + 1)) throw ApiException(ErrorKind.Parse)
             source.readByteArray().also {
-                if (it.size < 3 || it[0] != 0xff.toByte() || it[1] != 0xd8.toByte()) throw ApiException(ErrorKind.Parse)
+                if (DonationImage.detect(it)?.mime != mime) throw ApiException(ErrorKind.Parse)
             }
         }
     }
 
-    override suspend fun submit(owner: RequestSession, input: DonationInput, info: DonationInfo): DonationHistory {
+    override suspend fun submit(owner: RequestSession, input: DonationInput, info: DonationInfo, channel: DonationChannel?): DonationHistory {
         input.validation(info)?.let { throw ApiException(ErrorKind.Unknown, 400, it) }
-        val response = api.decode<DonationResponse>(api.request("POST", "donation", body = buildJsonObject {
-            put("amount", JsonPrimitive(input.amount.trim().toBigDecimal()))
-            put("txnId", input.transaction.trim())
-            put("note", input.note)
-        }, authenticated = true, expectedSession = owner, projectOnly = true, retryConnection = false))
+        val body = input.payload(info, channel)
+        val response = api.decode<DonationResponse>(api.request("POST", "donation", body = body,
+            authenticated = true, expectedSession = owner, projectOnly = true, retryConnection = false))
         if (!response.ok) throw ApiException(ErrorKind.Parse)
         return response.mine
+    }
+}
+
+internal fun DonationInput.payload(info: DonationInfo, channel: DonationChannel?): JsonObject {
+    if (info.pathFor(channel) == null) throw ApiException(ErrorKind.Unknown, 400)
+    return buildJsonObject {
+        put("amount", JsonPrimitive(amount.trim().toBigDecimal()))
+        put("txnId", transaction.trim())
+        put("note", note)
+        if (channel != null) {
+            put("recipientId", channel.recipient.id)
+            put("paymentMethod", channel.method.id)
+        }
     }
 }
 

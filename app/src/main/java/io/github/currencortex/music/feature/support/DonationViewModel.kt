@@ -10,7 +10,7 @@ import kotlinx.coroutines.launch
 
 data class DonationState(val signedIn: Boolean = false, val loading: Boolean = false,
     val busy: Boolean = false, val info: DonationInfo? = null, val step: Int = 0,
-    val qr: ByteArray? = null, val qrLoading: Boolean = false, val qrError: String? = null,
+    val channel: DonationChannel? = null, val qr: ByteArray? = null, val qrLoading: Boolean = false, val qrError: String? = null,
     val input: DonationInput = DonationInput(), val error: String? = null, val message: String? = null)
 
 class DonationViewModel(private val repository: DonationApi, owners: Flow<RequestSession>) : ViewModel() {
@@ -43,7 +43,7 @@ class DonationViewModel(private val repository: DonationApi, owners: Flow<Reques
         if (state.value.loading || state.value.busy) return
         action?.cancel(); imageAction?.cancel()
         val epoch = ++revision
-        state.update { it.copy(loading = true, info = null, step = 0, qr = null, qrLoading = false,
+        state.update { it.copy(loading = true, channel = null, input = DonationInput(), info = null, step = 0, qr = null, qrLoading = false,
             qrError = null, error = null, message = null) }
         action = viewModelScope.launch {
             val result = appResult { repository.info(expected) }
@@ -58,19 +58,29 @@ class DonationViewModel(private val repository: DonationApi, owners: Flow<Reques
     fun confirmAccount() {
         if (state.value.info == null || state.value.loading || state.value.busy) return
         state.update { it.copy(step = 1, error = null, message = null) }
-        if (state.value.qr == null) loadQr()
+        if (state.value.qr == null && state.value.info?.pathFor(state.value.channel) != null) loadQr()
+    }
+
+    fun selectChannel(channel: DonationChannel) {
+        val value = state.value
+        if (value.step != 1 || channel == value.channel || value.info?.pathFor(channel) == null) return
+        state.update { it.copy(channel = channel, input = DonationInput(), qr = null, qrLoading = false) }
+        loadQr()
     }
     fun loadQr() {
         val expected = owner?.takeIf { !it.token.isNullOrBlank() } ?: return
-        if (state.value.info == null || state.value.qrLoading) return
-        val epoch = revision
+        val value = state.value
+        if (value.step != 1 || value.qrLoading) return
+        val path = value.info?.pathFor(value.channel) ?: return
+        imageAction?.cancel()
+        val epoch = ++revision
         state.update { it.copy(qrLoading = true, qr = null, qrError = null) }
         imageAction = viewModelScope.launch {
-            val result = appResult { repository.qr(expected) }
+            val result = appResult { repository.qr(expected, path) }
             if (!current(expected, epoch)) return@launch
             when (result) {
                 is AppResult.Success -> state.update { it.copy(qrLoading = false, qr = result.value) }
-                is AppResult.Failure -> state.update { it.copy(qrLoading = false, qrError = failureMessage(result)) }
+                is AppResult.Failure -> state.update { it.copy(qrLoading = false, qrError = if (result.status == 404) "该渠道的捐赠码暂不可用，请重试或更换渠道" else failureMessage(result)) }
             }
         }
     }
@@ -92,7 +102,7 @@ class DonationViewModel(private val repository: DonationApi, owners: Flow<Reques
         val epoch = revision
         state.update { it.copy(busy = true, error = null, message = null) }
         action = viewModelScope.launch {
-            val result = appResult { repository.submit(expected, value.input, info) }
+            val result = appResult { repository.submit(expected, value.input, info, value.channel) }
             if (!current(expected, epoch)) return@launch
             when (result) {
                 is AppResult.Success -> state.update { it.copy(busy = false, info = info.copy(mine = result.value),
@@ -102,7 +112,7 @@ class DonationViewModel(private val repository: DonationApi, owners: Flow<Reques
         }
     }
     private fun failureMessage(error: AppResult.Failure): String = when (error.status) {
-        400 -> "金额或交易单号格式不正确，请核对后重试"
+        400 -> "请核对金额、交易单号、收款对象和支付方式后重试"
         401 -> "CurrentMusic 登录已过期，请重新登录"
         404 -> "当前服务器暂不支持官方捐赠"
         409 -> "该交易单号已提交，请核对单号或刷新本人捐赠记录"
