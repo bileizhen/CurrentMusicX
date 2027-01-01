@@ -1,9 +1,11 @@
 package io.github.currencortex.music.data.library
 
+import io.github.currencortex.music.core.media.listeningHistorySong
 import io.github.currencortex.music.core.network.ApiClient
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
 import io.github.currencortex.music.core.network.RequestSession
+import io.github.currencortex.music.data.kugou.KugouParsing
 import io.github.currencortex.music.data.song.EmbyTrackRef
 import io.github.currencortex.music.data.song.KugouTrackRef
 import io.github.currencortex.music.data.song.MusicSource
@@ -12,6 +14,7 @@ import io.github.currencortex.music.data.song.QqMusicTrackRef
 import io.github.currencortex.music.data.song.QishuiTrackRef
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.song.SongExternalIds
+import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -82,7 +85,7 @@ class AggregateLibraryRepositoryTest {
         )
         assertNotNull(kugou)
         assertEquals(MusicSource.KUGOU, kugou!!.musicSource)
-        assertEquals(hash, kugou.kugou?.hash)
+        assertEquals(hash.uppercase(), kugou.kugou?.hash)
         assertEquals(556677L, kugou.kugou?.albumAudioId)
         assertTrue(kugou.directPlaybackOnly)
 
@@ -138,6 +141,27 @@ class AggregateLibraryRepositoryTest {
         assertEquals("123456", bili.externalIds.bilibiliCid)
         assertEquals("https://i0.hdslb.com/bfs/archive/test.jpg", bili.cover)
         assertTrue(bili.directPlaybackOnly)
+    }
+
+    @Test
+    fun kugouTrackKeepsTheSameIdentityAsTheOriginalPlaylist() {
+        val hash = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+        val original = KugouParsing.song(
+            buildJsonObject {
+                put("hash", hash)
+                put("songname", "酷狗曲目")
+                put("album_audio_id", 556677L)
+            },
+        )!!
+        val id = aggregateTrackId(original)
+        assertEquals("$hash-556677", id)
+        val restored = aggregateTrackToSong(AggregateTrackDto(provider = "kugou", id = id!!, name = original.name))!!
+
+        assertEquals(original.id, restored.id)
+        assertEquals(original.kugou?.hash, restored.kugou?.hash)
+        assertEquals(SongLyricsStore.identity(original), SongLyricsStore.identity(restored))
+        assertEquals(listeningHistorySong(original).key, listeningHistorySong(restored).key)
+        assertEquals(id, aggregateTrackId(restored))
     }
 
     @Test
