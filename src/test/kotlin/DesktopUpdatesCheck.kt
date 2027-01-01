@@ -19,6 +19,7 @@ fun main() {
     updateCheckOrderCheck()
     kugouMvDetailCheck()
     kugouSongDurationCheck()
+    qishuiCallTimeoutCheck()
 
     // 1. Build info parsing & default channel selection
     val stableBuild = DesktopBuildInfo.parse(Properties(), "1.6.31")

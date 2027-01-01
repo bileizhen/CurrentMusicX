@@ -3,7 +3,6 @@ package io.github.currencortex.music.data.qishui
 
 import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ErrorKind
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -251,9 +250,9 @@ class QishuiMobileClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     log("[QishuiMobile] ${request.method} $path -> network error")
+                    // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
                     continuation.resumeWithException(
-                        if (call.isCanceled()) CancellationException()
-                        else ApiException(ErrorKind.Network, userMessage = "汽水手机版接口暂时无法连接"),
+                        ApiException(ErrorKind.Network, userMessage = "汽水手机版接口暂时无法连接"),
                     )
                 }
 
@@ -278,9 +277,9 @@ class QishuiMobileClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     log("[QishuiMobile] ${request.method} $path -> network error")
+                    // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
                     continuation.resumeWithException(
-                        if (call.isCanceled()) CancellationException()
-                        else ApiException(ErrorKind.Network, userMessage = "汽水扫码服务暂时无法连接"),
+                        ApiException(ErrorKind.Network, userMessage = "汽水扫码服务暂时无法连接"),
                     )
                 }
 
@@ -305,9 +304,9 @@ class QishuiMobileClient(
                 override fun onFailure(call: Call, e: IOException) {
                     if (!continuation.isActive) return
                     log("[QishuiMobile] ${request.method} $path -> redirect network error")
+                    // Still active, so nobody cancelled us: a cancelled call here is the call timeout.
                     continuation.resumeWithException(
-                        if (call.isCanceled()) CancellationException()
-                        else ApiException(ErrorKind.Network, userMessage = "汽水登录回调连接失败"),
+                        ApiException(ErrorKind.Network, userMessage = "汽水登录回调连接失败"),
                     )
                 }
 
