@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.artist.*
@@ -44,7 +45,12 @@ internal fun FollowingShelf(
     val selected = remember(artists, day, batch) { artistBatch(artists, day, batch) }
     var works by remember(selected, version, retry) { mutableStateOf<List<ArtistWorks?>?>(null) }
     LaunchedEffect(selected, version, retry) {
-        works = vm.artistFeed.load(selected, version, retry > 0)
+        val loaded = vm.artistFeed.load(selected, version, retry > 0)
+        if (source == MusicSource.KUGOU) {
+            // The artist and liked-song APIs can assign different IDs to the same hash.
+            appResult { container.kugou.refreshLiked(loaded.filterNotNull().flatMap { it.songs }) }
+        }
+        works = loaded
     }
     val liked = when (source) {
         MusicSource.QQ_MUSIC -> container.qqMusic.likedState.collectAsStateWithLifecycle().value
