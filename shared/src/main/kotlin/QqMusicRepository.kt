@@ -190,7 +190,8 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             playlistSubscriptions.clear()
             hadSession
         }
-        if (changed) persist()
+        // The session is already gone from memory; a cancelled caller must not leave it on disk.
+        if (changed) withContext(NonCancellable) { persist() }
     }
 
     private suspend fun tryRefreshSession(
