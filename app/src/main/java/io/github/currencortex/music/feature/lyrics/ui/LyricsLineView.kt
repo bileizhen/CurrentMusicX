@@ -40,7 +40,7 @@ import io.github.currencortex.music.ui.theme.MusicInk
             motionEnabled = true,
             instant = scrubbing,
             outsetX = 10.dp,
-            outsetY = 6.dp,
+            outsetY = 4.dp,
         )
         .lyricLineActions(canSeek, { onSeek(line.startTimeMs) }, onLineAction)) {
         // Keep the app's existing effective font size. Monet owns the independent track scale outside.

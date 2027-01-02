@@ -4,6 +4,7 @@
 package io.github.currencortex.music.feature.lyrics.ui
 
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -30,7 +31,6 @@ import androidx.compose.ui.unit.offset
 import io.github.currencortex.music.feature.lyrics.model.LyricsDocument
 import kotlinx.coroutines.delay
 import kotlin.math.abs
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 private class MonetTrack(val entering: Boolean) {
@@ -88,7 +88,7 @@ private class MonetTrack(val entering: Boolean) {
         }
     }
     fun scrollPixels(delta: Float): Float {
-        if (document.lines.isEmpty() || delta == 0f) return 0f
+        if (document.lines.isEmpty() || delta == 0f || (bouncing && !fingerDown)) return 0f
         startBrowsing()
         val step = advanceMonetBrowseScroll(
             anchor = manualAnchor ?: latestAnchor.value,
@@ -176,11 +176,15 @@ private class MonetTrack(val entering: Boolean) {
 
     // Gliding return: sweeps smoothly back to the playing line when the user taps "回到当前歌词".
     suspend fun bounceToPlayback() {
+        // Cancel any active fling coroutine before mutating browsing state so a trailing fling
+        // frame cannot call scrollPixels() and immediately re-enter browsing.
+        scroll.scroll(MutatePriority.PreventUserInput) {}
         val from = manualAnchor ?: return
         val maxIndex = document.lines.lastIndex.coerceAtLeast(0)
-        val startPos = monetBrowseFocusPosition(from, scrollOffset, document.lines.size, rowGap, ::browseRowHeight)
+        val plan = planMonetBounce(from, scrollOffset, document.lines.size, rowGap, ::browseRowHeight)
         var to = latestPlayback.value.coerceIn(0, maxIndex)
-        if (!motionEnabled || document.lines.isEmpty() || (abs(to - startPos) < .01f && abs(scrollOffset) < 1f)) {
+        if (!motionEnabled || document.lines.isEmpty() ||
+            (abs(to - plan.startPos) < .01f && abs(plan.initialExcessOffset) < 1f && abs(scrollOffset) < 1f)) {
             scrollOffset = 0f
             manualAnchor = null
             retiring = emptyList()
@@ -188,7 +192,7 @@ private class MonetTrack(val entering: Boolean) {
         }
         bouncing = true
         try {
-            val totalMs = (MONET_BOUNCE_BASE_MS + abs(to - startPos).roundToInt() * 10L)
+            val totalMs = (MONET_BOUNCE_BASE_MS + abs(to - plan.startPos).roundToInt() * 10L)
                 .coerceAtMost(MONET_BOUNCE_MAX_MS)
             var startFrame = -1L
             while (true) {
@@ -198,12 +202,9 @@ private class MonetTrack(val entering: Boolean) {
                 to = latestPlayback.value.coerceIn(0, maxIndex)
                 val rawT = ((frame - startFrame) / 1_000_000f / totalMs).coerceIn(0f, 1f)
                 val eased = FastOutSlowInEasing.transform(rawT)
-                val pos = startPos + (to - startPos) * eased
-                val a = floor(pos).toInt().coerceIn(0, maxIndex)
-                val frac = (pos - a).coerceIn(0f, 1f)
-                val step = if (a < maxIndex) (browseRowHeight(a) + browseRowHeight(a + 1)) * .5f + rowGap else 0f
+                val (a, nextOffset) = plan.frameAt(to, eased, document.lines.size, rowGap, ::browseRowHeight)
                 if (manualAnchor != a) manualAnchor = a
-                scrollOffset = -frac * step
+                scrollOffset = nextOffset
                 if (rawT >= 1f) break
             }
             scrollOffset = 0f
@@ -217,6 +218,7 @@ private class MonetTrack(val entering: Boolean) {
     LaunchedEffect(followRequest) { if (followRequest > 0) bounceToPlayback() }
     LaunchedEffect(instantFollowRequest) {
         if (instantFollowRequest > 0) {
+            scroll.scroll(MutatePriority.PreventUserInput) {}
             bouncing = false
             scrollOffset = 0f
             manualAnchor = null

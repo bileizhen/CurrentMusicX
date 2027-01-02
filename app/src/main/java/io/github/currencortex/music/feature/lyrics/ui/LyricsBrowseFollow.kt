@@ -57,6 +57,7 @@ import io.github.currencortex.music.ui.theme.MusicTheme
 import io.github.suqi8.coui.kmp.basic.Icon
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.floor
 
 // Light exponential friction for effortless verse-to-verse gliding without feeling slippery.
 internal const val LYRICS_FLING_FRICTION = 0.72f
@@ -231,6 +232,67 @@ internal fun monetBrowseFocusPosition(
         }
         else -> index.toFloat()
     }
+}
+
+internal data class MonetBouncePlan(
+    val startPos: Float,
+    val initialExcessOffset: Float,
+) {
+    /** Computes `(anchor, scrollOffset)` at eased progress [eased] in `0f..1f` toward [target]. */
+    fun frameAt(
+        target: Int,
+        eased: Float,
+        lineCount: Int,
+        rowGap: Float,
+        rowHeight: (Int) -> Float,
+    ): Pair<Int, Float> {
+        if (lineCount <= 0) return 0 to 0f
+        val maxIndex = lineCount - 1
+        val clampedTarget = target.coerceIn(0, maxIndex)
+        val t = eased.coerceIn(0f, 1f)
+        val pos = startPos + (clampedTarget - startPos) * t
+        val anchor = floor(pos).toInt().coerceIn(0, maxIndex)
+        val frac = (pos - anchor).coerceIn(0f, 1f)
+        val safeGap = rowGap.coerceAtLeast(0f)
+        val step = if (anchor < maxIndex) {
+            (rowHeight(anchor).coerceAtLeast(1f) + rowHeight(anchor + 1).coerceAtLeast(1f)) * .5f + safeGap
+        } else 0f
+        val offset = -frac * step + initialExcessOffset * (1f - t)
+        return anchor to offset
+    }
+}
+
+/**
+ * Captures both the continuous fractional row position and any boundary-row pixel displacement
+ * that cannot be represented by an adjacent-row fraction (such as a tall first/last paragraph
+ * settled away from center), so the return glide starts with zero visual jump.
+ */
+internal fun planMonetBounce(
+    anchor: Int,
+    offset: Float,
+    lineCount: Int,
+    rowGap: Float,
+    rowHeight: (Int) -> Float,
+): MonetBouncePlan {
+    if (lineCount <= 0) return MonetBouncePlan(0f, 0f)
+    val maxIndex = lineCount - 1
+    val from = anchor.coerceIn(0, maxIndex)
+    val safeGap = rowGap.coerceAtLeast(0f)
+    val startPos = monetBrowseFocusPosition(from, offset, lineCount, safeGap, rowHeight)
+    val startAnchor = floor(startPos).toInt().coerceIn(0, maxIndex)
+    val startStep = if (startAnchor < maxIndex) {
+        (rowHeight(startAnchor).coerceAtLeast(1f) + rowHeight(startAnchor + 1).coerceAtLeast(1f)) * .5f + safeGap
+    } else 0f
+    val reconstructed = -(startPos - startAnchor) * startStep
+    val initialInStartFrame = when (startAnchor) {
+        from -> offset
+        from - 1 -> {
+            val stepUp = (rowHeight(from - 1).coerceAtLeast(1f) + rowHeight(from).coerceAtLeast(1f)) * .5f + safeGap
+            offset - stepUp
+        }
+        else -> reconstructed
+    }
+    return MonetBouncePlan(startPos = startPos, initialExcessOffset = initialInStartFrame - reconstructed)
 }
 
 /**

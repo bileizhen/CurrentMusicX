@@ -225,4 +225,56 @@ class LyricsBrowseMotionTest {
             playingElsewhere.opacity - distant.opacity >= 0.3f)
         assertTrue(playingElsewhere.opacity < focused.opacity)
     }
+
+    @Test fun monetBrowseFocusedTallParagraphNeverOverlapsAdjacentRow() {
+        val rawHeights = listOf(1600f, 80f)
+        val fontPx = 80f
+        val gap = fontPx * .38f
+        val scales = List(rawHeights.size) { MONET_BROWSE_LAYOUT_SCALE }
+        val positions = monetTrackPositions(rawHeights, scales, anchor = 0, focusY = 0f, fontPx = fontPx, active = emptySet())
+
+        for (distance in listOf(-2f, -1f, -0.5f, 0f, 0.5f, 1f, 2f)) {
+            assertTrue("Visual scale must never exceed reserved browse layout scale at d=$distance",
+                monetBrowseTone(distance).scale <= MONET_BROWSE_LAYOUT_SCALE + 1e-6f)
+        }
+
+        val focusedTone = monetBrowseTone(0f)
+        val nextTone = monetBrowseTone(1f)
+        val focusedTop = positions[0] - (focusedTone.scale - MONET_BROWSE_LAYOUT_SCALE) * rawHeights[0] * .5f
+        val focusedBottom = focusedTop + rawHeights[0] * focusedTone.scale
+        val nextTop = positions[1] - (nextTone.scale - MONET_BROWSE_LAYOUT_SCALE) * rawHeights[1] * .5f
+        assertTrue("Tall focused paragraph overlapped next row: bottom=$focusedBottom, nextTop=$nextTop",
+            nextTop - focusedBottom >= gap - 1e-3f)
+    }
+
+    @Test fun monetBouncePlanPreservesBoundaryRowOffsetsWithoutInitialJump() {
+        val heights = listOf(1000f, 80f, 1000f)
+        val gap = 30f
+
+        // Tall last row settled at -200px must start gliding from exact -200px and land at 0px.
+        val lastPlan = planMonetBounce(anchor = 2, offset = -200f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        val (lastStartAnchor, lastStartOffset) = lastPlan.frameAt(target = 0, eased = 0f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        assertEquals(2, lastStartAnchor)
+        assertEquals(-200f, lastStartOffset, 1e-3f)
+        val (lastEndAnchor, lastEndOffset) = lastPlan.frameAt(target = 0, eased = 1f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        assertEquals(0, lastEndAnchor)
+        assertEquals(0f, lastEndOffset, 1e-3f)
+
+        // Tall first row settled at +200px must start gliding from exact +200px and land at 0px.
+        val firstPlan = planMonetBounce(anchor = 0, offset = +200f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        val (firstStartAnchor, firstStartOffset) = firstPlan.frameAt(target = 2, eased = 0f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        assertEquals(0, firstStartAnchor)
+        assertEquals(+200f, firstStartOffset, 1e-3f)
+        val (firstEndAnchor, firstEndOffset) = firstPlan.frameAt(target = 2, eased = 1f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        assertEquals(2, firstEndAnchor)
+        assertEquals(0f, firstEndOffset, 1e-3f)
+
+        // Mid-list positive offset (+100px at anchor=2) must preserve exact screen position at eased=0f.
+        val midPlan = planMonetBounce(anchor = 2, offset = +100f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        val (midStartAnchor, midStartOffset) = midPlan.frameAt(target = 0, eased = 0f, lineCount = heights.size, rowGap = gap) { heights[it] }
+        val step12 = (heights[1] + heights[2]) * .5f + gap
+        val row2CenterBefore = 100f
+        val row2CenterAfter = (if (midStartAnchor == 1) step12 else 0f) + midStartOffset
+        assertEquals(row2CenterBefore, row2CenterAfter, 1e-3f)
+    }
 }

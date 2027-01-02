@@ -5,6 +5,7 @@ package io.github.currencortex.music.feature.lyrics.ui
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -277,7 +278,12 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
         onBrowseTarget(browseFocus.takeIf { browsing && it in document.lines.indices })
     }
     LaunchedEffect(followRequest) {
-        if (followRequest > 0) followPlayback()
+        if (followRequest > 0) {
+            // Stop any active fling before clearing manualAnchor so a trailing decay frame
+            // cannot invoke scrollPixels() and immediately re-enter browsing.
+            scroll.scroll(MutatePriority.PreventUserInput) {}
+            followPlayback()
+        }
     }
     val wanted = if (document.lines.isEmpty()) emptyList() else
         ((anchor - radius).coerceAtLeast(0)..minOf(anchor + radius, document.lines.lastIndex)).toList()

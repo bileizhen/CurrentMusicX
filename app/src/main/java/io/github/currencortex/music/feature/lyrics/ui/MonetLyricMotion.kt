@@ -24,10 +24,11 @@ internal const val MONET_IDLE_RESET_MS = 3000L
 // Smooth eased return glide back to the playing line when the user taps "回到当前歌词".
 internal const val MONET_BOUNCE_BASE_MS = 360L
 internal const val MONET_BOUNCE_MAX_MS = 640L
-// Stable uniform layout scale during manual browsing prevents layout shift when focus crosses rows.
-internal const val MONET_BROWSE_LAYOUT_SCALE = 0.84f
-internal const val MONET_BROWSE_BASE_SCALE = 0.80f
-internal const val MONET_BROWSE_FOCUS_SCALE = 0.94f
+// Reserve layout space at the focused browse scale so even oversized wrapped paragraphs never
+// spill into neighboring rows when focused, while unfocused neighbors gently recede.
+internal const val MONET_BROWSE_LAYOUT_SCALE = 0.92f
+internal const val MONET_BROWSE_BASE_SCALE = 0.84f
+internal const val MONET_BROWSE_FOCUS_SCALE = 0.92f
 
 /** Extra tracks fill a taller lyric viewport without mounting the entire song. */
 internal fun monetViewportRadius(height: Float, fontPx: Float): Int =
