@@ -14,6 +14,18 @@ class PlaybackQueueBatchAddTest {
     private val s4 = Song(4, "Four")
     private val s5 = Song(5, "Five")
 
+    @Test fun searchPreviewUsesQueuedMetadataAndMergesPlaybackPolicy() {
+        val queue = PlaybackQueue()
+        queue.replace(listOf(s1, s2), 0)
+        val incoming = s2.copy(name = "Two (search)", directPlaybackOnly = true)
+        val preview = queue.previewPlaySong(incoming)
+        assertEquals(s1, queue.state.value.current)
+        assertEquals(s2.copy(directPlaybackOnly = true), preview)
+        queue.playSong(incoming)
+        assertEquals(preview, queue.state.value.current)
+        assertEquals(s3, queue.previewPlaySong(s3))
+    }
+
     @Test
     fun addAllNextInsertsSelectedSongsInExactOrderAfterCurrent() {
         val queue = PlaybackQueue()

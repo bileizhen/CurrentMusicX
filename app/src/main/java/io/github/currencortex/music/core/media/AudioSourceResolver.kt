@@ -16,7 +16,8 @@ internal class PressWarmup(private val scope: CoroutineScope) {
 
     @androidx.annotation.MainThread
     fun start(songId: Long, resolve: suspend () -> Unit): Job {
-        jobs.remove(songId)?.cancel()
+        // Cancelling a repeated gesture must only cancel its own wait.
+        jobs[songId]?.takeIf { it.isActive }?.let { active -> return scope.launch { active.join() } }
         return scope.launch {
             try { resolve() }
             catch (e: CancellationException) { throw e }

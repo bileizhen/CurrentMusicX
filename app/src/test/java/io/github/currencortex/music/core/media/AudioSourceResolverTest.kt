@@ -71,6 +71,17 @@ class AudioSourceResolverTest {
     private val session = RequestSession("https://music.example.test", "token-1")
     private val song = Song(id = 471385043L, name = "暧昧", artists = "薛之谦")
 
+    @Test fun sameSongPressReusesActiveWarmup() = runBlocking {
+        val warmup = PressWarmup(this)
+        val started = CompletableDeferred<Unit>()
+        val first = warmup.start(song.id) { started.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        withTimeout(3000) { started.await() }
+        val second = warmup.start(song.id) { error("same song must reuse active warmup") }
+        second.cancelAndJoin()
+        assertTrue(first.isActive)
+        first.cancelAndJoin()
+    }
+
     @Test fun laterPressDoesNotCancelForegroundLookup() = runBlocking {
         val first = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
         val second = first.copy(songId = song.id + 1)

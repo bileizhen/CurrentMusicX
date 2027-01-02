@@ -178,7 +178,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                 onLongClickLabel = "预览歌曲与操作",
                 onLongClick = if (selectionMode) null else ({ if (!coverBounds.isEmpty) openMenu() }),
             )
-            .preloadOnPress(song, !selectionMode && request == null && !pending)
+            .preloadOnPress(song, !selectionMode && request == null && !pending, reuseQueue = true)
             .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) },
         enabled = rowEnabled,
     ) {
