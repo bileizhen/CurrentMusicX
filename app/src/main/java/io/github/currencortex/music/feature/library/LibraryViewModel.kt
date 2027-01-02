@@ -8,6 +8,8 @@ import io.github.currencortex.music.core.network.*
 import io.github.currencortex.music.data.library.*
 import io.github.currencortex.music.data.settings.MusicPlatform
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.feature.style.StylePlaylist
+import io.github.currencortex.music.feature.style.fetchStylePlaylist
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.ui.component.distinctSelectedTracks
 import kotlinx.coroutines.*
@@ -618,7 +620,8 @@ data class LibraryDetailState(val loading: Boolean = true, val title: String = "
     val qishuiNextOffset: Int = 0, val biliPage: Int = 0,
     val isAggregatePlaylist: Boolean = false,
     val providerCounts: Map<String, Int> = emptyMap(),
-    val selectedProvider: String? = null)
+    val selectedProvider: String? = null,
+    val style: StylePlaylist? = null)
 
 class LibraryDetailViewModel(val container: AppContainer, val route: String) : ViewModel() {
     /** Explicit play intent: warm the shared URL/initial-byte cache without touching transport. */
@@ -883,7 +886,14 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     init {
         // LocalMusicScreen owns MediaStore scanning/permission state and uses the same
         // playlist renderer. Cloud account/library revisions must not trigger a lookup.
-        if (biliNative) viewModelScope.launch {
+        if (kind == "style") viewModelScope.launch {
+            container.ready.await()
+            container.musicSettings.state.map { it.server }.distinctUntilChanged().collect {
+                task?.cancel()
+                state.value = LibraryDetailState(title = "曲风", style = StylePlaylist())
+                reload()
+            }
+        } else if (biliNative) viewModelScope.launch {
             container.sessionRestored.await()
             combine(container.biliSession.revision, container.bilibili.changes) { revision, changes ->
                 revision to if (kind == "folder") changes else 0L
@@ -988,7 +998,18 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
     private var qishuiLikesRefreshingFromServer = false
     private var aggregateBackfillJob: Job? = null
 
+    fun sortStyle(sort: Int) {
+        val current = state.value
+        val style = current.style ?: return
+        if (sort !in 0..1 || sort == style.sort) return
+        task?.cancel()
+        state.value = current.copy(style = style.copy(sort = sort, cursor = 0), songs = emptyList(),
+            loaded = false, more = false, loading = true)
+        reload()
+    }
+
     fun reload(more: Boolean = false, force: Boolean = false) {
+        if (kind == "style" && more && (!state.value.more || task?.isActive == true)) return
         // An explicit refresh can replace a cache-only update, while repeated pulls share a network fetch.
         if (force && task?.isActive == true && (!qishuiLikedSongs || qishuiLikesRefreshingFromServer)) return
         task?.cancel()
@@ -1008,6 +1029,10 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             when (val result = appResult {
                 when (kind) {
+                    "style" -> container.musicStyles.fetchStylePlaylist(id, previous, more, force) { header ->
+                        ensureActive()
+                        state.update { it.copy(title = header.title, description = header.description, style = header.style) }
+                    }
                     in setOf("aggregate-favorites", "aggregate") if aggregatePlaylist -> {
                         val page = if (aggregateFavorites) {
                             if (force) appResult { container.aggregateSync.syncAllLoggedInPlatforms(force = true) }

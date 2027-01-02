@@ -534,7 +534,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
         }
     } else null
     val albumPage = vm.route.startsWith("lib/album/") || vm.route.startsWith("kugou/album/")
-    val collectionKind = if (albumPage) "专辑" else "歌单"
+    val collectionKind = if (albumPage) "专辑" else if (state.style != null) "曲风" else "歌单"
     val title = (if (vm.route.startsWith("qishui/scene/")) sharedMotion?.title.orEmpty() else "")
         .ifBlank { state.title }.ifBlank { sharedMotion?.title.orEmpty() }
         .ifBlank {
@@ -546,6 +546,8 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
         }
     val origin = when {
+        state.style != null -> listOfNotNull("网易云音乐", state.style.english.takeIf { it.isNotBlank() && it != title },
+            state.style.total.takeIf { it > 0 }?.let { MusicTextFormat.valueWithUnit(it, "首") }).joinToString(" · ")
         cachedTracks != null -> MusicTextFormat.joinMetadata(
             "全部音源",
             MusicTextFormat.valueWithUnit(state.songs.size, "首"),
@@ -651,7 +653,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
     }
     // The window is measured before imePadding. Switching PosterTheme would recreate the search field and reopen the IME.
     val poster = !isDualPane && localMusic == null && windowLayout.height >= 520.dp &&
-        (cachedTracks != null || albumPage || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
+        (cachedTracks != null || albumPage || vm.route.startsWith("lib/style/") || vm.route in setOf("bili/chart", "bili/new", "bili/later", "qishui/explore") || vm.route.startsWith("bili/folder/") ||
             vm.route.startsWith("bili/season/") || vm.route.startsWith("qishui/scene/") || vm.route.endsWith("/daily") || vm.route.endsWith("/foryou") || "/playlist/" in vm.route ||
             "/ncmplaylist/" in vm.route || "/user-playlist/" in vm.route || vm.route.endsWith("/likes") ||
             vm.route == "lib/aggregate-favorites" || vm.route.startsWith("lib/aggregate/"))
@@ -787,6 +789,14 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             }
             val itemBg = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion).background(surface)
             val itemSurfaceOnly = if (inWideCard) Modifier else Modifier.playlistPullSurface(pullMotion)
+            state.style?.let { style ->
+                item(key = "style_filters") {
+                    io.github.currencortex.music.feature.style.StyleFilters(
+                        style, navigate, vm::sortStyle, ::refresh, !selection.active && !selectionBusy,
+                        Modifier.fillMaxWidth().then(itemBg).padding(horizontal = if (inWideCard) 8.dp else 16.dp),
+                    )
+                }
+            }
             if (state.isAggregatePlaylist && state.providerCounts.isNotEmpty()) {
                 item(key = "aggregate_provider_filters") {
                     AggregateProviderFilterBar(
@@ -858,6 +868,7 @@ internal data class LocalMusicPlaylistActions(val allowed: Boolean, val rescan: 
             if (!state.loading && songs.isEmpty() && state.error == null && localMusic?.allowed != false) item {
                 Text(if (query.isNotBlank()) "没有找到匹配的歌曲" else if (localMusic != null) "未找到音乐文件，下拉重新扫描"
                     else if (cachedTracks != null) "播放在线歌曲后，已写入缓存的歌曲会在这里显示"
+                    else if (state.style != null) "这个曲风暂时没有歌曲"
                     else if (vm.route == "lib/cloud") "云盘里还没有歌曲，请先在网易云音乐上传音乐。"
                     else if (vm.route == "qq/daily") "今天暂时没有推荐，稍后再来看看"
                     else if (vm.route == "qq/recent") "本周暂无常听记录，播放 QQ 音乐后再来看看"

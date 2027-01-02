@@ -274,7 +274,7 @@ fun catalogRoute(album: Boolean, query: String = "") = "lib/browse/${if (album) 
     } else if (vm.route.startsWith("bili/") || vm.route.startsWith("qishui/") || vm.route.split('/').getOrNull(1) in setOf(
         "playlist", "ncmplaylist", "user-playlist", "rank", "chart", "new",
         "album", "likes", "daily", "foryou", "recent", "recently-played", "cloud",
-        "aggregate-favorites", "aggregate",
+        "aggregate-favorites", "aggregate", "style",
     )) {
         PlaylistDetailBody(state, vm, library, onBack, navigate, play,
             onRename = { name = state.title; rename = true }, onDelete = { delete = true })
