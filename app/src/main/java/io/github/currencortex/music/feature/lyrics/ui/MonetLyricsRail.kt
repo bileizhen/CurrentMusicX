@@ -4,13 +4,19 @@
 package io.github.currencortex.music.feature.lyrics.ui
 
 import androidx.compose.animation.core.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
@@ -30,6 +36,7 @@ import kotlin.math.roundToInt
 private class MonetTrack(val entering: Boolean) {
     var target by mutableFloatStateOf(Float.NaN)
     var position: State<Float>? = null
+    var height = 0f
 }
 
 /** A bounded window of keyed tracks. Only layers move while the current line advances. */
@@ -37,30 +44,69 @@ private class MonetTrack(val entering: Boolean) {
     modifier: Modifier = Modifier, fontSize: Float, centered: Boolean, minimal: Boolean,
     perspective: Boolean, effects: Boolean, followRequest: Int, onBrowse: (Int?) -> Unit,
     expandWindow: Boolean = false, playbackTarget: Int = target,
-    content: @Composable (index: Int, browsing: Boolean, tone: MonetTone, focused: Boolean, focusIndex: Int) -> Unit) {
+    playbackActive: Set<Int> = emptySet(), instantFollowRequest: Int = 0,
+    content: @Composable (index: Int, browsing: Boolean, scrubbing: Boolean, tone: MonetTone, focused: Boolean, focusIndex: Int) -> Unit) {
+    val motionEnabled = (rememberCoroutineScope().coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) > 0f
     val unit = LocalDensity.current.density
     val fontScale = LocalDensity.current.fontScale
+    val fontPx = fontSize * unit * fontScale
+    val rowGap = fontPx * .38f
     var viewportHeight by remember { mutableFloatStateOf(0f) }
-    // Pixel-by-pixel viewport changes must not recompose every lyric track during a pager drag.
-    val radius by remember(expandWindow, fontSize, unit, fontScale) { derivedStateOf {
-        if (expandWindow) monetViewportRadius(viewportHeight, fontSize * unit * fontScale) else 4
-    } }
+    var viewportWidth by remember { mutableFloatStateOf(0f) }
+    val heights = remember(document, fontPx, viewportWidth, perspective) { mutableStateMapOf<Int, Float>() }
     val effectInset = (fontSize * fontScale * 2f + 6f).dp
     var manualAnchor by remember(document) { mutableStateOf<Int?>(null) }
-    var gestureRevision by remember(document) { mutableIntStateOf(0) }
-    var dragging by remember(document) { mutableStateOf(false) }
-    // Sub-line finger travel rendered as a shared viewport shift: the list tracks the finger
-    // continuously while whole lines advance the anchor exactly at measured row boundaries.
-    var dragResidual by remember(document) { mutableFloatStateOf(0f) }
+    var scrollOffset by remember(document) { mutableFloatStateOf(0f) }
+    var fingerDown by remember(document) { mutableStateOf(false) }
+    var settling by remember(document) { mutableStateOf(false) }
     var bouncing by remember(document) { mutableStateOf(false) }
-    val scrubbing = dragging || bouncing
+    var browseInputVersion by remember(document) { mutableIntStateOf(0) }
+    val browsing = manualAnchor != null
+    // Pixel-by-pixel viewport changes must not recompose every lyric track during a pager drag.
+    val radius by remember(expandWindow, browsing, fontPx) { derivedStateOf {
+        if (expandWindow || browsing) monetViewportRadius(viewportHeight, fontPx) else 4
+    } }
     val anchor = (manualAnchor ?: target).coerceIn(0, document.lines.lastIndex.coerceAtLeast(0))
     val latestPlayback = rememberUpdatedState(playbackTarget)
-    val latestDragging = rememberUpdatedState(dragging)
+    val latestFingerDown = rememberUpdatedState(fingerDown)
     val latestAnchor = rememberUpdatedState(anchor)
-    val browsing = manualAnchor != null
-    // Emphasis (bold/glow/scale pop) only lands when the finger rests; while scrubbing the
-    // brightness glides continuously through the rail tone instead of switching at boundaries.
+    val pitchFallback = fontPx * 1.3f * MONET_BROWSE_LAYOUT_SCALE
+    fun browseRowHeight(index: Int): Float =
+        (heights[index]?.times(MONET_BROWSE_LAYOUT_SCALE) ?: pitchFallback).coerceAtLeast(1f)
+    val tracks = remember(document) { mutableMapOf<Int, MonetTrack>() }
+    var retiring by remember(document) { mutableStateOf(emptyList<Int>()) }
+    fun startBrowsing() {
+        if (manualAnchor == null && document.lines.isNotEmpty()) {
+            val from = latestAnchor.value.coerceIn(0, document.lines.lastIndex)
+            val currentY = tracks[from]?.position?.value
+            val restY = tracks[from]?.target
+            scrollOffset = if (currentY != null && restY != null && currentY.isFinite() && restY.isFinite()) {
+                (currentY - restY).coerceIn(-browseRowHeight(from), browseRowHeight(from))
+            } else 0f
+            manualAnchor = from
+            retiring = emptyList()
+        }
+    }
+    fun scrollPixels(delta: Float): Float {
+        if (document.lines.isEmpty() || delta == 0f) return 0f
+        startBrowsing()
+        val step = advanceMonetBrowseScroll(
+            anchor = manualAnchor ?: latestAnchor.value,
+            offset = scrollOffset,
+            delta = delta,
+            lineCount = document.lines.size,
+            viewportHeight = viewportHeight,
+            rowGap = rowGap,
+            allowOverscroll = fingerDown,
+            rowHeight = ::browseRowHeight,
+        )
+        manualAnchor = step.anchor
+        scrollOffset = step.offset
+        return step.consumed
+    }
+    val scroll = rememberScrollableState { scrollPixels(it) }
+    val flingBehavior = rememberLyricsFlingBehavior()
+    val scrubbing = fingerDown || scroll.isScrollInProgress || bouncing
     // Selection means "inside an active interval" only — the silence fallback stays a tone/resting
     // concern so a gap never reports a selected row.
     fun isFocusActive(index: Int) = if (browsing) !scrubbing && index == anchor else index in active
@@ -70,119 +116,163 @@ private class MonetTrack(val entering: Boolean) {
     val desired = if (document.lines.isEmpty()) emptyList() else
         (start..minOf(anchor + radius, document.lines.lastIndex)).toList()
     var previousWindow by remember(document) { mutableStateOf(desired) }
-    var retiring by remember(document) { mutableStateOf(emptyList<Int>()) }
+    // Never keep retiring rows alive during manual browsing, dragging, flinging or bouncing:
+    // their stale targets belong to an older anchor frame and would overlap active rows.
+    val retainedRetiring = if (previousWindow != desired) {
+        if (browsing || scrubbing || bouncing || !motionEnabled) emptyList()
+        else previousWindow.filter { it !in desired }
+    } else retiring
     SideEffect {
         if (previousWindow != desired) {
-            // During the fast glide a stale retired target would hang in the wrong slot; the
-            // viewport edge fade hides the instant unmount.
-            retiring = if (bouncing) emptyList() else previousWindow.filter { it !in desired }
+            retiring = retainedRetiring
             previousWindow = desired
         }
     }
-    LaunchedEffect(retiring) { if (retiring.isNotEmpty()) { delay(200); retiring = emptyList() } }
-    val indices = (desired + retiring).distinct().sorted()
+    LaunchedEffect(retiring, browsing, scrubbing, bouncing) {
+        if (retiring.isNotEmpty()) {
+            if (browsing || scrubbing || bouncing) retiring = emptyList()
+            else { delay(200); retiring = emptyList() }
+        }
+    }
+    val indices = (desired + retainedRetiring).distinct().sorted()
     val firstWindow = remember(document) { desired.toSet() }
-    val tracks = remember(document) { mutableMapOf<Int, MonetTrack>() }
     // Retain only the virtual window; a long song cannot accumulate animation or raster objects.
     val keepKeys = (indices + previousWindow).toSet()
     SideEffect { tracks.keys.retainAll(keepKeys) }
-    // During a scrub the raw residual is read directly by placement and tone; the animation
-    // layer above it reintroduced frame lag that read as row-by-row hitching. Only the settle
-    // after the finger lifts is eased, and it is short so the emphasis lands immediately.
-    val residualSettle = remember { Animatable(0f) }
-    LaunchedEffect(dragResidual) { if (scrubbing) residualSettle.snapTo(dragResidual) }
-    LaunchedEffect(scrubbing) {
-        if (!scrubbing) residualSettle.animateTo(0f, tween(150, easing = FastOutSlowInEasing))
+
+    // Settle gently onto the focus band once both drag and fling finish, while preserving
+    // interior reading offsets inside oversized multi-line paragraphs.
+    LaunchedEffect(scroll.isScrollInProgress, fingerDown, browsing, bouncing, browseInputVersion, motionEnabled, viewportHeight) {
+        if (!scroll.isScrollInProgress && !fingerDown && browsing && !bouncing) {
+            val index = manualAnchor ?: return@LaunchedEffect
+            val destination = monetBrowseSettleTarget(index, scrollOffset, document.lines.size, viewportHeight, ::browseRowHeight)
+            if (!motionEnabled || abs(scrollOffset - destination) <= .25f) {
+                scrollOffset = destination
+            } else {
+                settling = true
+                try {
+                    animate(
+                        initialValue = scrollOffset,
+                        targetValue = destination,
+                        animationSpec = spring(
+                            dampingRatio = .88f,
+                            stiffness = 280f,
+                            visibilityThreshold = .25f,
+                        ),
+                    ) { value, _ ->
+                        if (manualAnchor != null && !fingerDown && !scroll.isScrollInProgress && !bouncing) {
+                            scrollOffset = value
+                        }
+                    }
+                } finally {
+                    settling = false
+                }
+                if (manualAnchor != null && !fingerDown && !scroll.isScrollInProgress && !bouncing) {
+                    scrollOffset = destination
+                }
+            }
+        }
     }
-    val visualResidual = if (scrubbing) dragResidual else residualSettle.value
-    val pitchFallback = fontSize * unit * fontScale * 1.3f
-    fun railPitch(index: Int): Float {
-        val here = tracks[index]?.target?.takeIf { it.isFinite() } ?: return pitchFallback
-        val ahead = tracks[index + 1]?.target?.takeIf { it.isFinite() }
-        val behind = tracks[index - 1]?.target?.takeIf { it.isFinite() }
-        val aheadGap = if (ahead != null) abs(ahead - here) else 0f
-        val behindGap = if (behind != null) abs(here - behind) else 0f
-        return (if (aheadGap > 0f) aheadGap else behindGap).takeIf { it > 0f } ?: pitchFallback
-    }
-    // Gliding return: the focus position sweeps back to the sung line as one continuous
-    // reverse scrub, mirroring the finger, instead of hopping anchor row by anchor row.
+
+    // Gliding return: sweeps smoothly back to the playing line when the user taps "回到当前歌词".
     suspend fun bounceToPlayback() {
         val from = manualAnchor ?: return
+        val maxIndex = document.lines.lastIndex.coerceAtLeast(0)
+        val startPos = monetBrowseFocusPosition(from, scrollOffset, document.lines.size, rowGap, ::browseRowHeight)
+        var to = latestPlayback.value.coerceIn(0, maxIndex)
+        if (!motionEnabled || document.lines.isEmpty() || (abs(to - startPos) < .01f && abs(scrollOffset) < 1f)) {
+            scrollOffset = 0f
+            manualAnchor = null
+            retiring = emptyList()
+            return
+        }
         bouncing = true
         try {
-            val maxIndex = document.lines.lastIndex.coerceAtLeast(0)
-            var to = latestPlayback.value
-            val totalMs = MONET_BOUNCE_TOTAL_MS.coerceAtLeast(abs(to - from) * 24L)
+            val totalMs = (MONET_BOUNCE_BASE_MS + abs(to - startPos).roundToInt() * 10L)
+                .coerceAtMost(MONET_BOUNCE_MAX_MS)
             var startFrame = -1L
             while (true) {
                 val frame = withFrameNanos { it }
-                if (latestDragging.value) return
+                if (latestFingerDown.value) return
                 if (startFrame < 0) startFrame = frame
-                to = latestPlayback.value
-                val t = ((frame - startFrame) / 1_000_000f / totalMs).coerceIn(0f, 1f)
-                val pos = from + (to - from) * t
-                // Floor keeps the residual inside the segment it measures: crossing a row of a
-                // different height (wrapped lines) would otherwise pop by half the gap mismatch.
+                to = latestPlayback.value.coerceIn(0, maxIndex)
+                val rawT = ((frame - startFrame) / 1_000_000f / totalMs).coerceIn(0f, 1f)
+                val eased = FastOutSlowInEasing.transform(rawT)
+                val pos = startPos + (to - startPos) * eased
                 val a = floor(pos).toInt().coerceIn(0, maxIndex)
+                val frac = (pos - a).coerceIn(0f, 1f)
+                val step = if (a < maxIndex) (browseRowHeight(a) + browseRowHeight(a + 1)) * .5f + rowGap else 0f
                 if (manualAnchor != a) manualAnchor = a
-                dragResidual = (pos - a) * railPitch(a)
-                if (t >= 1f) break
+                scrollOffset = -frac * step
+                if (rawT >= 1f) break
             }
-            dragResidual = 0f
+            scrollOffset = 0f
             manualAnchor = null
+            retiring = emptyList()
         } finally {
             bouncing = false
-            if (!latestDragging.value) dragResidual = 0f
+            if (manualAnchor == null) scrollOffset = 0f
         }
     }
     LaunchedEffect(followRequest) { if (followRequest > 0) bounceToPlayback() }
-    LaunchedEffect(gestureRevision, dragging, browsing) {
-        if (browsing && !dragging) { delay(MONET_IDLE_RESET_MS); bounceToPlayback() }
+    LaunchedEffect(instantFollowRequest) {
+        if (instantFollowRequest > 0) {
+            bouncing = false
+            scrollOffset = 0f
+            manualAnchor = null
+            retiring = emptyList()
+        }
     }
-    val focusPos = if (browsing) anchor + visualResidual / railPitch(anchor) else target.toFloat()
+
+    val focusPos = if (browsing) {
+        monetBrowseFocusPosition(anchor, scrollOffset, document.lines.size, rowGap, ::browseRowHeight)
+    } else target.toFloat()
+    val playingSet = if (playbackActive.isNotEmpty()) playbackActive else setOf(playbackTarget)
     // Keep the existing far-line blur when extra tracks become visible in the larger area.
     val tones = indices.map {
-        if (browsing) monetRailTone(it - focusPos, lift = (1f - abs(it - focusPos)).coerceIn(0f, 1f) * MONET_RAIL_LIFT)
+        if (browsing) monetBrowseTone(it - focusPos, isPlayingLine = it in playingSet)
         else monetTone(it in active || active.isEmpty() && it == target,
             if (expandWindow) (it - target).coerceIn(-4, 4) else it - target)
     }
-    Layout(modifier = modifier.testTag("lyrics_list").onSizeChanged { viewportHeight = it.height.toFloat() }
+    Layout(modifier = modifier.testTag("lyrics_list").onSizeChanged {
+        viewportHeight = it.height.toFloat()
+        viewportWidth = it.width.toFloat()
+    }
         .semantics {
             this[LyricsPerspectiveAngle] = if (perspective) LYRIC_PERSPECTIVE_ANGLE else 0f
             verticalScrollAxisRange = ScrollAxisRange({ anchor.toFloat() }, { document.lines.lastIndex.coerceAtLeast(0).toFloat() })
             scrollBy { _, y ->
                 if (y == 0f || document.lines.isEmpty()) false else {
-                    manualAnchor = (anchor + if (y > 0f) 1 else -1).coerceIn(0, document.lines.lastIndex)
-                    gestureRevision++; true
+                    scrollPixels(-y)
+                    browseInputVersion++
+                    true
                 }
             }
             scrollToIndex { index ->
-                if (index !in document.lines.indices) false else { manualAnchor = index; gestureRevision++; true }
+                if (index !in document.lines.indices) false else {
+                    startBrowsing()
+                    manualAnchor = index
+                    scrollOffset = 0f
+                    browseInputVersion++
+                    true
+                }
             }
         }
         .pointerInput(document) {
-            var accumulator = 0f
-            detectVerticalDragGestures(onDragStart = { dragging = true; manualAnchor = latestAnchor.value; accumulator = 0f; dragResidual = 0f },
-                onDragEnd = { dragging = false; dragResidual = 0f; gestureRevision++ },
-                onDragCancel = { dragging = false; dragResidual = 0f; gestureRevision++ }) { change, amount ->
-                change.consume()
-                if (accumulator * amount > 0) accumulator = 0f
-                accumulator -= amount
-                val maxIndex = document.lines.lastIndex.coerceAtLeast(0)
-                while (true) {
-                    val current = manualAnchor ?: latestAnchor.value
-                    val dir = if (accumulator > 0) 1 else -1
-                    val pitch = railPitch(current)
-                    if (abs(accumulator) < pitch) break
-                    val next = (current + dir).coerceIn(0, maxIndex)
-                    if (next == current) { accumulator = 0f; break }
-                    manualAnchor = next
-                    accumulator -= dir * pitch
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                // Catching a fling, settling spring or return glide grabs the rail instead of seeking.
+                if (settling || scroll.isScrollInProgress || bouncing) down.consume()
+                fingerDown = true
+                try {
+                    do { val event = awaitPointerEvent(PointerEventPass.Final) }
+                    while (event.changes.any { it.pressed })
+                } finally {
+                    fingerDown = false
                 }
-                dragResidual = accumulator
-                gestureRevision++
             }
         }
+        .scrollable(scroll, Orientation.Vertical, flingBehavior = flingBehavior)
         .graphicsLayer {
             rotationY = if (perspective) LYRIC_PERSPECTIVE_ANGLE else 0f
             cameraDistance = (size.width / 48f).coerceAtLeast(1f)
@@ -207,44 +297,46 @@ private class MonetTrack(val entering: Boolean) {
                 val targetY = track.target
                 val y = if (targetY.isNaN()) null else {
                     val motion = remember { Animatable(targetY + if (track.entering && !browsing) (if (index >= anchor) 34f else -34f) * unit else 0f) }
-                    LaunchedEffect(targetY, exiting) {
+                    LaunchedEffect(targetY, exiting, browsing, scrubbing) {
                         if (exiting) motion.animateTo(targetY + (if (index < anchor) -38f else 38f) * unit,
                             tween(200, easing = CubicBezierEasing(.32f, .72f, 0f, 1f)))
-                        // Direct manipulation: the list must sit under the finger on the same frame.
-                        else if (scrubbing) motion.snapTo(targetY)
+                        // Direct manipulation: during browsing placement is owned by scrollOffset.
+                        else if (browsing || scrubbing || !motionEnabled) motion.snapTo(targetY)
                         else motion.animateTo(targetY, spring(MONET_SCROLL_DAMPING, MONET_SCROLL_STIFFNESS, .1f))
                     }
                     motion.asState()
                 }
                 track.position = y
                 val tone = tones[slot]
-                // The rail tone is already continuous while scrubbing; animating towards it would
-                // reintroduce the very lag that reads as "no highlight under the finger".
+                // The browse tone curve is already continuous; snapping avoids frame lag behind the finger.
                 val scale = animateFloatAsState(tone.scale,
-                    if (scrubbing) snap() else monetScaleSpring(), label = "Monet scale")
+                    if (browsing || scrubbing || !motionEnabled) snap() else monetScaleSpring(), label = "Monet scale")
                 val alpha = remember { Animatable(if (track.entering && !browsing) 0f else tone.opacity) }
-                LaunchedEffect(tone.opacity, exiting, scrubbing) {
+                LaunchedEffect(tone.opacity, exiting, browsing, scrubbing, motionEnabled) {
                     if (exiting) alpha.animateTo(0f, tween(200, easing = CubicBezierEasing(.32f, .72f, 0f, 1f)))
-                    else if (scrubbing) alpha.snapTo(tone.opacity)
+                    else if (browsing || scrubbing || !motionEnabled) alpha.snapTo(tone.opacity)
                     else alpha.animateTo(tone.opacity, tween(280, easing = CubicBezierEasing(.32f, .72f, 0f, 1f)))
                 }
+                // Drop blur immediately on browse/scrub to avoid per-frame RenderEffect stalls.
                 val blur = animateFloatAsState(if (effects && !browsing) { if (exiting) 6f else tone.blur } else 0f,
-                    tween(320, easing = CubicBezierEasing(.32f, .72f, 0f, 1f)), label = "Monet blur")
+                    if (browsing || scrubbing || !motionEnabled) snap() else tween(320, easing = CubicBezierEasing(.32f, .72f, 0f, 1f)),
+                    label = "Monet blur")
                 val renderBlur = remember(blur, unit) { derivedStateOf {
                     if (android.os.Build.VERSION.SDK_INT >= 31 && blur.value > .01f)
                         BlurEffect(blur.value * unit, blur.value * unit, TileMode.Decal) else null
                 } }
-                Box(Modifier.fillMaxWidth().zIndex(if (isFocusActive(index)) 4f else -abs(index - focusPos).toFloat())
+                Box(Modifier.fillMaxWidth().zIndex(if (isFocusActive(index)) 4f else -abs(index - focusPos))
                     .layout { measurable, constraints ->
                         // Expand only the layer's drawing space, then report the original paragraph size.
                         val inset = effectInset.roundToPx()
                         val child = measurable.measure(constraints.offset(inset * 2, inset * 2))
                         layout(child.width - inset * 2, child.height - inset * 2) { child.place(-inset, -inset) }
                     }.graphicsLayer {
-                    // While scrubbing, read the freshly measured target directly: the snapTo in the
-                    // effect lands one frame late and would flicker at every row boundary.
-                    translationY = if (scrubbing) track.target.takeIf { it.isFinite() } ?: y?.value ?: 0f
+                    val baseY = if (browsing || scrubbing) track.target.takeIf { it.isFinite() } ?: y?.value ?: 0f
                         else y?.value ?: 0f
+                    translationY = if (browsing) {
+                        baseY - (scale.value - MONET_BROWSE_LAYOUT_SCALE) * track.height * .5f
+                    } else baseY
                     val right = document.lines[index].isDuet
                     val pivot = if (centered) .5f else if (right) 1f else 0f
                     // A top-edge pivot keeps y equal to the visual top of the scaled paragraph.
@@ -256,27 +348,35 @@ private class MonetTrack(val entering: Boolean) {
                     // Alpha and RenderEffect create offscreen layers even with clip=false.
                     // Reserve the raster halo outside the paragraph instead of cutting at its box.
                     renderEffect = renderBlur.value
-                }.padding(effectInset)) { content(index, browsing, tone, isFocusActive(index), focusIndex) }
+                }.padding(effectInset)) { content(index, browsing, scrubbing, tone, isFocusActive(index), focusIndex) }
             } }
         }) { measurables, constraints ->
         val inset = 8.dp.roundToPx()
         val extra = if (perspective) (constraints.maxWidth * .16f).toInt() else 0
         val rowWidth = (constraints.maxWidth - inset * 2 - extra).coerceAtLeast(1)
         val rows = measurables.map { it.measure(Constraints.fixedWidth(rowWidth)) }
+        indices.forEachIndexed { slot, index ->
+            val measuredHeight = rows[slot].height.toFloat()
+            heights[index] = measuredHeight
+            tracks.getValue(index).height = measuredHeight
+        }
         val desiredSlots = desired.map { indices.indexOf(it) }
-        val positions = monetTrackPositions(desiredSlots.map { rows[it].height.toFloat() },
-            desiredSlots.map { tones[it].scale }, desired.indexOf(anchor),
-            0f,
-            fontSize * density * fontScale, desired.mapIndexedNotNull { slot, i -> if (isFocusActive(i)) slot else null }.toSet())
+        val positions = monetTrackPositions(
+            heights = desiredSlots.map { rows[it].height.toFloat() },
+            scales = if (browsing) List(desired.size) { MONET_BROWSE_LAYOUT_SCALE } else desiredSlots.map { tones[it].scale },
+            anchor = desired.indexOf(anchor),
+            focusY = 0f,
+            fontPx = fontPx,
+            active = if (browsing) emptySet() else desired.mapIndexedNotNull { slot, i -> if (isFocusActive(i)) slot else null }.toSet(),
+        )
         desired.forEachIndexed { slot, i -> tracks.getValue(i).target = positions[slot] }
         layout(constraints.maxWidth, constraints.maxHeight) {
             // Viewport movement is shared placement, not a new spring target for every line.
-            // Finger-up accumulates positive residual, so content moves the opposite sign of it.
-            val focus = ((constraints.maxHeight * if (minimal) .5f else .46f) - visualResidual).roundToInt()
+            val focus = ((constraints.maxHeight * if (minimal) .5f else .46f) + if (browsing) scrollOffset else 0f).roundToInt()
             val halo = effectInset.roundToPx()
             rows.forEachIndexed { slot, row ->
                 val track = tracks.getValue(indices[slot])
-                val y = if (scrubbing) track.target.takeIf { it.isFinite() } ?: track.position?.value
+                val y = if (browsing || scrubbing) track.target.takeIf { it.isFinite() } ?: track.position?.value
                     else track.position?.value
                 // Expanded windows prewarm nearby rows. Do not raster/blur those outside the viewport.
                 if (y == null || (focus + y < constraints.maxHeight + halo && focus + y + row.height > -halo))

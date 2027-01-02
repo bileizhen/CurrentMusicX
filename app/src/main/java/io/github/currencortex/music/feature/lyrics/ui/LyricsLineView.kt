@@ -26,11 +26,22 @@ import io.github.currencortex.music.ui.theme.MusicInk
     resting: Boolean, distance: Int, canSeek: Boolean, onSeek: (Long) -> Unit, translation: Boolean,
     romanization: Boolean, wordAnimation: Boolean, effects: Boolean, fontSize: Float, weightMode: LyricsWeight,
     display: LyricsDisplayOptions, monetTone: MonetTone, browsing: Boolean = false,
+    browseFocused: Boolean = false, playingWhileBrowsing: Boolean = false, scrubbing: Boolean = false,
     rhythmGlow: State<Float>? = null, onLineAction: () -> Unit) {
     val mainFocused by remember(line, position) {
         derivedStateOf { position.value >= line.startTimeMs && position.value < line.endTimeMs }
     }
     Box(Modifier.fillMaxWidth().testTag("lyric_line_$index").semantics { selected = focused }
+        .lyricsBrowseRowHighlight(
+            focused = browsing && browseFocused,
+            pressed = false,
+            playingIndicator = browsing && playingWhileBrowsing,
+            rightAligned = !display.centered && line.isDuet,
+            motionEnabled = true,
+            instant = scrubbing,
+            outsetX = 10.dp,
+            outsetY = 6.dp,
+        )
         .lyricLineActions(canSeek, { onSeek(line.startTimeMs) }, onLineAction)) {
         // Keep the app's existing effective font size. Monet owns the independent track scale outside.
         Column(Modifier.fillMaxWidth().layout { measurable, constraints ->
@@ -49,6 +60,7 @@ import io.github.currencortex.music.ui.theme.MusicInk
                 fontSize, weightMode, display, effects, distance,
                 isBackground = line.isBackground,
                 vocalModifier = Modifier.testTag("lyric_vocal_$index"), monetTone = monetTone,
+                browsing = browsing,
                 rhythmGlow = rhythmGlow.takeIf { line.roles.any { role -> role.equals("chorus", true) } },
                 reserveAuxiliarySpace = line.backgroundVocals.isNotEmpty())
             line.backgroundVocals.forEachIndexed { bgIndex, bg ->
@@ -65,7 +77,7 @@ import io.github.currencortex.music.ui.theme.MusicInk
                     .graphicsLayer { alpha = bgAlpha.value }) {
                     LyricsVocalView(bg, position, bgFocused, false, translation, romanization, wordAnimation,
                         fontSize, weightMode, display, effects, distance, isBackground = true,
-                        monetTone = monetTone, reserveAuxiliarySpace = true)
+                        monetTone = monetTone, browsing = browsing, reserveAuxiliarySpace = true)
                 }
             }
         }
@@ -75,7 +87,7 @@ import io.github.currencortex.music.ui.theme.MusicInk
 @Composable private fun LyricsVocalView(line: LyricLine, position: State<Long>, focused: Boolean,
     resting: Boolean, translation: Boolean, romanization: Boolean, wordAnimation: Boolean, baseFontSize: Float, weightMode: LyricsWeight,
     display: LyricsDisplayOptions, effects: Boolean, distance: Int, isBackground: Boolean = false,
-    vocalModifier: Modifier = Modifier, monetTone: MonetTone, reserveAuxiliarySpace: Boolean = false,
+    vocalModifier: Modifier = Modifier, monetTone: MonetTone, browsing: Boolean = false, reserveAuxiliarySpace: Boolean = false,
     rhythmGlow: State<Float>? = null) {
     val family = currentLyricsFontFamily()
     val isWenkai = isWenkaiLyricsFont()
@@ -100,14 +112,20 @@ import io.github.currencortex.music.ui.theme.MusicInk
     val preview = resting && beforeStart
     // The intro preview eases into normal unsung ink at the first word, rather
     // than abruptly replacing fully white text with the karaoke base layer.
-    val baseOpacity = animateFloatAsState(if (preview) .55f else monetTone.baseAlpha, tween(220), label = "lyric preview ink")
+    // During manual browsing `monetTone.opacity` owns the full brightness hierarchy, so keep
+    // base ink opaque instead of dimming timed rows down to the 0.34 karaoke track alpha.
+    val baseOpacity = animateFloatAsState(
+        if (browsing) 1f else if (preview) .55f else monetTone.baseAlpha,
+        if (browsing) snap() else tween(220),
+        label = "lyric preview ink",
+    )
     val glowOpacity = animateFloatAsState(if (display.glow && focused) 1f else 0f,
         tween(220), label = "lyric glow")
     val glowing by remember(glowOpacity) { derivedStateOf { glowOpacity.value > .001f } }
     // Blur each vocal independently so an active background vocal never inherits main-vocal blur.
     // Silence keeps one readable paragraph; it never counts as an active vocal
     // for translation, glow or karaoke progress.
-    val blur = if ((monetTone.blur == 0f) && effects && android.os.Build.VERSION.SDK_INT >= 31 && !focused && !resting)
+    val blur = if ((monetTone.blur == 0f) && effects && android.os.Build.VERSION.SDK_INT >= 31 && !focused && !resting && !browsing)
         Modifier.blur(if (distance <= 1) 1.4.dp else 2.2.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded) else Modifier
     val phonetics = remember(line, romanization) {
         if (romanization) classicLyricPhonetics(line) else ClassicPhoneticLine(emptyList(), line.romanization)
