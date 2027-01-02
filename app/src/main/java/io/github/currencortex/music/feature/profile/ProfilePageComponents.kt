@@ -207,6 +207,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         "open_cached_playlist", iconColor = COUITheme.colorScheme.violet) { navigate("lib/cached") }
 }
 
+@Composable internal fun FollowedArtistsDestination(navigate: (String) -> Unit) {
+    ProfileDestination("关注的音乐人", "管理本机各音源的关注", COUIIcons.Favorites, "open_followed_artists",
+        iconColor = COUITheme.colorScheme.primary) {
+        navigate("lib/followed-artists")
+    }
+}
+
 @Composable internal fun ProfileLibrarySection(navigate: (String) -> Unit, platform: MusicPlatform = MusicPlatform.NETEASE,
     showLikes: Boolean = true, showAggregate: Boolean = false) {
     val qq = platform == MusicPlatform.QQ_MUSIC
@@ -221,6 +228,7 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     navigate(when { qishui -> "qishui/likes"; kugou -> "kugou/likes"; qq -> "qq/likes"; else -> "lib/likes" })
                 }
             }
+            item { FollowedArtistsDestination(navigate) }
             if (showAggregate) item {
                 ProfileDestination("流声聚合歌单", "全平台我喜欢自动聚合", COUIIcons.Favorites, "open_aggregate_favorites", iconColor = colors.primary) {
                     navigate("lib/aggregate-favorites")

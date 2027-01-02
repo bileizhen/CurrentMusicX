@@ -1,5 +1,7 @@
 package io.github.currencortex.music.feature.kugou
 
+import io.github.currencortex.music.feature.home.FollowingShelf
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -146,6 +148,7 @@ fun KugouHomeScreen(
     fun triggerRefresh() {
         if (state.loading) return
         state = state.copy(loading = true, errors = emptyMap())
+        libraryVm.artistFeed.refresh(MusicSource.KUGOU)
         refresh++
     }
 
@@ -311,6 +314,10 @@ fun KugouHomeScreen(
                             if (!kugouAccount.loggedIn) item(key = "kugou-login") {
                                 MusicTextAction("登录酷狗音乐，同步云歌单、我喜欢与 VIP 权益 ›", { navigate("kugou/account") })
                             }
+                        }
+                        item(key = "following-shelf") {
+                            FollowingShelf(libraryVm, MusicSource.KUGOU, kugouAccount.revision, recentlyPlayed,
+                                contentWidth, horizontalPad, navigate, play)
                         }
                         if (state.recommendedPlaylists.isNotEmpty() || state.loading) {
                             item(key = "recommended-playlists-header") {
