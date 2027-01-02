@@ -81,6 +81,20 @@ class KugouMvDetailCacheTest {
         assertEquals(listOf(1080 to fhd, 720 to hd.lowercase()), kugouMvPlaybackCandidates(detail, 1080))
     }
 
+    @Test fun directHashCannotReintroduceAnOverCapRendition() {
+        val detail = KugouMvDetail(id = 778899, hash = fhd.lowercase(), qualityHashes = mapOf(1080 to fhd))
+        assertEquals(emptyList<Pair<Int, String>>(), kugouMvPlaybackCandidates(detail, 720))
+        assertEquals(listOf(1080 to fhd), kugouMvPlaybackCandidates(detail, 2160))
+        val mixed = detail.copy(qualityHashes = mapOf(1080 to fhd, 720 to hd))
+        assertEquals(listOf(720 to hd), kugouMvPlaybackCandidates(mixed, 720))
+    }
+
+    @Test fun videoIdCannotBypassKnownQualityLimit() = runBlocking {
+        play = Answer.FAIL
+        assertNull(repository.playbackMv("vid_778899", 720))
+        assertEquals(2, requests.get())
+    }
+
     @Test fun finishedLookupIsCached() = runBlocking {
         repeat(2) {
             val detail = load()
