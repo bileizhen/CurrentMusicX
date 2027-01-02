@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.*
@@ -122,7 +123,11 @@ internal class OutputNoticeHistory {
         pending = null
     }
     var origin by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    Box(Modifier.matchParentSize().onGloballyPositioned { origin = it.boundsInWindow().topLeft }) {
+    // Flight translations use physical window coordinates in both layout directions.
+    Box(
+        Modifier.matchParentSize().onGloballyPositioned { origin = it.boundsInWindow().topLeft },
+        contentAlignment = AbsoluteAlignment.TopLeft,
+    ) {
         val bounds = dock.source?.translate(-origin)
         OutputFlight(dock, origin)
         var retained by remember { mutableStateOf<PlayerOutput?>(null) }
