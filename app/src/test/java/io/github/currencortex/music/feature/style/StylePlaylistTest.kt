@@ -4,6 +4,8 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.style.MusicStyle
 import io.github.currencortex.music.data.style.StyleSongsPage
 import io.github.currencortex.music.feature.library.LibraryDetailState
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -41,5 +43,21 @@ class StylePlaylistTest {
         assertTrue(empty.songs.isEmpty())
         assertFalse(empty.more)
         assertEquals("", empty.cover)
+    }
+
+    @Test fun failedTracksStillPublishMetadataAndAllowRetry() = runBlocking {
+        val header = initial.copy(title = "电子", description = "简介",
+            style = StylePlaylist(children = listOf(MusicStyle(2, "Phonk"))))
+        var visible = initial
+        val failure = java.io.IOException("offline")
+        val result = runCatching {
+            loadStyleFirstPage({ throw failure }, { yield(); header }) { visible = it }
+        }
+        assertEquals(failure.javaClass, result.exceptionOrNull()?.javaClass)
+        assertEquals(failure.message, result.exceptionOrNull()?.message)
+        assertEquals(header, visible)
+        val retry = loadStyleFirstPage({ StyleSongsPage(listOf(first), 1, false, 1) }, { visible }) {}
+        assertEquals(listOf(first), retry.songs)
+        assertEquals(header.title, retry.title)
     }
 }

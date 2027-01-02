@@ -1029,7 +1029,10 @@ class LibraryDetailViewModel(val container: AppContainer, val route: String) : V
         val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
             when (val result = appResult {
                 when (kind) {
-                    "style" -> container.musicStyles.fetchStylePlaylist(id, previous, more, force)
+                    "style" -> container.musicStyles.fetchStylePlaylist(id, previous, more, force) { header ->
+                        ensureActive()
+                        state.update { it.copy(title = header.title, description = header.description, style = header.style) }
+                    }
                     in setOf("aggregate-favorites", "aggregate") if aggregatePlaylist -> {
                         val page = if (aggregateFavorites) {
                             if (force) appResult { container.aggregateSync.syncAllLoggedInPlatforms(force = true) }

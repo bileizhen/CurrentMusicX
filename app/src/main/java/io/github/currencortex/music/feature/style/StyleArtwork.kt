@@ -73,11 +73,13 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
 
 // Palette extraction is optional. A decoder may return a smaller bitmap or one without CPU access.
 internal fun coil3.Image.artworkSamples(size: Int): IntArray? = try {
-    val bitmap = toBitmap(size, size)
-    val width = minOf(size, bitmap.width)
-    val height = minOf(size, bitmap.height)
-    if (bitmap.isRecycled || bitmap.config == android.graphics.Bitmap.Config.HARDWARE || width <= 0 || height <= 0) null
-    else IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+    val source = toBitmap()
+    if (source.isRecycled || source.config == android.graphics.Bitmap.Config.HARDWARE || size <= 0) null
+    else {
+        // Scale the whole source before sampling, including non-square covers.
+        val bitmap = android.graphics.Bitmap.createScaledBitmap(source, size, size, true)
+        IntArray(size * size).also { bitmap.getPixels(it, 0, size, 0, 0, size, size) }
+    }
 } catch (_: IllegalStateException) {
     null
 } catch (_: IllegalArgumentException) {

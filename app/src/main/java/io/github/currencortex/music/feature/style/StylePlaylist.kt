@@ -5,7 +5,7 @@ import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.data.style.*
 import io.github.currencortex.music.feature.library.LibraryDetailState
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.supervisorScope
 
 data class StyleCatalogState(val loading: Boolean = true, val styles: List<MusicStyle> = emptyList(), val error: String? = null,
     val covers: Map<Long, String> = emptyMap())
@@ -37,12 +37,34 @@ internal fun LibraryDetailState.withStyleSongs(page: StyleSongsPage, append: Boo
 
 internal suspend fun MusicStyleRepository.fetchStylePlaylist(
     id: Long, previous: LibraryDetailState, more: Boolean, fresh: Boolean,
-): LibraryDetailState = coroutineScope {
+    publishMetadata: (LibraryDetailState) -> Unit,
+): LibraryDetailState {
     if (id <= 0) throw ApiException(ErrorKind.NotFound)
     val style = previous.style ?: StylePlaylist()
-    val tracks = async { songs(id, style.sort, if (more) style.cursor else 0, fresh = fresh) }
-    if (more) return@coroutineScope previous.withStyleSongs(tracks.await(), true)
+    if (more) return previous.withStyleSongs(songs(id, style.sort, style.cursor, fresh = fresh), true)
+    return loadStyleFirstPage(
+        tracks = { songs(id, style.sort, fresh = fresh) },
+        metadata = { fetchStyleMetadata(id, previous, fresh) },
+        publishMetadata = publishMetadata,
+    )
+}
 
+// A failed track request must not cancel the title and subcategory requests.
+internal suspend fun loadStyleFirstPage(
+    tracks: suspend () -> StyleSongsPage,
+    metadata: suspend () -> LibraryDetailState,
+    publishMetadata: (LibraryDetailState) -> Unit,
+): LibraryDetailState = supervisorScope {
+    val page = async { tracks() }
+    val header = metadata()
+    publishMetadata(header)
+    header.withStyleSongs(page.await(), false)
+}
+
+private suspend fun MusicStyleRepository.fetchStyleMetadata(
+    id: Long, previous: LibraryDetailState, fresh: Boolean,
+): LibraryDetailState = kotlinx.coroutines.coroutineScope {
+    val style = previous.style ?: StylePlaylist()
     val catalog = async { appResult { list(fresh).firstNotNullOfOrNull { it.find(id) } } }
     val detail = appResult { detail(id, fresh) }
     val entry = (catalog.await() as? AppResult.Success)?.value
@@ -55,5 +77,5 @@ internal suspend fun MusicStyleRepository.fetchStylePlaylist(
             children = entry?.validChildren() ?: style.children,
             detailError = (detail as? AppResult.Failure)?.kind?.message,
         ),
-    ).withStyleSongs(tracks.await(), false)
+    )
 }
