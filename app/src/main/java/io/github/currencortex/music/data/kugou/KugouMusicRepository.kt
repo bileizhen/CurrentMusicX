@@ -107,6 +107,15 @@ internal fun kugouLevel(quality: String): String? = when (quality.lowercase()) {
  * search, rankings, comments, MV, lyrics and free-tier playback work anonymously; QR login adds the account's
  * rights, VIP info, cloud playlists and "我喜欢" sync.
  */
+internal fun kugouMvPlaybackCandidates(detail: KugouMvDetail, cap: Int): List<Pair<Int, String>> {
+    return buildList {
+        detail.qualityHashes.toSortedMap(reverseOrder()).forEach { (tier, hash) ->
+            if (tier in 1..cap && hash.isNotBlank()) add(tier to hash)
+        }
+        detail.hash.takeIf(String::isNotBlank)?.let { add(cap to it) }
+    }.distinctBy { it.second.lowercase() }
+}
+
 class KugouMusicRepository(
     private val tokenStore: TokenStore? = null,
     private val client: KugouClient = KugouClient(),
@@ -1556,10 +1565,14 @@ class KugouMusicRepository(
 
     internal suspend fun playbackMv(target: String, cap: Int): Pair<Int, List<String>>? {
         val detail = mvDetail(target)
-        for ((tier, hash) in detail.qualityHashes.toSortedMap(reverseOrder())) {
-            if (tier !in 1..cap || hash.isBlank()) continue
+        val candidates = kugouMvPlaybackCandidates(detail, cap)
+        for ((tier, hash) in candidates) {
             val urls = trackerMvUrls(hash, detail.id)
             if (urls.isNotEmpty()) return tier to urls
+        }
+        if (detail.id > 0L) {
+            val urls = trackerMvUrls("", detail.id)
+            if (urls.isNotEmpty()) return cap to urls
         }
         return null
     }

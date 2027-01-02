@@ -67,6 +67,20 @@ class KugouMvDetailCacheTest {
 
     private suspend fun load() = repository.mvDetail("vid_778899")
 
+    @Test fun directHashRemainsCandidateWhenQualityMetadataIsEmpty() {
+        val detail = KugouMvDetail(id = 778899, hash = hd)
+        assertEquals(listOf(1080 to hd), kugouMvPlaybackCandidates(detail, 1080))
+    }
+
+    @Test fun qualityCandidatesStayWithinCapAndDeduplicateHash() {
+        val detail = KugouMvDetail(
+            id = 778899,
+            hash = hd,
+            qualityHashes = mapOf(2160 to "too-high", 1080 to fhd, 720 to hd.lowercase()),
+        )
+        assertEquals(listOf(1080 to fhd, 720 to hd.lowercase()), kugouMvPlaybackCandidates(detail, 1080))
+    }
+
     @Test fun finishedLookupIsCached() = runBlocking {
         repeat(2) {
             val detail = load()
