@@ -48,4 +48,34 @@ class PlayerOutputsTest {
         assertEquals(OutputKind.BOX, bluetoothKind("小米蓝牙音箱"))
         assertEquals(OutputKind.BLUETOOTH, bluetoothKind("客厅"))
     }
+
+    @Test fun routeSwitchDoesNotRequireANewConnection() {
+        assertEquals(buds, routeNotice(setOf(8), 2, outputs.copy(current = buds)))
+        assertEquals(speaker, routeNotice(setOf(8), 8, outputs))
+        assertNull(routeNotice(setOf(8), 2, outputs.copy(preferred = "b")))
+        assertNull(routeNotice(setOf(8), 8, outputs.copy(measured = false)))
+        assertEquals(buds, routeNotice(setOf(8), 2, outputs.copy(current = buds, preferred = "b", measured = false)))
+        assertNull(routeNotice(setOf(8), 8, outputs.copy(current = buds)))
+    }
+
+    @Test fun distinguishHeadphonesSpeakersAndAmbiguousBrands() {
+        assertEquals(OutputKind.HEADPHONES, bluetoothKind("Bose QuietComfort Ultra"))
+        assertEquals(OutputKind.HEADPHONES, bluetoothKind("Sony WF‑1000XM5"))
+        assertEquals(OutputKind.HEADPHONES, bluetoothKind("OpenFit Air"))
+        assertEquals(OutputKind.BOX, bluetoothKind("JBL Go 4"))
+        assertEquals(OutputKind.BOX, bluetoothKind("Beats Pill"))
+        assertEquals(OutputKind.BLUETOOTH, bluetoothKind("Bose"))
+        assertEquals(OutputKind.BLUETOOTH, bluetoothKind("Boomerang"))
+    }
+
+    @Test fun sessionSuppressesReopenAndPauseButAllowsReturnToSpeaker() {
+        val history = OutputNoticeHistory()
+        val ports = setOf(8)
+        assertEquals(speaker, history.update(ports, outputs))
+        assertNull(history.update(ports, outputs))
+        assertEquals(buds, history.update(ports, outputs.copy(current = buds)))
+        assertNull(history.update(ports, outputs.copy(measured = false)))
+        assertNull(history.update(ports, outputs.copy(current = buds)))
+        assertEquals(speaker, history.update(emptySet(), outputs.copy(devices = listOf(speaker))))
+    }
 }
