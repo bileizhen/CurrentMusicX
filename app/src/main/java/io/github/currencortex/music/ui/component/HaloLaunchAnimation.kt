@@ -64,6 +64,7 @@ internal const val HALO_INTRO_MS = 8500
     BackHandler { if (preview) finish() }
     Box(Modifier.fillMaxSize().testTag("launch_animation").graphicsLayer { alpha = 1f - exit.value }
         .skipLaunchOnDoubleTap(finish)) {
+        LocalLaunchSource.current?.let { LaunchMediaBackground(it) }
         HaloLaunchFrame(username, { time.value }, reduced, onPrepared = { prepared = true })
     }
 }
@@ -76,6 +77,7 @@ internal const val HALO_INTRO_MS = 8500
     val name = remember(username) {
         username.replace(Regex("[\\r\\n\\t]+"), " ").trim().ifEmpty { "欢迎聆听" }
     }
+    val custom = LocalLaunchSource.current != null
     val renderer by produceState<HaloLaunchRenderer?>(null, resources, name, customTypeface) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             HaloLaunchRenderer(resources, name, customTypeface)
@@ -86,7 +88,7 @@ internal const val HALO_INTRO_MS = 8500
     Box(Modifier.fillMaxSize()) {
         Canvas(Modifier.fillMaxSize().testTag("halo_launch_frame")
             .semantics { contentDescription = "CurrentMusic · $name" }) {
-            drawRect(Color.Black)
+            if (!custom) drawRect(Color.Black)
             renderer?.draw(drawContext.canvas.nativeCanvas, size.width, size.height,
                 if (reducedMotion) 7000f else time())
         }
