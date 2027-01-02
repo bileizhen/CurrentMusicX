@@ -153,7 +153,7 @@ import io.github.currencortex.music.feature.room.*
 
 private fun isPlaylistRoute(route: String) = route == "lib/local" || route == "lib/cached" ||
     route.startsWith("lib/playlist/") || route.startsWith("lib/ncmplaylist/") ||
-    route.startsWith("lib/album/") || route.startsWith("qq/playlist/") ||
+    route.startsWith("lib/style/") || route.startsWith("lib/album/") || route.startsWith("qq/playlist/") ||
     route.startsWith("qq/chart/") || route.startsWith("qq/album/") ||
     route.startsWith("kugou/playlist/") || route.startsWith("kugou/user-playlist/") ||
     route.startsWith("kugou/rank/") || route.startsWith("kugou/album/") ||
@@ -1744,14 +1744,6 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                                     factory = viewModelFactory { io.github.currencortex.music.feature.artist.ArtistViewModel(container,
                                         route.substringAfterLast('/').toLongOrNull() ?: 0L) })
                                 io.github.currencortex.music.feature.artist.ArtistScreen(artistVm, libraryVm, ::navigateBack, ::navigateLibrary) {
-                                    songs, index -> playWithPermission { container.playerController.playList(songs, index) }
-                                }
-                            }
-                            route.startsWith("lib/style/") -> {
-                                val styleVm: io.github.currencortex.music.feature.style.MusicStyleViewModel = viewModel(key = route,
-                                    factory = viewModelFactory { io.github.currencortex.music.feature.style.MusicStyleViewModel(container,
-                                        route.substringAfterLast('/').toLongOrNull() ?: 0L) })
-                                io.github.currencortex.music.feature.style.MusicStyleScreen(styleVm, libraryVm, ::navigateBack, ::navigateLibrary) {
                                     songs, index -> playWithPermission { container.playerController.playList(songs, index) }
                                 }
                             }
