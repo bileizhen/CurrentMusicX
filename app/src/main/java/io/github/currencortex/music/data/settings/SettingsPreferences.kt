@@ -23,6 +23,7 @@ internal object SettingsPreferences {
     private val TEXT_SCALE = floatPreferencesKey("text_scale")
     private val TAB_ANIMATION = stringPreferencesKey("tab_animation")
     private val CUSTOM_FONT = stringPreferencesKey("custom_font")
+    private val LAUNCH_MEDIA = stringPreferencesKey("launch_media")
     private val LAUNCH_STYLE = stringPreferencesKey("launch_style")
     private val MONET = booleanPreferencesKey("monet")
     private val UI_SCALE = floatPreferencesKey("ui_scale")
@@ -59,6 +60,9 @@ internal object SettingsPreferences {
         colorStyle = runCatching { ThemeColorStyle.valueOf(p[COLOR_STYLE].orEmpty()) }.getOrDefault(ThemeColorStyle.VIVID),
         customTextScale = p[CUSTOM_TEXT_SCALE] ?: false,
         textScale = p[TEXT_SCALE] ?: 1f,
+        launchMedia = p[LAUNCH_MEDIA]?.let { raw ->
+            runCatching { kotlinx.serialization.json.Json.decodeFromString(LaunchMedia.serializer(), raw) }.getOrNull()
+        } ?: LaunchMedia(),
         launchStyle = runCatching { LaunchStyle.valueOf(p[LAUNCH_STYLE].orEmpty()) }.getOrDefault(LaunchStyle.CLASSIC),
         themeMode = runCatching { ThemeMode.valueOf(p[THEME] ?: ThemeMode.SYSTEM.name) }.getOrDefault(ThemeMode.SYSTEM),
         monet = p[MONET] ?: false,
@@ -106,6 +110,8 @@ internal object SettingsPreferences {
         p[CUSTOM_TEXT_SCALE] = v.customTextScale
         p[TEXT_SCALE] = v.textScale
         p.remove(TAB_ANIMATION) // Retire the legacy fade preference; navigation always slides.
+        if (v.launchMedia.name.isEmpty()) p.remove(LAUNCH_MEDIA)
+        else p[LAUNCH_MEDIA] = kotlinx.serialization.json.Json.encodeToString(LaunchMedia.serializer(), v.launchMedia)
         p[LAUNCH_STYLE] = v.launchStyle.name
         p[THEME] = v.themeMode.name
         p[MONET] = v.monet

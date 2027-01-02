@@ -52,6 +52,7 @@ data class AppearanceSettings(
     val rootBackground: String = "",
     val rootBackgroundBlur: Float = 35f,
     val launchStyle: LaunchStyle = LaunchStyle.CLASSIC,
+    val launchMedia: LaunchMedia = LaunchMedia(),
     val customFont: String = "",
     val playerDynamicBackground: Boolean = true,
     val pureBlack: Boolean = false,
@@ -69,7 +70,7 @@ data class AppearanceSettings(
     val scrollEdgeHaptic: Boolean = true,
     val showFrameRate: Boolean = false,
 ) {
-    fun normalized() = copy(floatingBar = true,
+    fun normalized() = copy(floatingBar = true, launchMedia = launchMedia.normalized(),
         uiScale = if (uiScale.isFinite()) uiScale.coerceIn(MIN_SCALE, MAX_SCALE) else 1f,
         playerBackgroundBlur = if (playerBackgroundBlur.isFinite()) playerBackgroundBlur.coerceIn(0f, 100f) else 35f,
         rootBackgroundBlur = if (rootBackgroundBlur.isFinite()) rootBackgroundBlur.coerceIn(0f, 100f) else 35f,
