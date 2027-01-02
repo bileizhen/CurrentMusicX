@@ -46,17 +46,18 @@ import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
     modifier: Modifier = Modifier, fontSize: Float, translation: Boolean, romanization: Boolean,
     wordAnimation: Boolean, display: LyricsDisplayOptions, weightMode: LyricsWeight,
     motionEnabled: Boolean, browsing: Boolean, paused: Boolean = false, held: Boolean = false,
-    prepareInk: Boolean = false) {
+    prepareInk: Boolean = false, playingWhileBrowsing: Boolean = false) {
     Column(modifier.fillMaxWidth()) {
         AppleMusicVocal(line, position, fontSize,
             translation, romanization, wordAnimation, display, weightMode, motionEnabled, browsing,
             "apple_lyric_vocal_$index", paused = paused, background = line.isBackground,
-            held = held, prepareInk = prepareInk)
+            held = held, prepareInk = prepareInk, playingWhileBrowsing = playingWhileBrowsing)
         line.backgroundVocals.forEachIndexed { bgIndex, background ->
             AppleMusicVocal(background, position, fontSize, translation, romanization,
                 wordAnimation, display, weightMode, motionEnabled, browsing,
                 "apple_lyric_bg_${index}_$bgIndex", Modifier.padding(top = 8.dp),
-                paused = paused, background = true, prepareInk = prepareInk)
+                paused = paused, background = true, prepareInk = prepareInk,
+                playingWhileBrowsing = playingWhileBrowsing)
         }
     }
 }
@@ -65,7 +66,8 @@ import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
     translation: Boolean, romanization: Boolean, wordAnimation: Boolean, display: LyricsDisplayOptions,
     weightMode: LyricsWeight, motionEnabled: Boolean, browsing: Boolean, tag: String,
     modifier: Modifier = Modifier, paused: Boolean = false,
-    background: Boolean = line.isBackground, held: Boolean = false, prepareInk: Boolean = false) {
+    background: Boolean = line.isBackground, held: Boolean = false, prepareInk: Boolean = false,
+    playingWhileBrowsing: Boolean = false) {
     val active by remember(line, position, browsing) { derivedStateOf {
         !browsing && position.value >= line.startTimeMs && position.value < line.endTimeMs
     } }
@@ -126,7 +128,7 @@ import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
             motionEnabled, display.wordLift, display.glow, browsing, focused, background, romanization, "${tag}_phonetics",
             Modifier.fillMaxWidth().testTag(tag).semantics { selected = active }, customization,
             auxiliaryFollows = showTranslation || showRomanization, onLeadingInk = { leadingInk = it },
-            prepareInk = prepareInk)
+            prepareInk = prepareInk, playingWhileBrowsing = playingWhileBrowsing)
         val auxBaseSize = if (background) size else normalizedBase
         val translationBase = LyricsTypographyMetrics.translationTextStyle(
             baseSizeSp = auxBaseSize,
@@ -170,7 +172,7 @@ import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
     motionEnabled: Boolean, wordLift: Boolean, glow: Boolean, browsing: Boolean, active: Boolean, background: Boolean, romanization: Boolean,
     phoneticTag: String,
     modifier: Modifier, customization: AppleMusicLyricsOptions = AppleMusicLyricsOptions(), auxiliaryFollows: Boolean = false,
-    onLeadingInk: (Float) -> Unit = {}, prepareInk: Boolean = false) {
+    onLeadingInk: (Float) -> Unit = {}, prepareInk: Boolean = false, playingWhileBrowsing: Boolean = false) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
@@ -191,16 +193,26 @@ import io.github.currencortex.music.ui.theme.LyricsTypographyMetrics
     val normalSynthesis = lyricsFontSynthesis(FontWeight.Normal, isWenkai)
     val reservedSynthesis = lyricsFontSynthesis(if (background) effectiveReserved else reservedWeight, isWenkai)
     val measurer = rememberTextMeasurer()
-    val emphasis = animateFloatAsState(if (active) 1f else if (browsing) .45f else 0f,
-        if (motionEnabled) tween(appleVisualDuration(if (active) 300 else 450, customization.animationSpeed),
-            easing = CubicBezierEasing(0f, 0f, .58f, 1f)) else snap(),
-        label = "Apple vocal ink")
+    val scrubbing = LocalAppleLyricsScrubbing.current
+    val emphasis = animateFloatAsState(
+        if (active) 1f else if (browsing && playingWhileBrowsing) .72f else if (browsing) .42f else 0f,
+        if (motionEnabled && !scrubbing) tween(
+            appleVisualDuration(if (browsing) 140 else if (active) 300 else 450, customization.animationSpeed),
+            easing = CubicBezierEasing(0f, 0f, .58f, 1f),
+        ) else snap(),
+        label = "Apple vocal ink",
+    )
     // CURRENT changes glyph advances and sometimes wrapping. Blend the two already
-    // shaped paragraphs in draw, keeping that change out of cue-boundary geometry.
-    val weightBlend = animateFloatAsState(if (effectiveWeight == FontWeight.Normal) 0f else 1f,
-        if (motionEnabled) tween(appleVisualDuration(if (active) 300 else 450, customization.animationSpeed),
-            easing = CubicBezierEasing(0f, 0f, .58f, 1f)) else snap(),
-        label = "Apple vocal weight")
+    // shaped paragraphs in draw during playback, but snap during manual browsing so
+    // crossing rows never paints a double-printed normal+bold ghost.
+    val weightBlend = animateFloatAsState(
+        if (effectiveWeight == FontWeight.Normal) 0f else 1f,
+        if (motionEnabled && !browsing && !scrubbing) tween(
+            appleVisualDuration(if (active) 300 else 450, customization.animationSpeed),
+            easing = CubicBezierEasing(0f, 0f, .58f, 1f),
+        ) else snap(),
+        label = "Apple vocal weight",
+    )
     val normalFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = FontWeight.Normal,
         fontSynthesis = normalSynthesis)
     val emphasizedFace by LocalFontFamilyResolver.current.resolve(family, fontWeight = effectiveReserved,

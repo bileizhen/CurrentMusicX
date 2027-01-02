@@ -45,6 +45,7 @@ internal val AppleLyricsAnchor = SemanticsPropertyKey<Int>("AppleLyricsAnchor")
 internal val AppleLyricsBrowseFocus = SemanticsPropertyKey<Int>("AppleLyricsBrowseFocus")
 internal val AppleLyricsBrowseSelected = SemanticsPropertyKey<Boolean>("AppleLyricsBrowseSelected")
 internal val LocalAppleLyricsBrowseSelected = compositionLocalOf { false }
+internal val LocalAppleLyricsScrubbing = compositionLocalOf { false }
 
 private class AppleLyricsTrack {
     var target by mutableFloatStateOf(Float.NaN)
@@ -148,7 +149,8 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
 @Composable internal fun AppleMusicLyricsRail(document: LyricsDocument, target: Int, active: Set<Int>,
     modifier: Modifier, fontSize: Float, centered: Boolean, blur: Boolean, stagger: Boolean,
     motionEnabled: Boolean, followRequest: Int, interlude: Boolean,
-    onBrowsing: (Boolean) -> Unit, options: AppleMusicLyricsOptions = AppleMusicLyricsOptions(),
+    onBrowsing: (Boolean) -> Unit, onBrowseTarget: (Int?) -> Unit = {},
+    options: AppleMusicLyricsOptions = AppleMusicLyricsOptions(),
     content: @Composable (Int, Boolean) -> Unit) {
     val tuning = options.normalized()
     val speed = tuning.animationSpeed
@@ -168,8 +170,6 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
     }
     var manualAnchor by remember(document) { mutableStateOf<Int?>(null) }
     var residual by remember(document) { mutableFloatStateOf(0f) }
-    var browseStartedTarget by remember(document) { mutableIntStateOf(target) }
-    var lastInputAt by remember(document) { mutableLongStateOf(0L) }
     var fingerDown by remember(document) { mutableStateOf(false) }
     var settling by remember(document) { mutableStateOf(false) }
     var browseInputVersion by remember(document) { mutableIntStateOf(0) }
@@ -205,29 +205,27 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
             residual = tracks[from]?.visualPosition()?.takeIf(Float::isFinite) ?: 0f
             tracks.values.forEach { it.resumePosition = Float.NaN }
             manualAnchor = from
-            browseStartedTarget = currentTarget.value
         }
     }
     fun scrollPixels(delta: Float): Float {
         if (document.lines.isEmpty() || delta == 0f) return 0f
         startBrowsing()
-        var index = manualAnchor ?: currentAnchor.value
-        var offset = residual + delta
-        while (offset < -pitch(index) && index < document.lines.lastIndex) {
-            offset += pitch(index); index++
-        }
-        while (offset > 0f && index > 0) {
-            index--; offset -= pitch(index)
-        }
-        // Bound edge travel while keeping the middle of a long paragraph freely readable.
-        if (index == 0 && offset > 0f) offset = offset.coerceAtMost(pitch(index) * .35f)
-        if (index == document.lines.lastIndex) offset = offset.coerceAtLeast(-pitch(index))
-        manualAnchor = index
-        residual = offset
-        lastInputAt = SystemClock.uptimeMillis()
-        return delta
+        val step = advanceAppleBrowseScroll(
+            anchor = manualAnchor ?: currentAnchor.value,
+            offset = residual,
+            delta = delta,
+            lineCount = document.lines.size,
+            viewportHeight = viewportHeight,
+            allowOverscroll = fingerDown,
+            pitch = ::pitch,
+            readingOffset = ::readingOffset,
+        )
+        manualAnchor = step.anchor
+        residual = step.offset
+        return step.consumed
     }
     val scroll = rememberScrollableState { scrollPixels(it) }
+    val flingBehavior = rememberLyricsFlingBehavior()
     fun followPlayback() {
         if (manualAnchor != null) {
             // Carry the finger's sub-row displacement into every spring, before changing its
@@ -240,19 +238,29 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
     LaunchedEffect(scroll.isScrollInProgress, fingerDown, browsing, browseInputVersion, motionEnabled, speed,
         viewportWidth, viewportHeight, tuning.lineSpacing, tuning.lineHeight) {
         if (!scroll.isScrollInProgress && !fingerDown && browsing) {
-            lastInputAt = SystemClock.uptimeMillis()
+            if (document.lines.isEmpty()) return@LaunchedEffect
             val index = manualAnchor ?: return@LaunchedEffect
-            val selected = nearestRow(index, residual)
-            if (tall(index) && abs(residual + readingOffset(index)) > textPixels * 1.2f)
-                return@LaunchedEffect
-            // Changing the origin and residual together retains every row's on-screen position.
-            if (selected > index) { manualAnchor = selected; residual += pitch(index) }
-            if (selected < index) { manualAnchor = selected; residual -= pitch(selected) }
-            val destination = -readingOffset(selected)
-            if (!motionEnabled) residual = destination else try {
-                settling = abs(residual - destination) > .25f
+            val topRest = -readingOffset(0)
+            val bottomRest = minOf(-readingOffset(document.lines.lastIndex), -(pitch(document.lines.lastIndex) - viewportHeight * .30f))
+            val overscrolledTop = index == 0 && residual > topRest
+            val overscrolledBottom = index == document.lines.lastIndex && residual < bottomRest
+            val destination = when {
+                overscrolledTop -> topRest
+                overscrolledBottom -> bottomRest
+                tall(index) && abs(residual + readingOffset(index)) > textPixels * 1.2f -> return@LaunchedEffect
+                else -> {
+                    val selected = nearestRow(index, residual)
+                    // Changing the origin and residual together retains every row's on-screen position.
+                    if (selected > index) { manualAnchor = selected; residual += pitch(index) }
+                    if (selected < index) { manualAnchor = selected; residual -= pitch(selected) }
+                    -readingOffset(selected)
+                }
+            }
+            if (!motionEnabled || abs(residual - destination) <= .25f) residual = destination else try {
+                settling = true
+                val settleSpeed = speed.coerceAtLeast(.85f)
                 animate(residual, destination,
-                    animationSpec = spring(dampingRatio = .92f, stiffness = 180f * speed * speed,
+                    animationSpec = spring(dampingRatio = .88f, stiffness = 260f * settleSpeed * settleSpeed,
                         visibilityThreshold = .25f)) { value, _ ->
                     if (manualAnchor != null && !fingerDown && !scroll.isScrollInProgress) residual = value
                 }
@@ -264,22 +272,12 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
             }
         }
     }
-    SideEffect { onBrowsing(browsing) }
+    SideEffect {
+        onBrowsing(browsing)
+        onBrowseTarget(browseFocus.takeIf { browsing && it in document.lines.indices })
+    }
     LaunchedEffect(followRequest) {
         if (followRequest > 0) followPlayback()
-    }
-    // Browsing a distant verse is never interrupted by an unconditional timeout.
-    // Resume only when a newly sung line has actually entered the reader's viewport.
-    LaunchedEffect(target, browsing, scroll.isScrollInProgress, fingerDown) {
-        if (browsing && !scroll.isScrollInProgress && !fingerDown && target != browseStartedTarget) {
-            delay((500L - (SystemClock.uptimeMillis() - lastInputAt)).coerceAtLeast(0))
-            val track = tracks[target]
-            val top = viewportHeight * .35f + residual + (track?.target ?: Float.NaN)
-            if (top.isFinite() && top >= viewportHeight * .08f &&
-                top + (track?.height ?: 0f).coerceAtMost(viewportHeight * .5f) <= viewportHeight * .92f) {
-                followPlayback()
-            }
-        }
     }
     val wanted = if (document.lines.isEmpty()) emptyList() else
         ((anchor - radius).coerceAtLeast(0)..minOf(anchor + radius, document.lines.lastIndex)).toList()
@@ -288,7 +286,8 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
     // Retain leaving rows in this composition. Adding them only in SideEffect first
     // disposes their keyed content and spring, then recreates an unpositioned row.
     val retainedDeparting = if (previous != wanted) {
-        if (browsing || !motionEnabled) emptyList() else previous.filter { it !in wanted }
+        if (browsing || !motionEnabled || scroll.isScrollInProgress || fingerDown) emptyList()
+        else previous.filter { it !in wanted }
     } else departing
     SideEffect {
         if (previous != wanted) {
@@ -297,7 +296,12 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
         }
     }
     LaunchedEffect(departing, speed) {
-        if (departing.isNotEmpty()) { delay((450f / speed).roundToLong()); departing = emptyList() }
+        if (departing.isNotEmpty()) {
+            // A scrub that starts mid-fade keeps the ghost rows from lingering behind the
+            // finger as a blurred double print; the viewport edge fade covers their exit.
+            if (scroll.isScrollInProgress || fingerDown) departing = emptyList()
+            else { delay((450f / speed).roundToLong()); departing = emptyList() }
+        }
     }
     val indices = (wanted + retainedDeparting).distinct().sorted()
     SideEffect { tracks.keys.retainAll(indices.toSet()) }
@@ -324,24 +328,23 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
             scrollBy { _, y -> if (y == 0f) false else { scrollPixels(-y); browseInputVersion++; true } }
             scrollToIndex { index ->
                 if (index !in document.lines.indices) false else {
-                    startBrowsing(); manualAnchor = index; residual = 0f
-                    browseInputVersion++
-                    lastInputAt = SystemClock.uptimeMillis(); true
+                    startBrowsing(); manualAnchor = index; residual = -readingOffset(index)
+                    browseInputVersion++; true
                 }
             }
         }.pointerInput(document) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                // A press that catches the settling spring is a grab, not a lyric seek.
+                // A press that catches an active fling or settling spring is a grab, not a lyric seek.
                 // Consume only its down; scrollable can still take over a subsequent drag.
-                if (settling) down.consume()
+                if (settling || scroll.isScrollInProgress) down.consume()
                 fingerDown = true
                 try {
                     do { val event = awaitPointerEvent(PointerEventPass.Final) }
                     while (event.changes.any { it.pressed })
                 } finally { fingerDown = false }
             }
-        }.scrollable(scroll, Orientation.Vertical)
+        }.scrollable(scroll, Orientation.Vertical, flingBehavior = flingBehavior)
         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithCache {
             val fade = Brush.verticalGradient(0f to Color.Transparent, .075f to Color.Black,
@@ -358,22 +361,27 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
                     stagger, track.staggerMs, followRequest, interval, interlude, target == document.lines.lastIndex,
                     viewportWidth, viewportHeight, speed))
                 track.position = motion
+                // While the finger scrubs, depth must follow the hand on the same frame:
+                // a 400ms tween per row re-rasterizes blur all through the drag, which is
+                // exactly the "stuck, double-printed text" lag readers feel. Snap here and
+                // let the tween resume once the gesture settles.
+                val scrubbing = fingerDown || scroll.isScrollInProgress
                 val alpha = animateFloatAsState(if (exiting) 0f else if (browsing) {
                     if (browseSelected) 1f else .85f
                 } else if (focused) .85f else 1f,
-                    if (motionEnabled) tween((400f / speed).roundToInt(), easing = ease) else snap(), label = "Apple lyric ink")
+                    if (motionEnabled && !scrubbing) tween((400f / speed).roundToInt(), easing = ease) else snap(), label = "Apple lyric ink")
                 val scale = animateFloatAsState(if (focused) 1f else .97f,
                     // Float's default .01 cutoff is a whole percent of the row width:
                     // it visibly snaps the last part of this small .03 scale change.
-                    if (motionEnabled) spring(.8838835f, 50f * speed * speed, .0001f) else snap(), label = "Apple lyric emphasis")
+                    if (motionEnabled && !scrubbing) spring(.8838835f, 50f * speed * speed, .0001f) else snap(), label = "Apple lyric emphasis")
                 val distance = if (browsing) abs(index - browseFocus) else
                     if (index < target) target - index + 1 else abs(index - (active.maxOrNull() ?: target))
                 // AMLL's asymmetric row-distance gradient, strengthened as requested. Logical
                 // CSS pixels correspond to dp; font scaling must not multiply the blur again.
                 val depth = (1f + distance) * (if (viewportWidth / unit <= 1024f) .8f else 1f)
-                val blurRadius = animateFloatAsState(if (blur && !focused)
+                val blurRadius = animateFloatAsState(if (blur && !browsing && !focused)
                     (depth * 1.25f).coerceAtMost(6f) * tuning.blurStrength else 0f,
-                    if (motionEnabled) tween((400f / speed).roundToInt(), easing = ease) else snap(), label = "Apple lyric depth")
+                    if (motionEnabled && !browsing && !scrubbing) tween((400f / speed).roundToInt(), easing = ease) else snap(), label = "Apple lyric depth")
                 val blurEffect by remember(blurRadius, unit) { derivedStateOf {
                     if (Build.VERSION.SDK_INT >= 31 && blurRadius.value > .05f)
                         BlurEffect(blurRadius.value * unit, blurRadius.value * unit, TileMode.Decal) else null
@@ -397,7 +405,10 @@ private data class AppleRailMotionRequest(val y: Float, val focus: Int, val manu
                     this.alpha = if (motion == null) 0f else alpha.value
                     renderEffect = blurEffect
                 }.padding(effectInset).padding(vertical = rowPadding)) {
-                    CompositionLocalProvider(LocalAppleLyricsBrowseSelected provides browseSelected) { content(index, browsing) }
+                    CompositionLocalProvider(
+                        LocalAppleLyricsBrowseSelected provides browseSelected,
+                        LocalAppleLyricsScrubbing provides scrubbing,
+                    ) { content(index, browsing) }
                 }
             } }
         }) { measurables, constraints ->

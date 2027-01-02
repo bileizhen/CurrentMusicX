@@ -3,23 +3,15 @@
 package io.github.currencortex.music.feature.lyrics.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.snap
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -28,9 +20,6 @@ import io.github.currencortex.music.data.settings.*
 import io.github.currencortex.music.feature.lyrics.domain.LyricsInterlude
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.model.*
-import io.github.currencortex.music.ui.component.*
-import io.github.currencortex.music.ui.theme.MusicInk
-import io.github.currencortex.music.ui.theme.MusicTheme
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -62,29 +51,46 @@ import kotlin.math.sin
     } }
     val readingTarget = if (gap != null) gapTarget else target
     var browsing by remember(document) { mutableStateOf(false) }
+    var browseTarget by remember(document) { mutableStateOf<Int?>(null) }
     var followRequest by remember(document) { mutableIntStateOf(0) }
+    val currentBrowseIndex = (browseTarget ?: readingTarget).coerceIn(0, document.lines.lastIndex.coerceAtLeast(0))
+    val currentBrowseLine = document.lines.getOrNull(currentBrowseIndex)
+    val browseSeekTarget = if (canSeek && currentBrowseLine != null) {
+        LyricsSynchronizer.seekPositionOrNull(currentBrowseLine.startTimeMs, lyricsOffsetMs, mediaDurationMs)
+    } else null
+    val playingRows = if (active.isNotEmpty()) active else setOf(readingTarget)
     Box(modifier.testTag("lyrics_panel")) {
         BoxWithConstraints(Modifier.fillMaxSize().testTag("apple_music_lyrics")) {
+            LyricsBrowseGuideOverlay(
+                focusFraction = .35f,
+                visible = browsing,
+                modifier = Modifier.fillMaxSize(),
+                motionEnabled = motionEnabled,
+            )
             AppleMusicLyricsRail(document, readingTarget, active, Modifier.fillMaxSize(),
                 fontSize, display.centered, effects && display.blur, display.stagger, motionEnabled,
-                followRequest, gap != null, onBrowsing = { browsing = it }, options = display.appleMusic) { index, reading ->
+                followRequest, gap != null, onBrowsing = { browsing = it },
+                onBrowseTarget = { browseTarget = it }, options = display.appleMusic) { index, reading ->
                 val line = document.lines[index]
                 val interaction = remember { MutableInteractionSource() }
                 val pressed by interaction.collectIsPressedAsState()
                 val browseSelected = reading && LocalAppleLyricsBrowseSelected.current
-                val selectionShade = animateFloatAsState(if (pressed) .12f else if (browseSelected) .055f else 0f,
-                    if (motionEnabled) tween(appleVisualDuration(180, display.appleMusic.animationSpeed)) else snap(),
-                    label = "Apple lyric browsing selection")
+                val scrubbing = LocalAppleLyricsScrubbing.current
+                val isPlayingLine = index in playingRows
                 AppleMusicLyricLine(line, index, clock,
                     Modifier.fillMaxWidth().testTag("lyric_line_$index")
                         .semantics {
                             selected = index in active
                             this[AppleLyricsBrowseSelected] = browseSelected
                         }
-                        .drawBehind {
-                            drawRoundRect(Color.White.copy(alpha = selectionShade.value),
-                                cornerRadius = CornerRadius(10.dp.toPx()))
-                        }
+                        .lyricsBrowseRowHighlight(
+                            focused = browseSelected,
+                            pressed = pressed,
+                            playingIndicator = reading && isPlayingLine,
+                            rightAligned = !display.centered && line.isDuet,
+                            motionEnabled = motionEnabled,
+                            instant = scrubbing,
+                        )
                         .combinedClickable(interactionSource = interaction, indication = null,
                             role = Role.Button, onClickLabel = if (canSeek) "跳到此句" else "歌词操作",
                             onLongClickLabel = "复制或分享歌词", onLongClick = { onLineAction(index) }, onClick = {
@@ -96,16 +102,28 @@ import kotlin.math.sin
                     wordAnimation = wordAnimation, display = display, weightMode = weightMode,
                     motionEnabled = motionEnabled, browsing = reading, paused = !playbackRunning,
                     held = active.isEmpty() && gap == null && index == target,
-                    prepareInk = !reading && (index == readingTarget || index == readingTarget + 1))
+                    prepareInk = !reading && (index == readingTarget || index == readingTarget + 1),
+                    playingWhileBrowsing = reading && isPlayingLine)
             }
             if (gap != null && !browsing) AppleMusicInterlude(gap!!, clock, motionEnabled,
                 Modifier.offset(y = maxHeight * .35f).padding(horizontal = 24.dp).fillMaxWidth().height(44.dp),
                 right = document.lines.getOrNull(gapTarget)?.isDuet == true && !display.centered,
                 speed = display.appleMusic.normalized().animationSpeed)
-            if (browsing) BasicText("回到当前歌词", Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp)
-                .testTag("lyrics_follow").background(Color.White.copy(alpha = .17f), squircleDp(24.dp))
-                .clickable(role = Role.Button) { followRequest++ }.padding(horizontal = 20.dp, vertical = 13.dp),
-                style = MusicTheme.typography.actionLink.copy(color = MusicInk.MediaPrimary))
+            LyricsBrowseActionBar(
+                visible = browsing,
+                browseLineStartMs = currentBrowseLine?.startTimeMs ?: 0L,
+                browseIndex = currentBrowseIndex,
+                playbackIndex = readingTarget,
+                canSeek = canSeek,
+                onSeekToBrowse = browseSeekTarget?.let { seekTarget ->
+                    {
+                        onSeek(seekTarget)
+                        followRequest++
+                    }
+                },
+                onFollowPlayback = { followRequest++ },
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+            )
         }
     }
 }
