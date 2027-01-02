@@ -29,6 +29,7 @@ import androidx.media3.transformer.VideoEncoderSettings
 import io.github.currencortex.music.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -88,35 +89,39 @@ object BannerVideoRules {
         return BannerTrimSelection(0L, min(maxDurationMs, totalDurationMs))
     }
 
-    fun normalizeRange(totalDurationMs: Long, startMs: Long, endMs: Long, maxDurationMs: Long): BannerTrimSelection {
+    fun normalizeRange(totalDurationMs: Long, startMs: Long, endMs: Long, maxDurationMs: Long,
+        minDurationMs: Long = MIN_TRIM_DURATION_MS): BannerTrimSelection {
         if (totalDurationMs <= 0L) return BannerTrimSelection(0L, 0L)
-        val minLen = minSelectableDurationMs(totalDurationMs)
+        val minLen = minOf(minDurationMs, totalDurationMs, maxDurationMs)
         val maxLen = min(maxDurationMs, totalDurationMs)
         val s = startMs.coerceIn(0L, (totalDurationMs - minLen).coerceAtLeast(0L))
         val e = endMs.coerceIn(s + minLen, min(totalDurationMs, s + maxLen))
         return BannerTrimSelection(s, e)
     }
 
-    fun shiftWindow(totalDurationMs: Long, startMs: Long, endMs: Long, newStartMs: Long, maxDurationMs: Long = STANDARD_MAX_DURATION_MS): BannerTrimSelection {
+    fun shiftWindow(totalDurationMs: Long, startMs: Long, endMs: Long, newStartMs: Long, maxDurationMs: Long = STANDARD_MAX_DURATION_MS,
+        minDurationMs: Long = MIN_TRIM_DURATION_MS): BannerTrimSelection {
         if (totalDurationMs <= 0L) return BannerTrimSelection(0L, 0L)
-        val current = normalizeRange(totalDurationMs, startMs, endMs, maxDurationMs)
+        val current = normalizeRange(totalDurationMs, startMs, endMs, maxDurationMs, minDurationMs)
         val len = current.durationMs
         val clampedStart = newStartMs.coerceIn(0L, (totalDurationMs - len).coerceAtLeast(0L))
         return BannerTrimSelection(clampedStart, (clampedStart + len).coerceAtMost(totalDurationMs))
     }
 
-    fun moveStart(totalDurationMs: Long, currentEndMs: Long, newStartMs: Long, maxDurationMs: Long = STANDARD_MAX_DURATION_MS): BannerTrimSelection {
+    fun moveStart(totalDurationMs: Long, currentEndMs: Long, newStartMs: Long, maxDurationMs: Long = STANDARD_MAX_DURATION_MS,
+        minDurationMs: Long = MIN_TRIM_DURATION_MS): BannerTrimSelection {
         if (totalDurationMs <= 0L) return BannerTrimSelection(0L, 0L)
-        val minLen = minSelectableDurationMs(totalDurationMs)
+        val minLen = minOf(minDurationMs, totalDurationMs, maxDurationMs)
         val maxLen = min(maxDurationMs, totalDurationMs)
         val end = currentEndMs.coerceIn(minLen, totalDurationMs)
         val start = newStartMs.coerceIn((end - maxLen).coerceAtLeast(0L), end - minLen)
         return BannerTrimSelection(start, end)
     }
 
-    fun moveEnd(totalDurationMs: Long, currentStartMs: Long, newEndMs: Long, maxDurationMs: Long = STANDARD_MAX_DURATION_MS): BannerTrimSelection {
+    fun moveEnd(totalDurationMs: Long, currentStartMs: Long, newEndMs: Long, maxDurationMs: Long = STANDARD_MAX_DURATION_MS,
+        minDurationMs: Long = MIN_TRIM_DURATION_MS): BannerTrimSelection {
         if (totalDurationMs <= 0L) return BannerTrimSelection(0L, 0L)
-        val minLen = minSelectableDurationMs(totalDurationMs)
+        val minLen = minOf(minDurationMs, totalDurationMs, maxDurationMs)
         val maxLen = min(maxDurationMs, totalDurationMs)
         val start = currentStartMs.coerceIn(0L, (totalDurationMs - minLen).coerceAtLeast(0L))
         val end = newEndMs.coerceIn(start + minLen, min(totalDurationMs, start + maxLen))
@@ -251,33 +256,41 @@ internal suspend fun loadBannerVideoThumbnails(
     uri: Uri,
     durationMs: Long,
     count: Int = 8,
+    offsetMs: Long = 0,
+    exact: Boolean = false,
+    onFrames: ((List<Bitmap>) -> Unit)? = null,
 ): List<Bitmap> = withContext(Dispatchers.IO) {
     if (durationMs <= 0L || count <= 0) return@withContext emptyList()
     val retriever = MediaMetadataRetriever()
     val frames = ArrayList<Bitmap>(count)
     try {
         setRetrieverDataSource(context, uri, retriever)
+        val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
         for (i in 0 until count) {
+            ensureActive()
             val fraction = (i + 0.5) / count.toDouble()
-            val timeUs = (durationMs * fraction * 1000.0).roundToLong().coerceIn(0L, durationMs * 1000L)
+            val timeUs = ((offsetMs + durationMs * fraction) * 1000.0).roundToLong()
             val frame = if (Build.VERSION.SDK_INT >= 27) {
-                retriever.getScaledFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 180, 120)
+                retriever.getScaledFrameAtTime(timeUs, option, 180, 120)
             } else {
-                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { raw ->
+                retriever.getFrameAtTime(timeUs, option)?.let { raw ->
                     scaleBitmapMax(raw, 180, 120).also { scaled ->
                         if (scaled !== raw) raw.recycle()
                     }
                 }
             }
-            if (frame != null) frames += frame
+            if (frame != null) {
+                frames += frame
+                onFrames?.invoke(frames.toList())
+            }
         }
         frames
     } catch (e: CancellationException) {
-        frames.forEach { it.recycle() }
+        if (onFrames == null) frames.forEach { it.recycle() }
         throw e
     } catch (_: Exception) {
-        frames.forEach { it.recycle() }
-        emptyList()
+        if (onFrames == null) frames.forEach { it.recycle() }
+        if (onFrames == null) emptyList() else frames
     } finally {
         runCatching { retriever.release() }
     }
