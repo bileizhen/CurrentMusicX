@@ -1,5 +1,7 @@
 package io.github.currencortex.music.feature.qishui
 
+import io.github.currencortex.music.feature.home.FollowingShelf
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -323,6 +325,10 @@ fun QishuiHomeScreen(
                                     MusicTextAction("登录汽水音乐，同步我喜欢、最近播放和歌单 ›",
                                         { navigate("qishui/account") }, Modifier.testTag("qishui_home_login"))
                                 }
+                            }
+                            item(key = "following-shelf") {
+                                FollowingShelf(libraryVm, MusicSource.QISHUI, qishuiAccount.revision, recent,
+                                    contentWidth, horizontalPad, navigate, play)
                             }
                             item(key = "scenes-header") {
                                 HomeSectionHeader("推荐歌单", "场景电台") { navigate("qishui/scenes") }

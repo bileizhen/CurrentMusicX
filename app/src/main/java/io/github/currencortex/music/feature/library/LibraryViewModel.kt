@@ -20,6 +20,7 @@ data class LibraryHomeState(val loading: Boolean = false, val daily: List<Song> 
     val recommendedPlaylists: List<Playlist> = emptyList())
 
 class LibraryViewModel(val container: AppContainer) : ViewModel() {
+    internal val artistFeed = io.github.currencortex.music.feature.artist.ArtistFeed(container)
     private companion object {
         val homeCache = mutableMapOf<String, LibraryHomeState>()
     }

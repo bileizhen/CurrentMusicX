@@ -221,6 +221,11 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                     navigate(when { qishui -> "qishui/likes"; kugou -> "kugou/likes"; qq -> "qq/likes"; else -> "lib/likes" })
                 }
             }
+            item {
+                ProfileDestination("关注的音乐人", "管理本机各音源的关注", COUIIcons.Favorites, "open_followed_artists", iconColor = colors.primary) {
+                    navigate("lib/followed-artists")
+                }
+            }
             if (showAggregate) item {
                 ProfileDestination("流声聚合歌单", "全平台我喜欢自动聚合", COUIIcons.Favorites, "open_aggregate_favorites", iconColor = colors.primary) {
                     navigate("lib/aggregate-favorites")
