@@ -39,6 +39,7 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
     home: Boolean, title: String, image: String, summary: String, scroll: LazyListState,
     back: () -> Unit, reload: () -> Unit, about: () -> Unit, enabled: Boolean, start: (Boolean) -> Unit,
     release: ArtistRelease?, navigate: (String) -> Unit, prefix: String = "artist",
+    follow: @Composable (Boolean) -> Unit = {},
     selectionMode: Boolean = false,
     selectionCount: Int = 0,
     allSelected: Boolean = false,
@@ -169,6 +170,7 @@ internal data class ArtistRelease(val name: String, val cover: String, val route
                     if (summary.isNotBlank()) Text(summary, Modifier.padding(top = MusicTypographySpacing.InnerGapDefault),
                         style = MusicTheme.typography.numericCounter, color = MusicInk.PosterSubtitle,
                         textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.padding(top = 10.dp)) { follow(heroInteractive) }
                     Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(22.dp)) {
                         Box(Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = .16f))

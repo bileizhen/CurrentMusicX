@@ -81,6 +81,18 @@ import kotlin.math.roundToInt
                 }
             }
         } }
+        item("mv_quality") { SettingsSection("播放器 MV 背景画质", footer = "切换网络时自动调整画质。若所选档位不可用，会尝试更低画质。") {
+            val qualities = io.github.currencortex.music.data.settings.mvLevels
+            SettingsOptionsRow("移动数据", "${settings.mvMobileQuality}P", qualities.map { value ->
+                SettingsOption("mv_mobile_$value", "${value}P", settings.mvMobileQuality == value,
+                    onSelect = { vm.mvMobileQuality(value) })
+            }, Modifier.testTag("mv_mobile_quality"))
+            SettingsDivider()
+            SettingsOptionsRow("Wi‑Fi / 有线网络", "${settings.mvWirelessQuality}P", qualities.map { value ->
+                SettingsOption("mv_wireless_$value", "${value}P", settings.mvWirelessQuality == value,
+                    onSelect = { vm.mvWirelessQuality(value) })
+            }, Modifier.testTag("mv_wireless_quality"))
+        } }
         item("copied_song_links") { SettingsSection("歌曲链接") {
             SettingsSwitch("从剪贴板打开歌曲链接", settings.openCopiedSongLinks, vm::openCopiedSongLinks,
                 summary = "开启时会尝试打开已复制的单曲链接，仅在应用前台读取。Android 12 及以上可能显示剪贴板提示",

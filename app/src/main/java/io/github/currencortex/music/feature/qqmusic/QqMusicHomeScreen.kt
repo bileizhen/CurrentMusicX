@@ -1,5 +1,7 @@
 package io.github.currencortex.music.feature.qqmusic
 
+import io.github.currencortex.music.feature.home.FollowingShelf
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -169,6 +171,7 @@ fun QqMusicHomeScreen(
     fun triggerRefresh() {
         if (state.loading) return
         state = state.copy(loading = true, errors = emptyMap())
+        libraryVm.artistFeed.refresh(MusicSource.QQ_MUSIC)
         refresh++
     }
 
@@ -369,6 +372,10 @@ fun QqMusicHomeScreen(
                             if (!qqAccount.loggedIn) item(key = "qq-login") {
                                 MusicTextAction("登录 QQ 音乐，获取个人推荐与完整播放权限 ›", { navigate("qq/account") })
                             }
+                        }
+                        item(key = "following-shelf") {
+                            FollowingShelf(libraryVm, MusicSource.QQ_MUSIC, qqAccount.revision, recentlyPlayed,
+                                contentWidth, horizontalPad, navigate, play)
                         }
                         item(key = "recommended-playlists-header") {
                             HomeSectionHeader("每日推荐歌单")

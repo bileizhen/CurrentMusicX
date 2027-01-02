@@ -22,6 +22,7 @@ data class LibraryHomeState(val loading: Boolean = false, val daily: List<Song> 
     val recommendedPlaylists: List<Playlist> = emptyList())
 
 class LibraryViewModel(val container: AppContainer) : ViewModel() {
+    internal val artistFeed = io.github.currencortex.music.feature.artist.ArtistFeed(container)
     private companion object {
         val homeCache = mutableMapOf<String, LibraryHomeState>()
     }
@@ -99,6 +100,7 @@ class LibraryViewModel(val container: AppContainer) : ViewModel() {
     }
     fun refresh() {
         if (home.value.loading) return
+        artistFeed.refresh(MusicSource.NETEASE)
         home.update { it.copy(loading = true, errors = emptyMap(), pendingSections = setOf("每日推荐", "每日推荐歌单", "最近播放", "我的歌单")) }
         container.bindingRepository.clearOutageFallback()
         container.libraryRepository.clearReads(); container.neteaseLibrary.invalidate(); refreshRequest.update { it + 1 }

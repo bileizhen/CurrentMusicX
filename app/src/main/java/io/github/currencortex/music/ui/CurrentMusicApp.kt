@@ -1713,6 +1713,8 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
                             route == "lib/playlists" -> PlaylistIndexScreen(libraryVm, ::navigateLibrary,
                                 play = { songs, index -> playWithPermission { container.playerController.playList(songs, index) } },
                                 onBack = ::navigateBack)
+                            route == "lib/followed-artists" ->
+                                io.github.currencortex.music.feature.artist.FollowedArtistsScreen(container, ::navigateBack, ::navigateLibrary)
                             route == "lib/favorite-albums" || route.startsWith("lib/favorite-album/") ->
                                 FavoriteAlbumsScreen(container, route.substringAfter("lib/favorite-album/", ""),
                                     ::navigateBack, ::navigateLibrary) { songs, index ->
