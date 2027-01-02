@@ -1182,15 +1182,7 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
             ?: throw ApiException(ErrorKind.NotFound, userMessage = "找不到可播放的 QQ 音乐 MV")
     internal suspend fun playbackMv(id: String, cap: Int): Pair<Int, List<String>>? {
         val raw = native("mv/url", mapOf("vid" to remoteId(id).removePrefix("vid_"), "quality" to "$cap"))
-        val tiers = mapOf(60 to 2160, 40 to 1080, 30 to 720, 20 to 480, 10 to 360)
-        val files = raw.array("files").filterIsInstance<JsonObject>().mapNotNull { file ->
-            val tier = tiers[file.text("filetype").toIntOrNull()] ?: return@mapNotNull null
-            val urls = file.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                .filter { it.startsWith("https://") || it.startsWith("http://") }
-            if (tier <= cap && urls.isNotEmpty()) tier to urls else null
-        }.sortedByDescending { it.first }
-        val best = files.firstOrNull()?.first ?: return null
-        return best to files.filter { it.first == best }.flatMap { it.second }.distinct()
+        return qqMvPlaybackFiles(raw, cap)
     }
 
     suspend fun mvSources(id: String, resolution: Int = 1080, mp4Only: Boolean = false): List<String> {
@@ -1298,4 +1290,16 @@ class QqMusicRepository(private val api: ApiClient, private val owner: () -> Req
         return find(vip()).lowercase().ifBlank { "unknown" }
     }
     suspend fun musicGene(): JsonObject = native("user/music-gene", requiresSession = true)
+}
+
+internal fun qqMvPlaybackFiles(raw: JsonObject, cap: Int): Pair<Int, List<String>>? {
+    val tiers = mapOf(60 to 2160, 40 to 1080, 30 to 720, 20 to 480, 10 to 360)
+    val files = raw.array("files").filterIsInstance<JsonObject>().mapNotNull { file ->
+        val tier = tiers[file.text("filetype").toIntOrNull()] ?: return@mapNotNull null
+        val urls = file.array("urls").mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            .filter { it.startsWith("https://") || it.startsWith("http://") }
+        if (tier <= cap && urls.isNotEmpty()) tier to urls else null
+    }.sortedByDescending { it.first }
+    val best = files.firstOrNull()?.first ?: return null
+    return best to files.flatMap { it.second }.distinct()
 }

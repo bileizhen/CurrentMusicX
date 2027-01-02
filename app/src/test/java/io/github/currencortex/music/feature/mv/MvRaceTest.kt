@@ -7,6 +7,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class MvRaceTest {
     private val sources = listOf(MusicSource.NETEASE, MusicSource.QQ_MUSIC)
     private fun stream(source: MusicSource, tier: Int) =
@@ -39,5 +40,37 @@ class MvRaceTest {
             if (it == sources.last()) delay(450)
             stream(it, 1080)
         }
+    }
+
+    @Test fun stalledDirectQqRequestCannotBlockFallback() = kotlinx.coroutines.runBlocking {
+        okhttp3.mockwebserver.MockWebServer().use { server ->
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setSocketPolicy(
+                okhttp3.mockwebserver.SocketPolicy.NO_RESPONSE))
+            val client = io.github.currencortex.music.data.qqmusic.QqDirectMusicClient(
+                okhttp3.OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY)
+                    .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build(),
+                cgiUrl = server.url("/cgi").toString())
+            val start = System.nanoTime()
+            var winner: MusicSource? = null
+            raceMvSources(sources, 720, MusicSource.QQ_MUSIC, { winner = it.first().rendition?.source }) {
+                if (it == MusicSource.QQ_MUSIC) {
+                    client.call("native/mv/url", mapOf("vid" to "test"), null, "GET", false, false, false)
+                    null
+                } else stream(it, 720)
+            }
+            assertEquals(MusicSource.NETEASE, winner)
+            assertEquals(true, server.requestCount > 0)
+            assertEquals(true, (System.nanoTime() - start) / 1_000_000 < 8000)
+        }
+    }
+
+    @Test fun qqRetriesLowerTiersAfterAllSameTierMirrors() {
+        val raw = kotlinx.serialization.json.Json.parseToJsonElement("""{"files":[
+            {"filetype":30,"urls":["https://test/720"]},
+            {"filetype":60,"urls":["https://test/2160"]},
+            {"filetype":40,"urls":["https://test/a","https://test/b","https://test/a"]}
+        ]}""") as kotlinx.serialization.json.JsonObject
+        assertEquals(1080 to listOf("https://test/a", "https://test/b", "https://test/720"),
+            io.github.currencortex.music.data.qqmusic.qqMvPlaybackFiles(raw, 1080))
     }
 }

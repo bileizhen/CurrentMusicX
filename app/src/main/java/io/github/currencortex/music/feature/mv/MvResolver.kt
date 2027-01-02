@@ -4,6 +4,7 @@ import io.github.currencortex.music.AppContainer
 import io.github.currencortex.music.core.network.AppResult
 import io.github.currencortex.music.data.kugou.KugouProtocol
 import io.github.currencortex.music.data.song.*
+import io.github.currencortex.music.data.qqmusic.withQqMvDeadline
 import io.github.currencortex.music.feature.player.PlayerMvSource
 import kotlinx.coroutines.*
 
@@ -72,7 +73,12 @@ internal suspend fun raceMvSources(providers: List<MusicSource>, cap: Int, prefe
     val results = kotlinx.coroutines.channels.Channel<Pair<MusicSource, PlayerMvSource?>>(providers.size)
     providers.forEach { source ->
         launch {
-            val stream = try { withTimeoutOrNull(4200) { resolve(source) } }
+            val stream = try {
+                withTimeoutOrNull(4200) {
+                    if (source == MusicSource.QQ_MUSIC) withQqMvDeadline(4200) { resolve(source) }
+                    else resolve(source)
+                }
+            }
             catch (cancel: CancellationException) { currentCoroutineContext().ensureActive(); null }
             catch (_: Exception) { null }
             results.send(source to stream)
