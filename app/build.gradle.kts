@@ -265,6 +265,7 @@ dependencies {
     testImplementation("org.json:json:20260814")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation("androidx.work:work-testing:2.12.0")
     androidTestImplementation("com.squareup.okhttp3:mockwebserver:4.12.1")
     androidTestImplementation("com.squareup.okhttp3:okhttp-tls:4.12.1")

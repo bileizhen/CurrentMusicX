@@ -58,7 +58,7 @@ private fun blurEdges(topHidden: Boolean, bottomHidden: Boolean, radial: Boolean
     }.edgeSemantics(topHidden, bottomHidden, true)
 }
 
-private fun fadeEdges(topHidden: Boolean, bottomHidden: Boolean): Modifier = Modifier
+internal fun fadeEdges(topHidden: Boolean, bottomHidden: Boolean): Modifier = Modifier
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; clip = true }
     .drawWithCache {
         val edge = (24.dp.toPx() / size.height.coerceAtLeast(1f)).coerceIn(0f, .25f)
