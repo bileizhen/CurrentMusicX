@@ -71,6 +71,30 @@ class AudioSourceResolverTest {
     private val session = RequestSession("https://music.example.test", "token-1")
     private val song = Song(id = 471385043L, name = "暧昧", artists = "薛之谦")
 
+    @Test fun laterPressDoesNotCancelForegroundLookup() = runBlocking {
+        val first = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val second = first.copy(songId = song.id + 1)
+        val started = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { id, _, _ ->
+            calls.incrementAndGet()
+            if (id == first.songId) {
+                started.complete(Unit)
+                kotlinx.coroutines.delay(5_000)
+            }
+            AudioSource("https://example.invalid/" + id, "standard", 0, 0)
+        }
+        val warmup = PressWarmup(this)
+        val foreground = warmup.start { resolver.warm(first) }
+        withTimeout(3000) { started.await() }
+        val later = warmup.start { resolver.warm(second) }
+        foreground.join()
+        later.join()
+        assertFalse(foreground.isCancelled)
+        assertEquals("https://example.invalid/" + first.songId, resolver.resolve(first).source.url)
+        assertEquals(2, calls.get())
+    }
+
     @Test fun foregroundKeepsSlowPressLookupBeyondFourSeconds() = runBlocking {
         val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
         val started = CompletableDeferred<Unit>()

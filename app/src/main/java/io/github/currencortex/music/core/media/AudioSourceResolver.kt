@@ -12,16 +12,11 @@ import java.util.Locale
 /** The foreground resolver may already be waiting on this job's track lock. Let the
  * provider enforce its normal network timeout instead of restarting a slow lookup. */
 internal class PressWarmup(private val scope: CoroutineScope) {
-    private var active: Job? = null
-
     @androidx.annotation.MainThread
-    fun start(resolve: suspend () -> Unit): Job {
-        active?.cancel()
-        return scope.launch {
-            try { resolve() }
-            catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* Playback retries independently. */ }
-        }.also { active = it }
+    fun start(resolve: suspend () -> Unit): Job = scope.launch {
+        try { resolve() }
+        catch (e: CancellationException) { throw e }
+        catch (_: Exception) { /* Playback retries independently. */ }
     }
 }
 
