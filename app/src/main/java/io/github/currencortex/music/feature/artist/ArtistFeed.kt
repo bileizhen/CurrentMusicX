@@ -19,7 +19,17 @@ internal data class FeedAlbum(
     val id: String, val name: String, val cover: String, val artist: String, val route: String,
     val date: Long = 0, val tracks: List<Song> = emptyList(),
 )
-internal data class ArtistWorks(val songs: List<Song>, val albums: List<FeedAlbum>)
+/** [complete] is false when the song or album request failed, so the missing half must be fetched again soon. */
+internal data class ArtistWorks(val songs: List<Song>, val albums: List<FeedAlbum>, val complete: Boolean = true) {
+    val cacheNanos get() = if (complete) 1_800_000_000_000L else 60_000_000_000L
+}
+
+/** A null half means its request failed; keep what the same session loaded before instead of blanking it. */
+internal fun artistWorks(songs: List<Song>?, albums: List<FeedAlbum>?, previous: ArtistWorks?): ArtistWorks? {
+    if (songs == null && albums.isNullOrEmpty()) return null
+    return ArtistWorks(songs ?: previous?.songs.orEmpty(), albums ?: previous?.albums.orEmpty(),
+        complete = songs != null && albums != null)
+}
 
 internal fun artistBatch(artists: List<FollowedArtist>, day: Long, batch: Int): List<FollowedArtist> {
     if (artists.size <= 6) return artists
@@ -97,9 +107,9 @@ internal class ArtistFeed(private val container: AppContainer) {
             artists.map { artist -> async {
                 permits.withPermit {
                     val cached = synchronized(cache) { cache[artist.key] }?.takeIf { it.session == session }
-                    if (!refresh && cached != null && System.nanoTime() - cached.time < 1_800_000_000_000L)
+                    if (!refresh && cached != null && System.nanoTime() - cached.time < cached.works.cacheNanos)
                         return@withPermit cached.works
-                    val result = request(artist) ?: return@withPermit cached?.works
+                    val result = request(artist, cached?.works) ?: return@withPermit cached?.works
                     ensureActive()
                     if (result.songs.isNotEmpty() || result.albums.isNotEmpty()) synchronized(cache) {
                         cache[artist.key] = Entry(session, System.nanoTime(), result)
@@ -116,7 +126,7 @@ internal class ArtistFeed(private val container: AppContainer) {
         throw cancelled
     } catch (_: Exception) { null }
 
-    private suspend fun request(artist: FollowedArtist): ArtistWorks? = coroutineScope {
+    private suspend fun request(artist: FollowedArtist, previous: ArtistWorks?): ArtistWorks? = coroutineScope {
         val id = artist.id
         val name = artist.name
         val songs = async {
@@ -144,10 +154,9 @@ internal class ArtistFeed(private val container: AppContainer) {
                 else -> emptyList()
             }
         }
-        val tracks = songs.await()
-        if (tracks == null && albums.isNullOrEmpty()) return@coroutineScope null
-        val ordered = albums.orEmpty().sortedByDescending { it.date }
-        return@coroutineScope ArtistWorks(tracks.orEmpty(), if (artist.source == MusicSource.QISHUI) ordered else ordered.take(3))
+        val ordered = albums?.sortedByDescending { it.date }
+        return@coroutineScope artistWorks(songs.await(),
+            if (artist.source == MusicSource.QISHUI) ordered else ordered?.take(3), previous)
     }
 
     suspend fun releaseSongs(source: MusicSource, albums: List<FeedAlbum>, artists: List<FollowedArtist>): List<Song> = coroutineScope {
