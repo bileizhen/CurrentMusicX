@@ -56,18 +56,30 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
                 scope.launch {
                     // Sample a tiny software bitmap off the UI thread; no palette dependency or extra request.
                     tint.value = withContext(Dispatchers.Default) {
-                        val bitmap = result.result.image.toBitmap(12, 12)
+                        val samples = result.result.image.artworkSamples(12) ?: return@withContext null
                         var red = 0; var green = 0; var blue = 0
-                        for (y in 0 until 12) for (x in 0 until 12) {
-                            val pixel = bitmap.getPixel(x, y)
+                        for (pixel in samples) {
                             red += android.graphics.Color.red(pixel)
                             green += android.graphics.Color.green(pixel)
                             blue += android.graphics.Color.blue(pixel)
                         }
-                        Color(red / 144, green / 144, blue / 144)
+                        Color(red / samples.size, green / samples.size, blue / samples.size)
                     }
                 }
             },
             onError = { loading = false; failed = true })
     }
+}
+
+// Palette extraction is optional. A decoder may return a smaller bitmap or one without CPU access.
+internal fun coil3.Image.artworkSamples(size: Int): IntArray? = try {
+    val bitmap = toBitmap(size, size)
+    val width = minOf(size, bitmap.width)
+    val height = minOf(size, bitmap.height)
+    if (bitmap.isRecycled || bitmap.config == android.graphics.Bitmap.Config.HARDWARE || width <= 0 || height <= 0) null
+    else IntArray(width * height).also { bitmap.getPixels(it, 0, width, 0, 0, width, height) }
+} catch (_: IllegalStateException) {
+    null
+} catch (_: IllegalArgumentException) {
+    null
 }
