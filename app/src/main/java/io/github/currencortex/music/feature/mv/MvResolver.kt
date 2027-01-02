@@ -7,6 +7,7 @@ import io.github.currencortex.music.data.song.*
 import io.github.currencortex.music.data.qqmusic.withQqMvDeadline
 import io.github.currencortex.music.feature.player.PlayerMvSource
 import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.select
 
 private suspend fun <T> attempt(block: suspend () -> T): T? = try {
     block()
@@ -87,13 +88,13 @@ internal suspend fun raceMvSources(providers: List<MusicSource>, cap: Int, prefe
     val ready = mutableListOf<PlayerMvSource>()
     var pending = providers.size
     var waitingForChoice = preferred in providers
-    suspend fun receive() {
-        val (source, stream) = results.receive()
+    fun accept(result: Pair<MusicSource, PlayerMvSource?>) {
+        val (source, stream) = result
         pending--
         if (source == preferred) waitingForChoice = false
         if (stream != null) ready.add(stream)
     }
-    while (pending > 0 && (ready.isEmpty() || waitingForChoice)) receive()
+    while (pending > 0 && (ready.isEmpty() || waitingForChoice)) accept(results.receive())
     if (ready.isEmpty()) return@coroutineScope
     fun score(stream: PlayerMvSource): MvSourceCandidate {
         val tier = requireNotNull(stream.rendition)
@@ -103,8 +104,20 @@ internal suspend fun raceMvSources(providers: List<MusicSource>, cap: Int, prefe
         val candidate = score(it)
         candidate.source == preferred || (candidate.quality >= cap && !candidate.likelyMarked)
     }
-    if (!topAvailable()) withTimeoutOrNull(180) {
-        while (pending > 0 && !topAvailable()) receive()
+    if (pending > 0 && !topAvailable()) {
+        // One deadline for the whole grace window. A winning receive must always be counted.
+        val deadline = async(start = CoroutineStart.UNDISPATCHED) { delay(180) }
+        try {
+            while (pending > 0 && !topAvailable()) {
+                val result = select<Pair<MusicSource, PlayerMvSource?>?> {
+                    deadline.onAwait { null }
+                    results.onReceive { it }
+                } ?: break
+                accept(result)
+            }
+        } finally {
+            deadline.cancel()
+        }
     }
     val winner = ready.firstOrNull { it.rendition?.source == preferred }
         ?: chooseBestMvSource(ready.map(::score))?.let { best -> ready.first { score(it) == best } }
@@ -115,7 +128,7 @@ internal suspend fun raceMvSources(providers: List<MusicSource>, cap: Int, prefe
     // Later results are failovers only. Do not restart a playing video.
     while (pending > 0) {
         val size = ready.size
-        receive()
+        accept(results.receive())
         if (ready.size != size) publish(ready.toList())
     }
 }

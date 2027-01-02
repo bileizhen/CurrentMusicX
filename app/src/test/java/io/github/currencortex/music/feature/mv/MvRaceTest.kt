@@ -33,6 +33,23 @@ class MvRaceTest {
         }
     }
 
+    @Test fun graceBoundaryNeverDropsTheLastResult() = runTest {
+        for (arrival in listOf(179L, 180L, 181L)) {
+            val batches = mutableListOf<List<PlayerMvSource>>()
+            kotlinx.coroutines.withTimeout(1000) {
+                raceMvSources(sources, 1080, null, { batches.add(it) }) {
+                    if (it == sources.first()) stream(it, 480)
+                    else { delay(arrival); stream(it, 1080) }
+                }
+            }
+            assertEquals(sources.toSet(), batches.last().map { it.rendition?.source }.toSet())
+            assertEquals(2, batches.last().size)
+            if (arrival != 180L) {
+                assertEquals(if (arrival < 180) 1080 else 480, batches.first().first().rendition?.quality)
+            }
+        }
+    }
+
     @Test fun preferredSourceWinsEvenIfSlower() = runTest {
         raceMvSources(sources, 1080, sources.last(), {
             assertEquals(sources.last(), it.first().rendition?.source)
