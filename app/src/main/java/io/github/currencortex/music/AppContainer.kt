@@ -514,7 +514,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         if (!settings.preloadAudio || !network.online || (network.metered && !settings.preloadMetered) ||
             audioCache.clearing.value) return null
         val quality = settings.qualityFor(song.musicSource, network.kind)
-        return pressWarmup.start {
+        return pressWarmup.start(song.id) {
             val request = prepareAudioRequest(song, quality,
                 supportsDolby = (quality == AudioQuality.AUTO || quality == AudioQuality.DOLBY) &&
                     dolbyPlayback.supports(PlayerMode.LOCAL, audioOutput.state.value),
@@ -524,6 +524,9 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
                 appForeground.value && !audioCache.clearing.value) audioSources.warm(request)
         }
     }
+
+    @androidx.annotation.MainThread
+    internal fun cancelPressWarmupsExcept(songId: Long) = pressWarmup.cancelExcept(songId)
 
     suspend fun prepareAudioRequest(
         song: io.github.currencortex.music.data.song.Song,

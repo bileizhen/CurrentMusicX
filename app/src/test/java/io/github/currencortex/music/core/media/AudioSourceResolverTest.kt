@@ -85,14 +85,29 @@ class AudioSourceResolverTest {
             AudioSource("https://example.invalid/" + id, "standard", 0, 0)
         }
         val warmup = PressWarmup(this)
-        val foreground = warmup.start { resolver.warm(first) }
+        val foreground = warmup.start(first.songId) { resolver.warm(first) }
         withTimeout(3000) { started.await() }
-        val later = warmup.start { resolver.warm(second) }
+        val later = warmup.start(second.songId) { resolver.warm(second) }
         foreground.join()
         later.join()
         assertFalse(foreground.isCancelled)
         assertEquals("https://example.invalid/" + first.songId, resolver.resolve(first).source.url)
         assertEquals(2, calls.get())
+    }
+
+    @Test fun switchingSongCancelsOnlyUnusedPressLookup() = runBlocking {
+        val first = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val started = CompletableDeferred<Unit>()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { id, _, _ ->
+            started.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val warmup = PressWarmup(this)
+        val old = warmup.start(first.songId) { resolver.warm(first) }
+        withTimeout(3000) { started.await() }
+        warmup.cancelExcept(first.songId + 1)
+        withTimeout(3000) { old.join() }
+        assertTrue(old.isCancelled)
     }
 
     @Test fun foregroundKeepsSlowPressLookupBeyondFourSeconds() = runBlocking {
@@ -106,7 +121,7 @@ class AudioSourceResolverTest {
             }
             AudioSource("https://example.invalid/slow", "standard", 0, 0)
         }
-        val press = PressWarmup(this).start { resolver.warm(request) }
+        val press = PressWarmup(this).start(request.songId) { resolver.warm(request) }
         withTimeout(10_000) {
             started.await()
             assertTrue(resolver.resolve(request).source.url.endsWith("/slow"))

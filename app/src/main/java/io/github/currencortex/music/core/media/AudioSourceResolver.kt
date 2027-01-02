@@ -12,11 +12,24 @@ import java.util.Locale
 /** The foreground resolver may already be waiting on this job's track lock. Let the
  * provider enforce its normal network timeout instead of restarting a slow lookup. */
 internal class PressWarmup(private val scope: CoroutineScope) {
+    private val jobs = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+
     @androidx.annotation.MainThread
-    fun start(resolve: suspend () -> Unit): Job = scope.launch {
-        try { resolve() }
-        catch (e: CancellationException) { throw e }
-        catch (_: Exception) { /* Playback retries independently. */ }
+    fun start(songId: Long, resolve: suspend () -> Unit): Job {
+        jobs.remove(songId)?.cancel()
+        return scope.launch {
+            try { resolve() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Playback retries independently. */ }
+        }.also { job ->
+            jobs[songId] = job
+            job.invokeOnCompletion { jobs.remove(songId, job) }
+        }
+    }
+
+    @androidx.annotation.MainThread
+    fun cancelExcept(songId: Long) {
+        jobs.forEach { (id, job) -> if (id != songId) job.cancel() }
     }
 }
 

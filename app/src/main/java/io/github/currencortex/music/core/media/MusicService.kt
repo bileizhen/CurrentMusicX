@@ -1616,6 +1616,9 @@ class MusicService : MediaSessionService() {
                 syncListeningStatus(false, forceClear = true)
                 return
             }
+            // A real switch makes older press warmups irrelevant. Keep the selected song's
+            // lookup alive so playback can join it through AudioSourceResolver's track lock.
+            container.cancelPressWarmupsExcept(song.id)
             val previousItem = player.currentMediaItem
             val sameOutgoingTrack = !newPlayback &&
                 song.samePlaybackTrack(trackedSong) &&
