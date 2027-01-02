@@ -50,7 +50,7 @@ internal fun FollowingShelf(
         MusicSource.QQ_MUSIC -> container.qqMusic.likedState.collectAsStateWithLifecycle().value
         MusicSource.KUGOU -> container.kugou.likedState.collectAsStateWithLifecycle().value
         MusicSource.QISHUI -> container.qishui.likedState.collectAsStateWithLifecycle().value
-        MusicSource.NETEASE -> vm.statuses.collectAsStateWithLifecycle().value.filterValues { it.liked || it.favorite }.keys
+        MusicSource.NETEASE -> container.neteaseSongActions.likedState.collectAsStateWithLifecycle().value
         else -> emptySet()
     }
     val picks = remember(works, recent, liked) { artistPicks(works.orEmpty().filterNotNull().map { it.songs }, recent, liked) }
