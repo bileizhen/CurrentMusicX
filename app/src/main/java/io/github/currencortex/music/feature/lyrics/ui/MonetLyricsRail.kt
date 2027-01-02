@@ -215,14 +215,22 @@ private class MonetTrack(val entering: Boolean) {
             if (manualAnchor == null) scrollOffset = 0f
         }
     }
-    LaunchedEffect(followRequest) { if (followRequest > 0) bounceToPlayback() }
-    LaunchedEffect(instantFollowRequest) {
-        if (instantFollowRequest > 0) {
+    var handledFollow by remember(document) { mutableIntStateOf(followRequest) }
+    var handledInstant by remember(document) { mutableIntStateOf(instantFollowRequest) }
+    // Share one LaunchedEffect so an instant seek cancels any in-flight return glide before
+    // clearing browsing state, preventing the old glide loop from reopening browsing on the next frame.
+    LaunchedEffect(followRequest, instantFollowRequest) {
+        if (instantFollowRequest != handledInstant) {
+            handledInstant = instantFollowRequest
+            handledFollow = followRequest
             scroll.scroll(MutatePriority.PreventUserInput) {}
             bouncing = false
             scrollOffset = 0f
             manualAnchor = null
             retiring = emptyList()
+        } else if (followRequest != handledFollow) {
+            handledFollow = followRequest
+            if (followRequest > 0) bounceToPlayback()
         }
     }
 

@@ -277,4 +277,86 @@ class LyricsBrowseMotionTest {
         val row2CenterAfter = (if (midStartAnchor == 1) step12 else 0f) + midStartOffset
         assertEquals(row2CenterBefore, row2CenterAfter, 1e-3f)
     }
+
+    @Test fun flingHandoffPreservesExistingOverscrollForSettleSpring() {
+        val heights = listOf(80f, 80f, 80f)
+        val viewport = 800f
+
+        // Monet top overscroll (+28px) released with outward fling (+1px): preserve +28px, consume 0px.
+        val monetTopOut = advanceMonetBrowseScroll(
+            anchor = 0,
+            offset = 28f,
+            delta = +1f,
+            lineCount = heights.size,
+            viewportHeight = viewport,
+            rowGap = 24f,
+            allowOverscroll = false,
+            rowHeight = { heights[it] },
+        )
+        assertEquals(0, monetTopOut.anchor)
+        assertEquals(28f, monetTopOut.offset, 1e-3f)
+        assertEquals(0f, monetTopOut.consumed, 1e-3f)
+
+        // Monet top overscroll (+28px) released with inward fling (-10px): glide smoothly to +18px.
+        val monetTopIn = advanceMonetBrowseScroll(
+            anchor = 0,
+            offset = 28f,
+            delta = -10f,
+            lineCount = heights.size,
+            viewportHeight = viewport,
+            rowGap = 24f,
+            allowOverscroll = false,
+            rowHeight = { heights[it] },
+        )
+        assertEquals(0, monetTopIn.anchor)
+        assertEquals(18f, monetTopIn.offset, 1e-3f)
+        assertEquals(-10f, monetTopIn.consumed, 1e-3f)
+
+        // Monet bottom overscroll (-28px) released with outward fling (-1px): preserve -28px, consume 0px.
+        val monetBottomOut = advanceMonetBrowseScroll(
+            anchor = 2,
+            offset = -28f,
+            delta = -1f,
+            lineCount = heights.size,
+            viewportHeight = viewport,
+            rowGap = 24f,
+            allowOverscroll = false,
+            rowHeight = { heights[it] },
+        )
+        assertEquals(2, monetBottomOut.anchor)
+        assertEquals(-28f, monetBottomOut.offset, 1e-3f)
+        assertEquals(0f, monetBottomOut.consumed, 1e-3f)
+
+        // Apple top overscroll (-22px when topRest is -50px) released with outward fling (+1px): preserve -22px.
+        val pitches = listOf(100f, 100f, 100f)
+        fun readingOffset(index: Int) = minOf(pitches[index] * .5f, viewport * .25f)
+        val appleTopOut = advanceAppleBrowseScroll(
+            anchor = 0,
+            offset = -22f,
+            delta = +1f,
+            lineCount = pitches.size,
+            viewportHeight = viewport,
+            allowOverscroll = false,
+            pitch = { pitches[it] },
+            readingOffset = ::readingOffset,
+        )
+        assertEquals(0, appleTopOut.anchor)
+        assertEquals(-22f, appleTopOut.offset, 1e-3f)
+        assertEquals(0f, appleTopOut.consumed, 1e-3f)
+
+        // Apple bottom overscroll (-78px when bottomRest is -50px) released with outward fling (-1px): preserve -78px.
+        val appleBottomOut = advanceAppleBrowseScroll(
+            anchor = 2,
+            offset = -78f,
+            delta = -1f,
+            lineCount = pitches.size,
+            viewportHeight = viewport,
+            allowOverscroll = false,
+            pitch = { pitches[it] },
+            readingOffset = ::readingOffset,
+        )
+        assertEquals(2, appleBottomOut.anchor)
+        assertEquals(-78f, appleBottomOut.offset, 1e-3f)
+        assertEquals(0f, appleBottomOut.consumed, 1e-3f)
+    }
 }

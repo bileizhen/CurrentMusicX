@@ -101,7 +101,7 @@ private class LyricsFlingBehavior(
             val consumed = scrollBy(delta)
             lastValue = value
             velocityLeft = this.velocity
-            if (abs(delta - consumed) > 0.5f) cancelAnimation()
+            if (abs(delta - consumed) > 0.5f || (delta != 0f && consumed == 0f)) cancelAnimation()
         }
         return velocityLeft
     }
@@ -128,6 +128,18 @@ internal fun advanceMonetBrowseScroll(
     if (lineCount <= 0 || delta == 0f) return LyricsBrowseStep(anchor.coerceAtLeast(0), offset, 0f)
     val lastIndex = lineCount - 1
     var index = anchor.coerceIn(0, lastIndex)
+    val safeViewport = viewportHeight.coerceAtLeast(0f)
+    val topRestForFirst = (rowHeight(0).coerceAtLeast(1f) * .5f - safeViewport * .30f).coerceAtLeast(0f)
+    val bottomRestForLast = -(rowHeight(lastIndex).coerceAtLeast(1f) * .5f - safeViewport * .30f).coerceAtLeast(0f)
+    val startedOverscrolledTop = index == 0 && offset > topRestForFirst
+    val startedOverscrolledBottom = index == lastIndex && offset < bottomRestForLast
+    if (!allowOverscroll) {
+        // When releasing an overscrolled rail with outward velocity, stop the boundary fling
+        // immediately while preserving existing displacement so the settle spring eases it back.
+        if (startedOverscrolledTop && delta > 0f) return LyricsBrowseStep(0, offset, 0f)
+        if (startedOverscrolledBottom && delta < 0f) return LyricsBrowseStep(lastIndex, offset, 0f)
+    }
+
     var pos = offset + delta
     val safeGap = rowGap.coerceAtLeast(0f)
 
@@ -150,31 +162,26 @@ internal fun advanceMonetBrowseScroll(
         pos -= step
     }
 
-    val safeViewport = viewportHeight.coerceAtLeast(0f)
     val overscrollLimit = (safeViewport * LYRICS_OVERSCROLL_FRACTION).coerceAtLeast(48f)
-    val topRest = if (index == 0) {
-        (rowHeight(0).coerceAtLeast(1f) * .5f - safeViewport * .30f).coerceAtLeast(0f)
-    } else Float.POSITIVE_INFINITY
-    val bottomRest = if (index == lastIndex) {
-        -(rowHeight(lastIndex).coerceAtLeast(1f) * .5f - safeViewport * .30f).coerceAtLeast(0f)
-    } else Float.NEGATIVE_INFINITY
+    val topRest = if (index == 0) topRestForFirst else Float.POSITIVE_INFINITY
+    val bottomRest = if (index == lastIndex) bottomRestForLast else Float.NEGATIVE_INFINITY
 
     var unconsumed = 0f
     if (index == 0 && pos > topRest) {
         if (allowOverscroll) {
-            val base = if (anchor == 0 && offset > topRest) offset else topRest
+            val base = if (startedOverscrolledTop) offset else topRest
             val excess = pos - base
             pos = (base + excess * LYRICS_OVERSCROLL_FACTOR).coerceAtMost(topRest + overscrollLimit)
-        } else {
+        } else if (!startedOverscrolledTop) {
             unconsumed = pos - topRest
             pos = topRest
         }
     } else if (index == lastIndex && pos < bottomRest) {
         if (allowOverscroll) {
-            val base = if (anchor == lastIndex && offset < bottomRest) offset else bottomRest
+            val base = if (startedOverscrolledBottom) offset else bottomRest
             val excess = pos - base
             pos = (base + excess * LYRICS_OVERSCROLL_FACTOR).coerceAtLeast(bottomRest - overscrollLimit)
-        } else {
+        } else if (!startedOverscrolledBottom) {
             unconsumed = pos - bottomRest
             pos = bottomRest
         }
@@ -313,6 +320,20 @@ internal fun advanceAppleBrowseScroll(
     if (lineCount <= 0 || delta == 0f) return LyricsBrowseStep(anchor.coerceAtLeast(0), offset, 0f)
     val lastIndex = lineCount - 1
     var index = anchor.coerceIn(0, lastIndex)
+    val safeViewport = viewportHeight.coerceAtLeast(0f)
+    val topRestForFirst = -readingOffset(0)
+    val bottomRestForLast = run {
+        val lastPitch = pitch(lastIndex).coerceAtLeast(1f)
+        val tallBottom = -(lastPitch - safeViewport * .30f)
+        minOf(-readingOffset(lastIndex), tallBottom)
+    }
+    val startedOverscrolledTop = index == 0 && offset > topRestForFirst
+    val startedOverscrolledBottom = index == lastIndex && offset < bottomRestForLast
+    if (!allowOverscroll) {
+        if (startedOverscrolledTop && delta > 0f) return LyricsBrowseStep(0, offset, 0f)
+        if (startedOverscrolledBottom && delta < 0f) return LyricsBrowseStep(lastIndex, offset, 0f)
+    }
+
     var pos = offset + delta
 
     while (pos < -pitch(index).coerceAtLeast(1f) && index < lastIndex) {
@@ -324,31 +345,26 @@ internal fun advanceAppleBrowseScroll(
         pos -= pitch(index).coerceAtLeast(1f)
     }
 
-    val safeViewport = viewportHeight.coerceAtLeast(0f)
     val overscrollLimit = (safeViewport * LYRICS_OVERSCROLL_FRACTION).coerceAtLeast(48f)
-    val topRest = if (index == 0) -readingOffset(0) else Float.POSITIVE_INFINITY
-    val bottomRest = if (index == lastIndex) {
-        val lastPitch = pitch(lastIndex).coerceAtLeast(1f)
-        val tallBottom = -(lastPitch - safeViewport * .30f)
-        minOf(-readingOffset(lastIndex), tallBottom)
-    } else Float.NEGATIVE_INFINITY
+    val topRest = if (index == 0) topRestForFirst else Float.POSITIVE_INFINITY
+    val bottomRest = if (index == lastIndex) bottomRestForLast else Float.NEGATIVE_INFINITY
 
     var unconsumed = 0f
     if (index == 0 && pos > topRest) {
         if (allowOverscroll) {
-            val base = if (anchor == 0 && offset > topRest) offset else topRest
+            val base = if (startedOverscrolledTop) offset else topRest
             val excess = pos - base
             pos = (base + excess * LYRICS_OVERSCROLL_FACTOR).coerceAtMost(topRest + overscrollLimit)
-        } else {
+        } else if (!startedOverscrolledTop) {
             unconsumed = pos - topRest
             pos = topRest
         }
     } else if (index == lastIndex && pos < bottomRest) {
         if (allowOverscroll) {
-            val base = if (anchor == lastIndex && offset < bottomRest) offset else bottomRest
+            val base = if (startedOverscrolledBottom) offset else bottomRest
             val excess = pos - base
             pos = (base + excess * LYRICS_OVERSCROLL_FACTOR).coerceAtLeast(bottomRest - overscrollLimit)
-        } else {
+        } else if (!startedOverscrolledBottom) {
             unconsumed = pos - bottomRest
             pos = bottomRest
         }
