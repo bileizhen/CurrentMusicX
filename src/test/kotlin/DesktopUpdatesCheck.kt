@@ -18,6 +18,7 @@ fun main() {
     queueStoreCheck()
     updateCheckOrderCheck()
     kugouMvDetailCheck()
+    kugouDetailCacheCheck()
     lrcOffsetCheck()
     kugouSongDurationCheck()
     qishuiCallTimeoutCheck()
