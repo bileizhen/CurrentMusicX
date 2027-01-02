@@ -293,8 +293,9 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
     suspend fun resolve(request: AudioRequest, refresh: Boolean = false): ResolvedAudio =
         resolveInternal(request, refresh, speculative = false)
 
-    internal suspend fun warm(request: AudioRequest) =
-        resolveInternal(request, refresh = false, speculative = true)
+    // A forced renewal still belongs to the preload and must not cache a playback denial.
+    internal suspend fun warm(request: AudioRequest, refresh: Boolean = false) =
+        resolveInternal(request, refresh = refresh, speculative = true)
 
     private suspend fun resolveInternal(request: AudioRequest, refresh: Boolean, speculative: Boolean): ResolvedAudio = withContext(Dispatchers.IO) {
         request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL }?.let { song ->

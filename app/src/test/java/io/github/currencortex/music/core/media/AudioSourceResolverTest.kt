@@ -199,6 +199,25 @@ class AudioSourceResolverTest {
         assertEquals(2, calls.get())
     }
 
+    @Test fun failedPreloadRenewalDoesNotDenyForegroundRetry() = kotlinx.coroutines.test.runTest {
+        val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val calls = AtomicInteger()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { _, _, _ ->
+            when (calls.incrementAndGet()) {
+                1 -> throw IOException("temporary failure")
+                2 -> throw ApiException(ErrorKind.Forbidden)
+                else -> AudioSource("https://example.invalid/retry", "standard", 0, 0)
+            }
+        }
+        NextAudioPreloader(
+            resolve = { refresh -> resolver.warm(request, refresh) },
+            preload = { false },
+        ).run()
+        assertEquals(2, calls.get())
+        assertTrue(resolver.resolve(request).source.url.endsWith("/retry"))
+        assertEquals(3, calls.get())
+    }
+
     @Test fun openingBytesWaitForBufferAndStopWhenItRunsLow() {
         val budget = AudioPreloadBudget()
         assertFalse(budget.allow("a", 0, 1_000, 60_000))

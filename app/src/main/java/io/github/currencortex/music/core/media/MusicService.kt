@@ -828,10 +828,7 @@ class MusicService : MediaSessionService() {
                     container.playerController.state.map(::canWrite).distinctUntilChanged().collectLatest writer@{ allowed ->
                         if (!allowed) return@writer
                         NextAudioPreloader(
-                            resolve = { refresh ->
-                                if (refresh) container.audioSources.resolve(plan.request, refresh = true)
-                                else container.audioSources.warm(plan.request)
-                            },
+                            resolve = { refresh -> container.audioSources.warm(plan.request, refresh) },
                             preload = { resolved ->
                                 if (resolved.source.url.startsWith("cache://audio/") ||
                                     resolved.source.url.startsWith("content://") ||
