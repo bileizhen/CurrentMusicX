@@ -14,24 +14,30 @@ private suspend fun <T> attempt(block: suspend () -> T): T? = try {
 } catch (cancel: CancellationException) { throw cancel }
 catch (_: Exception) { null }
 
+internal fun qqMvQuery(query: String): String {
+    val text = query.trim()
+    return if (text.codePointCount(0, text.length) <= 60) text
+        else text.substring(0, text.offsetByCodePoints(0, 60)).trimEnd()
+}
+
 internal fun kugouMvTarget(target: String): Pair<String, Long> {
     val clean = target.trim().removePrefix("vid_")
     return if (clean.all { it.isDigit() }) "" to (clean.toLongOrNull() ?: 0L) else clean to 0L
 }
 
-internal suspend fun resolveQqMvId(
+internal suspend fun resolveTrackMvId(
     cached: String?,
     catalog: suspend () -> String?,
     detail: suspend () -> String?,
 ): String? = cached?.takeIf(String::isNotBlank)
-    ?: attempt { catalog() }?.takeIf(String::isNotBlank)
-    ?: detail()?.takeIf(String::isNotBlank)
+    ?: attempt { catalog() }.also { currentCoroutineContext().ensureActive() }?.takeIf(String::isNotBlank)
+    ?: detail().also { currentCoroutineContext().ensureActive() }?.takeIf(String::isNotBlank)
 
 private suspend fun AppContainer.match(original: Song, source: MusicSource): Song? {
     if (source == original.musicSource) return original
     val query = "${original.name} ${original.artists}"
     val songs = when (source) {
-        MusicSource.QQ_MUSIC -> qqMusic.search(query).songs
+        MusicSource.QQ_MUSIC -> qqMusic.search(qqMvQuery(query)).songs
         MusicSource.KUGOU -> kugou.search(query).songs
         MusicSource.NETEASE -> (musicRepository.search(query, backend = SearchBackend.NATIVE) as? AppResult.Success)?.value?.songs.orEmpty()
         else -> return null
@@ -45,15 +51,21 @@ internal suspend fun AppContainer.mvStream(song: Song, limit: Int): PlayerMvSour
     val cap = mvQualityLadder(source, limit).firstOrNull() ?: return null
     return when (source) {
         MusicSource.QQ_MUSIC -> {
-            val id = resolveQqMvId(song.qqMusic?.mvVid,
+            val id = resolveTrackMvId(song.qqMusic?.mvVid,
                 catalog = { qqMusic.songMvs(song).firstOrNull()?.id },
                 detail = { qqMusic.detail(song).qqMusic?.mvVid })
             val (tier, urls) = qqMusic.playbackMv(id ?: return null, cap) ?: return null
             PlayerMvSource(urls, "https://y.qq.com/", rendition = MvRendition(source, id, tier))
         }
         MusicSource.KUGOU -> {
-            val id = song.kugou?.mvHash?.takeIf { it.isNotBlank() } ?: song.mv.takeIf { it > 0 }?.let { "vid_$it" }
-                ?: kugou.songMvs(song).firstOrNull()?.let { it.hash.ifBlank { "vid_${it.id}" } } ?: return null
+            val id = resolveTrackMvId(
+                cached = song.kugou?.mvHash?.takeIf(String::isNotBlank) ?: song.mv.takeIf { it > 0 }?.let { "vid_$it" },
+                catalog = {
+                    val mv = kugou.songMvs(song).firstOrNull()
+                    mv?.hash?.takeIf(String::isNotBlank) ?: mv?.id?.takeIf { it > 0 }?.let { "vid_$it" }
+                },
+                detail = { kugou.detail(song).kugou?.mvHash },
+            ) ?: return null
             val (tier, urls) = kugou.playbackMv(id, cap) ?: run {
                 val (hash, videoId) = kugouMvTarget(id)
                 val fallback = listOf(hash, if (videoId > 0) "vid_$videoId" else "").firstOrNull { it.isNotBlank() }

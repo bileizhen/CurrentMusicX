@@ -91,19 +91,32 @@ class MvRaceTest {
             io.github.currencortex.music.data.qqmusic.qqMvPlaybackFiles(raw, 1080))
     }
 
-    @Test fun qqDetailRecoversEmptyAndFailedCatalogButNotCancellation() = runTest {
-        assertEquals("direct", resolveQqMvId("direct", { error("unused") }, { error("unused") }))
-        assertEquals("detail", resolveQqMvId(null, { "" }, { "detail" }))
-        assertEquals("detail", resolveQqMvId(null, { throw java.io.IOException() }, { "detail" }))
+    @Test fun trackDetailRecoversEmptyAndFailedCatalogButNotCancellation() = runTest {
+        assertEquals("direct", resolveTrackMvId("direct", { error("unused") }, { error("unused") }))
+        assertEquals("detail", resolveTrackMvId(null, { "" }, { "detail" }))
+        assertEquals("detail", resolveTrackMvId(null, { throw java.io.IOException() }, { "detail" }))
         try {
-            resolveQqMvId(null, { throw kotlinx.coroutines.CancellationException() }, { error("unused") })
+            resolveTrackMvId(null, { throw kotlinx.coroutines.CancellationException() }, { error("unused") })
             org.junit.Assert.fail("Expected cancellation")
         } catch (_: kotlinx.coroutines.CancellationException) {
             // A cancelled lookup must not start a fallback request.
         }
     }
+
     @Test fun kugouFallbackTargetKeepsDirectHashAndVideoId() {
         assertEquals("abcd" to 0L, kugouMvTarget("abcd"))
         assertEquals("" to 778899L, kugouMvTarget("vid_778899"))
+    }
+
+    @Test fun qqQueryCountsSupplementaryCharactersOnce() {
+        val title = "歌".repeat(59) + "🎵"
+        assertEquals(title, qqMvQuery(" $title 歌手"))
+        assertEquals(title, qqMvQuery(title))
+        assertEquals("歌名 歌手", qqMvQuery("歌名 歌手"))
+    }
+
+    @Test fun catalogIdTakesPriorityOverTrackDetail() = runTest {
+        assertEquals("vid_778899", resolveTrackMvId(" ", { "vid_778899" }, { error("unused") }))
+        assertEquals(null, resolveTrackMvId(null, { null }, { " " }))
     }
 }
