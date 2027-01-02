@@ -7,6 +7,7 @@ import io.github.currencortex.music.core.network.ApiException
 import io.github.currencortex.music.core.network.ApiJson
 import io.github.currencortex.music.core.network.ErrorKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -40,6 +41,14 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.roundToLong
 import kotlin.random.Random
+
+// Propagate one absolute deadline through synchronous CGI calls, including retries.
+private val mvDeadline = ThreadLocal<Long?>()
+
+internal suspend fun <T> withQqMvDeadline(timeoutMs: Long, block: suspend () -> T): T {
+    val end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+    return withContext(mvDeadline.asContextElement(end)) { block() }
+}
 
 /**
  * Direct client for the same TME CGI endpoints used by the QQ Music Android application.
@@ -3753,7 +3762,11 @@ class QqDirectMusicClient(
     private fun execute(client: OkHttpClient, request: Request, deadline: Long? = null): okhttp3.Response {
         val response = try {
             val call = client.newCall(request)
+            val mvEnd = mvDeadline.get()
             if (deadline != null) call.applyPlaybackDeadline(deadline)
+            if (mvEnd != null && (deadline == null || mvEnd < deadline)) {
+                call.applyPlaybackDeadline(mvEnd)
+            }
             call.execute()
         } catch (failure: IOException) {
             deadline?.let(::checkPlaybackDeadline)
