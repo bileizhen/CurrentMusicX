@@ -37,6 +37,7 @@ data class PlayerCommentComposer(val input: TextFieldState = TextFieldState(), v
     val draft: String get() = input.text.toString()
 }
 class PlayerViewModel(internal val container: AppContainer) : ViewModel() {
+    internal val outputHistory = OutputNoticeHistory()
     val player = container.playerController
     val sleepTimer = container.sleepTimer
     val state = player.state
