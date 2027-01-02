@@ -42,3 +42,5 @@ enum class PlaybackNetworkKind { UNKNOWN, MOBILE, WIRELESS }
 
 data class PreloadNetworkStatus(val online: Boolean = false, val connected: Boolean = false, val metered: Boolean = true,
     val kind: PlaybackNetworkKind = PlaybackNetworkKind.UNKNOWN)
+
+internal fun PreloadNetworkStatus.allowsPreload(allowMetered: Boolean) = online && (!metered || allowMetered)
