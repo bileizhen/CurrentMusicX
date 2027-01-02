@@ -472,17 +472,17 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             1f - coverHideAmount.value * (1f - p)
         }
         val openQueue: () -> Unit = { scope.launch { queueMotion.animation.snapTo(0f); overlay = PlayerOverlay.QUEUE } }
+        val dock = remember(widePlayer, spaciousWidePlayer) { PlayerOutputDock() }
         val functions: @Composable () -> Unit = {
             PlayerSongActionsBar(vm, {
                 overlay = PlayerOverlay.COMMENTS
             }, openQueue,
                 { overlay = PlayerOverlay.SLEEP }, onLike, onEffects = onEqualizer,
                 onOptions = if (widePlayer && !spaciousWidePlayer) null else ({ overlay = PlayerOverlay.OPTIONS }),
-                onBiliLogin = { onAiNavigate("bili/account") })
+                dock = dock, onBiliLogin = { onAiNavigate("bili/account") })
         }
         val outputs = rememberPlayerOutputs(vm.container, state.playing)
         var mvAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-        var outputAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         val outputBackdrop = rememberGlassBackdrop()
         val header: @Composable () -> Unit = {
             val headerAlpha = if (widePlayer) 1f else headerVisibility().coerceIn(0f, 1f)
@@ -490,26 +490,17 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             Box(Modifier.fillMaxWidth().height(if (widePlayer) 50.dp else 52.dp)
                 .then(if (headerEnabled) Modifier else Modifier.clearAndSetSemantics {})
                 .graphicsLayer { alpha = headerAlpha }) {
-                Row(
-                    Modifier.align(Alignment.CenterStart),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack, Modifier.testTag("navigate_back"),
-                        enabled = headerEnabled)
-                    if (roaming.active) {
-                        val roamingPrefix = if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
-                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
-                            state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
-                            "猜你喜欢" else "私人漫游"
-                        Text(MusicTextFormat.joinMetadata(roamingPrefix, roaming.choice.title),
-                            Modifier.widthIn(max = if (spaciousWidePlayer) 156.dp else (this@BoxWithConstraints.maxWidth / 2 - 122.dp).coerceAtLeast(40.dp)).testTag("open_roaming_modes")
-                                .clip(squircleDp(16.dp))
-                                .background(Color.White.copy(alpha = .08f))
-                                .clickable(enabled = headerEnabled, role = Role.Button) { requestedRoamingProvider = null; overlay = PlayerOverlay.ROAMING }
-                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                            color = MusicInk.MediaSecondary,
-                            style = MusicTheme.typography.chipLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                PlayerIconButton(PlayerIcon.COLLAPSE, "收起播放器", onBack,
+                    Modifier.align(Alignment.CenterStart).testTag("navigate_back"), enabled = headerEnabled)
+                if (roaming.active) {
+                    val prefix = if (state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC ||
+                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.KUGOU ||
+                        state.song?.musicSource == io.github.currencortex.music.data.song.MusicSource.QISHUI || isBilibili)
+                        "猜你喜欢" else "私人漫游"
+                    OutputRoamingButton(dock, prefix, roaming.choice.title, headerEnabled, spaciousWidePlayer,
+                        (mvSongKey != null && !widePlayer) || (widePlayer && !spaciousWidePlayer)) {
+                        requestedRoamingProvider = null
+                        overlay = PlayerOverlay.ROAMING
                     }
                 }
                 Box(Modifier.align(Alignment.Center), contentAlignment = Alignment.Center) {
@@ -520,7 +511,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                             onSelect = { wideRightTab = it },
                         )
                     } else {
-                        PlayerOutputButton(outputs.current, headerEnabled, { outputAnchor = it }) { overlay = PlayerOverlay.OUTPUT }
+                        OutputHeaderSlot(dock, headerEnabled) { overlay = PlayerOverlay.OUTPUT }
                     }
                 }
                 Row(
@@ -528,7 +519,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (spaciousWidePlayer) {
-                        PlayerOutputButton(outputs.current, headerEnabled, { outputAnchor = it }) { overlay = PlayerOverlay.OUTPUT }
+                        OutputHeaderSlot(dock, headerEnabled) { overlay = PlayerOverlay.OUTPUT }
                     }
                     if (mvSongKey != null && !widePlayer) {
                         PlayerIconButton(PlayerIcon.VIDEO,
@@ -541,8 +532,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     PlayerIconButton(PlayerIcon.SHARE, "分享歌曲", { overlay = PlayerOverlay.SHARE }, Modifier.testTag("player_share"),
                         enabled = headerEnabled && queue.current != null)
                     if (widePlayer && !spaciousWidePlayer) {
-                        PlayerIconButton(PlayerIcon.MORE, "播放与歌词设置", { overlay = PlayerOverlay.OPTIONS },
-                            Modifier.testTag("lyrics_options"), enabled = headerEnabled)
+                        OutputMoreButton(dock, headerEnabled) { overlay = PlayerOverlay.OPTIONS }
                     }
                 }
             }
@@ -943,9 +933,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                     tags = GlassMenuTags("player_mv_panel", "player_mv_dismiss", "player_mv_choice"),
                     menuWidth = 236.dp, centerBelowAnchor = true, showDividers = false, toolbar = {})
             }
-            PlayerOutputPicker(vm.container, outputs, outputAnchor,
+            PlayerOutputPicker(vm.container, outputs, dock, vm.outputHistory,
                 expanded && pageActive && !sidePage.active && !queueGesture && overlay == PlayerOverlay.NONE &&
-                    (widePlayer || headerVisibility() > .5f),
+                    (widePlayer || (headerVisibility() > .5f && controlsVisibility() > .5f)),
                 overlay == PlayerOverlay.OUTPUT, dismiss, outputBackdrop)
         }
         BackHandler(enabled = sidePage.active && !sideDialog && overlay == PlayerOverlay.NONE && !queueGesture) { sidePage.close() }
@@ -1022,6 +1012,8 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             PlayerOverlay.ACTIONS -> if (queue.current != null) MusicChoiceDialog("歌曲操作", dismiss) { actions?.invoke(queue.current!!) }
             PlayerOverlay.OPTIONS -> MusicChoiceDialog("播放与歌词", dismiss) {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                MusicDestinationRow("播放设备", summary = outputs.current.name,
+                    modifier = Modifier.testTag("open_player_output"), onClick = { overlay = PlayerOverlay.OUTPUT })
                 if (io.github.currencortex.music.data.song.NeteaseSongActionsRepository.songId(queue.current) != null)
                     MusicDestinationRow("问AI", summary = "了解这首歌 · 私有对话", modifier = Modifier.testTag("open_player_ai"),
                         onClick = { vm.openAi(); overlay = PlayerOverlay.AI })

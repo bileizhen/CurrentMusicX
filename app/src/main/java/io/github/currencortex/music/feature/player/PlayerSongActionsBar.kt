@@ -14,7 +14,7 @@ import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
 
 @Composable internal fun PlayerSongActionsBar(vm: PlayerViewModel, onComments: () -> Unit, onQueue: () -> Unit,
     onSleep: () -> Unit, onLike: (() -> Unit)?, onEffects: (() -> Unit)? = null, onOptions: (() -> Unit)? = null,
-    onBiliLogin: () -> Unit) {
+    dock: PlayerOutputDock, onBiliLogin: () -> Unit) {
     val queue by vm.queue.collectAsStateWithLifecycle()
     val actions by vm.actions.collectAsStateWithLifecycle()
     val likePreview by vm.likePreview.collectAsStateWithLifecycle()
@@ -66,7 +66,7 @@ import io.github.currencortex.music.data.song.NeteaseSongActionsRepository
             Box(middleSlot, contentAlignment = Alignment.Center) {
                 PlayerIconButton(PlayerIcon.EFFECTS, "音效", onEffects ?: {}, Modifier.testTag("player_effects"), enabled = onEffects != null)
             }
-            PlayerIconButton(PlayerIcon.MORE, "播放与歌词设置", onOptions, Modifier.testTag("lyrics_options"))
+            OutputMoreButton(dock, open = onOptions)
         } else {
             PlayerPlaybackModeButton(vm)
             PlayerQueueButton(vm, onQueue)
