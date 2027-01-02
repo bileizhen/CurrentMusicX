@@ -206,13 +206,16 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     var launchFinished by rememberSaveable { mutableStateOf(!animateLaunch) }
     val launchBrand = remember { LaunchBrandState() }
     val avatarFlight = remember { AvatarFlightState() }
+    var openingMedia by remember { mutableStateOf<LaunchSource?>(null) }
     var launchStyle by remember { mutableStateOf<io.github.currencortex.music.data.settings.LaunchStyle?>(null) }
     var launchPreview by remember { mutableStateOf<io.github.currencortex.music.data.settings.LaunchStyle?>(null) }
     launchBrand.active = !launchFinished
     val launchReady by androidx.compose.runtime.produceState(!animateLaunch, container) {
         if (animateLaunch) {
             container.ready.await()
-            launchStyle = container.settings.snapshot().launchStyle
+            val appearance = container.settings.snapshot()
+            openingMedia = container.launchMedia.file(appearance.launchMedia)?.let { LaunchSource(appearance.launchMedia, it) }
+            launchStyle = appearance.launchStyle
             if (launchStyle == io.github.currencortex.music.data.settings.LaunchStyle.NONE) {
                 launchBrand.active = false
                 launchFinished = true
@@ -234,7 +237,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
     val bilibiliSelected = lyricsFontSettings.musicPlatform == io.github.currencortex.music.data.settings.MusicPlatform.BILIBILI
     val lyricsFont = io.github.currencortex.music.feature.lyrics.ui.rememberLyricsFont(lyricsFontSettings)
     AppRefreshRateRequest(settings.refreshRate)
-    val settingsVm: SettingsViewModel = viewModel(factory = viewModelFactory { SettingsViewModel(container.settings, container.rootBackgrounds) })
+    val settingsVm: SettingsViewModel = viewModel(factory = viewModelFactory { SettingsViewModel(container.settings, container.rootBackgrounds, container.launchMedia) })
     val musicSnackbar = io.github.currencortex.music.ui.component.rememberMusicSnackbar()
     val feedbackVm: FeedbackViewModel = viewModel(factory = viewModelFactory { FeedbackViewModel(container) })
     val announcementVm: io.github.currencortex.music.feature.announcement.AnnouncementViewModel =
@@ -360,6 +363,7 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             io.github.currencortex.music.feature.lyrics.ui.LocalLyricsFont provides lyricsFont,
             io.github.currencortex.music.feature.library.LocalDetailBarStyle provides publishDetailBars,
             LocalLaunchBrand provides launchBrand, LocalAvatarFlight provides avatarFlight,
+            LocalPreviewingLaunch provides (launchPreview != null),
             LocalRefreshRatePreference provides settings.refreshRate) {
         Box(Modifier.fillMaxSize().musicRefreshRate(settings.refreshRate)) {
         var selected by rememberSaveable { mutableIntStateOf(HOME_TAB) }
@@ -2212,30 +2216,38 @@ fun CurrentMusicApp(container: AppContainer, animateLaunch: Boolean = false, lau
             (!landingOnHome || (libraryHome.loaded && !libraryHome.loading))
         if (!launchFinished) {
             val finish = { launchBrand.active = false; launchFinished = true }
-            when (launchStyle) {
-                io.github.currencortex.music.data.settings.LaunchStyle.SIGNATURE -> {
-                    if (launchReady) SignatureLaunchOverlay(launchUsername(account.account), launchWindowReady, onFinished = finish)
-                    else LaunchPreparationOverlay(dark = true)
+            val source = openingMedia
+            if (source != null && source.media.standalone) MediaOnlyLaunch(source, launchWindowReady, finish)
+            else CompositionLocalProvider(LocalLaunchSource provides source) {
+                when (launchStyle) {
+                    io.github.currencortex.music.data.settings.LaunchStyle.SIGNATURE -> {
+                        if (launchReady) SignatureLaunchOverlay(launchUsername(account.account), launchWindowReady, onFinished = finish)
+                        else LaunchPreparationOverlay(dark = true)
+                    }
+                    io.github.currencortex.music.data.settings.LaunchStyle.HALO -> HaloLaunchOverlay(
+                        launchUsername(account.account), pageReady, launchWindowReady, onFinished = finish)
+                    io.github.currencortex.music.data.settings.LaunchStyle.CLASSIC -> LaunchBrandOverlay(launchBrand, pageReady,
+                        canLandOnHome = landingOnHome, windowReady = launchWindowReady, enableBlur = settings.blur, onFinished = finish)
+                    io.github.currencortex.music.data.settings.LaunchStyle.NONE -> Unit
+                    null -> LaunchPreparationOverlay()
                 }
-                io.github.currencortex.music.data.settings.LaunchStyle.HALO -> HaloLaunchOverlay(
-                    launchUsername(account.account), pageReady, launchWindowReady, onFinished = finish)
-                io.github.currencortex.music.data.settings.LaunchStyle.CLASSIC -> LaunchBrandOverlay(launchBrand, pageReady,
-                    canLandOnHome = landingOnHome, windowReady = launchWindowReady, enableBlur = settings.blur, onFinished = finish)
-                io.github.currencortex.music.data.settings.LaunchStyle.NONE -> Unit
-                null -> LaunchPreparationOverlay()
             }
         }
         launchPreview?.let { style ->
             val previewBrand = remember(style) { LaunchBrandState() }
             androidx.activity.compose.BackHandler { launchPreview = null }
-            when (style) {
-                io.github.currencortex.music.data.settings.LaunchStyle.SIGNATURE -> SignatureLaunchOverlay(
-                    launchUsername(account.account), preview = true, onFinished = { launchPreview = null })
-                io.github.currencortex.music.data.settings.LaunchStyle.HALO -> HaloLaunchOverlay(
-                    launchUsername(account.account), ready = true, preview = true, onFinished = { launchPreview = null })
-                io.github.currencortex.music.data.settings.LaunchStyle.CLASSIC -> LaunchBrandOverlay(previewBrand,
-                    ready = true, canLandOnHome = false, enableBlur = settings.blur, onFinished = { launchPreview = null })
-                io.github.currencortex.music.data.settings.LaunchStyle.NONE -> Unit
+            val source = remember { container.launchMedia.file(settings.launchMedia)?.let { LaunchSource(settings.launchMedia, it) } }
+            if (source != null && source.media.standalone) MediaOnlyLaunch(source, true) { launchPreview = null }
+            else CompositionLocalProvider(LocalLaunchSource provides source) {
+                when (style) {
+                    io.github.currencortex.music.data.settings.LaunchStyle.SIGNATURE -> SignatureLaunchOverlay(
+                        launchUsername(account.account), preview = true, onFinished = { launchPreview = null })
+                    io.github.currencortex.music.data.settings.LaunchStyle.HALO -> HaloLaunchOverlay(
+                        launchUsername(account.account), ready = true, preview = true, onFinished = { launchPreview = null })
+                    io.github.currencortex.music.data.settings.LaunchStyle.CLASSIC -> LaunchBrandOverlay(previewBrand,
+                        ready = true, canLandOnHome = false, enableBlur = settings.blur, onFinished = { launchPreview = null })
+                    io.github.currencortex.music.data.settings.LaunchStyle.NONE -> Unit
+                }
             }
         }
         }

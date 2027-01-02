@@ -12,6 +12,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.layout.*
 import io.github.currencortex.music.ui.component.squircleDp
 import androidx.compose.runtime.*
@@ -101,6 +104,7 @@ internal fun BannerVideoSurface(
     onAudioAvailable: ((Boolean) -> Unit)? = null,
     onAudioInterrupted: (() -> Unit)? = null,
     onError: (() -> Unit)? = null,
+    externalCrop: Boolean = false,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -140,7 +144,7 @@ internal fun BannerVideoSurface(
                     .build()
             }
             repeatMode = Player.REPEAT_MODE_ONE
-            videoScalingMode = if (fit) C.VIDEO_SCALING_MODE_SCALE_TO_FIT else C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+            videoScalingMode = if (fit || externalCrop) C.VIDEO_SCALING_MODE_SCALE_TO_FIT else C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
             setMediaItem(
                 when (source) {
                     is Uri -> MediaItem.fromUri(source)
@@ -188,6 +192,9 @@ internal fun BannerVideoSurface(
         exo.playWhenReady = shouldPlay
     }
 
+    LaunchedEffect(player, externalCrop, scrubPositionMs != null) {
+        if (externalCrop) player?.setScrubbingModeEnabled(scrubPositionMs != null)
+    }
     LaunchedEffect(player, scrubPositionMs) {
         val exo = player ?: return@LaunchedEffect
         val target = scrubPositionMs ?: return@LaunchedEffect
@@ -200,7 +207,7 @@ internal fun BannerVideoSurface(
     LaunchedEffect(player, trimRange != null, shouldPlay) {
         val exo = player ?: return@LaunchedEffect
         val range = currentRange ?: return@LaunchedEffect
-        if (shouldPlay && (exo.currentPosition < range.startMs || exo.currentPosition >= range.endMs)) {
+        if (shouldPlay && (externalCrop || exo.currentPosition < range.startMs || exo.currentPosition >= range.endMs)) {
             exo.seekTo(range.startMs)
         }
         while (shouldPlay) {
@@ -231,7 +238,11 @@ internal fun BannerVideoSurface(
             }
         },
         update = { view ->
-            view.resizeMode = if (fit) AspectRatioFrameLayout.RESIZE_MODE_FIT else AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            view.resizeMode = when {
+                externalCrop -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                fit -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                else -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            }
             if (view.player !== player) view.player = player
         },
         onRelease = { view ->
@@ -412,7 +423,7 @@ internal fun ProfileBannerVideoDialog(
 private enum class TrimDragTarget { START, END, WINDOW }
 
 @Composable
-private fun BannerVideoTrimBar(
+internal fun BannerVideoTrimBar(
     durationMs: Long,
     maxDurationMs: Long,
     selection: BannerTrimSelection,
@@ -422,6 +433,10 @@ private fun BannerVideoTrimBar(
     onSelectionChange: (BannerTrimSelection) -> Unit,
     onScrub: (Long?) -> Unit,
     modifier: Modifier = Modifier,
+    minDurationMs: Long = BannerVideoRules.MIN_TRIM_DURATION_MS,
+    description: String = "视频横幅时间轴裁切条",
+    onCancel: (() -> Unit)? = null,
+    frameCount: Int = thumbnails.size,
 ) {
     val accentColor = COUITheme.colorScheme.primary
     val handleWidthPx = with(LocalDensity.current) { 12.dp.toPx() }
@@ -429,24 +444,36 @@ private fun BannerVideoTrimBar(
     val currentSelection by rememberUpdatedState(selection)
     val selectionChanged by rememberUpdatedState(onSelectionChange)
     val scrubCallback by rememberUpdatedState(onScrub)
+    val cancelCallback by rememberUpdatedState(onCancel)
     val images = remember(thumbnails) { thumbnails.map { it.asImageBitmap() } }
     var barWidthPx by remember { mutableFloatStateOf(1f) }
-    var dragTarget by remember { mutableStateOf<TrimDragTarget?>(null) }
+    val downX = remember { mutableFloatStateOf(0f) }
 
     Canvas(
         modifier = modifier
             .height(56.dp)
             .clip(squircleDp(12.dp))
             .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-            .semantics { contentDescription = "视频横幅时间轴裁切条" }
-            .pointerInput(durationMs, maxDurationMs, enabled) {
+            .semantics { contentDescription = description }
+            // The drag callback can arrive well beyond the handle on a busy frame.
+            .pointerInput(enabled) {
+                if (enabled) awaitEachGesture {
+                    downX.floatValue = awaitFirstDown(false, PointerEventPass.Initial).position.x
+                }
+            }
+            .pointerInput(durationMs, maxDurationMs, minDurationMs, enabled) {
                 if (!enabled || durationMs <= 0L) return@pointerInput
+                var dragTarget: TrimDragTarget? = null
+                var active = currentSelection
+                var originX = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { offset ->
+                    onDragStart = {
+                        active = currentSelection
+                        originX = downX.floatValue
                         val usable = (barWidthPx - handleWidthPx * 2f).coerceAtLeast(1f)
                         val startX = handleWidthPx + usable * (currentSelection.startMs.toFloat() / durationMs)
                         val endX = handleWidthPx + usable * (currentSelection.endMs.toFloat() / durationMs)
-                        val x = offset.x
+                        val x = downX.floatValue
                         val inner = endX - startX
                         val target = when {
                             inner >= touchSlopPx * 1.8f && abs(x - startX) <= touchSlopPx &&
@@ -464,36 +491,35 @@ private fun BannerVideoTrimBar(
                                     currentSelection.startMs,
                                     currentSelection.endMs,
                                     clickMs - halfLen,
-                                    maxDurationMs,
+                                    maxDurationMs, minDurationMs,
                                 )
+                                active = jumped
                                 selectionChanged(jumped)
-                                scrubCallback(jumped.startMs)
                                 TrimDragTarget.WINDOW
                             }
                         }
                         dragTarget = target
                         scrubCallback(
                             when (target) {
-                                TrimDragTarget.START -> currentSelection.startMs
-                                TrimDragTarget.END -> currentSelection.endMs
-                                TrimDragTarget.WINDOW -> currentSelection.startMs
+                                TrimDragTarget.START -> active.startMs
+                                TrimDragTarget.END -> active.endMs
+                                TrimDragTarget.WINDOW -> active.startMs
                             },
                         )
                     },
-                    onHorizontalDrag = { change, dragAmount ->
+                    onHorizontalDrag = { change, _ ->
                         change.consume()
                         val usable = (barWidthPx - handleWidthPx * 2f).coerceAtLeast(1f)
-                        val deltaMs = (dragAmount / usable * durationMs).roundToLong()
-                        val active = currentSelection
+                        val deltaMs = ((change.position.x - originX).toDouble() / usable * durationMs).roundToLong()
                         val updated = when (dragTarget) {
                             TrimDragTarget.START -> BannerVideoRules.moveStart(
-                                durationMs, active.endMs, active.startMs + deltaMs, maxDurationMs,
+                                durationMs, active.endMs, active.startMs + deltaMs, maxDurationMs, minDurationMs,
                             )
                             TrimDragTarget.END -> BannerVideoRules.moveEnd(
-                                durationMs, active.startMs, active.endMs + deltaMs, maxDurationMs,
+                                durationMs, active.startMs, active.endMs + deltaMs, maxDurationMs, minDurationMs,
                             )
                             TrimDragTarget.WINDOW -> BannerVideoRules.shiftWindow(
-                                durationMs, active.startMs, active.endMs, active.startMs + deltaMs, maxDurationMs,
+                                durationMs, active.startMs, active.endMs, active.startMs + deltaMs, maxDurationMs, minDurationMs,
                             )
                             null -> active
                         }
@@ -512,7 +538,7 @@ private fun BannerVideoTrimBar(
                     },
                     onDragCancel = {
                         dragTarget = null
-                        scrubCallback(null)
+                        cancelCallback?.invoke() ?: scrubCallback(null)
                     },
                 )
             },
@@ -521,7 +547,7 @@ private fun BannerVideoTrimBar(
         drawRect(Color(0xFF1A1C22))
 
         if (images.isNotEmpty()) {
-            val cellWidth = usable / images.size
+            val cellWidth = usable / maxOf(frameCount, images.size)
             images.forEachIndexed { index, bitmap ->
                 val x0 = (handleWidthPx + index * cellWidth).roundToInt()
                 val x1 = (handleWidthPx + (index + 1) * cellWidth).roundToInt()

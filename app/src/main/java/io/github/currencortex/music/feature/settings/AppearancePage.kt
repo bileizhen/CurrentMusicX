@@ -48,6 +48,7 @@ import kotlinx.coroutines.*
             io.github.currencortex.music.ui.theme.appearanceFontLabel(context, config.customFont)
         }
     }
+    val launchEditor = rememberLaunchEditor(viewModel)
     val light = rememberAppearanceColors(config, false)
     val dark = rememberAppearanceColors(config, true)
     val standardDark = rememberAppearanceColors(config.copy(pureBlack = false), true)
@@ -87,6 +88,7 @@ import kotlinx.coroutines.*
                         AppearanceLaunchThumb(LaunchStyle.entries[index], config, renderer = previewRenderer)
                     }
                     SettingsGroup(Modifier.padding(horizontal = 16.dp)) {
+                        LaunchMediaPreference(config, viewModel, launchEditor)
                         SettingsPreference("预览开屏动画", "查看当前样式与用户名效果", Modifier.testTag("setting_launch_preview"),
                             enabled = config.launchStyle != LaunchStyle.NONE, onClick = onPreviewLaunch)
                     }
