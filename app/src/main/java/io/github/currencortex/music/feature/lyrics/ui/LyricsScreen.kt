@@ -1,17 +1,13 @@
 package io.github.currencortex.music.feature.lyrics.ui
 
 import android.os.SystemClock
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.BasicText
 import android.app.ActivityManager
 import android.content.Context
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -27,9 +23,6 @@ import io.github.currencortex.music.feature.lyrics.timeline.*
 import io.github.currencortex.music.feature.lyrics.domain.LyricsSynchronizer
 import io.github.currencortex.music.feature.lyrics.domain.withDetectedChorus
 import io.github.currencortex.music.feature.lyrics.data.SongLyricsStore
-import io.github.currencortex.music.ui.component.squircleDp
-import io.github.currencortex.music.ui.theme.MusicInk
-import io.github.currencortex.music.ui.theme.MusicTheme
 
 internal val LyricsPerspectiveAngle = SemanticsPropertyKey<Float>("LyricsPerspectiveAngle")
 
@@ -131,6 +124,7 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
         else effectivePosition.value
     } }
     val activeLines by remember(timeline, visualPosition) { derivedStateOf { timeline.activeLines(visualPosition.value) } }
+    val playbackActiveLines by remember(timeline, effectivePosition) { derivedStateOf { timeline.activeLines(effectivePosition.value).toSet() } }
     val target by remember(timeline, visualPosition) { derivedStateOf { timeline.scrollTarget(visualPosition.value) } }
     val playbackTarget by remember(timeline, effectivePosition) { derivedStateOf { timeline.scrollTarget(effectivePosition.value) } }
     val interlude by remember(timeline, effectivePosition) { derivedStateOf { timeline.interlude(effectivePosition.value) } }
@@ -144,31 +138,60 @@ private suspend fun awaitLyricsDisplayFrame(): Long = kotlinx.coroutines.suspend
         return
     }
     var followRequest by remember(document) { mutableIntStateOf(0) }
+    var instantFollowRequest by remember(document) { mutableIntStateOf(0) }
     val browsingOffStage = remember { mutableLongStateOf(-1L) }
+    val currentBrowseIndex = (browseAnchor ?: playbackTarget).coerceIn(0, renderedDocument.lines.lastIndex.coerceAtLeast(0))
+    val currentBrowseLine = renderedDocument.lines.getOrNull(currentBrowseIndex)
+    val browseSeekTarget = if (canSeek && currentBrowseLine != null) {
+        LyricsSynchronizer.seekPositionOrNull(currentBrowseLine.startTimeMs, lyricsOffsetMs, mediaDurationMs)
+    } else null
+    val playingRows = if (playbackActiveLines.isNotEmpty()) playbackActiveLines else setOf(playbackTarget)
     Box(modifier.testTag("lyrics_panel")) {
+        LyricsBrowseGuideOverlay(
+            focusFraction = if (minimal) .5f else .46f,
+            visible = browseAnchor != null,
+            modifier = Modifier.fillMaxSize(),
+        )
         MonetLyricsRail(renderedDocument, target, activeLines.toSet(), Modifier.fillMaxSize(), size,
             renderDisplay.centered, minimal, perspective, renderEffects, followRequest,
             onBrowse = { browseAnchor = it },
-            expandWindow = renderDisplay.hideControls && !minimal, playbackTarget = playbackTarget) { index, browsing, tone, focused, focusIndex ->
+            expandWindow = renderDisplay.hideControls && !minimal, playbackTarget = playbackTarget,
+            playbackActive = playbackActiveLines, instantFollowRequest = instantFollowRequest) { index, browsing, scrubbing, tone, focused, focusIndex ->
             val line = renderedDocument.lines[index]
-            // Browsing rows never self-match: bold, glow, karaoke fill and the translation slot
-            // belong to the sung line alone. The selection reads through the rail tone lift only.
+            // Browsing rows never self-match: karaoke sweep, glow and translation belong to
+            // playback alone, while clear focus elevation and a subtle playing marker distinguish
+            // the target line from the currently playing line.
             LyricsLineView(line, index, if (browsing) browsingOffStage else visualPosition, focused,
                 !browsing && activeLines.isEmpty() && index == target, kotlin.math.abs(index - focusIndex),
                 canSeek, {
-                    LyricsSynchronizer.seekPositionOrNull(it, lyricsOffsetMs, mediaDurationMs)?.let { target ->
-                        onSeek(target); followRequest++
+                    LyricsSynchronizer.seekPositionOrNull(it, lyricsOffsetMs, mediaDurationMs)?.let { seekTarget ->
+                        onSeek(seekTarget)
+                        instantFollowRequest++
                     }
                 }, translation, romanization, wordAnimation, renderEffects, size, weightMode, renderDisplay, monetTone = tone,
-                rhythmGlow = rhythmGlow,
-                browsing = browsing, onLineAction = { openLineActions(index) })
+                browsing = browsing,
+                browseFocused = browsing && index == focusIndex,
+                playingWhileBrowsing = browsing && index in playingRows,
+                scrubbing = scrubbing,
+                rhythmGlow = rhythmGlow, onLineAction = { openLineActions(index) })
         }
         if (!minimal && interlude != null && browseAnchor == null)
             LyricsInterludeView(interlude!!, effectivePosition, Modifier.align(Alignment.TopStart).padding(16.dp))
-        if (!minimal && browseAnchor != null) BasicText("回到当前歌词",
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp).testTag("lyrics_follow")
-                .background(Color.White.copy(alpha = .14f), squircleDp(24.dp))
-                .clickable(role = Role.Button) { followRequest++ }.padding(horizontal = 20.dp, vertical = 14.dp),
-            style = MusicTheme.typography.actionLink.copy(color = MusicInk.MediaPrimary))
+        LyricsBrowseActionBar(
+            visible = browseAnchor != null,
+            browseLineStartMs = currentBrowseLine?.startTimeMs ?: 0L,
+            browseIndex = currentBrowseIndex,
+            playbackIndex = playbackTarget,
+            canSeek = canSeek,
+            onSeekToBrowse = browseSeekTarget?.let { seekTarget ->
+                {
+                    onSeek(seekTarget)
+                    instantFollowRequest++
+                }
+            },
+            onFollowPlayback = { followRequest++ },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (minimal) 8.dp else 12.dp),
+            compact = minimal,
+        )
     }
 }

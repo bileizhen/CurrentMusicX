@@ -21,8 +21,14 @@ internal val MONET_SCALE_DAMPING = 30f / (2f * sqrt(150f * .78f))
 internal fun monetScaleSpring(): SpringSpec<Float> =
     spring(MONET_SCALE_DAMPING, MONET_SCALE_STIFFNESS, visibilityThreshold = .0001f)
 internal const val MONET_IDLE_RESET_MS = 3000L
-// The highlight must ride the rolling list back to the sung line instead of snapping to it.
-internal const val MONET_BOUNCE_TOTAL_MS = 800L
+// Smooth eased return glide back to the playing line when the user taps "回到当前歌词".
+internal const val MONET_BOUNCE_BASE_MS = 360L
+internal const val MONET_BOUNCE_MAX_MS = 640L
+// Reserve layout space at the focused browse scale so even oversized wrapped paragraphs never
+// spill into neighboring rows when focused, while unfocused neighbors gently recede.
+internal const val MONET_BROWSE_LAYOUT_SCALE = 0.92f
+internal const val MONET_BROWSE_BASE_SCALE = 0.84f
+internal const val MONET_BROWSE_FOCUS_SCALE = 0.92f
 
 /** Extra tracks fill a taller lyric viewport without mounting the entire song. */
 internal fun monetViewportRadius(height: Float, fontPx: Float): Int =
@@ -43,26 +49,44 @@ internal fun monetTone(active: Boolean, offset: Int): MonetTone {
         if (waiting) .46f else .36f)
 }
 
-// The rail selection stays subtle: a gentle brightness lift only, never the sung line's
-// full active treatment (scale rise, bold, glow and translation belong to playback alone).
 internal const val MONET_RAIL_LIFT = .3f
 
 /**
  * Continuous curve for scrubbing: signed fractional distance from the gliding focus point.
- * With the default zero emphasis/lift it agrees with the discrete distance curve everywhere,
- * including the integer rows; lift raises brightness toward the active tone without ever
- * reaching it, emphasis raises scale, and both keep the crossing at d=0 continuous.
+ * Bridges the waiting (+1) and sung (-1) curves smoothly across [-1, 1] so crossing d=0 never
+ * steps in brightness or alpha, while still agreeing with [monetTone] at all integer rows |d| >= 1.
  */
 internal fun monetRailTone(distance: Float, emphasis: Float = 0f, lift: Float = 0f): MonetTone {
     val ad = abs(distance)
-    val waiting = distance >= 0f
-    val baseOpacity = if (waiting) (.72f - (ad - 1f) * .18f).coerceIn(.36f, .72f)
-        else (.52f - (ad - 1f) * .12f).coerceIn(.28f, .52f)
+    val waitBlend = ((distance + 1f) * .5f).coerceIn(0f, 1f)
+    val waitingOpacity = (.72f - (ad - 1f).coerceAtLeast(0f) * .18f).coerceIn(.36f, .72f)
+    val pastOpacity = (.52f - (ad - 1f).coerceAtLeast(0f) * .12f).coerceIn(.28f, .52f)
+    val baseOpacity = pastOpacity + (waitingOpacity - pastOpacity) * waitBlend
     val baseScale = (.72f * .9f.pow((ad - 1f).coerceAtLeast(0f))).coerceIn(.68f, .92f)
-    val baseBlur = if (waiting) { if (ad <= 1f) .7f else 1.8f + (ad - 2f) * .8f } else 1.1f + (ad - 1f) * .7f
-    val curveAlpha = if (waiting) .46f else .36f
+    val waitingBlur = if (ad <= 1f) .7f else 1.8f + (ad - 2f) * .8f
+    val pastBlur = 1.1f + (ad - 1f).coerceAtLeast(0f) * .7f
+    val baseBlur = pastBlur + (waitingBlur - pastBlur) * waitBlend
+    val curveAlpha = .36f + (.46f - .36f) * waitBlend
     return MonetTone(baseOpacity + (1f - baseOpacity) * lift, baseScale + (1f - baseScale) * emphasis,
         baseBlur * (1f - lift), curveAlpha + (.34f - curveAlpha) * lift)
+}
+
+/**
+ * Clear visual hierarchy while manually browsing Classic (Monet) lyrics:
+ * - Focused target line renders at crisp 1.0 opacity and gentle scale lift (0.94x).
+ * - Currently playing line remains clearly distinguishable (at least 0.78 opacity).
+ * - Surrounding lines stay sharp (blur = 0) and gracefully attenuated for effortless scanning.
+ * - `baseAlpha` stays 1.0 so timed rows never double-dim against the un-sung karaoke track.
+ */
+internal fun monetBrowseTone(distance: Float, isPlayingLine: Boolean = false): MonetTone {
+    val ad = abs(distance)
+    val rawFocus = (1f - ad).coerceIn(0f, 1f)
+    val focus = rawFocus * rawFocus * (3f - 2f * rawFocus)
+    val neighborOpacity = (.56f - (ad - 1f).coerceAtLeast(0f) * .13f).coerceIn(.30f, .56f)
+    val baseOpacity = neighborOpacity + (1f - neighborOpacity) * focus
+    val opacity = if (isPlayingLine) maxOf(baseOpacity, .78f) else baseOpacity
+    val scale = MONET_BROWSE_BASE_SCALE + (MONET_BROWSE_FOCUS_SCALE - MONET_BROWSE_BASE_SCALE) * focus
+    return MonetTone(opacity = opacity, scale = scale, blur = 0f, baseAlpha = 1f)
 }
 
 /** Fixed transform tracks: position is calculated from target heights, never animated layout. */
