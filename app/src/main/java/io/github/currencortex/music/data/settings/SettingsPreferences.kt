@@ -3,6 +3,7 @@ package io.github.currencortex.music.data.settings
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -43,6 +44,7 @@ internal object SettingsPreferences {
     private val ROOT_BACKGROUND_BLUR = floatPreferencesKey("root_background_blur")
     private val PLAYER_DYNAMIC_BACKGROUND = booleanPreferencesKey("player_dynamic_background")
     private val PLAYER_COVER_STYLE = stringPreferencesKey("player_cover_style")
+    private val PLAYER_COVER_STYLE_MIGRATION = intPreferencesKey("player_cover_style_migration")
     private val PLAYER_DYNAMIC_COVER = booleanPreferencesKey("player_dynamic_cover")
     private val PLAYER_HIDE_STATUS_BAR = booleanPreferencesKey("player_hide_status_bar")
     private val PLAYER_COVER_HIDE_CONTROLS = booleanPreferencesKey("player_cover_hide_controls")
@@ -84,7 +86,12 @@ internal object SettingsPreferences {
         rootBackground = p[ROOT_BACKGROUND].orEmpty(),
         rootBackgroundBlur = p[ROOT_BACKGROUND_BLUR] ?: 35f,
         playerDynamicBackground = p[PLAYER_DYNAMIC_BACKGROUND] ?: true,
-        playerCoverStyle = runCatching { PlayerCoverStyle.valueOf(p[PLAYER_COVER_STYLE].orEmpty()) }.getOrDefault(PlayerCoverStyle.CIRCLE),
+        // Existing installations are moved to CONCEPT once. Subsequent manual choices remain intact.
+        playerCoverStyle = if ((p[PLAYER_COVER_STYLE_MIGRATION] ?: 0) < 1) {
+            PlayerCoverStyle.CONCEPT
+        } else {
+            runCatching { PlayerCoverStyle.valueOf(p[PLAYER_COVER_STYLE].orEmpty()) }.getOrDefault(PlayerCoverStyle.CONCEPT)
+        },
         playerDynamicCover = p[PLAYER_DYNAMIC_COVER] ?: true,
         playerHideStatusBar = p[PLAYER_HIDE_STATUS_BAR] ?: false,
         playerCoverHideControls = p[PLAYER_COVER_HIDE_CONTROLS] ?: false,
@@ -126,6 +133,7 @@ internal object SettingsPreferences {
         p[ROOT_BACKGROUND_BLUR] = v.rootBackgroundBlur
         p[PLAYER_DYNAMIC_BACKGROUND] = v.playerDynamicBackground
         p[PLAYER_COVER_STYLE] = v.playerCoverStyle.name
+        p[PLAYER_COVER_STYLE_MIGRATION] = 1
         p[PLAYER_DYNAMIC_COVER] = v.playerDynamicCover
         p[PLAYER_HIDE_STATUS_BAR] = v.playerHideStatusBar
         p[PLAYER_COVER_HIDE_CONTROLS] = v.playerCoverHideControls
