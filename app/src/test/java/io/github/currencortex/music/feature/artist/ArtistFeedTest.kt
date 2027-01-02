@@ -68,6 +68,25 @@ class ArtistFeedTest {
         }
     }
 
+    @Test fun failedHalfKeepsEarlierWorksAndExpiresSooner() {
+        val songs = listOf(Song(1, "歌"))
+        val albums = listOf(FeedAlbum("1", "专辑", "", artist.name, "lib/album/1"))
+        val full = artistWorks(songs, albums, null)!!
+        assertEquals(ArtistWorks(songs, albums), full)
+
+        val withoutSongs = artistWorks(null, albums, null)!!
+        assertEquals(emptyList<Song>(), withoutSongs.songs)
+        assertTrue(withoutSongs.cacheNanos < full.cacheNanos)
+        assertEquals(songs, artistWorks(null, albums, full)!!.songs)
+        assertEquals(albums, artistWorks(songs, null, full)!!.albums)
+
+        // An empty answer is a real answer, not a failure.
+        assertEquals(full.cacheNanos, artistWorks(songs, emptyList(), full)!!.cacheNanos)
+        assertEquals(emptyList<FeedAlbum>(), artistWorks(songs, emptyList(), full)!!.albums)
+        assertNull(artistWorks(null, null, full))
+        assertNull(artistWorks(null, emptyList(), full))
+    }
+
     @Test fun sharedQishuiAlbumMergesEvenOutsideAnotherArtistsPreview() {
         fun song(id: String) = Song(1, "歌曲", "歌手", "合辑", musicSource = MusicSource.QISHUI,
             qishui = QishuiTrackRef(id, albumId = "123"))
