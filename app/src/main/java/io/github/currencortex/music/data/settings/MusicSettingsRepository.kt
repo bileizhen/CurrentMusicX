@@ -24,7 +24,7 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val lyricsDisplay: LyricsDisplayOptions = LyricsDisplayOptions(),
                          val neteaseMainLibrary: Boolean = true,
                          val allowConcurrentPlayback: Boolean = true,
-                         val transitionMode: MusicTransitionMode = MusicTransitionMode.OFF,
+                         val transitionMode: MusicTransitionMode = MusicTransitionMode.SMART,
                          val crossfadeSeconds: Int = 5,
                          val lyricsSource: LyricsSource = LyricsSource.AUTO,
                          val lyricsFont: LyricsFont = LyricsFont.SYSTEM, val lyricsFontFile: String = "",
@@ -122,7 +122,7 @@ enum class LyricsSource(val label: String) {
 }
 
 enum class MusicTransitionMode { OFF, SMART, CROSSFADE;
-    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: OFF }
+    companion object { fun from(value: String?) = entries.firstOrNull { it.name == value } ?: SMART }
 }
 
 enum class VolumeNormalizationTarget(val targetLufs: Float, val label: String, val summary: String) {
