@@ -14,6 +14,11 @@ private suspend fun <T> attempt(block: suspend () -> T): T? = try {
 } catch (cancel: CancellationException) { throw cancel }
 catch (_: Exception) { null }
 
+internal fun kugouMvTarget(target: String): Pair<String, Long> {
+    val clean = target.trim().removePrefix("vid_")
+    return if (clean.all { it.isDigit() }) "" to (clean.toLongOrNull() ?: 0L) else clean to 0L
+}
+
 internal suspend fun resolveQqMvId(
     cached: String?,
     catalog: suspend () -> String?,
@@ -49,7 +54,11 @@ internal suspend fun AppContainer.mvStream(song: Song, limit: Int): PlayerMvSour
         MusicSource.KUGOU -> {
             val id = song.kugou?.mvHash?.takeIf { it.isNotBlank() } ?: song.mv.takeIf { it > 0 }?.let { "vid_$it" }
                 ?: kugou.songMvs(song).firstOrNull()?.let { it.hash.ifBlank { "vid_${it.id}" } } ?: return null
-            val (tier, urls) = kugou.playbackMv(id, cap) ?: return null
+            val (tier, urls) = kugou.playbackMv(id, cap) ?: run {
+                val (hash, videoId) = kugouMvTarget(id)
+                val fallback = listOf(hash, if (videoId > 0) "vid_$videoId" else "").firstOrNull { it.isNotBlank() }
+                fallback?.let { kugou.playbackMv(it, cap) } ?: return null
+            }
             PlayerMvSource(urls, KugouProtocol.KUGOU_REFERER, userAgent = KugouProtocol.USER_AGENT,
                 rendition = MvRendition(source, id, tier))
         }

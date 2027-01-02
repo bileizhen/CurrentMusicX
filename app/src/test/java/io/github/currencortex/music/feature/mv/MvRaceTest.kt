@@ -102,4 +102,8 @@ class MvRaceTest {
             // A cancelled lookup must not start a fallback request.
         }
     }
+    @Test fun kugouFallbackTargetKeepsDirectHashAndVideoId() {
+        assertEquals("abcd" to 0L, kugouMvTarget("abcd"))
+        assertEquals("" to 778899L, kugouMvTarget("vid_778899"))
+    }
 }
