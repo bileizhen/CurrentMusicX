@@ -1,6 +1,12 @@
 package io.github.currencortex.music.feature.player
 
-import io.github.currencortex.music.feature.mv.mvRendition
+import io.github.currencortex.music.feature.mv.matchMv
+import io.github.currencortex.music.feature.mv.mvProviders
+import io.github.currencortex.music.data.song.MusicSource
+import io.github.currencortex.music.ui.component.nativeui.GlassMenu
+import io.github.currencortex.music.ui.component.nativeui.GlassMenuItem
+import io.github.currencortex.music.ui.component.nativeui.GlassMenuTags
+import androidx.compose.ui.layout.boundsInWindow
 import io.github.currencortex.music.data.settings.PlayerCoverStyle
 import io.github.currencortex.music.data.song.DynamicCoverMedia
 import androidx.compose.ui.graphics.luminance
@@ -77,7 +83,7 @@ import kotlinx.coroutines.delay
 
 private enum class PlayerContent { COVER, LYRICS }
 private data class SongLyricShare(val song: Song, val lines: List<String>, val closeSelection: () -> Unit)
-private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, OUTPUT, SHARE, LYRIC_POSTER, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT, IMMERSION }
+private enum class PlayerOverlay { NONE, QUEUE, COMMENTS, OPTIONS, OUTPUT, MV_SOURCE, SHARE, LYRIC_POSTER, QUALITY, ACTIONS, MODE, LYRICS, WEIGHT, KARAOKE, SLEEP, AI, ROAMING, BACKGROUND, LYRICS_MANAGEMENT, IMMERSION }
 internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePosition")
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -95,6 +101,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val isBilibili = queue.current?.musicSource == io.github.currencortex.music.data.song.MusicSource.BILIBILI
     val playbackNetworkStatus by vm.container.playbackNetworkStatus.collectAsStateWithLifecycle()
     val requestedQuality = settings.qualityFor(queue.current?.musicSource, playbackNetworkStatus.kind)
+    val mvMaxQuality = settings.mvQualityFor(playbackNetworkStatus.kind)
     val displayedQuality = if (state.song?.privateLibrary == true) state.song?.originalQualityLabel.orEmpty()
         else state.audioInfo?.label?.takeIf(String::isNotBlank)
             ?: requestedQuality.qualityLabel(isQq, isKugou, isQishui, isBilibili)
@@ -147,82 +154,53 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     }
     // MV: 在本页把 MV 当静音背景播放；音频仍归 MusicService，歌词时钟不变。
     var mvBackground by rememberSaveable { mutableStateOf(false) }
-    val mvSong = state.song?.takeIf { it.hasMv }
-    val mvSongKey = mvSong?.mvRendition()
-    var mvSource by remember(mvSongKey) { mutableStateOf<PlayerMvSource?>(null) }
-    var mvLoading by remember(mvSongKey) { mutableStateOf(false) }
-    LaunchedEffect(mvBackground, mvSongKey) {
-        // 切歌先清空，避免上一首的 MV 继续显示到新地址返回
-        mvSource = null
-        if (!mvBackground || mvSong == null) { mvLoading = false; return@LaunchedEffect }
-        mvLoading = true
-        val preferred = mvSong.videoQuality
-        // 服务端对不存在的档位返回 url = null（NotFound），按高→低回退
-        val ladder = listOf(preferred, 1080, 720, 480, 240).distinct()
-        var resolved: PlayerMvSource? = null
-        var resolvedTier = preferred
-        try {
-            when (mvSong.musicSource) {
-                io.github.currencortex.music.data.song.MusicSource.KUGOU -> {
-                    for (quality in ladder) {
-                        val urls = try { vm.container.kugou.mvSourceForSong(mvSong, quality) }
-                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                        catch (_: Exception) { emptyList() }
-                        if (urls.isNotEmpty()) {
-                            resolvedTier = quality
-                            resolved = PlayerMvSource(
-                                urls = urls,
-                                referer = io.github.currencortex.music.data.kugou.KugouProtocol.KUGOU_REFERER,
-                                userAgent = io.github.currencortex.music.data.kugou.KugouProtocol.USER_AGENT,
-                            )
-                            break
-                        }
-                    }
-                }
-                io.github.currencortex.music.data.song.MusicSource.QQ_MUSIC -> {
-                    for (quality in ladder) {
-                        val urls = try { vm.container.qqMusic.mvSourceForSong(mvSong, quality) }
-                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                        catch (_: Exception) { emptyList() }
-                        if (urls.isNotEmpty()) {
-                            resolvedTier = quality
-                            resolved = PlayerMvSource(
-                                urls = urls,
-                                referer = "https://y.qq.com/",
-                            )
-                            break
-                        }
-                    }
-                }
-                else -> {
-                    for (quality in ladder) {
-                        val url = try { vm.container.libraryRepository.mvSource(mvSong.mv, quality) }
-                        catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
-                        catch (_: Exception) { null }
-                        if (url != null) {
-                            resolvedTier = quality
-                            resolved = PlayerMvSource(url, "https://music.163.com/")
-                            break
-                        }
-                    }
-                }
-            }
-            resolved = resolved?.let { source ->
-                val item = source.item(source.urls.first())
-                val rendition = mvSong.mvRendition(resolvedTier)
-                val framing = vm.container.mvCrop.framing(rendition, item, source.requestHeaders())
-                source.copy(rendition = rendition, framing = framing)
-            }
-        } finally {
-            mvLoading = false
-        }
-        mvSource = resolved
-        if (resolved == null) {
+    val sheetProgress = LocalPlayerSheetProgress.current
+    val expanded by remember(sheetProgress) { derivedStateOf { sheetProgress() >= .995f } }
+    val mvSong = state.song?.takeIf { !it.video && !it.neteaseCloud && it.musicSource in mvProviders }
+    val mvSongKey = mvSong?.let { "${it.musicSource}:${it.id}" }
+    var mvChoice by remember(mvSongKey) { mutableStateOf<MusicSource?>(null) }
+    var mvReady by remember(mvSongKey) { mutableStateOf(false) }
+    val foreground by vm.container.appForeground.collectAsStateWithLifecycle()
+    val mvVisible = expanded && foreground && LocalMusicPageActive.current
+    LaunchedEffect(mvSongKey, mvBackground, overlay == PlayerOverlay.MV_SOURCE) {
+        if (mvSongKey == null) {
             mvBackground = false
-            vm.container.errorNotices.show("这个 MV 暂时拿不到可播放的地址")
+            if (overlay == PlayerOverlay.MV_SOURCE) overlay = PlayerOverlay.NONE
+            return@LaunchedEffect
+        }
+        if (!mvReady && (mvBackground || overlay == PlayerOverlay.MV_SOURCE)) {
+            mvChoice = try { vm.container.musicSettings.mvChoice(mvSongKey) } catch (_: java.io.IOException) { null }
+            mvReady = true
         }
     }
-    LaunchedEffect(mvSongKey) { if (mvSongKey == null) { mvBackground = false; mvSource = null } }
+    // A cancelled lookup can finish after a replacement has already started.
+    val mvRequest = remember(mvBackground, mvSongKey, mvMaxQuality, mvChoice, mvReady, mvVisible, playbackNetworkStatus.kind) { Any() }
+    var mvStreams by remember(mvRequest) { mutableStateOf(emptyList<PlayerMvSource>()) }
+    var mvResolving by remember(mvRequest) { mutableStateOf(false) }
+    LaunchedEffect(mvRequest) {
+        if (!mvVisible || !mvBackground || !mvReady || mvSong == null) return@LaunchedEffect
+        mvResolving = true
+        try {
+            val failed = mutableSetOf<PlayerMvSource>()
+            var published = emptyList<PlayerMvSource>()
+            var announced = false
+            vm.container.matchMv(mvSong, mvMaxQuality, mvChoice) { options ->
+                failed.addAll(published - mvStreams.toSet())
+                mvStreams = options.filterNot { it in failed }
+                published = mvStreams
+                if (!announced && mvChoice != null && mvStreams.firstOrNull()?.rendition?.source != mvChoice) {
+                    vm.container.errorNotices.show("首选 MV 暂不可用，已自动切换来源")
+                }
+                announced = true
+            }
+            if (mvStreams.isEmpty()) {
+                mvBackground = false
+                vm.container.errorNotices.show("当前画质上限内未找到匹配的 MV")
+            }
+        } finally { mvResolving = false }
+    }
+    val mvSource = mvStreams.firstOrNull()
+
     var requestedRoamingProvider by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(roamingRequest) {
         if (roamingRequest > 0) {
@@ -290,8 +268,6 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     var wideRightPaneCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val windowLayout = LocalMusicWindowLayout.current
     val spaciousWideHint = (windowLayout.width > windowLayout.height || windowLayout.width >= 760.dp) && windowLayout.height >= 500.dp
-    val sheetProgress = LocalPlayerSheetProgress.current
-    val expanded by remember(sheetProgress) { derivedStateOf { sheetProgress() >= .995f } }
     val puzzleCover = roaming.active && roaming.choice.code == "PUZZLE_MODE_RCMD"
     val concept = !puzzleCover && appearance.playerCoverStyle == PlayerCoverStyle.CONCEPT
     val backgroundSpeed = rememberPlayerFluidSpeed(vm.container.dockAudioLevel, state.playing,
@@ -349,6 +325,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
         var wideRightTab by rememberSaveable { mutableIntStateOf(0) }
         val currentSong = queue.current
+        // MV changes only the backdrop. Keep the cover URL, decoder and loop position stable.
         val allowMotion = appearance.playerDynamicCover && !puzzleCover
         var appleFailed by remember(currentSong, concept, allowMotion) { mutableStateOf(false) }
         val media by key(currentSong, concept, allowMotion, appleFailed) {
@@ -390,7 +367,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             }
         }
         val dynamicCoverAtRest = dynamicCoverMotionAtRest && !queueGesture && !sideDialog &&
-            !songNavigation.dialogActive && overlay == PlayerOverlay.NONE
+            !songNavigation.dialogActive && (overlay == PlayerOverlay.NONE || overlay == PlayerOverlay.MV_SOURCE)
         var tossSettled by remember { mutableStateOf(true) }
         val songMotionKey = currentSong?.coverMotionKey()
         LaunchedEffect(songMotionKey, coverMotion.active, immersiveCover, widePlayer) {
@@ -504,6 +481,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 onBiliLogin = { onAiNavigate("bili/account") })
         }
         val outputs = rememberPlayerOutputs(vm.container, state.playing)
+        var mvAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         var outputAnchor by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
         val outputBackdrop = rememberGlassBackdrop()
         val header: @Composable () -> Unit = {
@@ -556,8 +534,9 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                         PlayerIconButton(PlayerIcon.VIDEO,
                             if (mvBackground) "关闭 MV 背景" else "把 MV 当背景播放",
                             { mvBackground = !mvBackground },
-                            Modifier.testTag("player_mv_background"),
-                            selected = mvBackground, enabled = headerEnabled && !mvLoading)
+                            Modifier.testTag("player_mv_background").onGloballyPositioned { mvAnchor = it.boundsInWindow() },
+                            selected = mvBackground, enabled = headerEnabled, loading = mvResolving && mvSource == null,
+                            onLongClick = { overlay = PlayerOverlay.MV_SOURCE }, onLongClickLabel = "选择 MV 来源")
                     }
                     PlayerIconButton(PlayerIcon.SHARE, "分享歌曲", { overlay = PlayerOverlay.SHARE }, Modifier.testTag("player_share"),
                         enabled = headerEnabled && queue.current != null)
@@ -620,7 +599,10 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
                 active = expanded && overlay == PlayerOverlay.NONE && !sidePage.active && !songNavigation.dialogActive,
                 positionMs = state.positionMs, timelineRevision = state.timelineRevision,
                 playbackSpeed = state.playbackSpeed,
-                onError = { message -> mvBackground = false; vm.container.errorNotices.show(message) },
+                onError = { message ->
+                    mvStreams = mvStreams.drop(1)
+                    if (mvStreams.isEmpty() && !mvResolving) { mvBackground = false; vm.container.errorNotices.show(message) }
+                },
                 modifier = Modifier.matchParentSize(),
             )
         }
@@ -939,6 +921,28 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
         }
         NestedMusicTheme(colors = colors, isDark = true, darkStyle = DarkStyle.Enhanced) {
+            if (mvSongKey != null) {
+                val choices = listOf<MusicSource?>(null) + mvProviders.keys
+                val items = choices.map { source ->
+                    GlassMenuItem(source?.name ?: "auto", mvProviders[source] ?: "自动择优",
+                        checked = mvChoice == source, enabled = mvReady,
+                        subtitle = if (source != null && source == mvSource?.rendition?.source) "正在播放" else null,
+                        onClick = {
+                            mvChoice = source
+                            mvBackground = true
+                            scope.launch {
+                                try { vm.container.musicSettings.setMvChoice(mvSongKey, source) }
+                                catch (_: java.io.IOException) { vm.container.errorNotices.show("MV 来源未能保存") }
+                            }
+                        })
+                }
+                val menu = if (!mvBackground) items else items + GlassMenuItem(
+                    "disable", "关闭 MV 背景", MusicIcons.Close, separated = true,
+                    onClick = { mvBackground = false; dismiss() })
+                GlassMenu(overlay == PlayerOverlay.MV_SOURCE, { if (!it) dismiss() }, menu, mvAnchor, outputBackdrop,
+                    tags = GlassMenuTags("player_mv_panel", "player_mv_dismiss", "player_mv_choice"),
+                    menuWidth = 236.dp, centerBelowAnchor = true, showDividers = false, toolbar = {})
+            }
             PlayerOutputPicker(vm.container, outputs, outputAnchor,
                 expanded && pageActive && !sidePage.active && !queueGesture && overlay == PlayerOverlay.NONE &&
                     (widePlayer || headerVisibility() > .5f),
@@ -946,7 +950,7 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
         }
         BackHandler(enabled = sidePage.active && !sideDialog && overlay == PlayerOverlay.NONE && !queueGesture) { sidePage.close() }
         when (overlay) {
-            PlayerOverlay.NONE, PlayerOverlay.OUTPUT -> Unit
+            PlayerOverlay.NONE, PlayerOverlay.OUTPUT, PlayerOverlay.MV_SOURCE -> Unit
             PlayerOverlay.BACKGROUND -> PlayerBackgroundDialog(vm.container, dismiss)
             PlayerOverlay.LYRICS_MANAGEMENT -> queue.current?.let { PlayerLyricsManagementDialog(vm.container, it, dismiss) }
             PlayerOverlay.SHARE -> queue.current?.let { SongShareDialog(it, dismiss) }

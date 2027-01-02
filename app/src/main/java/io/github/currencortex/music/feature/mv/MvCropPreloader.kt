@@ -57,7 +57,7 @@ internal data class MvFraming(val bars: MvBlackBars, val originalAspectRatio: Fl
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class MvCropPreloader(private val context: Context) {
     private data class ScanKey(val rendition: MvRendition, val url: String)
-    private data class Scan(val framing: MvFraming?)
+    internal data class Scan(val framing: MvFraming?, val height: Int, val mark: Boolean)
 
     private val scans = LruCache<ScanKey, Scan>(128)
     private val scanLock = Mutex()
@@ -70,28 +70,19 @@ internal class MvCropPreloader(private val context: Context) {
         ): LoadErrorHandlingPolicy.FallbackSelection? = null
     }
 
-    suspend fun warm(key: MvRendition, resolve: suspend () -> String) {
-        try {
-            withTimeoutOrNull(4_000) {
-                framing(key, MediaItem.fromUri(resolve()))
-            }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (_: Exception) {
-            // A failed speculative request should never interfere with playback.
-        }
-    }
+    suspend fun framing(key: MvRendition?, item: MediaItem, headers: Map<String, String> = emptyMap()): MvFraming? =
+        analyze(key, item, headers)?.framing
 
-    suspend fun framing(key: MvRendition?, item: MediaItem, headers: Map<String, String> = emptyMap()): MvFraming? {
+    suspend fun analyze(key: MvRendition?, item: MediaItem, headers: Map<String, String>): Scan? {
         val url = item.localConfiguration?.uri?.toString() ?: return null
         val scanKey = ScanKey(key ?: return null, url)
         // Some platforms silently choose a different encoding for the requested quality.
-        scans.get(scanKey)?.let { return it.framing }
+        scans.get(scanKey)?.let { return it }
         return withTimeoutOrNull(2_200) {
             withContext(Dispatchers.Default) {
                 scanLock.withLock {
                     val scan = scans.get(scanKey) ?: inspect(item, headers)?.also { scans.put(scanKey, it) }
-                    scan?.framing
+                    scan
                 }
             }
         }
@@ -105,12 +96,22 @@ internal class MvCropPreloader(private val context: Context) {
                 .setReadTimeoutMs(1_800)
             val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http))
                 .setLoadErrorHandlingPolicy(loadPolicy)
+            var height = 0
+            val measure = object : androidx.media3.effect.MatrixTransformation {
+                private val identity = android.graphics.Matrix()
+                override fun getMatrix(presentationTimeUs: Long) = identity
+                override fun configure(inputWidth: Int, inputHeight: Int): androidx.media3.common.util.Size {
+                    height = minOf(inputWidth, inputHeight)
+                    return androidx.media3.common.util.Size(inputWidth, inputHeight)
+                }
+            }
             FrameExtractor.Builder(context, item)
                 .setMediaSourceFactory(source)
-                .setEffects(listOf(Presentation.createForHeight(SAMPLE_SIZE)))
+                .setEffects(listOf(measure, Presentation.createForHeight(SAMPLE_SIZE)))
                 .setSeekParameters(SeekParameters.EXACT)
                 .build().use { extractor ->
                     val pixels = IntArray(SAMPLE_SIZE * SAMPLE_SIZE)
+                    val samples = mutableListOf<IntArray>()
                     val consensus = MvBlackBarConsensus()
                     var firstAspect = 0f
                     var previousTime = Long.MIN_VALUE
@@ -126,12 +127,13 @@ internal class MvCropPreloader(private val context: Context) {
                         val square = Bitmap.createScaledBitmap(bitmap, SAMPLE_SIZE, SAMPLE_SIZE, true)
                         try {
                             square.getPixels(pixels, 0, SAMPLE_SIZE, 0, 0, SAMPLE_SIZE, SAMPLE_SIZE)
+                            samples.add(pixels.copyOf())
                             bars = consensus.add(detectMvBlackBars(pixels, SAMPLE_SIZE, SAMPLE_SIZE))
                         } finally {
                             if (square !== bitmap) square.recycle()
                         }
                     }
-                    Scan(bars?.let { MvFraming(it, firstAspect) })
+                    Scan(bars?.let { MvFraming(it, firstAspect) }, height, persistentCorner(samples, SAMPLE_SIZE))
                 }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -156,7 +158,9 @@ internal fun MediaItem.mvFraming(): MvFraming? {
     val aspect = extras.getFloat(MV_SOURCE_ASPECT).takeIf { it.isFinite() && it > 0f } ?: return null
     val x = extras.getFloat(MV_CROP_X)
     val y = extras.getFloat(MV_CROP_Y)
-    if (x !in 0f..0.25f || y !in 0f..0.25f || (x == 0f && y == 0f)) return null
+    // Keep enough room for heavily letterboxed MV sources. The detector caps at .45
+    // and the guard must not discard that result before the player applies it.
+    if (x !in 0f..0.45f || y !in 0f..0.45f || (x == 0f && y == 0f)) return null
     return MvFraming(MvBlackBars(x, y), aspect)
 }
 
