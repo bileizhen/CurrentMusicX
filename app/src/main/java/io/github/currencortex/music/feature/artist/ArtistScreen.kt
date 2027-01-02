@@ -1,6 +1,8 @@
 package io.github.currencortex.music.feature.artist
 
 import androidx.activity.compose.BackHandler
+import io.github.currencortex.music.data.library.FollowedArtist
+import io.github.currencortex.music.data.song.MusicSource
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -114,6 +116,18 @@ import io.github.suqi8.coui.kmp.theme.COUITheme
         home = tab == "home",
         title = title,
         image = artist?.cover.orEmpty(),
+        follow = { enabled ->
+            if (artist != null && artist.name.isNotBlank()) {
+                val source = when {
+                    vm.biliId != null -> MusicSource.BILIBILI
+                    vm.qishui -> MusicSource.QISHUI
+                    vm.kugou -> MusicSource.KUGOU
+                    else -> MusicSource.NETEASE
+                }
+                val id = vm.qishuiId ?: (if (vm.biliId != null) artist.id else vm.id).takeIf { it > 0 }?.toString()
+                if (id != null) ArtistFollowButton(vm.container, FollowedArtist(source, id, artist.name, artist.cover), enabled)
+            }
+        },
         summary = summary,
         scroll = scroll,
         back = { if (selection.active) { if (!selectionBusy) selection.exit() } else onBack() },

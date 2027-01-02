@@ -82,6 +82,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         if (storageNamespace.isEmpty()) io.github.currencortex.music.core.update.WorkManagerUpdateBackground(context) else null)
     val logger = AppLogger(context).also(DiagnosticEvents::install)
     internal val favoriteAlbums = io.github.currencortex.music.data.library.FavoriteAlbums(settingsStore)
+    internal val followedArtists = io.github.currencortex.music.data.library.FollowedArtists(settingsStore)
     val musicSettings = MusicSettingsRepository(settingsStore, appScope)
     internal val localMusic = io.github.currencortex.music.feature.library.LocalMusicRepository(
         java.io.File(context.filesDir, "local-music$storageSuffix.json"))
