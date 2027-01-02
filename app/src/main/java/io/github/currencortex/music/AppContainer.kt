@@ -1394,6 +1394,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     }
     val settings = SettingsRepository(settingsStore, appScope)
     val playerBackgrounds = io.github.currencortex.music.data.settings.PlayerBackgroundStore(context, settings, storageSuffix)
+    val launchMedia = io.github.currencortex.music.data.settings.LaunchMediaStore(context, settings, storageSuffix)
     val rootBackgrounds = io.github.currencortex.music.data.settings.CustomBackgroundStore(
         context = context,
         settings = settings,

@@ -127,7 +127,8 @@ private fun curve(start: Offset, control: Offset, end: Offset, progress: Float):
         else avatarReveal.animateTo(1f, tween(280))
     }
     val colors = COUITheme.colorScheme
-    val blurEnabled = enableBlur && android.os.Build.VERSION.SDK_INT >= 33 &&
+    val source = LocalLaunchSource.current
+    val blurEnabled = source == null && enableBlur && android.os.Build.VERSION.SDK_INT >= 33 &&
         LocalView.current.isHardwareAccelerated && isRuntimeShaderSupported()
     val effectBackground = blurEnabled && android.os.Build.VERSION.SDK_INT >= 35
     val backdrop = if (blurEnabled) rememberLayerBackdrop() else null
@@ -143,7 +144,9 @@ private fun curve(start: Offset, control: Offset, end: Offset, progress: Float):
         .clearAndSetSemantics { contentDescription = "Current Music 正在打开" }
         .onGloballyPositioned { origin = it.boundsInRoot().topLeft }
         .skipLaunchOnDoubleTap(finish)) {
-        BgEffectBackground(dynamicBackground = effectBackground && !reducedMotion,
+        if (source != null) LaunchMediaBackground(source,
+            Modifier.graphicsLayer { alpha = 1f - smooth(state.flight.value) }, light = !isDark)
+        else BgEffectBackground(dynamicBackground = effectBackground && !reducedMotion,
             modifier = Modifier.fillMaxSize().graphicsLayer { alpha = 1f - smooth(state.flight.value) }
                 .background(colors.cardBackground),
             bgModifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
