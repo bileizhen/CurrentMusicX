@@ -22,7 +22,11 @@ import io.github.currencortex.music.data.song.EmbyTrackRef
 import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.NavidromeTrackRef
 import io.github.currencortex.music.data.song.Song
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import java.io.IOException
@@ -66,6 +70,163 @@ class AudioSourceResolverTest {
 
     private val session = RequestSession("https://music.example.test", "token-1")
     private val song = Song(id = 471385043L, name = "暧昧", artists = "薛之谦")
+
+    @Test fun sameSongPressReusesActiveWarmup() = runBlocking {
+        val warmup = PressWarmup(this)
+        val started = CompletableDeferred<Unit>()
+        val first = warmup.start(song.id) { started.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+        withTimeout(3000) { started.await() }
+        val second = warmup.start(song.id) { error("same song must reuse active warmup") }
+        second.cancelAndJoin()
+        assertTrue(first.isActive)
+        first.cancelAndJoin()
+    }
+
+    @Test fun laterPressDoesNotCancelForegroundLookup() = runBlocking {
+        val first = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val second = first.copy(songId = song.id + 1)
+        val started = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { id, _, _ ->
+            calls.incrementAndGet()
+            if (id == first.songId) {
+                started.complete(Unit)
+                kotlinx.coroutines.delay(5_000)
+            }
+            AudioSource("https://example.invalid/" + id, "standard", 0, 0)
+        }
+        val warmup = PressWarmup(this)
+        val foreground = warmup.start(first.songId) { resolver.warm(first) }
+        withTimeout(3000) { started.await() }
+        val later = warmup.start(second.songId) { resolver.warm(second) }
+        foreground.join()
+        later.join()
+        assertFalse(foreground.isCancelled)
+        assertEquals("https://example.invalid/" + first.songId, resolver.resolve(first).source.url)
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun switchingSongCancelsOnlyUnusedPressLookup() = runBlocking {
+        val first = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val started = CompletableDeferred<Unit>()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { id, _, _ ->
+            started.complete(Unit)
+            kotlinx.coroutines.awaitCancellation()
+        }
+        val warmup = PressWarmup(this)
+        val old = warmup.start(first.songId) { resolver.warm(first) }
+        withTimeout(3000) { started.await() }
+        warmup.cancelExcept(first.songId + 1)
+        withTimeout(3000) { old.join() }
+        assertTrue(old.isCancelled)
+    }
+
+    @Test fun foregroundKeepsSlowPressLookupBeyondFourSeconds() = runBlocking {
+        val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val started = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { _, _, _ ->
+            if (calls.incrementAndGet() == 1) {
+                started.complete(Unit)
+                kotlinx.coroutines.delay(5_000)
+            }
+            AudioSource("https://example.invalid/slow", "standard", 0, 0)
+        }
+        val press = PressWarmup(this).start(request.songId) { resolver.warm(request) }
+        withTimeout(10_000) {
+            started.await()
+            assertTrue(resolver.resolve(request).source.url.endsWith("/slow"))
+            press.join()
+        }
+        assertFalse(press.isCancelled)
+        assertEquals(1, calls.get())
+    }
+
+    @Test fun foregroundJoinsWarmLookupAndRechecksExpiry() = runBlocking {
+        val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session, song = song)
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        var time = 0L
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }, now = { time }) { _, _, _ ->
+            val n = calls.incrementAndGet()
+            started.complete(Unit)
+            release.await()
+            AudioSource("https://example.invalid/$n", "standard", 0, 0, validForSeconds = 10)
+        }
+        val warm = async { resolver.warm(request) }
+        withTimeout(3000) { started.await() }
+        val play = async { resolver.resolve(request) }
+        try {
+            kotlinx.coroutines.yield()
+            assertFalse(play.isCompleted)
+        } finally { release.complete(Unit) }
+        assertEquals(warm.await().source, play.await().source)
+        assertEquals(1, calls.get())
+        time = 10_000_000_000L
+        assertTrue(resolver.resolve(request).source.url.endsWith("/2"))
+    }
+
+    @Test fun slowWarmLookupDoesNotBlockAnotherTrackInSameOldLockBucket() = runBlocking {
+        val first = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val other = (1L..1000L).map { first.copy(songId = it) }
+            .first { (it.key.hashCode() and 7) == (first.key.hashCode() and 7) }
+        val started = CompletableDeferred<Unit>()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { id, _, _ ->
+            if (id == first.songId) {
+                started.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+            AudioSource("https://example.invalid/$id", "standard", 0, 0)
+        }
+        val warm = async { resolver.warm(first) }
+        try {
+            withTimeout(3000) { started.await() }
+            val played = withTimeout(3000) { resolver.resolve(other) }
+            assertTrue(played.source.url.endsWith("/${other.songId}"))
+        } finally { warm.cancelAndJoin() }
+    }
+
+    @Test fun speculativeFailureDoesNotDenyLaterPlay() = runBlocking {
+        val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val calls = AtomicInteger()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { _, _, _ ->
+            if (calls.incrementAndGet() == 1) throw ApiException(ErrorKind.Forbidden)
+            AudioSource("https://example.invalid/retry", "standard", 0, 0)
+        }
+        assertTrue(runCatching { resolver.warm(request) }.exceptionOrNull() is ApiException)
+        assertTrue(resolver.resolve(request).source.url.endsWith("/retry"))
+        assertEquals(2, calls.get())
+    }
+
+    @Test fun failedPreloadRenewalDoesNotDenyForegroundRetry() = kotlinx.coroutines.test.runTest {
+        val request = AudioRequest(song.id, AudioQuality.AUTO, 7L, session)
+        val calls = AtomicInteger()
+        val resolver = AudioSourceResolver(FakeAudioCacheStore(), { session }) { _, _, _ ->
+            when (calls.incrementAndGet()) {
+                1 -> throw IOException("temporary failure")
+                2 -> throw ApiException(ErrorKind.Forbidden)
+                else -> AudioSource("https://example.invalid/retry", "standard", 0, 0)
+            }
+        }
+        NextAudioPreloader(
+            resolve = { refresh -> resolver.warm(request, refresh) },
+            preload = { false },
+        ).run()
+        assertEquals(2, calls.get())
+        assertTrue(resolver.resolve(request).source.url.endsWith("/retry"))
+        assertEquals(3, calls.get())
+    }
+
+    @Test fun openingBytesWaitForBufferAndStopWhenItRunsLow() {
+        val budget = AudioPreloadBudget()
+        assertFalse(budget.allow("a", 0, 1_000, 60_000))
+        assertTrue(budget.allow("a", 0, 20_000, 60_000))
+        assertTrue(budget.allow("a", 10_000, 20_000, 60_000))
+        assertFalse(budget.allow("a", 13_000, 20_000, 60_000))
+        assertTrue(budget.allow("a", 58_000, 60_000, 60_000))
+        assertFalse(budget.allow("b", 0, 10_000, 60_000))
+    }
 
     @Test fun completeCachePlaybackNeverLoadsNetworkOrPreviewAfterEviction() = runBlocking {
         val cache = FakeAudioCacheStore()

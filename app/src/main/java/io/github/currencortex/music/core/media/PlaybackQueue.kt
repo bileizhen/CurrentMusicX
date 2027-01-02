@@ -164,6 +164,9 @@ class PlaybackQueue {
         } else resetHistory(s.copy(index = (s.index - 1 + s.songs.size) % s.songs.size, positionMs = 0))
     }
     fun select(index: Int) { if (index in state.value.songs.indices) state.value = resetHistory(state.value.copy(index = index, positionMs = 0)) }
+    internal fun previewPlaySong(song: Song): Song =
+        state.value.songs.firstOrNull { sameTrack(it, song) }?.let { mergeTrackPolicy(it, song) } ?: song
+
     /** A search selection keeps the current queue and reuses a track already in it. */
     fun playSong(song: Song) {
         val current = state.value

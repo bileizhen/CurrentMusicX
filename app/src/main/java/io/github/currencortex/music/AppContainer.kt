@@ -492,10 +492,40 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         access: AudioSourceAccess = audioSettings.access(),
     ): String = if (song.directPlaybackOnly) AudioSourceAccess(AudioProvider.NETEASE).identity else access.identity
 
+    internal val playbackAttributes = androidx.media3.common.AudioAttributes.Builder()
+        .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC).build()
+    internal val dolbyPlayback by lazy { DolbyPlaybackSupport(context.applicationContext, playbackAttributes) }
     internal val dtsXPlayback by lazy { DtsXPlaybackSupport(context.applicationContext) }
     internal fun canDecodeDtsX(): Boolean = dtsXPlayback.canDecode()
     internal fun supportsDtsX(): Boolean =
         dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
+
+    private val pressWarmup = PressWarmup(appScope)
+
+    @androidx.annotation.MainThread
+    internal fun warmPressedSong(song: io.github.currencortex.music.data.song.Song): kotlinx.coroutines.Job? {
+        if (song.video || song.musicSource == MusicSource.LOCAL || !ready.isCompleted ||
+            !sessionRestored.isCompleted || !appForeground.value || playbackQueue.state.value.completeCacheOnly ||
+            playerController.state.value.mode != PlayerMode.LOCAL || autoSkip.skips(song)) return null
+        val network = playbackNetworkStatus.value
+        val settings = musicSettings.state.value
+        if (!settings.preloadAudio || !network.online || (network.metered && !settings.preloadMetered) ||
+            audioCache.clearing.value) return null
+        val quality = settings.qualityFor(song.musicSource, network.kind)
+        return pressWarmup.start(song.id) {
+            val request = prepareAudioRequest(song, quality,
+                supportsDolby = (quality == AudioQuality.AUTO || quality == AudioQuality.DOLBY) &&
+                    dolbyPlayback.supports(PlayerMode.LOCAL, audioOutput.state.value),
+                supportsVivid = supportsVividPlayback(), supportsDtsX = supportsDtsX(),
+                canDecodeDtsX = canDecodeDtsX())
+            if (network == playbackNetworkStatus.value && settings == musicSettings.state.value &&
+                appForeground.value && !audioCache.clearing.value) audioSources.warm(request)
+        }
+    }
+
+    @androidx.annotation.MainThread
+    internal fun cancelPressWarmupsExcept(songId: Long) = pressWarmup.cancelExcept(songId)
 
     suspend fun prepareAudioRequest(
         song: io.github.currencortex.music.data.song.Song,

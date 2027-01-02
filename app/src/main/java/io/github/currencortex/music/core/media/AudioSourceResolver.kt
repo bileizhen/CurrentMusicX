@@ -9,6 +9,31 @@ import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.Locale
 
+/** The foreground resolver may already be waiting on this job's track lock. Let the
+ * provider enforce its normal network timeout instead of restarting a slow lookup. */
+internal class PressWarmup(private val scope: CoroutineScope) {
+    private val jobs = java.util.concurrent.ConcurrentHashMap<Long, Job>()
+
+    @androidx.annotation.MainThread
+    fun start(songId: Long, resolve: suspend () -> Unit): Job {
+        // Cancelling a repeated gesture must only cancel its own wait.
+        jobs[songId]?.takeIf { it.isActive }?.let { active -> return scope.launch { active.join() } }
+        return scope.launch {
+            try { resolve() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Playback retries independently. */ }
+        }.also { job ->
+            jobs[songId] = job
+            job.invokeOnCompletion { jobs.remove(songId, job) }
+        }
+    }
+
+    @androidx.annotation.MainThread
+    fun cancelExcept(songId: Long) {
+        jobs.forEach { (id, job) -> if (id != songId) job.cancel() }
+    }
+}
+
 data class AudioRequest(val songId: Long, val quality: AudioQuality, val accountId: Long, val session: RequestSession,
     val providerIdentity: String = "netease", val song: io.github.currencortex.music.data.song.Song? = null,
     val refresh: Boolean = false, val supportsDolby: Boolean = false, val supportsVivid: Boolean = false,
@@ -84,7 +109,17 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
     private data class Denial(val request: AudioRequest, val error: ApiException)
     private val memo = java.util.concurrent.ConcurrentHashMap<String, Entry>()
     private val denied = java.util.concurrent.ConcurrentHashMap<String, Denial>()
-    private val locks = Array(8) { Mutex() }
+    // Unrelated tracks must never queue behind a slow preload, even on a hash collision.
+    private class Gate(val mutex: Mutex = Mutex(), var users: Int = 0)
+    private val gates = mutableMapOf<String, Gate>()
+    private suspend fun <T> withTrackLock(key: String, block: suspend () -> T): T {
+        val gate = synchronized(gates) { gates.getOrPut(key) { Gate() }.also { it.users++ } }
+        try {
+            return gate.mutex.withLock { block() }
+        } finally {
+            synchronized(gates) { if (--gate.users == 0) gates.remove(key) }
+        }
+    }
     fun invalidate() { memo.clear(); denied.clear() }
     private fun checkRequest(request: AudioRequest) {
         when (validateRequest(request)) { true -> return; false -> throw ApiException(ErrorKind.Unauthorized); null -> Unit }
@@ -255,7 +290,14 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
         if (memo.size > 24) memo.entries.minByOrNull { it.value.until }?.let { memo.remove(it.key, it.value) }
         return result(entry)
     }
-    suspend fun resolve(request: AudioRequest, refresh: Boolean = false): ResolvedAudio = withContext(Dispatchers.IO) {
+    suspend fun resolve(request: AudioRequest, refresh: Boolean = false): ResolvedAudio =
+        resolveInternal(request, refresh, speculative = false)
+
+    // A forced renewal still belongs to the preload and must not cache a playback denial.
+    internal suspend fun warm(request: AudioRequest, refresh: Boolean = false) =
+        resolveInternal(request, refresh = refresh, speculative = true)
+
+    private suspend fun resolveInternal(request: AudioRequest, refresh: Boolean, speculative: Boolean): ResolvedAudio = withContext(Dispatchers.IO) {
         request.song?.takeIf { it.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL }?.let { song ->
             val uri = android.net.Uri.parse(song.localUri)
             cache.validateLocalUri(uri)
@@ -285,9 +327,10 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
         }
         // A background renewal must not block a switch that already has a valid URL.
         if (!refresh) saved(request)?.let { return@withContext it }
-        locks[(key.hashCode() and Int.MAX_VALUE) % locks.size].withLock {
-            if (!refresh) saved(request)?.let { return@withLock it }
+        withTrackLock(key) {
+            if (!refresh) saved(request)?.let { return@withTrackLock it }
             checkRequest(request)
+            currentCoroutineContext().ensureActive()
             val started = now()
             var fallbackKey: String? = null
             val source = try { loadTrack?.invoke(request.copy(refresh = refresh)) ?: load(request.songId, request.quality, request.session) }
@@ -301,7 +344,7 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                     e is IOException
                 }
                 if (!unavailable) {
-                    if (e is ApiException && e.kind != ErrorKind.RateLimited) {
+                    if (!speculative && e is ApiException && e.kind != ErrorKind.RateLimited) {
                         memo.remove(key)
                         if (!qishuiRequest || e.kind in setOf(ErrorKind.Unauthorized, ErrorKind.Forbidden))
                             denied[key] = Denial(request, e)
@@ -311,14 +354,14 @@ class AudioSourceResolver(private val cache: AudioCacheStore, private val curren
                 // Offline fallback: prefer any readable local download first, then complete audio cache.
                 runCatching { lookupDownload(request) }.getOrNull()?.let { downloaded ->
                     checkRequest(request)
-                    return@withLock ResolvedAudio(downloaded, "", Long.MAX_VALUE)
+                    return@withTrackLock ResolvedAudio(downloaded, "", Long.MAX_VALUE)
                 }
                 denied[key]?.takeIf { it.request == request }?.let { throw it.error }
                 val (cachedRequest, cachedAudio) = findOfflineCached(request) ?: throw e
                 if (cachedRequest != request || cachedAudio.key != key) {
                     checkRequest(request)
                     // A later online lookup should still be able to select the requested preference.
-                    return@withLock cachedAudio.copy(refreshAfterMs = Long.MAX_VALUE)
+                    return@withTrackLock cachedAudio.copy(refreshAfterMs = Long.MAX_VALUE)
                 }
                 fallbackKey = cachedAudio.key
                 cachedAudio.source

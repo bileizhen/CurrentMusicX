@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import io.github.currencortex.music.ui.component.preloadOnPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -177,6 +178,7 @@ internal fun lyricMatchWindow(text: String, query: String, limit: Int = 24): Str
                 onLongClickLabel = "预览歌曲与操作",
                 onLongClick = if (selectionMode) null else ({ if (!coverBounds.isEmpty) openMenu() }),
             )
+            .preloadOnPress(song, !selectionMode && request == null && !pending, reuseQueue = true)
             .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) },
         enabled = rowEnabled,
     ) {

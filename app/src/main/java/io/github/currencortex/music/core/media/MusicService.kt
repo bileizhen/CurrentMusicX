@@ -108,10 +108,10 @@ class MusicService : MediaSessionService() {
     private val outputManager by lazy { getSystemService(android.media.AudioManager::class.java) }
     private val usbHostManager by lazy { getSystemService(android.hardware.usb.UsbManager::class.java) }
     private var usbAttachReceiver: android.content.BroadcastReceiver? = null
-    private val playbackAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+    private val playbackAttributes get() = container.playbackAttributes
     private data class StagedSpatialFailure(val offer: TransitionOffer, val dolby: Boolean, val vivid: Boolean)
-    private val dolbyPlayback by lazy { DolbyPlaybackSupport(this, playbackAttributes) }
-    private val dtsXPlayback by lazy { DtsXPlaybackSupport(this) }
+    private val dolbyPlayback get() = container.dolbyPlayback
+    private val dtsXPlayback get() = container.dtsXPlayback
     private var failedStagedSpatial: StagedSpatialFailure? = null
     private fun applyOutputDevice() {
         val requested = container.audioOutput.state.value
@@ -782,7 +782,6 @@ class MusicService : MediaSessionService() {
             }
         }
         scope.launch {
-            val preloadBudget = AudioPreloadBudget()
             combine(container.playbackQueue.state, container.musicSettings.state, container.accountRepository.state) { _, settings, account ->
                 settings to account.account
             }.combine(container.playbackNetworkStatus) { data, _ -> data }
@@ -797,11 +796,11 @@ class MusicService : MediaSessionService() {
                 val next = if (!container.playbackQueue.state.value.completeCacheOnly && settings.preloadAudio && state.song?.video != true && (account != null || container.nativeNetease != null || container.navidrome.state.value.configured || container.emby.state.value.configured) && state.mode == PlayerMode.LOCAL && state.playing &&
                     !state.loading && !state.resolving &&
                     player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id?.toString()) container.playbackQueue.previewNext()?.takeUnless(container.autoSkip::skips) else null
-                if (next == null || next.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL) { preloadBudget.reset(); null } else {
-                    val request = audioRequest(next, playbackQuality(next))
-                    if (preloadBudget.allow("${state.song?.id}:${request.key}", state.positionMs, state.bufferedPositionMs, state.durationMs))
-                        PreloadPlan(request, settings.preloadMetered, settings.volumeNormalizationEnabled && settings.volumeNormalizationAdaptive)
-                    else null
+                if (next == null || next.video || next.musicSource == MusicSource.LOCAL) null else {
+                    val quality = playbackQuality(next)
+                    val request = audioRequest(next, quality,
+                        allowDolby = (quality == AudioQuality.AUTO || quality == AudioQuality.DOLBY) && dolbyAvailable.value)
+                    PreloadPlan(request, settings.preloadMetered, settings.volumeNormalizationEnabled && settings.volumeNormalizationAdaptive)
                 }
             }.combine(readyForPreload) { plan, ready -> plan.takeIf { ready } }
                 .combine(container.playbackNetworkStatus) { plan, network ->
@@ -813,32 +812,46 @@ class MusicService : MediaSessionService() {
                 .combine(container.audioCache.clearing) { plan, clearing -> plan.takeUnless { clearing } }
                 .distinctUntilChanged().collectLatest { plan ->
                     if (plan == null) return@collectLatest
-                    delay(800)
+                    delay(150)
+                    val budget = AudioPreloadBudget()
+                    val key = plan.request.key
+                    fun canWrite(state: PlayerState) =
+                        budget.allow(key, state.positionMs, state.bufferedPositionMs, state.durationMs)
+                    // Resolve once while the foreground player fills its buffer. Re-enter the
+                    // resolver at write time to recheck expiry, downloads and session ownership.
+                    if (!canWrite(container.playerController.state.value)) {
+                        try { container.audioSources.warm(plan.request) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { /* Retry once the buffer permits the normal preload. */ }
+                    }
                     var attempted: PreloadRendition? = null
-                    NextAudioPreloader(
-                        resolve = { refresh -> container.audioSources.resolve(plan.request, refresh) },
-                        preload = { resolved ->
-                            if (resolved.source.url.startsWith("cache://audio/") ||
-                                resolved.source.url.startsWith("content://") ||
-                                resolved.source.url.startsWith("file://")) {
-                                false
-                            } else {
-                                container.audioCache.preload(resolved.key, resolved.source)
-                                if (plan.analyzeLoudness) {
-                                    val rendition = resolved.preloadRendition()
-                                    val next = plan.request.song
-                                    if (next != null && attempted != rendition && preloadedLoudness?.rendition != rendition) {
-                                        attempted = rendition
-                                        measurePreloadedLoudness(next, resolved)?.let { lufs ->
-                                            preloadedLoudness = PreloadedLoudness(rendition, lufs)
+                    container.playerController.state.map(::canWrite).distinctUntilChanged().collectLatest writer@{ allowed ->
+                        if (!allowed) return@writer
+                        NextAudioPreloader(
+                            resolve = { refresh -> container.audioSources.warm(plan.request, refresh) },
+                            preload = { resolved ->
+                                if (resolved.source.url.startsWith("cache://audio/") ||
+                                    resolved.source.url.startsWith("content://") ||
+                                    resolved.source.url.startsWith("file://")) {
+                                    false
+                                } else {
+                                    container.audioCache.preload(resolved.key, resolved.source)
+                                    if (plan.analyzeLoudness) {
+                                        val rendition = resolved.preloadRendition()
+                                        val next = plan.request.song
+                                        if (next != null && attempted != rendition && preloadedLoudness?.rendition != rendition) {
+                                            attempted = rendition
+                                            measurePreloadedLoudness(next, resolved)?.let { lufs ->
+                                                preloadedLoudness = PreloadedLoudness(rendition, lufs)
+                                            }
                                         }
                                     }
+                                    true
                                 }
-                                true
-                            }
-                        },
-                        onFailure = { container.logger.info("Player", "Next audio preload unavailable; foreground playback is unaffected") },
-                    ).run()
+                            },
+                            onFailure = { container.logger.info("Player", "Next audio preload unavailable; foreground playback is unaffected") },
+                        ).run()
+                    }
                 }
         }
     }
@@ -1607,6 +1620,9 @@ class MusicService : MediaSessionService() {
                 syncListeningStatus(false, forceClear = true)
                 return
             }
+            // A real switch makes older press warmups irrelevant. Keep the selected song's
+            // lookup alive so playback can join it through AudioSourceResolver's track lock.
+            container.cancelPressWarmupsExcept(song.id)
             val previousItem = player.currentMediaItem
             val sameOutgoingTrack = !newPlayback &&
                 song.samePlaybackTrack(trackedSong) &&
