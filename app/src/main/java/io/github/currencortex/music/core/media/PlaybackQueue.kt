@@ -40,7 +40,7 @@ class PlaybackQueue {
     /** Planning must use the same shuffle choice as the eventual transport command. */
     fun previewNext(random: Random = Random.Default): Song? {
         val s = state.value
-        return s.songs.getOrNull(nextIndex(s, automatic = true, random = random))?.takeIf { it.id != s.current?.id && !it.video }
+        return s.songs.getOrNull(nextIndex(s, automatic = true, random = random))?.takeIf { !it.samePlaybackTrack(s.current) && !it.video }
     }
     fun replace(songs: List<Song>, index: Int, completeCacheOnly: Boolean = false) {
         state.value = resetHistory(state.value.copy(songs = songs.toList(), index = if (songs.isEmpty()) -1 else index.coerceIn(songs.indices), positionMs = 0,

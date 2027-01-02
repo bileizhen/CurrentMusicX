@@ -8,7 +8,8 @@ import io.github.currencortex.music.data.settings.MusicTransitionMode
 import io.github.currencortex.music.data.song.Song
 import kotlinx.coroutines.*
 
-internal data class TransitionOffer(val from: Song, val next: Song, val request: AudioRequest)
+internal data class TransitionOffer(val from: Song, val next: Song, val request: AudioRequest,
+    val offlineOnly: Boolean = false)
 
 /** Main-thread owner. Only decoded numeric features leave each player's audio thread. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -40,18 +41,34 @@ internal class PlaybackTransitions(initial: ExoPlayer, initialProbe: TrackEnergy
     private var lastSeconds = 5
     val active get() = fade != null
 
+    // Keep the fast cadence for staged or overlapping decks. Avoid building provider requests
+    // throughout the entire track (some providers also consult the current output route).
+    fun pollDelayMs(): Long = when {
+        active -> 40L
+        !player.isPlaying -> 500L
+        player.duration - player.currentPosition > 22000 -> 500L
+        staged == null && preparing == null -> 200L
+        else -> 40L
+    }
+
     fun tick(mode: MusicTransitionMode, seconds: Int) {
         if (mode != lastMode || seconds != lastSeconds) {
             cancel(); failed = null; probe.reset(); lastMode = mode; lastSeconds = seconds
         }
         probe.enabled = mode == MusicTransitionMode.SMART
         if (mode == MusicTransitionMode.OFF) return
-        val currentOffer = offer()
+        val remaining = player.duration - player.currentPosition
+        val window = 20_000L
+        if (fade == null && (player.duration <= 2000 || remaining > window)) {
+            if (staged != null) cancel()
+            return
+        }
+        if (fade == null && staged == null && !player.isPlaying) return
         val running = fade
+        val currentOffer = if (running?.promoted == true) null else offer()
         if (running != null) {
             // The business queue changes exactly once, at the equal-power midpoint.
-            val valid = if (running.promoted) currentSong()?.let { it.id == running.staged.offer.next.id &&
-                it.musicSource == running.staged.offer.next.musicSource } == true else currentOffer == running.staged.offer
+            val valid = if (running.promoted) running.staged.offer.next.samePlaybackTrack(currentSong()) else currentOffer == running.staged.offer
             if (!valid) { cancel(); return }
             if (!player.isPlaying) {
                 if (running.outgoing !== player) running.outgoing.pause()
@@ -81,16 +98,20 @@ internal class PlaybackTransitions(initial: ExoPlayer, initialProbe: TrackEnergy
             if (progress >= 1f || running.outgoing.playbackState == Player.STATE_ENDED) finish(running)
             return
         }
+        if (currentOffer != failed) failed = null
         if (currentOffer == null) { cancel(); return }
         if (staged?.offer != currentOffer) cancel()
         if (!player.isPlaying) {
             if (preparing?.isActive == true) cancel()
             return
         }
-        val remaining = player.duration - player.currentPosition
-        if (player.duration <= 2000 || remaining <= 250 || remaining > maxOf(15000L, seconds * 1000L + 5000)) return
+        if (remaining <= 250) return
+        // Never compete with a nearly empty foreground buffer for a new network stream.
+        if (staged == null && !currentOffer.offlineOnly &&
+            player.bufferedPosition - player.currentPosition < minOf(remaining, 8000L)) return
         if (staged == null && failed != currentOffer) stage(currentOffer, mode)
         val next = staged?.takeIf { it.ready && it.player.playbackState == Player.STATE_READY && it.player.duration > 2000 } ?: return
+        if (mode == MusicTransitionMode.SMART && remaining > 8060) return
         val requested = if (mode == MusicTransitionMode.SMART) smartMusicTransition(probe.profile(), next.intro)
             else MusicTransitionPlan(seconds * 1000L)
         val duration = minOf(requested.durationMs, player.duration / 3, next.player.duration / 3).coerceAtLeast(250)
@@ -111,13 +132,15 @@ internal class PlaybackTransitions(initial: ExoPlayer, initialProbe: TrackEnergy
             try {
                 val media = resolve(current) ?: run { failed = current; this@PlaybackTransitions.cancel(); return@launch }
                 ensureActive()
-                if (offer() != current || staged !== next) return@launch
+                if (staged !== next) return@launch
+                if (offer() != current) { this@PlaybackTransitions.cancel(); return@launch }
                 writeVolume(next.player, 0f)
                 next.player.setMediaItem(media); next.player.prepare()
                 withTimeout(8000) { while (next.player.playbackState != Player.STATE_READY) {
                     next.player.playerError?.let { throw it }; delay(25)
                 } }
-                if (mode == MusicTransitionMode.SMART && next.player.duration > 3000) {
+                if (mode == MusicTransitionMode.SMART && next.player.duration > 3000 &&
+                    player.duration - player.currentPosition > 5000 && next.player.isCurrentMediaItemSeekable) {
                     // Preview only the first two seconds, muted and without an audio-focus request.
                     next.player.play()
                     withTimeout(5000) { while (next.player.currentPosition < 2000 && next.player.playbackState != Player.STATE_ENDED) delay(25) }
@@ -127,7 +150,9 @@ internal class PlaybackTransitions(initial: ExoPlayer, initialProbe: TrackEnergy
                     next.player.seekTo(start)
                     withTimeout(4000) { while (next.player.playbackState != Player.STATE_READY) delay(25) }
                 }
-                if (offer() == current && staged === next) next.ready = true
+                if (staged === next) {
+                    if (offer() == current) next.ready = true else this@PlaybackTransitions.cancel()
+                }
             } catch (_: TimeoutCancellationException) { failed = current; if (staged === next) this@PlaybackTransitions.cancel() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = current; if (staged === next) this@PlaybackTransitions.cancel() }
