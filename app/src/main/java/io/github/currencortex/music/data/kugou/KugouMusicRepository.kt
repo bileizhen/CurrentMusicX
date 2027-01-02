@@ -102,6 +102,15 @@ internal fun kugouLevel(quality: String): String? = when (quality.lowercase()) {
     else -> null
 }
 
+internal fun kugouMvPlaybackCandidates(detail: KugouMvDetail, cap: Int): List<Pair<Int, String>> {
+    // A direct hash may itself be the highest known rendition. Deduplicate before applying the cap.
+    val tiers = detail.qualityHashes.entries.sortedByDescending { it.key }
+        .filter { it.key > 0 && it.value.isNotBlank() }
+        .distinctBy { it.value.trim().lowercase() }
+    if (tiers.isEmpty()) return listOfNotNull(detail.hash.takeIf(String::isNotBlank)?.let { cap to it })
+    return tiers.filter { it.key <= cap }.map { it.key to it.value }
+}
+
 /**
  * KuGou direct client built from the 20.9.2 Android protocol (docs/KUGOU_PROTOCOL_ANALYSIS.md). Catalog,
  * search, rankings, comments, MV, lyrics and free-tier playback work anonymously; QR login adds the account's
@@ -1552,6 +1561,21 @@ class KugouMusicRepository(
         return runCatching {
             extract(gateway("trackermv/v2/interface/index", baseParams, check = false))
         }.getOrDefault(emptyList())
+    }
+
+    internal suspend fun playbackMv(target: String, cap: Int): Pair<Int, List<String>>? {
+        val detail = mvDetail(target)
+        val candidates = kugouMvPlaybackCandidates(detail, cap)
+        for ((tier, hash) in candidates) {
+            val urls = trackerMvUrls(hash, detail.id)
+            if (urls.isNotEmpty()) return tier to urls
+        }
+        // A video-only tracker request cannot select a rendition.
+        if (detail.id > 0L && detail.qualityHashes.none { (tier, hash) -> tier > cap && hash.isNotBlank() }) {
+            val urls = trackerMvUrls("", detail.id)
+            if (urls.isNotEmpty()) return cap to urls
+        }
+        return null
     }
 
     suspend fun mvSources(idOrHash: String, resolution: Int = 1080): List<String> {
