@@ -502,7 +502,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     internal fun supportsDtsX(): Boolean =
         dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
 
-    private var pressWarmup: kotlinx.coroutines.Job? = null
+    private val pressWarmup = PressWarmup(appScope)
 
     @androidx.annotation.MainThread
     internal fun warmPressedSong(song: io.github.currencortex.music.data.song.Song): kotlinx.coroutines.Job? {
@@ -514,21 +514,15 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         if (!settings.preloadAudio || !network.online || (network.metered && !settings.preloadMetered) ||
             audioCache.clearing.value) return null
         val quality = settings.qualityFor(song.musicSource, network.kind)
-        pressWarmup?.cancel()
-        return appScope.launch {
-            try {
-                kotlinx.coroutines.withTimeoutOrNull(4_000) {
-                    val request = prepareAudioRequest(song, quality,
-                        supportsDolby = (quality == AudioQuality.AUTO || quality == AudioQuality.DOLBY) &&
-                            dolbyPlayback.supports(PlayerMode.LOCAL, audioOutput.state.value),
-                        supportsVivid = supportsVividPlayback(), supportsDtsX = supportsDtsX(),
-                        canDecodeDtsX = canDecodeDtsX())
-                    if (network == playbackNetworkStatus.value && settings == musicSettings.state.value &&
-                        appForeground.value && !audioCache.clearing.value) audioSources.warm(request)
-                }
-            } catch (e: CancellationException) { throw e }
-            catch (_: Exception) { /* Playback retries independently. */ }
-        }.also { pressWarmup = it }
+        return pressWarmup.start {
+            val request = prepareAudioRequest(song, quality,
+                supportsDolby = (quality == AudioQuality.AUTO || quality == AudioQuality.DOLBY) &&
+                    dolbyPlayback.supports(PlayerMode.LOCAL, audioOutput.state.value),
+                supportsVivid = supportsVividPlayback(), supportsDtsX = supportsDtsX(),
+                canDecodeDtsX = canDecodeDtsX())
+            if (network == playbackNetworkStatus.value && settings == musicSettings.state.value &&
+                appForeground.value && !audioCache.clearing.value) audioSources.warm(request)
+        }
     }
 
     suspend fun prepareAudioRequest(

@@ -9,6 +9,22 @@ import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import java.util.Locale
 
+/** The foreground resolver may already be waiting on this job's track lock. Let the
+ * provider enforce its normal network timeout instead of restarting a slow lookup. */
+internal class PressWarmup(private val scope: CoroutineScope) {
+    private var active: Job? = null
+
+    @androidx.annotation.MainThread
+    fun start(resolve: suspend () -> Unit): Job {
+        active?.cancel()
+        return scope.launch {
+            try { resolve() }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { /* Playback retries independently. */ }
+        }.also { active = it }
+    }
+}
+
 data class AudioRequest(val songId: Long, val quality: AudioQuality, val accountId: Long, val session: RequestSession,
     val providerIdentity: String = "netease", val song: io.github.currencortex.music.data.song.Song? = null,
     val refresh: Boolean = false, val supportsDolby: Boolean = false, val supportsVivid: Boolean = false,
