@@ -90,4 +90,16 @@ class MvRaceTest {
         assertEquals(1080 to listOf("https://test/a", "https://test/b", "https://test/720"),
             io.github.currencortex.music.data.qqmusic.qqMvPlaybackFiles(raw, 1080))
     }
+
+    @Test fun qqDetailRecoversEmptyAndFailedCatalogButNotCancellation() = runTest {
+        assertEquals("direct", resolveQqMvId("direct", { error("unused") }, { error("unused") }))
+        assertEquals("detail", resolveQqMvId(null, { "" }, { "detail" }))
+        assertEquals("detail", resolveQqMvId(null, { throw java.io.IOException() }, { "detail" }))
+        try {
+            resolveQqMvId(null, { throw kotlinx.coroutines.CancellationException() }, { error("unused") })
+            org.junit.Assert.fail("Expected cancellation")
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            // A cancelled lookup must not start a fallback request.
+        }
+    }
 }

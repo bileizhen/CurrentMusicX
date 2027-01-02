@@ -160,8 +160,6 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
     val mvSongKey = mvSong?.let { "${it.musicSource}:${it.id}" }
     var mvChoice by remember(mvSongKey) { mutableStateOf<MusicSource?>(null) }
     var mvReady by remember(mvSongKey) { mutableStateOf(false) }
-    var mvStreams by remember(mvSongKey, mvMaxQuality) { mutableStateOf(emptyList<PlayerMvSource>()) }
-    var mvResolving by remember(mvSongKey) { mutableStateOf(false) }
     val foreground by vm.container.appForeground.collectAsStateWithLifecycle()
     val mvVisible = expanded && foreground && LocalMusicPageActive.current
     LaunchedEffect(mvSongKey, mvBackground, overlay == PlayerOverlay.MV_SOURCE) {
@@ -175,8 +173,11 @@ internal val PlayerPagePosition = SemanticsPropertyKey<Float>("PlayerPagePositio
             mvReady = true
         }
     }
-    LaunchedEffect(mvBackground, mvSongKey, mvMaxQuality, mvChoice, mvReady, mvVisible, playbackNetworkStatus.kind) {
-        mvStreams = emptyList()
+    // A cancelled lookup can finish after a replacement has already started.
+    val mvRequest = remember(mvBackground, mvSongKey, mvMaxQuality, mvChoice, mvReady, mvVisible, playbackNetworkStatus.kind) { Any() }
+    var mvStreams by remember(mvRequest) { mutableStateOf(emptyList<PlayerMvSource>()) }
+    var mvResolving by remember(mvRequest) { mutableStateOf(false) }
+    LaunchedEffect(mvRequest) {
         if (!mvVisible || !mvBackground || !mvReady || mvSong == null) return@LaunchedEffect
         mvResolving = true
         try {

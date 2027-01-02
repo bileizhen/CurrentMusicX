@@ -14,6 +14,14 @@ private suspend fun <T> attempt(block: suspend () -> T): T? = try {
 } catch (cancel: CancellationException) { throw cancel }
 catch (_: Exception) { null }
 
+internal suspend fun resolveQqMvId(
+    cached: String?,
+    catalog: suspend () -> String?,
+    detail: suspend () -> String?,
+): String? = cached?.takeIf(String::isNotBlank)
+    ?: attempt { catalog() }?.takeIf(String::isNotBlank)
+    ?: detail()?.takeIf(String::isNotBlank)
+
 private suspend fun AppContainer.match(original: Song, source: MusicSource): Song? {
     if (source == original.musicSource) return original
     val query = "${original.name} ${original.artists}"
@@ -32,9 +40,9 @@ internal suspend fun AppContainer.mvStream(song: Song, limit: Int): PlayerMvSour
     val cap = mvQualityLadder(source, limit).firstOrNull() ?: return null
     return when (source) {
         MusicSource.QQ_MUSIC -> {
-            val id = song.qqMusic?.mvVid?.takeIf { it.isNotBlank() }
-                ?: if (song.video) song.externalIds.qqMusicId?.takeIf { it.isNotBlank() } ?: song.mv.takeIf { it > 0 }?.toString()
-                else qqMusic.songMvs(song).firstOrNull()?.id
+            val id = resolveQqMvId(song.qqMusic?.mvVid,
+                catalog = { qqMusic.songMvs(song).firstOrNull()?.id },
+                detail = { qqMusic.detail(song).qqMusic?.mvVid })
             val (tier, urls) = qqMusic.playbackMv(id ?: return null, cap) ?: return null
             PlayerMvSource(urls, "https://y.qq.com/", rendition = MvRendition(source, id, tier))
         }
