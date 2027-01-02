@@ -3,7 +3,7 @@ package io.github.currencortex.music.feature.library
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.lazy.LazyListState
 import coil3.request.allowHardware
-import coil3.toBitmap
+import io.github.currencortex.music.feature.style.artworkSamples
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
@@ -38,10 +38,7 @@ import io.github.currencortex.music.ui.component.*
     LaunchedEffect(loaded, tint) {
         val image = loaded ?: return@LaunchedEffect
         if (tint != null) tint.value = withContext(Dispatchers.Default) {
-            val bitmap = android.graphics.Bitmap.createScaledBitmap(image.toBitmap(), 32, 32, true)
-            val samples = IntArray(1024)
-            bitmap.getPixels(samples, 0, 32, 0, 0, 32, 32)
-            posterSeed(samples)
+            image.artworkSamples(32)?.let(::posterSeed)
         }
     }
     val context = LocalContext.current
