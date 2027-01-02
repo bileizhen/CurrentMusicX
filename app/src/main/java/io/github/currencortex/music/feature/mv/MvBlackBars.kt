@@ -21,11 +21,13 @@ internal fun detectMvBlackBars(pixels: IntArray, width: Int, height: Int): MvBla
             return dark * 100 >= cross * 97
         }
 
-        val limit = axis / 4
+        // Scan nearly half the frame. Music videos often place 30–40% letterbox bars
+        // inside a portrait player, so a quarter-frame cap silently misses them.
+        val limit = (axis * .45f).toInt()
         val start = (0..limit).firstOrNull { !stripIsBlack(it) } ?: return 0f
         val end = (0..limit).firstOrNull { !stripIsBlack(axis - 1 - it) } ?: return 0f
-        val depth = min(start, end)
-        if (depth < maxOf(3, axis / 25) || abs(start - end) > 2) return 0f
+        val depth = maxOf(start, end)
+        if (min(start, end) < maxOf(3, axis / 25) || abs(start - end) > 2) return 0f
 
         // A dark scene or fade to black rarely has a clean, bright boundary at both edges.
         fun hasContent(index: Int): Boolean {
@@ -36,8 +38,8 @@ internal fun detectMvBlackBars(pixels: IntArray, width: Int, height: Int): MvBla
             return bright * 3 >= cross
         }
         if (hasContent(start + 1) && hasContent(axis - 2 - end)) {
-            // Keep one sample pixel of margin so downsampling cannot cut into the picture.
-            return (depth - 1).toFloat() / axis
+            // Cover both edges after consensus, including sub-pixel rounding at the seam.
+            return ((depth + .25f) / axis).coerceAtMost(.45f)
         }
         return 0f
     }

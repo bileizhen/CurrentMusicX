@@ -24,12 +24,13 @@ internal data class PlayerOutputs(val devices: List<PlayerOutput>, val current: 
     val preferred: String, val restriction: String?, val measured: Boolean)
 
 internal fun bluetoothKind(name: String): OutputKind {
-    val value = name.lowercase()
+    val value = name.lowercase().replace('‑', '-').replace('–', '-')
     return when {
-        listOf("音箱", "音响", "speaker", "soundbar", "soundlink", "boom", "jbl flip", "jbl charge",
-            "homepod", "小爱同学").any { it in value } -> OutputKind.BOX
+        listOf("音箱", "音响", "speaker", "soundbar", "soundlink", "megaboom", "wonderboom", "jbl flip", "jbl charge",
+            "homepod", "小爱同学", "jbl go", "jbl clip", "beats pill", "echo dot", "soundstick").any { it in value } -> OutputKind.BOX
         listOf("耳机", "headset", "headphone", "airpods", "buds", "beats", "earphone", "freeclip",
-            "wh-", "wf-", "earbuds", "tws").any { it in value } -> OutputKind.HEADPHONES
+            "wh-", "wf-", "earbuds", "tws", "quietcomfort", "openfit", "openrun", "earpods",
+            "耳麦", "骨传导", "耳夹", "linkbuds", "earfun air", "free lace", "freelace").any { it in value } -> OutputKind.HEADPHONES
         else -> OutputKind.BLUETOOTH
     }
 }
@@ -43,7 +44,11 @@ internal fun Device.playerOutput(): PlayerOutput? {
         Device.TYPE_USB_HEADSET -> OutputKind.HEADPHONES to "USB 耳机"
         Device.TYPE_BLE_HEADSET, Device.TYPE_HEARING_AID -> OutputKind.HEADPHONES to "蓝牙耳机"
         Device.TYPE_BLE_SPEAKER -> OutputKind.BOX to "蓝牙音箱"
-        Device.TYPE_BLUETOOTH_A2DP -> bluetoothKind(product) to "蓝牙音频"
+        Device.TYPE_BLUETOOTH_A2DP -> when (val detected = bluetoothKind(product)) {
+            OutputKind.HEADPHONES -> detected to "蓝牙耳机"
+            OutputKind.BOX -> detected to "蓝牙音箱"
+            else -> detected to "蓝牙音频"
+        }
         Device.TYPE_HDMI, Device.TYPE_HDMI_ARC, Device.TYPE_HDMI_EARC -> OutputKind.BOX to "HDMI 音频"
         Device.TYPE_USB_DEVICE, Device.TYPE_USB_ACCESSORY -> OutputKind.OTHER to "USB 音频"
         Device.TYPE_LINE_ANALOG, Device.TYPE_AUX_LINE, Device.TYPE_LINE_DIGITAL, Device.TYPE_DOCK ->

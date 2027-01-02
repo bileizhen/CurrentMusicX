@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 package io.github.currencortex.music.feature.bilibili
 
+import io.github.currencortex.music.feature.home.FollowingShelf
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.home.RecommendationPager
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -85,7 +87,11 @@ internal fun BilibiliHomeScreen(
         }
         loading = false
     }
-    fun reload() { if (!loading) page++ }
+    fun reload() {
+        if (loading) return
+        libraryVm.artistFeed.refresh(MusicSource.BILIBILI)
+        page++
+    }
     val recentRevision by container.biliRecent.revision.collectAsStateWithLifecycle()
     val folderRevision by container.bilibili.changes.collectAsStateWithLifecycle()
     val owner = container.biliSession.profile?.mid?.toString().orEmpty()
@@ -189,6 +195,10 @@ internal fun BilibiliHomeScreen(
                                 }
                             }
                             if (error != null && picks.isNotEmpty()) item("retry") { MusicTextAction("刷新失败，重试", ::reload) }
+                            item(key = "following-shelf") {
+                                FollowingShelf(libraryVm, MusicSource.BILIBILI, revision, recent,
+                                    contentWidth, horizontalPad, navigate, play)
+                            }
                             val collections = listOf(
                                 Triple("bili/daily", "每日推荐", picks),
                                 Triple("bili/chart", "音乐热榜", chart),

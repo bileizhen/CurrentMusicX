@@ -40,7 +40,7 @@ class PlaybackQueue {
     /** Planning must use the same shuffle choice as the eventual transport command. */
     fun previewNext(random: Random = Random.Default): Song? {
         val s = state.value
-        return s.songs.getOrNull(nextIndex(s, automatic = true, random = random))?.takeIf { it.id != s.current?.id && !it.video }
+        return s.songs.getOrNull(nextIndex(s, automatic = true, random = random))?.takeIf { !it.samePlaybackTrack(s.current) && !it.video }
     }
     fun replace(songs: List<Song>, index: Int, completeCacheOnly: Boolean = false) {
         state.value = resetHistory(state.value.copy(songs = songs.toList(), index = if (songs.isEmpty()) -1 else index.coerceIn(songs.indices), positionMs = 0,
@@ -164,6 +164,9 @@ class PlaybackQueue {
         } else resetHistory(s.copy(index = (s.index - 1 + s.songs.size) % s.songs.size, positionMs = 0))
     }
     fun select(index: Int) { if (index in state.value.songs.indices) state.value = resetHistory(state.value.copy(index = index, positionMs = 0)) }
+    internal fun previewPlaySong(song: Song): Song =
+        state.value.songs.firstOrNull { sameTrack(it, song) }?.let { mergeTrackPolicy(it, song) } ?: song
+
     /** A search selection keeps the current queue and reuses a track already in it. */
     fun playSong(song: Song) {
         val current = state.value

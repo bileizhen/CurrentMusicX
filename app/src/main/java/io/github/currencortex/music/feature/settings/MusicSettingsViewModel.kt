@@ -334,6 +334,8 @@ class MusicSettingsViewModel(private val container: AppContainer) : ViewModel() 
     fun downloadCoverFile(value: Boolean) = saveSetting("downloadCoverFile", "下载文件设置保存失败，请重试") {
         container.musicSettings.setDownloadCoverFile(value)
     }
+    fun mvMobileQuality(value: Int) = saveSetting("mvQuality", "MV 画质设置保存失败，请重试") { container.musicSettings.setMvMobileQuality(value) }
+    fun mvWirelessQuality(value: Int) = saveSetting("mvQuality", "MV 画质设置保存失败，请重试") { container.musicSettings.setMvWirelessQuality(value) }
     fun openCopiedSongLinks(value: Boolean) = saveSetting("openCopiedSongLinks", "剪贴板设置保存失败，请重试") {
         container.musicSettings.setOpenCopiedSongLinks(value)
     }

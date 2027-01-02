@@ -3,6 +3,7 @@ package io.github.currencortex.music.data.settings
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -22,6 +23,7 @@ internal object SettingsPreferences {
     private val TEXT_SCALE = floatPreferencesKey("text_scale")
     private val TAB_ANIMATION = stringPreferencesKey("tab_animation")
     private val CUSTOM_FONT = stringPreferencesKey("custom_font")
+    private val LAUNCH_MEDIA = stringPreferencesKey("launch_media")
     private val LAUNCH_STYLE = stringPreferencesKey("launch_style")
     private val MONET = booleanPreferencesKey("monet")
     private val UI_SCALE = floatPreferencesKey("ui_scale")
@@ -42,6 +44,7 @@ internal object SettingsPreferences {
     private val ROOT_BACKGROUND_BLUR = floatPreferencesKey("root_background_blur")
     private val PLAYER_DYNAMIC_BACKGROUND = booleanPreferencesKey("player_dynamic_background")
     private val PLAYER_COVER_STYLE = stringPreferencesKey("player_cover_style")
+    private val PLAYER_COVER_STYLE_MIGRATION = intPreferencesKey("player_cover_style_migration")
     private val PLAYER_DYNAMIC_COVER = booleanPreferencesKey("player_dynamic_cover")
     private val PLAYER_HIDE_STATUS_BAR = booleanPreferencesKey("player_hide_status_bar")
     private val PLAYER_COVER_HIDE_CONTROLS = booleanPreferencesKey("player_cover_hide_controls")
@@ -57,6 +60,9 @@ internal object SettingsPreferences {
         colorStyle = runCatching { ThemeColorStyle.valueOf(p[COLOR_STYLE].orEmpty()) }.getOrDefault(ThemeColorStyle.VIVID),
         customTextScale = p[CUSTOM_TEXT_SCALE] ?: false,
         textScale = p[TEXT_SCALE] ?: 1f,
+        launchMedia = p[LAUNCH_MEDIA]?.let { raw ->
+            runCatching { kotlinx.serialization.json.Json.decodeFromString(LaunchMedia.serializer(), raw) }.getOrNull()
+        } ?: LaunchMedia(),
         launchStyle = runCatching { LaunchStyle.valueOf(p[LAUNCH_STYLE].orEmpty()) }.getOrDefault(LaunchStyle.CLASSIC),
         themeMode = runCatching { ThemeMode.valueOf(p[THEME] ?: ThemeMode.SYSTEM.name) }.getOrDefault(ThemeMode.SYSTEM),
         monet = p[MONET] ?: false,
@@ -80,7 +86,12 @@ internal object SettingsPreferences {
         rootBackground = p[ROOT_BACKGROUND].orEmpty(),
         rootBackgroundBlur = p[ROOT_BACKGROUND_BLUR] ?: 35f,
         playerDynamicBackground = p[PLAYER_DYNAMIC_BACKGROUND] ?: true,
-        playerCoverStyle = runCatching { PlayerCoverStyle.valueOf(p[PLAYER_COVER_STYLE].orEmpty()) }.getOrDefault(PlayerCoverStyle.CIRCLE),
+        // Existing installations are moved to CONCEPT once. Subsequent manual choices remain intact.
+        playerCoverStyle = if ((p[PLAYER_COVER_STYLE_MIGRATION] ?: 0) < 1) {
+            PlayerCoverStyle.CONCEPT
+        } else {
+            runCatching { PlayerCoverStyle.valueOf(p[PLAYER_COVER_STYLE].orEmpty()) }.getOrDefault(PlayerCoverStyle.CONCEPT)
+        },
         playerDynamicCover = p[PLAYER_DYNAMIC_COVER] ?: true,
         playerHideStatusBar = p[PLAYER_HIDE_STATUS_BAR] ?: false,
         playerCoverHideControls = p[PLAYER_COVER_HIDE_CONTROLS] ?: false,
@@ -99,6 +110,8 @@ internal object SettingsPreferences {
         p[CUSTOM_TEXT_SCALE] = v.customTextScale
         p[TEXT_SCALE] = v.textScale
         p.remove(TAB_ANIMATION) // Retire the legacy fade preference; navigation always slides.
+        if (v.launchMedia.name.isEmpty()) p.remove(LAUNCH_MEDIA)
+        else p[LAUNCH_MEDIA] = kotlinx.serialization.json.Json.encodeToString(LaunchMedia.serializer(), v.launchMedia)
         p[LAUNCH_STYLE] = v.launchStyle.name
         p[THEME] = v.themeMode.name
         p[MONET] = v.monet
@@ -120,6 +133,7 @@ internal object SettingsPreferences {
         p[ROOT_BACKGROUND_BLUR] = v.rootBackgroundBlur
         p[PLAYER_DYNAMIC_BACKGROUND] = v.playerDynamicBackground
         p[PLAYER_COVER_STYLE] = v.playerCoverStyle.name
+        p[PLAYER_COVER_STYLE_MIGRATION] = 1
         p[PLAYER_DYNAMIC_COVER] = v.playerDynamicCover
         p[PLAYER_HIDE_STATUS_BAR] = v.playerHideStatusBar
         p[PLAYER_COVER_HIDE_CONTROLS] = v.playerCoverHideControls

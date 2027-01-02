@@ -306,7 +306,15 @@ internal fun playerCountText(count: Long?, label: String?): String? {
         val ink = (if (icon == PlayerIcon.LIKE && selected) Color(0xFFFF647C) else Color.White)
             .copy(alpha = opacity.value * if (enabled) 1f else .4f)
         val iconModifier = Modifier.size(24.dp).graphicsLayer { scaleX = scale.value; scaleY = scaleX }
-        if (loading) Canvas(iconModifier) {
+        if (icon == PlayerIcon.VIDEO) {
+            androidx.compose.animation.Crossfade(selected, iconModifier, animationSpec = tween(160), label = "MV toggle") { active ->
+                Image(painterResource(if (active) R.drawable.player_symbol_mv_close else R.drawable.player_symbol_mv),
+                    null, Modifier.size(24.dp), colorFilter = ColorFilter.tint(ink))
+            }
+            if (loading) Canvas(Modifier.size(31.dp)) {
+                drawArc(ink, rotation, 230f, false, style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round))
+            }
+        } else if (loading) Canvas(iconModifier) {
             drawArc(ink, rotation, 270f, false, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
         } else if (icon == PlayerIcon.QUEUE) {
             PlayerSharedControlIcon(PlayerSharedControl.QUEUE, ink, iconModifier)

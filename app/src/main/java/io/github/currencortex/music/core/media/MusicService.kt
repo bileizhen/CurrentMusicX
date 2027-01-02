@@ -108,10 +108,10 @@ class MusicService : MediaSessionService() {
     private val outputManager by lazy { getSystemService(android.media.AudioManager::class.java) }
     private val usbHostManager by lazy { getSystemService(android.hardware.usb.UsbManager::class.java) }
     private var usbAttachReceiver: android.content.BroadcastReceiver? = null
-    private val playbackAttributes = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build()
+    private val playbackAttributes get() = container.playbackAttributes
     private data class StagedSpatialFailure(val offer: TransitionOffer, val dolby: Boolean, val vivid: Boolean)
-    private val dolbyPlayback by lazy { DolbyPlaybackSupport(this, playbackAttributes) }
-    private val dtsXPlayback by lazy { DtsXPlaybackSupport(this) }
+    private val dolbyPlayback get() = container.dolbyPlayback
+    private val dtsXPlayback get() = container.dtsXPlayback
     private var failedStagedSpatial: StagedSpatialFailure? = null
     private fun applyOutputDevice() {
         val requested = container.audioOutput.state.value
@@ -420,7 +420,10 @@ class MusicService : MediaSessionService() {
         transitions = PlaybackTransitions(createPlaybackPlayer(probe), probe, scope, ::createPlaybackPlayer,
             ::transitionOffer, resolve = { offer ->
                 val isNetease = offer.next.musicSource == MusicSource.NETEASE || offer.next.neteaseCloud
-                val (request, resolved) = resolveWithNeteaseSessionRecovery(
+                val (request, resolved) = if (offer.offlineOnly) {
+                    val local = container.audioSources.resolveOfflineFallback(offer.request) ?: return@PlaybackTransitions null
+                    offer.request to local
+                } else resolveWithNeteaseSessionRecovery(
                     isNetease = isNetease,
                     ensureLoaded = container.neteaseSessions::ensureLoaded,
                 ) {
@@ -627,7 +630,7 @@ class MusicService : MediaSessionService() {
                     }
                 }
                 if (metering || !transitionsOff) {
-                    delay(40)
+                    delay(if (metering) 40L else transitions.pollDelayMs())
                 } else {
                     // No periodic timer when neither a transition nor a visible meter needs samples.
                     combine(container.musicSettings.state, container.dockAudioLevel.requested) { config, requested ->
@@ -779,7 +782,6 @@ class MusicService : MediaSessionService() {
             }
         }
         scope.launch {
-            val preloadBudget = AudioPreloadBudget()
             combine(container.playbackQueue.state, container.musicSettings.state, container.accountRepository.state) { _, settings, account ->
                 settings to account.account
             }.combine(container.playbackNetworkStatus) { data, _ -> data }
@@ -794,15 +796,15 @@ class MusicService : MediaSessionService() {
                 val next = if (!container.playbackQueue.state.value.completeCacheOnly && settings.preloadAudio && state.song?.video != true && (account != null || container.nativeNetease != null || container.navidrome.state.value.configured || container.emby.state.value.configured) && state.mode == PlayerMode.LOCAL && state.playing &&
                     !state.loading && !state.resolving &&
                     player.currentMediaItem?.mediaId == container.playbackQueue.state.value.current?.id?.toString()) container.playbackQueue.previewNext()?.takeUnless(container.autoSkip::skips) else null
-                if (next == null || next.musicSource == io.github.currencortex.music.data.song.MusicSource.LOCAL) { preloadBudget.reset(); null } else {
-                    val request = audioRequest(next, playbackQuality(next))
-                    if (preloadBudget.allow("${state.song?.id}:${request.key}", state.positionMs, state.bufferedPositionMs, state.durationMs))
-                        PreloadPlan(request, settings.preloadMetered, settings.volumeNormalizationEnabled && settings.volumeNormalizationAdaptive)
-                    else null
+                if (next == null || next.video || next.musicSource == MusicSource.LOCAL) null else {
+                    val quality = playbackQuality(next)
+                    val request = audioRequest(next, quality,
+                        allowDolby = (quality == AudioQuality.AUTO || quality == AudioQuality.DOLBY) && dolbyAvailable.value)
+                    PreloadPlan(request, settings.preloadMetered, settings.volumeNormalizationEnabled && settings.volumeNormalizationAdaptive)
                 }
             }.combine(readyForPreload) { plan, ready -> plan.takeIf { ready } }
                 .combine(container.playbackNetworkStatus) { plan, network ->
-                    plan?.takeIf { network.online && (!network.metered || it.metered) }
+                    plan?.takeIf { network.allowsPreload(it.metered) }
                 }
                 .combine(container.audioOutput.state) { plan, output ->
                     if (plan?.analyzeLoudness == true && output.mode.bypassProcessing) plan.copy(analyzeLoudness = false) else plan
@@ -810,32 +812,46 @@ class MusicService : MediaSessionService() {
                 .combine(container.audioCache.clearing) { plan, clearing -> plan.takeUnless { clearing } }
                 .distinctUntilChanged().collectLatest { plan ->
                     if (plan == null) return@collectLatest
-                    delay(800)
+                    delay(150)
+                    val budget = AudioPreloadBudget()
+                    val key = plan.request.key
+                    fun canWrite(state: PlayerState) =
+                        budget.allow(key, state.positionMs, state.bufferedPositionMs, state.durationMs)
+                    // Resolve once while the foreground player fills its buffer. Re-enter the
+                    // resolver at write time to recheck expiry, downloads and session ownership.
+                    if (!canWrite(container.playerController.state.value)) {
+                        try { container.audioSources.warm(plan.request) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { /* Retry once the buffer permits the normal preload. */ }
+                    }
                     var attempted: PreloadRendition? = null
-                    NextAudioPreloader(
-                        resolve = { refresh -> container.audioSources.resolve(plan.request, refresh) },
-                        preload = { resolved ->
-                            if (resolved.source.url.startsWith("cache://audio/") ||
-                                resolved.source.url.startsWith("content://") ||
-                                resolved.source.url.startsWith("file://")) {
-                                false
-                            } else {
-                                container.audioCache.preload(resolved.key, resolved.source)
-                                if (plan.analyzeLoudness) {
-                                    val rendition = resolved.preloadRendition()
-                                    val next = plan.request.song
-                                    if (next != null && attempted != rendition && preloadedLoudness?.rendition != rendition) {
-                                        attempted = rendition
-                                        measurePreloadedLoudness(next, resolved)?.let { lufs ->
-                                            preloadedLoudness = PreloadedLoudness(rendition, lufs)
+                    container.playerController.state.map(::canWrite).distinctUntilChanged().collectLatest writer@{ allowed ->
+                        if (!allowed) return@writer
+                        NextAudioPreloader(
+                            resolve = { refresh -> container.audioSources.warm(plan.request, refresh) },
+                            preload = { resolved ->
+                                if (resolved.source.url.startsWith("cache://audio/") ||
+                                    resolved.source.url.startsWith("content://") ||
+                                    resolved.source.url.startsWith("file://")) {
+                                    false
+                                } else {
+                                    container.audioCache.preload(resolved.key, resolved.source)
+                                    if (plan.analyzeLoudness) {
+                                        val rendition = resolved.preloadRendition()
+                                        val next = plan.request.song
+                                        if (next != null && attempted != rendition && preloadedLoudness?.rendition != rendition) {
+                                            attempted = rendition
+                                            measurePreloadedLoudness(next, resolved)?.let { lufs ->
+                                                preloadedLoudness = PreloadedLoudness(rendition, lufs)
+                                            }
                                         }
                                     }
+                                    true
                                 }
-                                true
-                            }
-                        },
-                        onFailure = { container.logger.info("Player", "Next audio preload unavailable; foreground playback is unaffected") },
-                    ).run()
+                            },
+                            onFailure = { container.logger.info("Player", "Next audio preload unavailable; foreground playback is unaffected") },
+                        ).run()
+                    }
                 }
         }
     }
@@ -1106,12 +1122,16 @@ class MusicService : MediaSessionService() {
         val state = container.playerController.state.value
         val from = container.playbackQueue.state.value.current ?: return null
         if (container.playbackQueue.state.value.completeCacheOnly || state.mode != PlayerMode.LOCAL ||
-            state.resolving || state.error != null || from.video ||
+            state.resolving || state.error != null || from.video || !from.samePlaybackTrack(trackedSong) ||
             container.sleepTimer.state.value.waitingForSongEnd || container.audioCache.clearing.value ||
             player.currentMediaItem?.mediaId != from.id.toString()) return null
         val next = container.playbackQueue.previewNext()?.takeUnless { it.video || container.autoSkip.skips(it) } ?: return null
+        val settings = container.musicSettings.state.value
+        val network = container.playbackNetworkStatus.value
+        val offlineOnly = next.musicSource == MusicSource.LOCAL || !settings.preloadAudio ||
+            !network.allowsPreload(settings.preloadMetered)
         return TransitionOffer(from, next, audioRequest(next, playbackQuality(next),
-            allowDtsX = updateDtsXSupport(), canDecodeDtsX = dtsXPlayback.canDecode()))
+            allowDtsX = updateDtsXSupport(), canDecodeDtsX = dtsXPlayback.canDecode()), offlineOnly)
     }
     private fun promoteTransition(song: Song, outgoing: ExoPlayer, incoming: ExoPlayer) {
         failedStagedSpatial = null
@@ -1600,6 +1620,9 @@ class MusicService : MediaSessionService() {
                 syncListeningStatus(false, forceClear = true)
                 return
             }
+            // A real switch makes older press warmups irrelevant. Keep the selected song's
+            // lookup alive so playback can join it through AudioSourceResolver's track lock.
+            container.cancelPressWarmupsExcept(song.id)
             val previousItem = player.currentMediaItem
             val sameOutgoingTrack = !newPlayback &&
                 song.samePlaybackTrack(trackedSong) &&
@@ -2004,7 +2027,7 @@ class MusicService : MediaSessionService() {
         if (!normSettings.enabled) return
         val meta = initialSpec.metadata
         if (meta != null && meta.authoritative && (meta.trackLufs != null || meta.albumLufs != null)) return
-        val song = findSongForMediaItem(mediaItem, initialSpec.trackKey) ?: return
+        val song = findSongForMediaItem(mediaItem, initialSpec.trackKey, slot === playerSlots[player]) ?: return
         val expectedKey = initialSpec.trackKey
         val expectedMediaId = mediaItem.mediaId
         slot.loudnessJob = scope.launch {
@@ -2019,17 +2042,13 @@ class MusicService : MediaSessionService() {
     private fun findSongForMediaItem(
         mediaItem: androidx.media3.common.MediaItem,
         trackKey: String,
-    ): io.github.currencortex.music.data.song.Song? {
-        val candidates = listOfNotNull(
-            container.playbackQueue.state.value.current,
-            container.playbackQueue.previewNext(),
-            if (trackKey.isNotEmpty()) resolvedTransitionSongs[trackKey] else null,
-            if (mediaItem.mediaId.isNotEmpty()) resolvedTransitionSongs[mediaItem.mediaId] else null,
-        )
-        if (mediaItem.mediaId.isNotEmpty()) {
-            candidates.firstOrNull { it.id.toString() == mediaItem.mediaId }?.let { return it }
-        }
-        return if (trackKey.isNotEmpty()) resolvedTransitionSongs[trackKey] else null
+        primary: Boolean,
+    ): Song? {
+        // Both decks can have the same numeric media ID but belong to different providers.
+        val id = mediaItem.mediaId
+        if (primary) container.playbackQueue.state.value.current?.takeIf { it.id.toString() == id }?.let { return it }
+        if (trackKey.isNotEmpty()) resolvedTransitionSongs[trackKey]?.takeIf { it.id.toString() == id }?.let { return it }
+        return resolvedTransitionSongs[id] ?: container.playbackQueue.previewNext()?.takeIf { it.id.toString() == id }
     }
 
     private suspend fun enrichLoudnessMetadata(

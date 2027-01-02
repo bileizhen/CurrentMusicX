@@ -50,8 +50,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.CancellationException
 import io.github.currencortex.music.core.netease.*
 import io.github.currencortex.music.feature.mv.MvCropPreloader
-import io.github.currencortex.music.feature.mv.mvRendition
-import io.github.currencortex.music.feature.mv.resolveMvVideo
 
 class AppContainer(context: Context, storageNamespace: String = "", externalPlayer: ExternalPlayer? = null,
     ttmlProvider: io.github.currencortex.music.feature.lyrics.data.LyricsProvider? = null,
@@ -84,6 +82,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         if (storageNamespace.isEmpty()) io.github.currencortex.music.core.update.WorkManagerUpdateBackground(context) else null)
     val logger = AppLogger(context).also(DiagnosticEvents::install)
     internal val favoriteAlbums = io.github.currencortex.music.data.library.FavoriteAlbums(settingsStore)
+    internal val followedArtists = io.github.currencortex.music.data.library.FollowedArtists(settingsStore)
     val musicSettings = MusicSettingsRepository(settingsStore, appScope)
     internal val localMusic = io.github.currencortex.music.feature.library.LocalMusicRepository(
         java.io.File(context.filesDir, "local-music$storageSuffix.json"))
@@ -493,10 +492,40 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
         access: AudioSourceAccess = audioSettings.access(),
     ): String = if (song.directPlaybackOnly) AudioSourceAccess(AudioProvider.NETEASE).identity else access.identity
 
+    internal val playbackAttributes = androidx.media3.common.AudioAttributes.Builder()
+        .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+        .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC).build()
+    internal val dolbyPlayback by lazy { DolbyPlaybackSupport(context.applicationContext, playbackAttributes) }
     internal val dtsXPlayback by lazy { DtsXPlaybackSupport(context.applicationContext) }
     internal fun canDecodeDtsX(): Boolean = dtsXPlayback.canDecode()
     internal fun supportsDtsX(): Boolean =
         dtsXPlayback.supports(playerController.state.value.mode, audioOutput.state.value)
+
+    private val pressWarmup = PressWarmup(appScope)
+
+    @androidx.annotation.MainThread
+    internal fun warmPressedSong(song: io.github.currencortex.music.data.song.Song): kotlinx.coroutines.Job? {
+        if (song.video || song.musicSource == MusicSource.LOCAL || !ready.isCompleted ||
+            !sessionRestored.isCompleted || !appForeground.value || playbackQueue.state.value.completeCacheOnly ||
+            playerController.state.value.mode != PlayerMode.LOCAL || autoSkip.skips(song)) return null
+        val network = playbackNetworkStatus.value
+        val settings = musicSettings.state.value
+        if (!settings.preloadAudio || !network.online || (network.metered && !settings.preloadMetered) ||
+            audioCache.clearing.value) return null
+        val quality = settings.qualityFor(song.musicSource, network.kind)
+        return pressWarmup.start(song.id) {
+            val request = prepareAudioRequest(song, quality,
+                supportsDolby = (quality == AudioQuality.AUTO || quality == AudioQuality.DOLBY) &&
+                    dolbyPlayback.supports(PlayerMode.LOCAL, audioOutput.state.value),
+                supportsVivid = supportsVividPlayback(), supportsDtsX = supportsDtsX(),
+                canDecodeDtsX = canDecodeDtsX())
+            if (network == playbackNetworkStatus.value && settings == musicSettings.state.value &&
+                appForeground.value && !audioCache.clearing.value) audioSources.warm(request)
+        }
+    }
+
+    @androidx.annotation.MainThread
+    internal fun cancelPressWarmupsExcept(songId: Long) = pressWarmup.cancelExcept(songId)
 
     suspend fun prepareAudioRequest(
         song: io.github.currencortex.music.data.song.Song,
@@ -923,20 +952,6 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     }
     internal val mvCrop = MvCropPreloader(context.applicationContext)
 
-    init {
-        if (externalPlayer == null) playerScope.launch {
-            combine(playerController.state, appForeground, playbackNetworkStatus, musicSettings.state) { state, foreground, network, settings ->
-                state.song?.takeIf {
-                    foreground && it.hasMv && !it.video && settings.preloadAudio &&
-                        network.online && (!network.metered || settings.preloadMetered)
-                }
-            }.distinctUntilChanged { previous, next -> previous?.mvRendition() == next?.mvRendition() }
-                .collectLatest { song ->
-                    val key = song?.mvRendition() ?: return@collectLatest
-                    mvCrop.warm(key) { resolveMvVideo(song) }
-                }
-        }
-    }
     val personalRoaming = io.github.currencortex.music.feature.roaming.PersonalRoamingController(
         io.github.currencortex.music.feature.roaming.PersonalRoamingRepositoryAdapter(
             io.github.currencortex.music.data.roaming.PersonalRoamingRepository(neteaseTransport)),
@@ -1393,6 +1408,7 @@ class AppContainer(context: Context, storageNamespace: String = "", externalPlay
     }
     val settings = SettingsRepository(settingsStore, appScope)
     val playerBackgrounds = io.github.currencortex.music.data.settings.PlayerBackgroundStore(context, settings, storageSuffix)
+    val launchMedia = io.github.currencortex.music.data.settings.LaunchMediaStore(context, settings, storageSuffix)
     val rootBackgrounds = io.github.currencortex.music.data.settings.CustomBackgroundStore(
         context = context,
         settings = settings,

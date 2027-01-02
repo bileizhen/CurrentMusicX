@@ -171,6 +171,7 @@ fun coverRequestUrl(url: String, pixels: Int): String {
                 onLongClickLabel = "预览歌曲与操作",
                 onLongClick = if (selectionMode) null else ({ if (!coverBounds.isEmpty) openMenu(coverBounds) }),
             )
+            .preloadOnPress(row.song, !selectionMode && request == null && !pending)
             .semantics { if (selectionMode) toggleableState = ToggleableState(selectionChecked) }
             .padding(horizontal = horizontalPadding, vertical = if (row.compact) 6.dp else 8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,

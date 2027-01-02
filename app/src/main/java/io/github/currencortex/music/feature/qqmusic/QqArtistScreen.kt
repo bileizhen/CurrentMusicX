@@ -33,6 +33,9 @@ import io.github.currencortex.music.core.network.appResult
 import io.github.currencortex.music.data.qqmusic.QqArtistDetail
 import io.github.currencortex.music.data.qqmusic.QqCatalogEntry
 import io.github.currencortex.music.data.song.Song
+import io.github.currencortex.music.feature.artist.ArtistFollowButton
+import io.github.currencortex.music.data.library.FollowedArtist
+import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.feature.library.LibraryViewModel
 import io.github.currencortex.music.feature.library.SongMultiSelectHost
 import io.github.currencortex.music.ui.component.*
@@ -278,6 +281,10 @@ fun QqArtistScreen(
         home = tab == "home",
         title = detail?.name.orEmpty().ifBlank { "QQ 歌手" },
         image = detail?.cover.orEmpty(),
+        follow = { enabled ->
+            if (detail != null && detail.name.isNotBlank()) ArtistFollowButton(vm.container,
+                FollowedArtist(MusicSource.QQ_MUSIC, detail.mid.ifBlank { vm.mid }, detail.name, detail.cover), enabled)
+        },
         summary = summary,
         scroll = scroll,
         back = { if (selection.active) { if (!selectionBusy) selection.exit() } else onBack() },

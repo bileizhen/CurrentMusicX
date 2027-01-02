@@ -1,5 +1,6 @@
 package io.github.currencortex.music.feature.home
 
+import io.github.currencortex.music.data.song.MusicSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -166,6 +167,10 @@ import androidx.lifecycle.compose.LifecycleEventEffect
                 if (!direct && !account.loading && account.account == null) item(key = "login") {
                     MusicTextAction("登录后查看推荐与音乐库 ›", { navigate("user/login") })
                 }
+            }
+            item(key = "following-shelf") {
+                FollowingShelf(vm, MusicSource.NETEASE, Triple(preferences.server, account.account?.id, nativeAccount.profile?.uid), home.recent,
+                    contentWidth, horizontalPad, navigate, play)
             }
             item(key = "recommended-playlists-header") { HomeSectionHeader("每日推荐歌单") }
             if (recommendedPlaylistsLoading && home.recommendedPlaylists.isEmpty() && home.daily.isEmpty())
