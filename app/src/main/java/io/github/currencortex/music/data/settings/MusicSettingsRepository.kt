@@ -11,6 +11,8 @@ import io.github.currencortex.music.data.song.MusicSource
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+internal val mvLevels = listOf(2160, 1080, 720, 480, 240)
+
 data class MusicSettings(val server: String = ServerDefaults.URL,
                          val mobileQuality: AudioQuality = AudioQuality.AUTO,
                          val wirelessQuality: AudioQuality = AudioQuality.AUTO,
@@ -61,7 +63,11 @@ data class MusicSettings(val server: String = ServerDefaults.URL,
                          val qishuiDownloadQuality: AudioQuality = AudioQuality.AUTO,
                          val biliMobileQuality: AudioQuality = AudioQuality.AUTO,
                          val biliWirelessQuality: AudioQuality = AudioQuality.AUTO,
-                         val openCopiedSongLinks: Boolean = false) {
+                         val openCopiedSongLinks: Boolean = false,
+                         val mvMobileQuality: Int = 720, val mvWirelessQuality: Int = 1080) {
+    fun mvQualityFor(network: PlaybackNetworkKind) =
+        if (network == PlaybackNetworkKind.WIRELESS) mvWirelessQuality else mvMobileQuality
+
     fun qualityFor(source: MusicSource?, network: PlaybackNetworkKind = PlaybackNetworkKind.MOBILE): AudioQuality = when (source) {
         MusicSource.QQ_MUSIC -> if (network == PlaybackNetworkKind.WIRELESS) qqWirelessQuality else qqMobileQuality
         MusicSource.KUGOU -> if (network == PlaybackNetworkKind.WIRELESS) kugouWirelessQuality else kugouMobileQuality
@@ -256,6 +262,8 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     private val transition = stringPreferencesKey("music.transitionMode")
     private val crossfadeSeconds = intPreferencesKey("music.crossfadeSeconds")
     private val openCopiedSongLinks = booleanPreferencesKey("playback.openCopiedSongLinks")
+    private val mvMobileQuality = intPreferencesKey("playback.mvQuality.mobile")
+    private val mvWirelessQuality = intPreferencesKey("playback.mvQuality.wireless")
     private val volumeNormalizationEnabled = booleanPreferencesKey("playback.volumeNormalization")
     private val volumeNormalizationTarget = stringPreferencesKey("playback.volumeNormalizationTarget")
     private val volumeNormalizationAdaptive = booleanPreferencesKey("playback.volumeNormalizationAdaptive")
@@ -341,7 +349,9 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
             qishuiDownloadQuality = (p[qishuiDownloadQuality] ?: p[legacyQishuiQuality])?.let { AudioQuality.from(it).takeUnless { quality -> quality == AudioQuality.AUTO } } ?: AudioQuality.AUTO,
             biliMobileQuality = p[biliMobileQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
             biliWirelessQuality = p[biliWirelessQuality]?.let(AudioQuality::from) ?: AudioQuality.AUTO,
-            openCopiedSongLinks = p[openCopiedSongLinks] ?: false)
+            openCopiedSongLinks = p[openCopiedSongLinks] ?: false,
+            mvMobileQuality = (p[mvMobileQuality] ?: 720).let { if (it in mvLevels) it else 720 },
+            mvWirelessQuality = (p[mvWirelessQuality] ?: 1080).let { if (it in mvLevels) it else 1080 })
     }
     // Read the persisted value directly, without the StateFlow's initial defaults.
     val concurrentPlaybackEnabled = store.data.map { it[concurrentPlayback] ?: true }.distinctUntilChanged()
@@ -426,6 +436,19 @@ class MusicSettingsRepository(private val store: DataStore<Preferences>, scope: 
     suspend fun setDownloadLyricsFile(value: Boolean) { store.edit { it[downloadLyricsFile] = value } }
     suspend fun setDownloadCoverFile(value: Boolean) { store.edit { it[downloadCoverFile] = value } }
     suspend fun setOpenCopiedSongLinks(value: Boolean) { store.edit { it[openCopiedSongLinks] = value } }
+    private val mvChoices = stringSetPreferencesKey("playback.mvSources")
+    suspend fun mvChoice(key: String): MusicSource? {
+        val name = store.data.first()[mvChoices]?.firstOrNull { it.startsWith("$key=") }?.substringAfter('=')
+        return MusicSource.entries.find { it.name == name }
+    }
+    suspend fun setMvChoice(key: String, source: MusicSource?) {
+        store.edit { prefs ->
+            val values = prefs[mvChoices].orEmpty().filterNot { it.startsWith("$key=") }.takeLast(299)
+            prefs[mvChoices] = if (source == null) values.toSet() else values.toSet() + "$key=${source.name}"
+        }
+    }
+    suspend fun setMvMobileQuality(value: Int) { store.edit { it[mvMobileQuality] = value.also { require(it in mvLevels) } } }
+    suspend fun setMvWirelessQuality(value: Int) { store.edit { it[mvWirelessQuality] = value.also { require(it in mvLevels) } } }
     suspend fun setVolumeNormalizationEnabled(value: Boolean) { store.edit { it[volumeNormalizationEnabled] = value } }
     suspend fun setVolumeNormalizationTarget(value: VolumeNormalizationTarget) { store.edit { it[volumeNormalizationTarget] = value.name } }
     suspend fun setVolumeNormalizationAdaptive(value: Boolean) { store.edit { it[volumeNormalizationAdaptive] = value } }

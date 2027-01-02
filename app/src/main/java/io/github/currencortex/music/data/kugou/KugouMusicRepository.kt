@@ -1554,6 +1554,16 @@ class KugouMusicRepository(
         }.getOrDefault(emptyList())
     }
 
+    internal suspend fun playbackMv(target: String, cap: Int): Pair<Int, List<String>>? {
+        val detail = mvDetail(target)
+        for ((tier, hash) in detail.qualityHashes.toSortedMap(reverseOrder())) {
+            if (tier !in 1..cap || hash.isBlank()) continue
+            val urls = trackerMvUrls(hash, detail.id)
+            if (urls.isNotEmpty()) return tier to urls
+        }
+        return null
+    }
+
     suspend fun mvSources(idOrHash: String, resolution: Int = 1080): List<String> {
         val clean = idOrHash.trim()
         if (clean.isBlank()) throw ApiException(ErrorKind.NotFound)

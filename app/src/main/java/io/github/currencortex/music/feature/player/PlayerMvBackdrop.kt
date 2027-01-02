@@ -11,6 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -76,7 +80,7 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, cropPreloader: MvCropPrelo
     val context = LocalContext.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val currentError by rememberUpdatedState(onError)
-    val trackSelector = remember {
+    val trackSelector = remember(source.referer, source.headers, source.userAgent) {
         DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
@@ -101,7 +105,16 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, cropPreloader: MvCropPrelo
     val latestAttempt by rememberUpdatedState(attempt)
     val currentUrl = source.urls.getOrNull(attempt) ?: source.urls.firstOrNull().orEmpty()
 
+    var visible by remember(player, currentUrl) { mutableStateOf(false) }
+    val opacity by animateFloatAsState(if (visible) 1f else 0f, tween(240), label = "MV first frame")
     val latestUrls by rememberUpdatedState(source.urls)
+    DisposableEffect(player, currentUrl) {
+        val firstFrame = object : Player.Listener {
+            override fun onRenderedFirstFrame() { visible = true }
+        }
+        player.addListener(firstFrame)
+        onDispose { player.removeListener(firstFrame) }
+    }
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -150,7 +163,7 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, cropPreloader: MvCropPrelo
         }
     }
 
-    Box(modifier.background(Color.Black).testTag("player_mv_backdrop")) {
+    Box(modifier.graphicsLayer { alpha = opacity }.background(Color.Black).testTag("player_mv_backdrop")) {
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(listOf(Color(0xFF12211F), Color.Black)),
@@ -160,13 +173,13 @@ internal fun PlayerMvBackdrop(source: PlayerMvSource, cropPreloader: MvCropPrelo
             factory = { ctx ->
                 (LayoutInflater.from(ctx).inflate(R.layout.mv_video, null) as MvVideoView).apply {
                     useController = false
+                    backdropFill = true
                     resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                     this.player = player
                 }
             },
             update = { view ->
                 view.player = player
-                view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
             },
             onRelease = { view -> view.player = null },
             modifier = Modifier.fillMaxSize(),

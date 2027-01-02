@@ -1,0 +1,115 @@
+package io.github.currencortex.music.feature.mv
+
+import io.github.currencortex.music.AppContainer
+import io.github.currencortex.music.core.network.AppResult
+import io.github.currencortex.music.data.kugou.KugouProtocol
+import io.github.currencortex.music.data.song.*
+import io.github.currencortex.music.feature.player.PlayerMvSource
+import kotlinx.coroutines.*
+
+private suspend fun <T> attempt(block: suspend () -> T): T? = try {
+    block()
+} catch (cancel: CancellationException) { throw cancel }
+catch (_: Exception) { null }
+
+private suspend fun AppContainer.match(original: Song, source: MusicSource): Song? {
+    if (source == original.musicSource) return original
+    val query = "${original.name} ${original.artists}"
+    val songs = when (source) {
+        MusicSource.QQ_MUSIC -> qqMusic.search(query).songs
+        MusicSource.KUGOU -> kugou.search(query).songs
+        MusicSource.NETEASE -> (musicRepository.search(query, backend = SearchBackend.NATIVE) as? AppResult.Success)?.value?.songs.orEmpty()
+        else -> return null
+    }
+    return songs.filter { it.musicSource == source && original.matchesMvTrack(it) }
+        .maxByOrNull { it.hasMv }
+}
+
+internal suspend fun AppContainer.mvStream(song: Song, limit: Int): PlayerMvSource? {
+    val source = song.musicSource
+    val cap = mvQualityLadder(source, limit).firstOrNull() ?: return null
+    return when (source) {
+        MusicSource.QQ_MUSIC -> {
+            val id = song.qqMusic?.mvVid?.takeIf { it.isNotBlank() }
+                ?: if (song.video) song.externalIds.qqMusicId?.takeIf { it.isNotBlank() } ?: song.mv.takeIf { it > 0 }?.toString()
+                else qqMusic.songMvs(song).firstOrNull()?.id
+            val (tier, urls) = qqMusic.playbackMv(id ?: return null, cap) ?: return null
+            PlayerMvSource(urls, "https://y.qq.com/", rendition = MvRendition(source, id, tier))
+        }
+        MusicSource.KUGOU -> {
+            val id = song.kugou?.mvHash?.takeIf { it.isNotBlank() } ?: song.mv.takeIf { it > 0 }?.let { "vid_$it" }
+                ?: kugou.songMvs(song).firstOrNull()?.let { it.hash.ifBlank { "vid_${it.id}" } } ?: return null
+            val (tier, urls) = kugou.playbackMv(id, cap) ?: return null
+            PlayerMvSource(urls, KugouProtocol.KUGOU_REFERER, userAgent = KugouProtocol.USER_AGENT,
+                rendition = MvRendition(source, id, tier))
+        }
+        MusicSource.NETEASE -> {
+            if (song.mv <= 0) return null
+            for (tier in mvQualityLadder(source, cap)) {
+                val url = attempt { libraryRepository.mvSource(song.mv, tier) } ?: continue
+                return PlayerMvSource(url, "https://music.163.com/").copy(rendition = song.mvRendition(tier))
+            }
+            null
+        }
+        else -> null
+    }
+}
+
+// Start the selected stream without waiting for every search or opening extra decoders.
+internal suspend fun AppContainer.matchMv(song: Song, cap: Int, preferred: MusicSource?,
+    publish: (List<PlayerMvSource>) -> Unit) = coroutineScope {
+    if (song.musicSource !in mvProviders || song.neteaseCloud || song.video) return@coroutineScope
+    val providers = mvProviders.keys.sortedByDescending { it == (preferred ?: song.musicSource) }
+    raceMvSources(providers, cap, preferred, publish) { source ->
+        withContext(Dispatchers.IO) {
+            attempt { match(song, source)?.let { mvStream(it, cap) } }
+        }
+    }
+}
+
+internal suspend fun raceMvSources(providers: List<MusicSource>, cap: Int, preferred: MusicSource?,
+    publish: (List<PlayerMvSource>) -> Unit, resolve: suspend (MusicSource) -> PlayerMvSource?) = coroutineScope {
+    val results = kotlinx.coroutines.channels.Channel<Pair<MusicSource, PlayerMvSource?>>(providers.size)
+    providers.forEach { source ->
+        launch {
+            val stream = try { withTimeoutOrNull(4200) { resolve(source) } }
+            catch (cancel: CancellationException) { currentCoroutineContext().ensureActive(); null }
+            catch (_: Exception) { null }
+            results.send(source to stream)
+        }
+    }
+    val ready = mutableListOf<PlayerMvSource>()
+    var pending = providers.size
+    var waitingForChoice = preferred in providers
+    suspend fun receive() {
+        val (source, stream) = results.receive()
+        pending--
+        if (source == preferred) waitingForChoice = false
+        if (stream != null) ready.add(stream)
+    }
+    while (pending > 0 && (ready.isEmpty() || waitingForChoice)) receive()
+    if (ready.isEmpty()) return@coroutineScope
+    fun score(stream: PlayerMvSource): MvSourceCandidate {
+        val tier = requireNotNull(stream.rendition)
+        return MvSourceCandidate(tier.source, tier.quality, stream.urls.first())
+    }
+    fun topAvailable() = ready.any {
+        val candidate = score(it)
+        candidate.source == preferred || (candidate.quality >= cap && !candidate.likelyMarked)
+    }
+    if (!topAvailable()) withTimeoutOrNull(180) {
+        while (pending > 0 && !topAvailable()) receive()
+    }
+    val winner = ready.firstOrNull { it.rendition?.source == preferred }
+        ?: chooseBestMvSource(ready.map(::score))?.let { best -> ready.first { score(it) == best } }
+        ?: ready.first()
+    ready.remove(winner)
+    ready.add(0, winner)
+    publish(ready.toList())
+    // Later results are failovers only. Do not restart a playing video.
+    while (pending > 0) {
+        val size = ready.size
+        receive()
+        if (ready.size != size) publish(ready.toList())
+    }
+}
