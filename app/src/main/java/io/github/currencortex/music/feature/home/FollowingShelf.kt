@@ -32,6 +32,7 @@ internal fun FollowingShelf(
     width: Dp, pad: Dp, navigate: (String) -> Unit, play: (List<Song>, Int) -> Unit,
 ) {
     val container = vm.container
+    val refreshGeneration by vm.artistFeed.refreshes.generation(source).collectAsStateWithLifecycle()
     val all by container.followedArtists.items.collectAsStateWithLifecycle(emptyList())
     val artists = remember(all, source) { all.filter { it.source == source } }
     if (artists.isEmpty()) return
@@ -39,10 +40,11 @@ internal fun FollowingShelf(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { day = LocalDate.now().toEpochDay() }
     var batch by rememberSaveable(source) { mutableIntStateOf(0) }
     var retry by remember { mutableIntStateOf(0) }
+    val version = FeedVersion(session, day, refreshGeneration)
     val selected = remember(artists, day, batch) { artistBatch(artists, day, batch) }
-    var works by remember(selected, session, retry) { mutableStateOf<List<ArtistWorks?>?>(null) }
-    LaunchedEffect(selected, session, retry) {
-        works = vm.artistFeed.load(selected, session, retry > 0)
+    var works by remember(selected, version, retry) { mutableStateOf<List<ArtistWorks?>?>(null) }
+    LaunchedEffect(selected, version, retry) {
+        works = vm.artistFeed.load(selected, version, retry > 0)
     }
     val liked = when (source) {
         MusicSource.QQ_MUSIC -> container.qqMusic.likedState.collectAsStateWithLifecycle().value
@@ -53,7 +55,7 @@ internal fun FollowingShelf(
     }
     val picks = remember(works, recent, liked) { artistPicks(works.orEmpty().filterNotNull().map { it.songs }, recent, liked) }
     val albums = remember(works) {
-        works.orEmpty().filterNotNull().flatMap { it.albums.take(3) }.distinctBy { it.id }.sortedByDescending { it.date }
+        mergeFeedAlbums(works.orEmpty().filterNotNull())
     }
     val tabs = remember(source) {
         buildList {
@@ -63,8 +65,8 @@ internal fun FollowingShelf(
         }
     }
     var tab by rememberSaveable(source) { mutableStateOf("songs") }
-    var releases by remember(albums, session, retry, selected) { mutableStateOf<List<Song>?>(null) }
-    if (tab == "new" && albums.isNotEmpty() && releases == null) LaunchedEffect(albums, session, retry, selected) {
+    var releases by remember(albums, version, retry, selected) { mutableStateOf<List<Song>?>(null) }
+    if (tab == "new" && albums.isNotEmpty() && releases == null) LaunchedEffect(albums, version, retry, selected) {
         releases = vm.artistFeed.releaseSongs(source, albums, selected)
     }
     Column(Modifier.fillMaxWidth().testTag("following_shelf"), verticalArrangement = Arrangement.spacedBy(12.dp)) {

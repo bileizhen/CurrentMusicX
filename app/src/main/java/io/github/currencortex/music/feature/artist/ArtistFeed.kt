@@ -8,6 +8,8 @@ import io.github.currencortex.music.data.song.MusicSource
 import io.github.currencortex.music.data.song.Song
 import io.github.currencortex.music.feature.qqmusic.qqRoute
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.time.LocalDate
@@ -54,6 +56,25 @@ internal fun Song.creditedTo(artists: List<FollowedArtist>): Boolean {
     return artists.any { it.source == musicSource && (it.id in ids || it.name in names) }
 }
 
+internal fun mergeFeedAlbums(works: List<ArtistWorks>): List<FeedAlbum> {
+    // Limit visible cards, but collect tracks even from albums beyond another artist's preview.
+    val visible = works.flatMap { it.albums.take(3) }.distinctBy { it.id }
+    val byAlbum = works.flatMap { it.albums }.groupBy { it.id }
+    return visible.map { album ->
+        val tracks = byAlbum.getValue(album.id).flatMap { it.tracks }
+            .distinctBy { it.qishui?.id ?: it.id.toString() }
+        album.copy(tracks = tracks)
+    }.sortedByDescending { it.date }
+}
+
+internal data class FeedVersion(val session: Any, val day: Long, val generation: Long)
+
+internal class FeedRefresh {
+    private val versions = MusicSource.entries.associateWith { MutableStateFlow(0L) }
+    fun generation(source: MusicSource) = versions.getValue(source)
+    fun refresh(source: MusicSource) = generation(source).update { it + 1 }
+}
+
 private fun Album.card(artistName: String, prefix: String) =
     FeedAlbum(id.toString(), name, cover, artistName, prefix + id, publishTime)
 
@@ -65,11 +86,13 @@ private fun albumDate(text: String): Long = datePattern.find(text)?.value?.let {
 
 /** Session-bound, in-memory cache. Failed requests remain retryable. */
 internal class ArtistFeed(private val container: AppContainer) {
-    private data class Entry(val session: Any, val time: Long, val works: ArtistWorks)
+    val refreshes = FeedRefresh()
+    fun refresh(source: MusicSource) = refreshes.refresh(source)
+    private data class Entry(val session: FeedVersion, val time: Long, val works: ArtistWorks)
     private val cache = LinkedHashMap<String, Entry>()
     private val permits = Semaphore(2)
 
-    suspend fun load(artists: List<FollowedArtist>, session: Any, refresh: Boolean): List<ArtistWorks?> =
+    suspend fun load(artists: List<FollowedArtist>, session: FeedVersion, refresh: Boolean): List<ArtistWorks?> =
         coroutineScope {
             artists.map { artist -> async {
                 permits.withPermit {
@@ -123,7 +146,8 @@ internal class ArtistFeed(private val container: AppContainer) {
         }
         val tracks = songs.await()
         if (tracks == null && albums.isNullOrEmpty()) return@coroutineScope null
-        ArtistWorks(tracks.orEmpty(), albums.orEmpty().sortedByDescending { it.date }.take(6))
+        val ordered = albums.orEmpty().sortedByDescending { it.date }
+        return@coroutineScope ArtistWorks(tracks.orEmpty(), if (artist.source == MusicSource.QISHUI) ordered else ordered.take(3))
     }
 
     suspend fun releaseSongs(source: MusicSource, albums: List<FeedAlbum>, artists: List<FollowedArtist>): List<Song> = coroutineScope {

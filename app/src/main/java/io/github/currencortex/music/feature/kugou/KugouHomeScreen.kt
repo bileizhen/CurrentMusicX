@@ -148,6 +148,7 @@ fun KugouHomeScreen(
     fun triggerRefresh() {
         if (state.loading) return
         state = state.copy(loading = true, errors = emptyMap())
+        libraryVm.artistFeed.refresh(MusicSource.KUGOU)
         refresh++
     }
 

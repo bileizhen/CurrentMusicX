@@ -171,6 +171,7 @@ fun QqMusicHomeScreen(
     fun triggerRefresh() {
         if (state.loading) return
         state = state.copy(loading = true, errors = emptyMap())
+        libraryVm.artistFeed.refresh(MusicSource.QQ_MUSIC)
         refresh++
     }
 

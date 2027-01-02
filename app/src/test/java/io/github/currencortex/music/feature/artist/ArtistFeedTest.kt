@@ -54,6 +54,32 @@ class ArtistFeedTest {
         assertFalse(song.copy(artistIds = emptyList(), artists = "同名乐队").creditedTo(listOf(artist)))
     }
 
+    @Test fun refreshAndDayInvalidateAnUnchangedBatchForEverySource() {
+        val refreshes = FeedRefresh()
+        for (source in MusicSource.entries.filter { it.aggregateProviderKey != null }) {
+            val artists = listOf(artist.copy(source = source))
+            assertEquals(artistBatch(artists, 1, 0), artistBatch(artists, 2, 0))
+            val generation = refreshes.generation(source)
+            val before = FeedVersion("session", 1, generation.value)
+            assertNotEquals(before, before.copy(day = 2))
+            refreshes.refresh(source)
+            assertNotEquals(before, before.copy(generation = generation.value))
+            assertEquals(1L, generation.value)
+        }
+    }
+
+    @Test fun sharedQishuiAlbumMergesEvenOutsideAnotherArtistsPreview() {
+        fun song(id: String) = Song(1, "歌曲", "歌手", "合辑", musicSource = MusicSource.QISHUI,
+            qishui = QishuiTrackRef(id, albumId = "123"))
+        val first = groupedAlbums(listOf(song("100"))).single()
+        val other = groupedAlbums(listOf(song("200"), song("100").copy(id = 3))).single()
+        val preview = (1..3).map { first.copy(id = it.toString(), tracks = emptyList()) }
+        val result = mergeFeedAlbums(listOf(ArtistWorks(emptyList(), listOf(first)),
+            ArtistWorks(emptyList(), preview + other)))
+        assertEquals(4, result.size)
+        assertEquals(listOf("100", "200"), result.first().tracks.map { it.qishui?.id })
+    }
+
     @Test fun qishuiKeepsFullIdsAndSeparatesSameNameAlbums() {
         val id = "18446744073709551612"
         val track = Song(1, "歌", "歌手", "专辑", musicSource = MusicSource.QISHUI, qishui = QishuiTrackRef(id, albumId = id))

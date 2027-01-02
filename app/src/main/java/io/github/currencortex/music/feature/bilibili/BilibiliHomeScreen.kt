@@ -87,7 +87,11 @@ internal fun BilibiliHomeScreen(
         }
         loading = false
     }
-    fun reload() { if (!loading) page++ }
+    fun reload() {
+        if (loading) return
+        libraryVm.artistFeed.refresh(MusicSource.BILIBILI)
+        page++
+    }
     val recentRevision by container.biliRecent.revision.collectAsStateWithLifecycle()
     val folderRevision by container.bilibili.changes.collectAsStateWithLifecycle()
     val owner = container.biliSession.profile?.mid?.toString().orEmpty()

@@ -168,6 +168,7 @@ fun QishuiHomeScreen(
     fun reload() {
         if (state.loading) return
         state = state.copy(loading = true, errors = emptyMap())
+        libraryVm.artistFeed.refresh(MusicSource.QISHUI)
         refresh++
     }
 
